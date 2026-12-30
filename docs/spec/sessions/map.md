@@ -1,5 +1,5 @@
 # map: sessions
-release bigjson=d3b2871a824bdd75420ffa112824f4ed94fe90bc
+release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 session | a named piece of work: files, places in them, filters, queries, stages, indexes and copies
@@ -752,6 +752,8 @@ E-8 | a session is left with "Leave the session", after a yes to a question | th
 E-9 | the program ends while a session is open | the page offers the command with --session, and with --session-dir when that was given; when a name in it cannot be written safely, it says "Start it again with this session" (sessions) | fn banner#startCommand | at T-9; T-10
 E-10 | a dropped file is being copied while another session is opened | the copy fails with "Another session was opened during the copy. Drop the file again." (files) | fn browse::upload::Upload::look_at_session | at T-1; T-2; T-5; T-7
 E-11 | another session is being opened, or an empty one made | the tab that asked for it shows "Opening {name}…" (sessions) | fn sessionspanel#mountSessions | at T-1; T-5
+E-12 | another tab says yes to a switch while a save of this tab runs | when the switch ends the save, this tab says "{file:apart} is no longer open. Check whether it was saved."; the tab that said yes, and one that had stopped its save itself, do not say it; a save that is giving its file the name comes to its end first, and is told as every save (file-changes) | fn files::hub::Hub::begin_switch; files::switch::Files::alone; session::tab::Tab::stop_steps; saveas#runSave; session#Session.#switch; changes#Changes.leaveSaves; changes#Changes.hasStopped | at T-1; T-5; T-7
+E-13 | bigjson is ended while a save of a tab runs | when the answer that the save was stopped still reaches the tab, it says "{file:apart} is no longer open. Check whether it was saved.", but not when it had stopped the save itself; when no answer reaches it, it says "The connection to bigjson was lost" (file-changes) | fn server::Running::stop_within; files::hub::Hub::stop; saveas#runSave; saveas#saveFailed | at T-9
 
 ## fields
 SessionInfo.id | string | the name of the folder

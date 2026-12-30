@@ -7,6 +7,8 @@ browse::access::Access::resolve 0bedaccd8ebc4485
 browse::access::check_length 1a9323116e804bf0
 browse::upload::Upload::look_at_session 33fe649f8863101a
 browse::upload::copy_into 3372e63b6ed2ecd7
+changes#Changes.hasStopped f96a9054c351f7fb
+changes#Changes.leaveSaves f94e549c4e622608
 cli::session_name 3e6d5da73b5cb7a8
 client#ProtocolClient.#failAll ba3ce38b0b163f57
 client#ProtocolClient.#send e48c06b6e2a65daf
@@ -26,6 +28,7 @@ files::another_session 5860020246c28a37
 files::hub::Hub::begin_switch 88dda45c7fa982e0
 files::hub::Hub::remove_file 603562206b926114
 files::hub::Hub::remove_tab 229cd43f7972d8e7
+files::hub::Hub::stop fc52a710c086fd36
 files::pending::File::may_be_dropped 5c8490d142c070f3
 files::pending::question_for 01028e51b6ad9889
 files::restore::Files::allow c3a528dcfbda7379
@@ -64,6 +67,8 @@ files::switch::loss::Loss::reasons db794a7080aeb6c7
 files::switch::loss::Loss::text 011cd765e5fcf45d
 folders::Folders::seal 78c421c8756dba64
 indexpanel#mountIndexes d0ff4bf1d9220449
+saveas#runSave 246177902d5081ed
+saveas#saveFailed c4f92d5803d73bea
 saveas#wouldLoseChanges c5c1e0ca25db8da5
 saved_sessions::SavedSessions::build 0e9e23b3046a7b40
 saved_sessions::SavedSessions::check_free 068c57ba02b70a82
@@ -127,6 +132,7 @@ session#Session.#connectionChanged c33784eb67bd14f8
 session#Session.#planSave 6e16775833b341f6
 session#Session.#saveSoon 99eddacd25f5b2f7
 session#Session.#sendView 96ebba351046cbdb
+session#Session.#switch 0e6b5da625f19b8a
 session#Session.#takeSession e2597ae5ae3c03b7
 session#Session.canEdit 6ffc891893d14a6a
 session::saved::Current::change_history f676e83aa4850dea
@@ -164,6 +170,7 @@ session::switch::rename 640898783d233c2a
 session::switch::starred e9525e19cd0c53a8
 session::tab::Tab::begin 5aed1762aaba6b70
 session::tab::Tab::stop_exports 740c7f182efb23ed
+session::tab::Tab::stop_steps 5ba218c410b19eca
 sessionspanel#askBusy db9be2cde9c5117d
 sessionspanel#canOpen bc7becd2bc55a0bb
 sessionspanel#confirmDelete 2f98f336198649e4

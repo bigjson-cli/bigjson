@@ -1,5 +1,5 @@
 # map: opening
-release bigjson=d3b2871a824bdd75420ffa112824f4ed94fe90bc
+release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 opening | every way in which data comes into bigjson and leaves it again
@@ -549,6 +549,8 @@ R-50 | When reading ends early, the page and the terminal say "The piped data ca
 R-51 | Without --from-pipe standard input is not read, and nothing says so: no copy of it is made, and when nothing else is named the page starts without a file | fn cli::Sources::input; sources::steps; server::program::run | at T-1; T-2; A-1
 R-52 | A folder that is dragged onto the page is taken for one file with the name of the folder: the page does not look into it, only files are searched for, and its row says "This file cannot be found. Browsers do not reveal where a dropped file lives." | fn drop#mountDrop; drop#showDropped; browse::locate::Search::check | at A-10
 R-53 | In the row of a dropped folder nothing opens it: its path is refused with "{path} is a folder", and `Open a copy` fails because the browser cannot read a folder as a file; the files in it can be dropped, chosen in the dialog "Open files" or named with --from-dir | fn drop#showDropped; backend#upload; core::source::SourceFile::open | at A-9; A-10; A-11
+R-54 | In a window at most 600 pixels wide `Recent` stands above the list of the dialog and not beside it, and the rows of files have no date | fn openfiles#showBrowser | at A-6; A-8
+R-55 | When the parts of the path are wider than their place, the dialog shows their end: the folder that is listed, with as much of the way to it as still fits; of a name that alone is wider, its start | fn openfiles#showBrowser | at A-6
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9

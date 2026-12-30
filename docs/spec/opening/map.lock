@@ -71,7 +71,7 @@ folders::Folders::remove_old_copies 4405af2d6820ffa1
 lines#Builder.addBroken 11ac5730e463cf18
 lines#buildLines 9460de74ef4bac0b
 openfiles#mountOpenFiles 2386a296d55a9db5
-openfiles#showBrowser 8461f330838378d0
+openfiles#showBrowser 9373ddcafc2b3bc0
 pipe::Beginning::at_end 7ca8a7a044b16a5f
 pipe::Beginning::is_lines_after 4e91ee1bd4c08eb7
 pipe::Beginning::look_at 1fda67e2514c6528

@@ -162,10 +162,17 @@ file-change-gone.png text files.no_permission 9410fec813aa4c86
 file-change-gone.png text files.not_found 6d808319a4a0ea93
 file-change-gone.png text paths.outside_root 56fa59bf7ddfe287
 file-change-gone.png text pending.read_again b4def31c16ec72c6
+file-change-grown.jpg constant BADGES a8d18c50a4158301
+file-change-grown.jpg constant CARD_CONDITIONS d48b04a8b720a7d3
+file-change-grown.jpg constant CARD_DELAY 5bc1f74659d754cb
+file-change-grown.jpg constant CARD_DELAY_AGAIN 1e9d9553dc83593c
+file-change-grown.jpg constant CARD_LEAVE 66744cee198a5e9e
+file-change-grown.jpg constant CARD_VALUES 3e59d1dac05db017
 file-change-grown.jpg constant CLOSED_TOGETHER b4592657a3065544
 file-change-grown.jpg constant CURLY 6b77f00ab085ad6c
 file-change-grown.jpg constant DIRECTION 861e57bcd3a4744c
 file-change-grown.jpg constant EVENT_PATIENCE 670012e1fdcb5895
+file-change-grown.jpg constant FILES_WITHOUT_SEARCH 1799877a1adb521d
 file-change-grown.jpg constant FOCUS_PAUSE 15b6cfbd62e03cdb
 file-change-grown.jpg constant GROWTH_PAUSE 002c63fb81228c09
 file-change-grown.jpg constant NO_VIEW 16de3eb49af0c02b
@@ -173,6 +180,7 @@ file-change-grown.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 file-change-grown.jpg constant SCREEN_TOPICS 130d02af037d3216
 file-change-grown.jpg constant SESSION_VIEW_DELAY 695df1cb3f427132
 file-change-grown.jpg constant SESSION_VIEW_INTERVAL 24863013be3ce431
+file-change-grown.jpg constant SHOWN e5811f6513380417
 file-change-grown.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 file-change-grown.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 file-change-grown.jpg constant START_COMMAND 3b353f98653af1da

@@ -1,5 +1,5 @@
 # map: indexes
-release bigjson=d3b2871a824bdd75420ffa112824f4ed94fe90bc
+release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 index | what bigjson keeps of a container, a file or a list in a JSON document, so that it is fast to read or to filter

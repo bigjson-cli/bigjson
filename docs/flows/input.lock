@@ -106,7 +106,7 @@ input-gone.png constant RECENT d48b04a8b720a7d3
 input-gone.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
 input-gone.png constant RECONNECT_TIME_MAX 24863013be3ce431
 input-gone.png constant RELOADED_FOR b12868c24f0dd51a
-input-gone.png function openfiles#showBrowser f56f7dae15ad998f
+input-gone.png function openfiles#showBrowser 7b195c1c9636a1f6
 input-gone.png text files.cannot_be_read 382a086e0b13815d
 input-gone.png text files.folder_silent 464d9c78bb460094
 input-gone.png text files.no_permission 9410fec813aa4c86

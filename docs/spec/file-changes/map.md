@@ -1,5 +1,5 @@
 # map: file-changes
-release bigjson=d3b2871a824bdd75420ffa112824f4ed94fe90bc
+release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 file change | what bigjson does when an open file is no longer on the disk what it read
@@ -32,6 +32,7 @@ gone - open
 changed | "The file changed since it was opened" | text files.changed
 not_open | "This file is not open" | text files.file_not_open
 not_open | "This list is not open" | text files.list_not_open
+not_open | "The file was saved or read again, so nothing was changed. Try again." | text editing.nothing_changed
 saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
 outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
@@ -182,6 +183,7 @@ R-20 | a refused read leaves the old state of the file open, with its banner | f
 R-21 | the kind stays unless `Reopen as` names another one; with another kind no list of before is kept | fn files::Files::read_for; files#TabFile.take | at T-8
 R-22 | the places stay: the list, the text of its filter, its stages and the record at the top; the views are opened anew | fn session#Session.#reloaded; session#Session.#open | at T-8
 R-23 | the request ends when the file is closed meanwhile, and the file is checked for a save and for pending changes again after it was read | fn session::requests::Context::begin_anew; files::Files::put_back | at T-8
+R-24 | a change, an undo, a redo, a discard or the taking back of a single change that is asked for while this tab has the file read again waits for the answer: when the file was read again it is not sent, and the page says "The file was saved or read again, so nothing was changed. Try again."; when that was refused it is sent | fn changes#Changes.#sent; changes#Changes.#untilSure; changes#Changes.trust; session#Session.reload; session#Session.#holdBack | at T-8
 
 ## effects
 E-1 | lines were added | the page says "{count:record} was added" or "{count:record} were added", or "Records were added" when the number is not known; for a file that is not on the screen "{file}: {notification:text}"; nothing when no record is new (records) | fn banner#mountDiskBanner | at T-1
@@ -206,6 +208,8 @@ E-19 | the file is read again while the record editor is open | the page says "T
 E-20 | the file is read again while the dialog of an export or a bulk change is open | the dialog closes with "The file was saved or read again. Open the dialog again." (exports, editing) | fn bulk#whyClosed | at T-8
 E-21 | the file is gone and has pending changes, and the user closes it | the question does not say that the file on the disk stays as it is (editing) | fn saveas#lostOf | at T-6
 E-22 | a pending change is made, undone, redone or discarded in a file that was written over in its place | it is refused with "The file changed since it was opened"; in a file that is gone or was replaced it is made (editing) | fn files::pending::File::may_step; files::watch::File::is_known_changed | at T-2; T-3; T-4; T-5; T-6
+E-23 | another tab has saved the file or read it again, and this tab, before it knows, changes a record that it saw before, makes a bulk change, takes back a single change in the list of changes, or zooms into a value of a record with a pending change | it is refused with "The file was saved or read again, so nothing was changed. Try again." (editing) | fn changes#Changes.#request; session::changes::add; session::changes::revert; session::changes::find; session::changes::has_seen | at T-8
+E-24 | the file has grown and its new profile comes while the card of a field is open | the new profile does not close the card while its field is still listed, and the card shows the new numbers; when the field is no longer listed, the card closes (schema) | fn sidebar#mountFields; sidebar#fieldCard | at T-1
 
 ## fields
 FileChanged.file | number | the open file

@@ -15,6 +15,7 @@ session-ask-changes.png constant NAMED_FILES 8f5f67319a33fddd
 session-ask-changes.png constant NAME_CHARS 23be6c5668398274
 session-ask-changes.png constant NAME_RULE ed07eba09f8f2756
 session-ask-changes.png constant NARROW 9cfd2af247623cf0
+session-ask-changes.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-changes.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-changes.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-changes.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -77,6 +78,7 @@ session-ask-export.jpg constant NAMED_FILES 8f5f67319a33fddd
 session-ask-export.jpg constant NAME_CHARS 23be6c5668398274
 session-ask-export.jpg constant NAME_RULE ed07eba09f8f2756
 session-ask-export.jpg constant NARROW 9cfd2af247623cf0
+session-ask-export.jpg constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-export.jpg constant NO_VIEW 16de3eb49af0c02b
 session-ask-export.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-export.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -139,6 +141,7 @@ session-ask-input.png constant NAMED_FILES 8f5f67319a33fddd
 session-ask-input.png constant NAME_CHARS 23be6c5668398274
 session-ask-input.png constant NAME_RULE ed07eba09f8f2756
 session-ask-input.png constant NARROW 9cfd2af247623cf0
+session-ask-input.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-input.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-input.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-input.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -244,6 +247,7 @@ session-ask-piped.png constant NAMED_FILES 8f5f67319a33fddd
 session-ask-piped.png constant NAME_CHARS 23be6c5668398274
 session-ask-piped.png constant NAME_RULE ed07eba09f8f2756
 session-ask-piped.png constant NARROW 9cfd2af247623cf0
+session-ask-piped.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-piped.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-piped.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-piped.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -306,6 +310,7 @@ session-ask-saving.jpg constant NAMED_FILES 8f5f67319a33fddd
 session-ask-saving.jpg constant NAME_CHARS 23be6c5668398274
 session-ask-saving.jpg constant NAME_RULE ed07eba09f8f2756
 session-ask-saving.jpg constant NARROW 9cfd2af247623cf0
+session-ask-saving.jpg constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-saving.jpg constant NO_VIEW 16de3eb49af0c02b
 session-ask-saving.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-saving.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -371,6 +376,7 @@ session-ask-unsaved.png constant NAMED_FILES 8f5f67319a33fddd
 session-ask-unsaved.png constant NAME_CHARS 23be6c5668398274
 session-ask-unsaved.png constant NAME_RULE ed07eba09f8f2756
 session-ask-unsaved.png constant NARROW 9cfd2af247623cf0
+session-ask-unsaved.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-ask-unsaved.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-unsaved.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-ask-unsaved.png constant PATTERN 6d2907bb784140bc
@@ -570,9 +576,11 @@ session-free.png constant HOUR 2f7eecdfa95feed7
 session-free.png constant KINDS c97b2a623a173931
 session-free.png constant MENU_SESSIONS 4b0f61c7b84a3397
 session-free.png constant MINUTE dd7a3cf13488893f
+session-free.png constant NAMED_FILES 8f5f67319a33fddd
 session-free.png constant NAME_CHARS 23be6c5668398274
 session-free.png constant NAME_RULE ed07eba09f8f2756
 session-free.png constant NARROW 9cfd2af247623cf0
+session-free.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-free.png constant NO_VIEW 16de3eb49af0c02b
 session-free.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-free.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
@@ -581,10 +589,13 @@ session-free.png constant RELOADED_FOR b12868c24f0dd51a
 session-free.png constant SCREEN_TOPICS 130d02af037d3216
 session-free.png constant SESSION_VIEW_DELAY 695df1cb3f427132
 session-free.png constant SESSION_VIEW_INTERVAL 24863013be3ce431
+session-free.png constant SHOWN_NAME 66744cee198a5e9e
+session-free.png constant SHOWN_SENTENCE 695df1cb3f427132
 session-free.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-free.png constant STAGES_INTERVAL 15b6cfbd62e03cdb
 session-free.png constant START_COMMAND 3b353f98653af1da
 session-free.png constant STATES 4c4619b2719a5293
+session-free.png constant TRIES 8f5f67319a33fddd
 session-free.png function client#ProtocolClient.#send 97fe3b8e2ea59072
 session-free.png function sessionspanel#canOpen dc3baf1e404e6bdf
 session-free.png function sessionspanel#confirmDelete 54c3faa5f69ec079
@@ -710,9 +721,11 @@ session-new.png constant HOUR 2f7eecdfa95feed7
 session-new.png constant KEYWORDS f3c53f724c5b0c2b
 session-new.png constant MENU_SESSIONS 4b0f61c7b84a3397
 session-new.png constant MINUTE dd7a3cf13488893f
+session-new.png constant NAMED_FILES 8f5f67319a33fddd
 session-new.png constant NAME_CHARS 23be6c5668398274
 session-new.png constant NAME_RULE ed07eba09f8f2756
 session-new.png constant NARROW 9cfd2af247623cf0
+session-new.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-new.png constant NO_VIEW 16de3eb49af0c02b
 session-new.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-new.png constant PATTERN 6d2907bb784140bc
@@ -723,11 +736,14 @@ session-new.png constant RELOADED_FOR b12868c24f0dd51a
 session-new.png constant SCREEN_TOPICS 130d02af037d3216
 session-new.png constant SESSION_VIEW_DELAY 695df1cb3f427132
 session-new.png constant SESSION_VIEW_INTERVAL 24863013be3ce431
+session-new.png constant SHOWN_NAME 66744cee198a5e9e
+session-new.png constant SHOWN_SENTENCE 695df1cb3f427132
 session-new.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-new.png constant STAGES_INTERVAL 15b6cfbd62e03cdb
 session-new.png constant START_COMMAND 3b353f98653af1da
 session-new.png constant STATES 4c4619b2719a5293
 session-new.png constant TOKEN f6ccbe8b3775c2e9
+session-new.png constant TRIES 8f5f67319a33fddd
 session-new.png function sessionspanel#nameField 92795bd658aab05f
 session-new.png text copies.copy_not_saved 7acdf528f40a3177
 session-new.png text copies.no_space_for_copies 73dd21bd2b1b25fe
@@ -798,6 +814,7 @@ session-open.png constant NAMED_FILES 8f5f67319a33fddd
 session-open.png constant NAME_CHARS 23be6c5668398274
 session-open.png constant NAME_RULE ed07eba09f8f2756
 session-open.png constant NARROW 9cfd2af247623cf0
+session-open.png constant NOTHING_PENDING 1045295b09c7c2f3
 session-open.png constant NO_VIEW 16de3eb49af0c02b
 session-open.png constant OPEN_VIEWS d48b04a8b720a7d3
 session-open.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
