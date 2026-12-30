@@ -275,6 +275,9 @@ impl Lines {
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(chunks) = counted.fitting(&state.index, size) {
             state.index = state.index.completed(chunks);
+            // An index can be kept for a state of the same size, time and ends: the one that
+            // was saved over. This one takes its place.
+            (state.saved, state.was_saved) = (false, false);
         }
         lines
     }

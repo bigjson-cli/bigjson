@@ -31,6 +31,9 @@ const READERS: usize = COMPILES + 1;
 /// The files that are opened at once.
 const OPENS: usize = 16;
 
+/// One session is open, so it is changed by one after the other.
+const SWITCHES: usize = 1;
+
 /// The exports that run at once, downloads included. Each one reads and writes as
 /// fast as the disk allows, so more would only take turns.
 const EXPORTS: usize = 2;
@@ -38,6 +41,10 @@ const EXPORTS: usize = 2;
 /// The exports that have their query compiled: those that run, and as many that wait for
 /// their place. A query can take 160 MiB, and a tab can ask for hundreds of exports.
 const PLANS: usize = 2 * EXPORTS;
+
+/// The saves that run at once. Each one reads and writes as fast as the disk allows, but the
+/// files can lie on different disks.
+const SAVES: usize = 4;
 
 /// The previews that run at once. Each one ends about two seconds after it was asked for.
 const PREVIEWS: usize = 4;
@@ -74,6 +81,8 @@ pub(crate) struct Work {
     pub inner_indexes: Arc<Semaphore>,
     /// Exports. The others wait, and can be stopped.
     pub exports: Arc<Semaphore>,
+    /// Saves. The others wait, and can be stopped.
+    pub saves: Arc<Semaphore>,
     /// Compiled queries of exports. Taken before the query is compiled, and given back when
     /// the export has ended.
     pub plans: Arc<Semaphore>,
@@ -108,13 +117,14 @@ impl Work {
             opens: limit(OPENS),
             sessions: limit(4),
             storage: limit(1),
-            switches: limit(1),
+            switches: limit(SWITCHES),
             uploads: limit(16),
             searches: limit(2),
             profiles: limit(2),
             answers: limit(16),
             inner_indexes: limit(32),
             exports: limit(EXPORTS),
+            saves: limit(SAVES),
             plans: limit(PLANS),
             previews: limit(PREVIEWS),
             looks: limit(PREVIEWS),
@@ -148,6 +158,11 @@ impl Work {
         OPENS - self.opens.available_permits()
     }
 
+    /// How many threads change the session.
+    pub fn switching(&self) -> usize {
+        SWITCHES - self.switches.available_permits()
+    }
+
     /// How many tabs wait for a preview, or have a thread that works for one.
     pub fn asked_previews(&self) -> usize {
         let all = lock(&self.typing);
@@ -170,6 +185,13 @@ impl Work {
     /// stopped all of them.
     pub async fn exports_ended(&self, most: Duration) {
         let all = self.exports.acquire_many(EXPORTS as u32);
+        let _ = tokio::time::timeout(most, all).await;
+    }
+
+    /// Waits until no save runs, but not longer than `most`. The caller has
+    /// [stopped](crate::files::Files::stop_saves) all that can be stopped.
+    pub async fn saves_ended(&self, most: Duration) {
+        let all = self.saves.acquire_many(SAVES as u32);
         let _ = tokio::time::timeout(most, all).await;
     }
 

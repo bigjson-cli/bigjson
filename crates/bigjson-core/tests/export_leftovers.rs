@@ -19,7 +19,7 @@ use bigjson_core::pass::Candidate;
 use bigjson_core::record::RecordNumber;
 use bigjson_core::save::{
     Choice, Exported, Made, Maker, Matching, NewContent, Ordered, SaveHow, To, Unwatched, export,
-    export_made, export_to, save_as,
+    export_made, export_to, save, save_as,
 };
 use bigjson_core::source::SourceFile;
 use bigjson_core::table::Frame;
@@ -503,6 +503,45 @@ fn a_leftover_that_another_process_has_open_stays() {
     drop(source);
     export_over(&path);
     assert_eq!(names(folder.path()), ["a.jsonl"]);
+}
+
+/// Somebody has opened what a crash has left, and saves it in its place. The new file is still
+/// what somebody reads.
+#[test]
+fn a_leftover_that_was_saved_in_place_stays() {
+    struct Nothing;
+    impl Edits for Nothing {
+        fn next(&mut self, _cancel: &Cancel) -> Result<Option<Edit>, Error> {
+            Ok(None)
+        }
+    }
+    let (folder, path) = some_folder();
+    let root = fs::canonicalize(folder.path()).expect("it is there");
+    let path = root.join(path.file_name().expect("a name"));
+    let left = write(&path, OURS);
+    let source = SourceFile::open(&left).expect("it opens");
+    let new = NewContent {
+        source: &source,
+        kind: FileKind::Jsonl,
+        edits: Box::new(Nothing),
+        size: 0,
+        may_grow: false,
+        wanted: &[],
+    };
+    let how = SaveHow {
+        progress: &mut |_, _| (),
+        last_moment: &mut || Ok(()),
+        watch: &Unwatched,
+        cancel: &Cancel::new(),
+    };
+    let written = save(&left, new, how).expect("it is saved");
+    drop(source);
+    export_over(&path);
+    assert_eq!(names(&root), [OURS, "a.jsonl"]);
+    // Nobody reads it any more.
+    drop(written);
+    export_over(&path);
+    assert_eq!(names(&root), ["a.jsonl"]);
 }
 
 /// Another program can lock its own files as it likes.

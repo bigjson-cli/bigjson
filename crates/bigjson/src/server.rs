@@ -49,7 +49,7 @@ use work::Work;
 use crate::browse::{Access, Browser, shown_path};
 use crate::cli::Options;
 use crate::failure::Failure;
-use crate::files::{Added, Files, no_handles};
+use crate::files::{Added, Files, Loss, no_handles};
 use crate::folders::{Folders, random_name};
 use crate::pipe::{self, DeletedAtEnd, Notices};
 use crate::prefs::{Store, starred};
@@ -63,10 +63,10 @@ use crate::sources::{self, Step, TooMany};
 /// itself. What still runs then hangs in the system.
 const STOP_TIME_MAX: Duration = Duration::from_millis(700);
 
-/// How much longer it waits for exports that were stopped. One that is bringing
+/// How much longer it waits for exports and saves that were stopped. One that is bringing
 /// its last bytes to the disk ends only then, and until it has ended its
 /// unfinished file is still there.
-const EXPORT_STOP_TIME_MAX: Duration = Duration::from_secs(10);
+const WRITERS_STOP_TIME_MAX: Duration = Duration::from_secs(10);
 
 /// How long it waits for the session to be written. On a disk that hangs that never ends.
 const SESSION_END_TIME_MAX: Duration = Duration::from_secs(10);
@@ -245,12 +245,30 @@ impl Running {
         }
     }
 
+    /// The pending changes that nobody has saved, and the saves that run.
+    pub(crate) fn changes_at_risk(&self) -> Loss {
+        self.app.files.changes_at_risk()
+    }
+
     /// Closes all connections, stops all work, writes the session, and returns. Gives
-    /// what to say in the terminal: that the session could not be written.
-    pub async fn stop(mut self) -> Vec<Failure> {
+    /// what to say in the terminal: that the session could not be written. A save that
+    /// is giving its file the name comes to its end; pending changes are lost.
+    pub async fn stop(self) -> Vec<Failure> {
+        self.stop_within(WRITERS_STOP_TIME_MAX).await
+    }
+
+    /// The same for somebody who waits only so long for what is being written, and looks
+    /// afterwards what is left of it.
+    pub(crate) async fn stop_within(mut self, writers: Duration) -> Vec<Failure> {
+        let App {
+            files, work, hooks, ..
+        } = &*self.app;
+        // The hub does it again when it closes the files. But the pages hear of the end before
+        // that, and a save must not get past its last moment in between.
+        files.stop_saves();
         self.stop.send_replace(true);
         self.is_stopping = true;
-        let told = stop_files(&self.app.files, &self.app.hooks).await;
+        let told = stop_files(files, hooks).await;
         self.app.downloads.stop();
         if tokio::time::timeout(STOP_TIME_MAX, &mut self.server)
             .await
@@ -258,8 +276,8 @@ impl Running {
         {
             self.server.abort();
         }
-        self.app.work.exports_ended(EXPORT_STOP_TIME_MAX).await;
-        self.app.work.idle(STOP_TIME_MAX).await;
+        tokio::join!(work.saves_ended(writers), work.exports_ended(writers));
+        work.idle(STOP_TIME_MAX).await;
         told
     }
 }
