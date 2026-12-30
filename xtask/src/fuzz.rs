@@ -281,7 +281,11 @@ impl Room {
         } else {
             std::env::temp_dir()
         };
-        let room = around.join(format!("bigjson-fuzz-{target}-{}", std::process::id()));
+        // The tests run a target more than once at the same time.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let number = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("bigjson-fuzz-{target}-{}-{number}", std::process::id());
+        let room = around.join(name);
         // Without it the target says that it cannot write.
         let _ = fs::create_dir_all(&room);
         Self(room)
