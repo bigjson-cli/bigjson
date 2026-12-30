@@ -44,6 +44,9 @@ enum About {
     All,
     /// Objects in which names occur more than once, and renames of one member and of all.
     Names,
+    /// Small objects in which the same few names go and come, and old steps that are taken back one
+    /// by one, so that a name leads to one member and then to another.
+    Reverts,
 }
 
 /// A random file, opened and as a model, with all its containers.
@@ -60,6 +63,7 @@ impl Case {
         let text = match about {
             About::All => model::file(chance, is_document),
             About::Names => model::doubled(chance, is_document),
+            About::Reverts => model::small(chance, is_document),
         };
         let (open, file) = if is_document {
             (document(&text), Model::document(&text))
@@ -415,8 +419,17 @@ fn compact(text: &str) -> String {
     String::from_utf8(text).expect("it is UTF-8")
 }
 
+/// A random step: its record, whether that is a new one that is gone, and the step for the model
+/// and for the program.
+type Random = (Option<Id>, bool, Doing, Next);
+
 /// A random bulk change of records of a container.
-fn random_bulk(chance: &mut Chance, now: &Model, list: List) -> Option<(Doing, Next)> {
+fn random_bulk(
+    chance: &mut Chance,
+    now: &Model,
+    list: List,
+    name: Option<&str>,
+) -> Option<(Doing, Next)> {
     let (children, _) = now.list(list)?;
     let mut ids = Vec::new();
     let is_all = chance.below(3) == 0;
@@ -434,7 +447,11 @@ fn random_bulk(chance: &mut Chance, now: &Model, list: List) -> Option<(Doing, N
             }
         }
     }
-    let path = random_field(chance, one?);
+    let mut path = random_field(chance, one?);
+    if let Some(name) = name {
+        path.truncate(chance.below(2));
+        path.push(FieldStep::Key(name.to_owned()));
+    }
     let field = FieldPath(path.clone());
     let text = *chance.of(&TEXTS);
     let to = (*chance.of(&NAMES)).to_owned();
@@ -461,11 +478,7 @@ fn random_bulk(chance: &mut Chance, now: &Model, list: List) -> Option<(Doing, N
 
 /// A rename of one of the members of an object with the same name, or of all of them. Now and
 /// then of one that is not there.
-fn random_rename(
-    chance: &mut Chance,
-    now: &Model,
-    list: List,
-) -> Option<(Option<Id>, bool, Doing, Next)> {
+fn random_rename(chance: &mut Chance, now: &Model, list: List) -> Option<Random> {
     let (children, _) = now.list(list)?;
     let of_file = |child: &&Child| child.state == State::There;
     let all: Vec<&Child> = children.all.iter().filter(of_file).collect();
@@ -507,6 +520,41 @@ fn random_rename(
     Some((Some(id), false, doing, Next::One(change)))
 }
 
+/// A step of [`About::Reverts`]: a member goes, comes or gets another name, or a bulk change or an
+/// edit is about one of the same few names.
+fn random_small(chance: &mut Chance, case: &Case, now: &Model) -> Option<(usize, Random)> {
+    let name = *chance.of(&["a", "b", "c"]);
+    let kind = chance.below(10);
+    let at = match kind {
+        0..5 => chance.below(case.places.len()),
+        _ => 0,
+    };
+    let list = case.places[at].0;
+    let (children, _) = now.list(list)?;
+    let there = |child: &&Child| child.state == State::There;
+    let all: Vec<&Child> = children.all.iter().filter(there).collect();
+    let child = (!all.is_empty()).then(|| *chance.of(&all))?;
+    let id = child.start.map(Id::File);
+    let (doing, change) = match kind {
+        0..2 => (Doing::Delete, NewChange::Delete),
+        2..5 if children.is_object => (
+            Doing::Rename(Vec::new(), name.to_owned(), None),
+            rename(&[], name),
+        ),
+        5..8 => {
+            let (doing, next) = random_bulk(chance, now, list, Some(name))?;
+            return Some((at, (None, false, doing, next)));
+        }
+        _ => {
+            let path = random_path(chance, &child.node, 3);
+            let text = (*chance.of(&["7", "{\"a\":8}", "{}"])).to_owned();
+            let change = set(&path, &text);
+            (Doing::Set(path, text), change)
+        }
+    };
+    Some((at, (id, false, doing, Next::One(change))))
+}
+
 /// A random change of one record, which may not be there.
 fn random_change(
     chance: &mut Chance,
@@ -514,7 +562,7 @@ fn random_change(
     now: &Model,
     list: List,
     known: &Known,
-) -> (Option<Id>, bool, Doing, Next) {
+) -> Random {
     let (children, _) = case.file.list(list).expect("the file has it");
     let of_file = !children.all.is_empty() && chance.below(3) > 0;
     let count = known.afters.len();
@@ -596,14 +644,20 @@ fn random_step(
     (tally, about): (&mut Tally, About),
 ) {
     let now = known.states[known.at].over(&case.file);
-    let (list, place) = case.places[chance.below(case.places.len())].clone();
+    let small = (about == About::Reverts).then(|| random_small(chance, case, &now));
+    let (at, small) = match small {
+        None => (chance.below(case.places.len()), None),
+        Some(Some((at, small))) => (at, Some(small)),
+        Some(None) => return,
+    };
+    let (list, place) = case.places[at].clone();
     let renamed = if about == About::Names && chance.below(5) < 3 {
         random_rename(chance, &now, list)
     } else {
-        None
+        small
     };
     let bulk = if renamed.is_none() && chance.below(5) < 2 {
-        random_bulk(chance, &now, list)
+        random_bulk(chance, &now, list, None)
     } else {
         None
     };
@@ -722,8 +776,17 @@ fn random_steps(seed: u64, tally: &mut Tally, about: About) {
     }
     let first = case.looks(&case.file);
     let mut moments = vec![(case.open.changes.overlay(), first)];
-    for step in 0..1 + chance.below(40) {
-        match chance.below(20) {
+    let count = if about == About::Reverts {
+        200
+    } else {
+        1 + chance.below(40)
+    };
+    for step in 0..count {
+        let what = match chance.below(20) {
+            6..9 if about == About::Reverts => 3,
+            what => what,
+        };
+        match what {
             0 | 1 => {
                 assert_eq!(case.open.undo(), known.at > 0);
                 known.at = known.at.saturating_sub(1);
@@ -779,6 +842,12 @@ fn random_steps(seed: u64, tally: &mut Tally, about: About) {
             eprintln!("{:?}", looks.text);
         }
         let overlay = case.open.changes.overlay();
+        // In a long run only the file is compared after most steps.
+        if about == About::Reverts && step % 20 > 0 && step + 1 < count {
+            let written = saved(&overlay, &case.text.as_bytes().to_vec(), 1);
+            assert_eq!(written, looks.text, "the file");
+            continue;
+        }
         case.check(&overlay, &looks, 1 + (seed as usize + step) % 3);
         case.check_path_in_file(&mut chance, &now, &overlay);
         moments.push((overlay, looks));
@@ -873,6 +942,26 @@ fn random_renames_among_doubled_names_do_what_a_model_does() {
         "one renamed",
         "refused",
         "same",
+        "reverted",
+        "resting",
+        "marked",
+        "bulk",
+        "on top of a bulk change",
+        "reverted bulk",
+    ];
+    tally.has(&all, CASES as usize / 20);
+}
+
+/// An edit stays with its member while the members around it go, come and take over its name. A long
+/// run by hand: `BIGJSON_TEST_CASES=20000`, with `--release`.
+#[test]
+fn random_reverts_of_old_steps_do_what_a_model_does() {
+    const CASES: u64 = 150;
+    let Some(tally) = run(&[], CASES, About::Reverts) else {
+        return;
+    };
+    let all = [
+        "made",
         "reverted",
         "resting",
         "marked",
