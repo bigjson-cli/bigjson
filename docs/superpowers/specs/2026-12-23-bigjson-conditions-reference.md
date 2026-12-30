@@ -1105,6 +1105,7 @@ The kinds follow section 6, not the options and details of validator.js. Checks 
 | `expect` | `true` or `false`: whether the record matches. `"error"`: the condition does not parse |
 | `note` | what the case shows; for most errors, the message |
 | `preview` | `true`: the approved preview gives this result too. `false`: the case rests on a product rule, which the note names |
+| `tree` | the shape of the tree that the filter popup shows, see 17.2. `null` for an error |
 
 For an error, `preview: true` says only that both refuse the condition. The messages can differ; the note says so.
 
@@ -1132,3 +1133,24 @@ A condition means the same in the filter bar and in a query, and the cases prove
   4. **[filled in]** Conditions beyond a limit that only queries have: more than 16 regular expressions, one of more than 8 KiB, or a query of more than 256 KiB with the condition in it (Queries reference, 14). No case is one.
 
 Random conditions on random records are compared in the same way in both programs: the filter, `$.filter(…)`, and `$.map(r => [r].some(…))`, the method on a list that holds the record; the name of the function is one that no path of the condition begins with. The method leaves out text search, which looks at the text of the record in one place and at compact JSON in the other, and `$index` and `$name` outside of the four functions.
+
+### 17.2 The tree of a condition
+
+The filter popup shows a condition as levels of `and` and `or` with one test in each row ([design](2026-12-30-bigjson-filter-popup-design.md), section 5). The program gives this tree, and a text that is written from it is the same condition. It is cut from the tokens of section 2, of a text that parses:
+
+- **Levels.** The text is cut at each `or` that stands in no bracket, else at each `and`. Two or more parts are a level. A level inside of a level with the same word is a part of it, unless it has a `not`. The top is always a level: one that has a single node says `and`.
+- **`not` and parentheses.** Two `not` are none. Parentheses around a whole part are left out.
+- **A row** is `exists` or `missing` of a path; or a field, an operator, and what stands at its right. A field is a path, a `$` name, or a call of `len type lower upper number text json` around one of them. At the right stands one literal, one regular expression, one kind or one field; after `in` and `not in` a list of literals.
+- **Code** is every other part, without its `not` and the parentheses around it.
+- Each level, row and piece of code is one node, counted before levels are joined. **More than 500 give no tree.**
+
+The cases write the shape so:
+
+| Node | Text |
+|---|---|
+| level | `and[…]` or `or[…]`, with `, ` between the nodes |
+| row | `{field op value}`: the field as it is written; the operator in small letters, with `==` for `=`; each value as it is written, behind its kind, with `, ` between them. `{a exists}`, `{a in}` for an empty list |
+| code | `<…>`, as it is written |
+| any of them with a `not` | `not ` before it |
+
+The kinds of a value are `text`, `number`, `bool`, `null`, `date`, `pattern`, `kind` and `field`. So `a = 1 and not (b in ["x", -2] or c + 1 > 2)` is `and[{a == number 1}, not or[{b in text "x", number -2}, <c + 1 > 2>]]`.
