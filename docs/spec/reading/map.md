@@ -11,12 +11,9 @@ menu `More` of the bar | the button with three dots behind `Filter`: `Expand lev
 actions of a line | at the right of the line under the pointer, else of the current line: `Filter by this`, `Copy value`, `Edit`, `More`
 command line | no option of its own
 
-## options
---read-only | records are read and copied as without it; the actions that change records are not there
-
 ## objects
 file | open for all tabs; which files are in view, the place and what is expanded belong to the tab
-filter | one search and one filter for all files in view, one of its own for each list inside a file and for a file that is one object
+filter | one search and one filter for all open files that are lists, also those that are not in view; one of its own for each list inside a file and for a file that is one object
 session | keeps the files in view and the place in each list (sessions A-5); what is expanded is not in it
 preferences | theme, `Colors`, `Wrap long lines` and the depth of `Expand levels` are stored for the user (storage A-6; A-7; A-8)
 pending changes | the rows show the records as they look with them
@@ -165,7 +162,7 @@ perm: any
 who: any tab
 screen: the place in the status bar, or the key G; the text "1204331, 60%, first or last" stands in the empty field
 fn: statusbar#mountStatusBar; statusbar#parseTarget; session#Session.goTo; dataview#mountDataView; scroller#Scroller.jump; session::windows::answer
-look: the record at the top; the status bar has its number
+look: the record at the top; one near the end stands further down, below the first row, whose number the status bar has
 g1 * page | a file is on the screen | - | text - | fn statusbar#mountStatusBar
 g2 * page | what is typed is a whole number, a percentage up to 100%, `first` or `last` | - | text status_bar.go_bad | fn statusbar#parseTarget
 g3 * not_open | the view is open | ViewWindow.view | text files.list_not_open | fn files::hub::Hub::view
@@ -192,7 +189,7 @@ look: the place line has one step more
 g1 * page | in the menu: the value is a list or an object with something in it | - | text - | fn rowactions#mountRowActions
 g2 * page | the record is here | - | text - | fn session#Session.zoomIn
 g3 * page | the value is a list or an object | - | text records.only_container | fn session#Session.zoomIn
-g4 * not_open | for a record with a pending change: the file was not saved or read again since the user saw it | ContainerFind.rev | text files.list_not_open page editing.nothing_changed | fn session::changes::has_seen
+g4 * not_open | the file was not saved or read again since the user saw the record | ContainerFind.rev | text files.list_not_open page editing.nothing_changed | fn session::changes::has_seen
 g5 * container_gone | for a record with a pending change: the value stands in the file | ContainerFind.path | text files.list_gone page editing.not_in_the_file | fn session::changes::find; changes#Changes.find
 g6 * page | else, inside a list in a file: the number of the record is known | - | text records.number_unknown | fn paths#pathInside
 g7 * not_open | the file is open | ViewOpen.file | text files.file_not_open | fn files::hub::Hub::file
@@ -243,7 +240,7 @@ g4 * container_gone | the list is there | RecordGet.container | text files.list_
 g5 * changed | the file still has the bytes, and the record is where it was | - | text files.changed | fn session::windows::or_changed
 g6 * bad_id | the record is there | RecordGet.record | text files.bad_id | fn session::windows::rows_or_ahead
 g7 * bad_id | the value is there | RecordGet.path | text files.bad_id | fn core::doc::show::find
-g8 * too_large | the value has at most 16 MiB | RecordGet.full | text files.too_large | fn core::doc::show::check_copy
+g8 * too_large | the value has at most 16 MiB, in the message "16.8 MB" | RecordGet.full | text files.too_large | fn core::doc::show::check_copy
 g9 * read_failed | the system reads the file | - | text files.cannot_be_read | fn core::source::SourceFile::read_at
 g10 * page | the browser lets the page write to the clipboard | - | text records.copy_refused | fn session#Session.copyText
 
@@ -261,7 +258,7 @@ g3 * not_open | the file is open | RecordGet.file | text files.file_not_open | f
 g4 * container_gone | the list is there | RecordGet.container | text files.list_gone | fn files::File::track; session::windows::rows_or_ahead
 g5 * changed | the file still has the bytes, and the record is where it was | - | text files.changed | fn session::windows::or_changed
 g6 * bad_id | the record is there | RecordGet.record | text files.bad_id | fn session::windows::rows_or_ahead
-g7 * too_large | the record has at most 16 MiB | RecordGet.full | text files.too_large | fn core::doc::show::check_copy
+g7 * too_large | the record has at most 16 MiB, in the message "16.8 MB" | RecordGet.full | text files.too_large | fn core::doc::show::check_copy
 g8 * read_failed | the system reads the file | - | text files.cannot_be_read | fn core::source::SourceFile::read_at
 g9 * page | the browser lets the page write to the clipboard | - | text records.copy_refused | fn session#Session.copyText
 
@@ -356,10 +353,10 @@ perm: any
 who: any tab
 screen: the button in the top bar, or the key ?
 fn: help#mountHelp; help#openHelp; help#shortcuts
-look: the dialog with all keys; those of editing are not in it with --read-only
+look: the dialog with all keys
 
 ## rules
-R-1 | a closed record is one line without its white space: 700 characters of it, or 6000 with `Wrap long lines`, and never more than its first 4 KiB; `…` stands at the end of a cut one, and without `Wrap long lines` its end fades out | fn lines#closedTokens; core::doc::show::draw_text | at A-1; A-2
+R-1 | a closed record is one line without its white space: 700 characters of it, or 6000 with `Wrap long lines`; before `Expand levels` was used, and above 1 MiB, never more than its first 4 KiB; `…` stands at the end of a cut one, and without `Wrap long lines` its end fades out | fn lines#closedTokens; core::doc::show::draw_text | at A-1; A-2
 R-2 | the first line of a record has its number, from 1 in each list; `≈` stands before one that the index has not reached, and nothing when it is not known at all | fn render#numberText; render#gutter | at A-1; A-2
 R-3 | a record is expanded as deep as `Expand levels` says, two levels at first; what lies deeper is `{…}` or `[…]` with "{count:key}" or "{count:item}" | fn folds#FoldState.isOpen; lines#Builder.#read; render#remarks | at A-3
 R-4 | ← on a line without an open value goes to the line that holds it; on the first line of a closed record it does nothing | fn dataview#mountDataView | at A-3
@@ -386,7 +383,7 @@ R-24 | a list inside a file that is gone gives way to the list around it, and th
 R-25 | a list inside a file that the index has not reached, or that takes longer than one second to open, says "This part is shown as soon as the file has been read so far", and opens by itself then | fn session#Session.#opened; session#Session.#waitForIndex; session#Session.#openReached | at A-1; A-10; A-11
 R-26 | when a view has ended because the file was read again or saved, it is opened anew without a message (file-changes E-18) | fn session#Session.#viewGone; session#Session.#windowFailed | at A-2
 R-27 | records come in parts of at most 200, and of 4 MiB of text; the page keeps up to 3000 of a list around the place | fn session::windows::drawn; windows#Windows.#trim | at A-2
-R-28 | after 150 ms of waiting for another place the rows get pale, take no click, and ↑, ↓, → and ← do nothing; a note says "Searching…", or "Reading the file…" when the index of a document or of a list inside a file is not complete | fn scroller#Scroller.#wait; dataview#Rows.note | at A-2; A-8
+R-28 | after 150 ms of waiting for another place the rows get pale, take no click, and ↑, ↓, → and ← do nothing; the wheel, Space, PgDn and PgUp end the waiting; a note says "Searching…", or "Reading the file…" when the index of a document or of a list inside a file is not complete | fn scroller#Scroller.#wait; scroller#Scroller.moveBy; dataview#Rows.note | at A-2; A-8
 R-29 | keys that are pressed before that, while a jump by a key is on its way, are done when it has ended | fn scroller#Scroller.hold; dataview#mountDataView | at A-8
 R-30 | in a JSON Lines file every place can be reached while it is still read; in a document, and in a list inside a file, only what the index has reached: a percentage or a drag behind it leads to the last record that is there | fn dataview#Rows.isPartly; dataview#mountDataView | at A-2; A-8
 R-31 | the index goes on first where the user looks | fn session::requests::Context::hint; session::windows::rows_from | at A-2
@@ -395,14 +392,14 @@ R-33 | dragging the thumb shows "Record {number} · {share}" beside it; a press 
 R-34 | the records are scrolled with a wheel or a touchpad, the scrollbar and the keys; a swipe with a finger on them does nothing | fn scroller#Scroller.constructor; scroller#Scroller.#wheeled | at A-2
 R-35 | `Go to record` takes numbers with commas, spaces and `_`; 100% is the same as `last`; a number behind the last record leads to the last one, and 0 to the first | fn statusbar#parseTarget; windows#Windows.#searched | at A-8
 R-36 | a number and `first` also make the record the current line; a percentage and `last` leave the current line where it is | fn dataview#mountDataView; scroller#Scroller.jump | at A-8
-R-37 | below the field stands "A record number up to {count:number}, a percentage, first or last", without the number while it is not known | fn statusbar#mountStatusBar | at A-8
-R-38 | a number that the index has not reached is waited for, with "Looking for record {number:number}…" in the status bar; going to another list or file ends that | fn session#Session.goTo; statusbar#mountStatusBar; session#Session.stopGoing | at A-8; A-9
-R-39 | ↑ and ↓ go line by line, also into the next record; when the current line is not on the screen, they begin at the first line that is | fn scroller#Scroller.selectNeighbour | at A-2
+R-37 | below the field stands "A record number up to {count:number}, a percentage, first or last", with the number of the records that are read so far; for a list inside a file it is left out while none is known | fn statusbar#mountStatusBar | at A-8
+R-38 | a number that the index has not reached is waited for, with "Looking for record {number:number}…" in the status bar; going to another list or file, a lost connection, and scrolling with one list in view end that; with several files in view the page still jumps there after the user has scrolled | fn session#Session.goTo; statusbar#mountStatusBar; session#Session.stopGoing; scroller#Scroller.moveBy; dataview#mountDataView | at A-8; A-9
+R-39 | a click on a line makes it the current line; ↑ and ↓ go line by line, also into the next record; when the current line is not on the screen, they begin at the first line that is | fn dataview#mountDataView; scroller#Scroller.selectNeighbour | at A-2
 R-40 | Space and PgDn go one page down, Shift Space and PgUp one up, each less one line; Home goes to the first record, End to the last | fn dataview#mountDataView; scroller#Scroller.page | at A-2; A-8
 R-41 | `.` and `,` pick the next and the previous value of a closed record that is the current line, and the text of the line moves until the value is seen; a click on a value picks it, too | fn rowactions#mountRowActions; rowactions#reveal | at A-13; A-15; A-10
 R-42 | the key for the menu, or Shift F10, opens the menu `More` of the current line | fn rowactions#mountRowActions | at A-4; A-10; A-14; A-15
 R-43 | the keys of the records work while the area with the records has the focus; G, Backspace and ? work everywhere on the page but in a field; none of them works while a dialog is open | fn dataview#mountDataView; help#mountHelp | at A-3; A-4; A-8; A-12; A-24
-R-44 | the actions of a line are about its value, on a closed record about the picked value, else about the whole record; they are hidden while the wheel turns | fn rowactions#mountRowActions | at A-13; A-14; A-15; A-10
+R-44 | the actions of a line are about its value, on a closed record about the picked value, else about the whole record; a line without a value, such as one with a message, has none; they are hidden while the wheel turns | fn rowactions#mountRowActions | at A-13; A-14; A-15; A-10
 R-45 | `Copy value` copies a text without its quotes, and with an escape such as \n as the sign that it stands for; all else, and a broken record, as it stands in the file | fn session#Session.copyValue; session#decoded | at A-13
 R-46 | `Copy record as JSON` copies the record as it stands in the file, with its white space; of an object the value of the key, without the key | fn session#Session.copyValue; core::doc::show::read_text | at A-14
 R-47 | a copied path is written as in a filter: `user.email`, `items[0]`, `."user-agent"`; it begins at the record and not at the file, and in an object with the key | fn paths#pathText; rowactions#mountRowActions | at A-15
@@ -416,22 +413,22 @@ R-54 | with `Wrap long lines` a line goes on below itself and can break anywhere
 R-55 | without `Colors` keys and values have one color | fn dataview#mountDataView
 R-56 | the menu `More` of the bar stays open when a level, `Collapse all`, `Colors` or `Wrap long lines` is chosen | fn viewmenu#buildMenu | at A-6; A-7
 R-57 | a step of the place line is the name of the file, the key, or "Record {number:number}", with `≈` when the number is estimated and "Record" when it is not known | fn files#TabFile.labelOf; session#labelOf | at A-10; A-11; A-12
-R-58 | inside a file only that list is in view; back at the file itself, the files that were in view before are in view again | fn session#Session.#zoomChoice | at A-10; A-11; A-12
-R-59 | the first click on the name of a file shows it alone; one more click brings back the files that were in view before, and the hint of the name is "Back to the {count:number} files before" | fn chosen#viewOnly; filelist#mountFileList | at A-16
+R-58 | inside a file only that list is in view; back at the file itself, the files that were in view before are in view again; choosing several files leaves the list inside | fn session#Session.#zoomChoice; session#Session.choose | at A-10; A-11; A-12
+R-59 | the first click on the name of a file shows it alone; one more click brings back the files that were in view before, and the hint of the name is "Back to the {count:number} files before"; without files before it does nothing, also inside a file | fn chosen#viewOnly; filelist#mountFileList | at A-16
 R-60 | the second click of a double click on a name does nothing | fn filelist#mountFileList | at A-16; A-19
 R-61 | a click on `All files` while all are in view goes back to the files before, else to the file that was clicked last, else to the first one | fn chosen#viewAll | at A-19
 R-62 | the box of `All files` has a tick when all lists are in view and a dash when several but not all are | fn chosen#allInView | at A-17; A-18; A-19; A-20
 R-63 | a click with Shift adds files and takes none out; the start of the range stays the same for the next one | fn chosen#viewRange | at A-20
-R-64 | a file that is one object is never in view with others: its box is off with the hint "one object, so it is viewed on its own", and `All files` and a range leave it out; a click on its name shows it alone | fn chosen#toggle; chosen#viewAll; chosen#viewRange; filelist#mountFileList | at A-16; A-17; A-19; A-20
+R-64 | a file that is one object is never in view with others: its box is off with the hint "one object, so it is viewed on its own", and `All files` and a range leave it out; a click on its name shows it alone, and a list whose box is ticked then takes its place | fn chosen#toggle; chosen#viewAll; chosen#viewRange; filelist#mountFileList | at A-16; A-17; A-19; A-20
 R-65 | one file always stays in view: the box of the last one keeps its tick, and the page says "One file always stays in view" | fn chosen#toggle; filelist#mountFileList | at A-18
 R-66 | with one open file there is no `All files` and no box, and the heading is `File` | fn filelist#mountFileList | at A-16
 R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", or how far its index is; the row `All files` has the sums of the files that are lists | fn filelist#mountFileList; filelist#recordsAndSize; sidebar#mountFiles
 R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; Space ticks or unticks the file of a name; Ctrl or Cmd with A puts all in view | fn filelist#mountFileList | at A-17; A-18; A-19
 R-69 | `Find a file` looks in the names, without regard to case, also of files that are missing in the session; `Close {count:file}` below the list closes those that are found (opening A-12) | fn filelist#mountFileList | at A-22
-R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one | fn chosen#listChanged; session#Session.#takeFiles; session#Session.#showAny
+R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one; after several were closed at once here, the first one of the list | fn chosen#listChanged; session#Session.closeAll; session#Session.#takeFiles; session#Session.#showAny
 R-71 | the records of several files stand below each other, file after file in the order of the list of files; each file begins with number 1 again | fn onelist#OneList.constructor; joined#Joined.next | at A-1; A-2; A-17; A-19; A-20
 R-72 | a thin line stands between the last row of a file and the first row of the next one; no row names the file | fn dataview#mountDataView | at A-17; A-19; A-20
-R-73 | with several files in view the status bar has "{file:data} · record {number:number}" for the row under the pointer, else for the first row on the screen; only the name of the file when that row is no record | fn statusbar#mountStatusBar | at A-17; A-19; A-20
+R-73 | with several files in view the status bar has "{file:data} · record {number:number}" for the row under the pointer, else for the first row on the screen; "{file:data} · Record ≈{number:number} · {share:percent}" while the number is estimated, and only the name of the file when that row is no record | fn statusbar#mountStatusBar | at A-17; A-19; A-20
 R-74 | it has the sums of records and sizes, the kind only when all files have the same, and "indexed" only when all of them are | fn statusbar#mountStatusBar | at A-17; A-18; A-19; A-20
 R-75 | the top bar and the title of the tab have "{files:number} files", or "All {files:number} files" when all lists are in view; the hint in the top bar has the names; with one file they have its name, and the top bar its folder and kind, too | fn topbar#namesOf; topbar#mountTopbar | at A-16; A-17; A-18; A-19; A-20
 R-76 | the scrollbar of several files stands for the bytes of all of them, one file after the other | fn joined#Joined.#measure; joined#Joined.fraction | at A-2
@@ -443,13 +440,16 @@ R-81 | a file of the list that cannot be opened has one row, "{file:data} cannot
 R-82 | where more records of a file of the list cannot be read, one row has the message and `Try again`, and the next file follows; scrolling back to it asks again, too | fn joined#Joined.#beyond; joined#Joined.#noteUnread; joined#Joined.moved | at A-2; A-21
 R-83 | when the rows of a file of the list are out of date and cannot be read again, the page says "{file:data} cannot be shown: {reason:text}" | fn session#Session.#windowFailed | at A-2
 R-84 | a screen reader hears the current line after a key, 200 ms after the last one: its record or key, "collapsed" or "expanded" with the number of its keys or items, or its value | fn scroller#Scroller.sayCurrent; scroller#plainText; scroller#foldText | at A-3; A-4
-R-85 | in a window at most 900 pixels wide the sidebar lies over the records and is closed at first; `Toggle sidebar` opens it, and it closes when a file is chosen by its name alone, but not after a box or `All files` | fn topbar#mountTopbar | at A-16; A-17; A-19
+R-85 | in a window at most 900 pixels wide the sidebar lies over the records and is closed at first; `Toggle sidebar` opens it, and it closes when a file is chosen by its name alone, but not after a box or `All files`; it opens by itself when the window gets wider than that | fn topbar#mountTopbar | at A-16; A-17; A-19
 R-86 | the size of the page decides alone what a narrow window leaves out: the folder in the top bar up to 1100 pixels, the kind, number, size and index in the status bar up to 600 while a search or filter is applied, the word of the button `Filter` up to 520, and the key beside `Open…` up to 480 | fn layout#buildLayout; statusbar#mountStatusBar
 R-87 | while the drawer at the right opens in a window at most 900 pixels wide, the sidebar closes | fn drawers#makeDrawers
-R-88 | where the pointer is a finger, the controls of the bars are 36 to 40 pixels high, and the buttons of the rows in the list of files are always seen | fn layout#buildLayout
+R-88 | where the pointer is a finger, the controls of the search bar, of the lines below it and of its menu are 36 to 40 pixels high, those of the top bar and of the status bar are as they are for a mouse, and the buttons of the rows in the list of files are always seen | fn layout#buildLayout
 R-89 | without the connection a copy says "The connection to bigjson was lost", and nothing is copied | fn client#ProtocolClient.#send; session#Session.copyText | at A-13; A-14
 R-90 | `Try again` asks as A-1 for a file that was not opened, and as A-2 for records, with the guards of these | fn dataview#mountDataView; session#Session.tryAgain | at A-21
 R-91 | when bigjson is started without a session, the first file of the list is in view alone | fn session#Session.start; session#Session.#showAny | at A-1
+R-92 | with one list in view the status bar has "Record {number:number} · {share:percent}" for the first row on the screen, in an object "Key number {number:number} · {share:percent}", and only the percentage while the number is not known at all | fn statusbar#mountStatusBar | at A-2; A-8
+R-93 | when the record from which more are asked for is no longer there, the list goes on at the same part of its bytes, without a message | fn windows#Windows.#searchFailed; windows#Windows.#fetchFailed; windows#Windows.#askByFraction | at A-2
+R-94 | with a search or a filter the server checks these before the guards of A-1, and only the records that match are shown (filter) | fn session::requests::Context::open_view | at A-1; A-10; A-11
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20

@@ -91,6 +91,7 @@ scroller#Scroller.#wheeled dc30fd05575256ba
 scroller#Scroller.constructor ac9b029e565b1494
 scroller#Scroller.hold f41a5c401f1b779c
 scroller#Scroller.jump 1c605bdba3844a8e
+scroller#Scroller.moveBy 410c728f785deeb8
 scroller#Scroller.page 9f0e7ea1d30bdece
 scroller#Scroller.sayCurrent 16511103bb65867e
 scroller#Scroller.selectNeighbour ca97d943bfe5d225
@@ -121,6 +122,7 @@ session#Session.#zoomChoice cf83d3945ddd0a73
 session#Session.activate 8dfa6cc03409ab4f
 session#Session.canEditRows 67087eff40ef39f9
 session#Session.choose 141e0c9d647d9aa4
+session#Session.closeAll cb982004be45abcf
 session#Session.copyText 6f1ce0ab8aca2134
 session#Session.copyValue c3b03b25ce314dc0
 session#Session.foldAll 763dd5c26d5851a1
@@ -156,8 +158,11 @@ topbar#mountTopbar 10b5710bab2c26c7
 topbar#namesOf a01abb7de5490aa9
 viewmenu#buildMenu 5d4e7721eab3a2e7
 windows#Windows.#ask 4d72a3804ef73147
+windows#Windows.#askByFraction a61297326e37e689
 windows#Windows.#end 43d1ccd296dfcd69
 windows#Windows.#fetch 8458c6bb6334c36d
+windows#Windows.#fetchFailed bcf0978e2e95f29e
+windows#Windows.#searchFailed d48d29b9ac6dede3
 windows#Windows.#searched 512575307f1350f9
 windows#Windows.#trim 93379500ee653c53
 windows#Windows.look 2ad663fdaccf5c09
