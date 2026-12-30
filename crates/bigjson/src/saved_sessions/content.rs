@@ -484,8 +484,8 @@ impl Content {
 
     /// What there is room for. Until the whole file has at most `max` bytes, the oldest
     /// filters and queries without a star are dropped, then the oldest places without work of
-    /// the user ([`has_work`]), then the other places, then the files that were added last. This one stays
-    /// as it is.
+    /// the user ([`has_work`]), then the other places, then the files that were added last.
+    /// This one stays as it is.
     ///
     /// # Errors
     ///

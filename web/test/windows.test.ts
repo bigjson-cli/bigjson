@@ -1,5 +1,5 @@
 // The window cache on the demo server.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Client } from '../src/client.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
@@ -603,6 +603,30 @@ it('the server learns what is on screen', async () => {
   await until(() => backend.count('view.hint') > 0);
   await settle();
   expect(backend.requests('view.hint')).toMatchObject([{ anchor: all[3]?.id }]);
+});
+
+it('the server learns the top again when it was told another one', async () => {
+  const { backend, windows, find, cached } = await open();
+  const all = cached((await find({ fraction: 0.5 })).id);
+  const look = () => windows.look(all[3]?.id ?? '', all[23]?.id ?? '', 1);
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  look();
+  vi.advanceTimersByTime(150);
+  // A frame that comes before the pause is over does not begin it anew.
+  look();
+  vi.advanceTimersByTime(50);
+  expect(backend.count('view.hint')).toBe(1);
+  look();
+  vi.advanceTimersByTime(1_000);
+  expect(backend.count('view.hint')).toBe(1);
+  // A jump by id has told the record to which it led, and the screen stands where it was.
+  windows.told = all[9]?.id ?? '';
+  look();
+  vi.advanceTimersByTime(200);
+  expect(backend.count('view.hint')).toBe(2);
+  expect(backend.requests('view.hint').at(-1)).toMatchObject({ anchor: all[3]?.id });
+  expect(windows.told).toBe(all[3]?.id);
 });
 
 it('a lost connection ends the view', async () => {

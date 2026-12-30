@@ -1768,6 +1768,7 @@ What s3 settles in these hooks, each with a test:
 - **`checks.load(place)`** is called where `stages.load(place)` is: each time that a place comes on the screen, also when the connection is back.
 - **`place.waiting`** (the lists that the index has not reached) carries the check too.
 - **The count of a check is not that of its stage**: `#countOnScreen` in `stages.ts`.
+- **The demo server checks the form of the two new fields**: `web/src/demo/shapes.ts` does not know `within` in a schema spec, nor `check` in a place, and accepts a wrong value that the program refuses.
 
 Stubs, for f1 and f2:
 
@@ -2648,7 +2649,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 
 **Interfaces.** Consumes: c1, b. Produces: `Reasons`, the answer to `schema.infer`, for j.
 
-**The text of a row.** `Reasons::put_into(&mut self, shown: &mut ViewRecord, row: &Row, laid: &dyn Laid, container: &dyn Container, cancel)` takes the row and the changes, not a `Record` and the bytes of the file. The text is `Now::text` of `Laid::now(record, Look::Whole, cancel)` for a record that is touched, `Inserted::text` for one that is not in the file, and the file otherwise. Its size is known before anything is read, so the limit of bytes is asked first. A row that is only kept and fits now has no reason.
+**The text of a row.** `Reasons::put_into(&mut self, shown: &mut ViewRecord, row: &Row, (container, laid): (&dyn Container, &dyn Laid), cancel)` takes the row and the changes, not a `Record` and the bytes of the file. The text is `Now::text` of `Laid::now(record, Look::Whole, cancel)` for a record that is touched, `Inserted::text` for one that is not in the file, and the file otherwise. Its size is known before anything is read, so the limit of bytes is asked first. A row that is only kept and fits now has no reason.
 
 **Steps**
 
