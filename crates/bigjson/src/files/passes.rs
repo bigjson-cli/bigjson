@@ -499,7 +499,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         runtime.block_on(async {
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()

@@ -21,7 +21,7 @@ import * as pending from '../src/texts/pending.ts';
 import * as sidebarTexts from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as suggested from '../src/texts/suggestions.ts';
-import { type TestBackend, until } from './backend.ts';
+import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -374,7 +374,7 @@ it('who has gone to another file meanwhile stays there', async () => {
 });
 
 it('a file with changes has a dot', async () => {
-  const { backend, session } = await openPage({ samples: many(2) });
+  const { backend } = await openPage({ samples: many(2) });
   const dots = () =>
     [...$('files').querySelectorAll<HTMLElement>('.file .changed')].map(
       ({ hidden, title }) => !hidden && title,
@@ -383,10 +383,6 @@ it('a file with changes has a dot', async () => {
   pushed(backend, 2, 3);
   expect(dots()).toEqual([false, pending.hasChanges]);
   pushed(backend, 2, 0, 4);
-  expect(dots()).toEqual([false, false]);
-  pushed(backend, 2, 1, 5);
-  Object.assign(session.client.hello as object, { readOnly: true });
-  session.emit('files');
   expect(dots()).toEqual([false, false]);
 });
 
@@ -933,6 +929,21 @@ describe('the files in view', () => {
 
     name(1)?.click();
     await until(() => heading() === 'Fields' && rows().length === 2, 'the fields of one file again');
+  });
+
+  it('when the fields of several files are refused, the list says why', async () => {
+    const { backend, session } = await openPage({ samples: three().slice(0, 2) });
+    const why = 'The file changed since it was opened';
+    backend.reply = (message) =>
+      message.op === 'profile.get' && message.more ? failure('changed', why) : undefined;
+    name(0)?.click();
+    expect($('fields').textContent).toBe('Reading a sample…');
+    await until(() => session.fields.refused !== null, 'the refusal');
+    expect($('fields').textContent).toBe(why);
+    backend.reply = () => undefined;
+    backend.push({ ev: 'profile.ready', file: 2, container: [] });
+    await until(() => rows().length === 1, 'the fields');
+    expect(session.fields.refused).toBeNull();
   });
 
   it('an index is of one file, so the card of several says nothing of it', async () => {

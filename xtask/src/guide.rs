@@ -28,10 +28,6 @@ const COMMAND_TIME_MAX: Duration = Duration::from_secs(120);
 /// How long what a command has started may hold its error output after it has ended.
 const HELD_TIME_MAX: Duration = Duration::from_secs(5);
 
-/// Options that leave the program before the first release. The guide does not name them.
-/// Take this out when `--help` no longer has them.
-const LEAVING: [&str; 2] = ["--read-only", "--root"];
-
 /// Programs whose words in a line are theirs, and not options of bigjson.
 const OTHER_PROGRAMS: [&str; 7] = ["cargo", "ssh", "find", "kubectl", "npm", "npx", "git"];
 
@@ -980,9 +976,6 @@ fn options(
         }
     }
     for option in defined.difference(&named) {
-        if LEAVING.contains(&option.as_str()) {
-            continue;
-        }
         found.push(format!(
             "docs/guide: {option} is in --help and not in the guide"
         ));

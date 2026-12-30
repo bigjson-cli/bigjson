@@ -96,7 +96,7 @@ ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /v
 | Pending changes live in memory only | Save often |
 | Save needs free disk space for a second copy of the file | Keep that much free |
 | On Windows bigjson cannot save in place yet, and nothing of saving was run there or on macOS | `Save as…` |
-| With several files in view there is no editing, and an export writes one of them | Show one file |
+| With several files in view there is no editing and no export | Show one file |
 | English only, one user | |
 
 All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](docs/guide/performance.md).

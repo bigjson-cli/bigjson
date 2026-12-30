@@ -113,7 +113,7 @@ The title says `2 files`, or `All 5 files`. A file that is one object has no rec
 
 Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. When a part of the list cannot be read, **Try again** stands there.
 
-While several files are in view you cannot edit, and an export writes one of them: see [edit and save](edit.md) and [export](export.md#in-the-page).
+Everything else about a record works as with one file: expanding, copying, zooming in and **Go to**. **Expand levels** and **Collapse all** act on all files in view. While several files are in view you cannot edit or export: **Edit**, **Bulk edit** and **Export…** are off, and say to show one file first.
 
 ## Read what another program writes
 

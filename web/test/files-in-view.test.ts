@@ -822,6 +822,23 @@ describe('a place in a session', () => {
       expect(session.place?.count?.matched).toBe(0);
     }
   });
+
+  it('a second tab has the search of a session in which another file waits for its stage', async () => {
+    const stages = [{ id: 1, text: 'n > 1', fraction: 0 }];
+    const places = [place('b.jsonl', { stages, stage: 1 })];
+    const view = { active: '/a.jsonl', chosen: ['/a.jsonl'], wanted: { search: 'zzz' }, places };
+    const first = await open(view, ['a.jsonl', 'b.jsonl']);
+    const other = await second(first.backend);
+    const id = first.session.saved?.id ?? '';
+    await first.session.openSession(null);
+    await settle();
+    await first.session.openSession(id);
+    await settle();
+    for (const session of [first.session, other]) {
+      await until(() => session.place?.count?.done === true, 'the count');
+      expect(session.place?.count?.matched).toBe(0);
+    }
+  });
 });
 
 describe('what happens in between', () => {
@@ -857,6 +874,19 @@ describe('what happens in between', () => {
     backend.push(told(session, (info) => (info.id === 1 ? [] : [info])));
     await settle();
     expect(session.place?.filter?.text).toBe('n > 5');
+  });
+
+  it('and a newer wish ends what was left of it', async () => {
+    const { session, backend } = await show();
+    backend.reply = ({ op }) => (op === 'view.open' ? { ...failure('not_open') } : undefined);
+    void session.setFilter('n > 5');
+    await settle();
+    void session.setFilter('');
+    await settle();
+    backend.reply = () => undefined;
+    backend.push(told(session, (info) => (info.id === 1 ? [] : [info])));
+    await settle();
+    expect(session.place?.filter).toBeNull();
   });
 
   it('a file that has grown under another filter is counted again', async () => {
@@ -987,6 +1017,86 @@ describe('what happens in between', () => {
       expect(session.place?.filter).toBeNull();
     });
 
+    it('is there after a key that is taken back, also when the list asks for another file', async () => {
+      const { session, backend, file } = await open();
+      const applied = session.setFilter('n >= 5');
+      void session.setSearch('x');
+      void session.setSearch('');
+      backend.release();
+      await settle();
+      session.closePart(file(1).place);
+      session.openPart(file(1).place);
+      expect(await applied).toBe(true);
+      expect(session.place).toMatchObject({ filter: { text: 'n >= 5' }, opening: null });
+    });
+
+    it('and a key that is taken back leave no view on its way in the next file', async () => {
+      const { session, backend, file } = await open();
+      session.openPart(file(1).place);
+      backend.release();
+      await settle();
+      session.standAt(file(1));
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      session.closePart(file(0).place);
+      session.openPart(file(0).place);
+      void session.setSearch('x');
+      const back = session.setSearch('');
+      session.standAt(file(0));
+      expect(session.place).toMatchObject({ windows: null });
+      backend.release();
+      await back;
+      await settle();
+      expect(session.place).toMatchObject({ search: '', filter: null, opening: null });
+      expect(session.place?.windows).not.toBeNull();
+    });
+
+    it.each([
+      ['on the screen already', true],
+      ['that comes, for which the list has asked first', false],
+    ])('goes along from a file that is closed to the one %s', async (_, isThere) => {
+      const { session, backend, file } = await open();
+      session.standAt(file(1));
+      void session.setFilter('n >= 5');
+      if (isThere) session.standAt(file(0));
+      else session.activate(file(3));
+      await session.close(file(1));
+      if (!isThere) session.choose({ files: [1, 3], before: null, last: 3 });
+      backend.release();
+      await settle();
+      expect(session.place?.filter?.text).toBe('n >= 5');
+    });
+
+    it('that is refused behind a file that is closed is asked for once', async () => {
+      const { session, backend, file, asked } = await open();
+      void session.setFilter('n >');
+      session.activate(file(3));
+      await session.close(file(0));
+      backend.release();
+      session.activate(file(0));
+      await settle();
+      expect(session.place?.refused).not.toBeNull();
+      session.activate(file(1));
+      await settle();
+      expect(asked().filter(([, text]) => text === 'n >')).toEqual([
+        [1, 'n >'],
+        [2, 'n >'],
+      ]);
+    });
+
+    it('and a key are there also when one object is on the screen meanwhile', async () => {
+      const { session, backend, file } = await open();
+      const notice = vi.fn();
+      session.on('notice', notice);
+      const applied = session.setFilter('n >= 5');
+      const searched = session.setSearch('jsonl');
+      backend.release();
+      await settle();
+      session.activate(file(3));
+      expect([await applied, await searched]).toEqual([true, true]);
+      expect(notice).not.toHaveBeenCalled();
+      expect(file(0).place.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+    });
+
     it('goes along with a search in the next file, and a search gives way to none', async () => {
       const { session, backend, file } = await open();
       const first = session.setFilter('n >= 5');
@@ -1033,6 +1143,22 @@ describe('what happens in between', () => {
       expect(place.filter?.text).toBe('n >= 5');
       if (place.windows) expect(asked().findLast(([id]) => id === 2)).toEqual([2, 'n >= 5']);
       expect(place.windows?.view.id).not.toBe(old);
+    });
+
+    it('stays when a file of before answers while a list inside is on the screen', async () => {
+      const { session, backend, file } = await open();
+      session.activate(file(2));
+      session.activate(file(1));
+      void session.setFilter('n > 1');
+      session.zoomTo(['0', 'list']);
+      backend.release();
+      await settle();
+      session.zoomTo([]);
+      await settle();
+      expect(session.place?.filter?.text).toBe('n > 1');
+      session.activate(file(2));
+      await settle();
+      expect(session.place?.filter?.text).toBe('n > 1');
     });
 
     it('in a list inside of a file is no news for the files', async () => {
@@ -1121,7 +1247,19 @@ describe('what happens in between', () => {
 
 /** `BIGJSON_VIEW_RUNS=300` makes more runs, `BIGJSON_VIEW_SEED=7` others. */
 const RUNS = Number(process.env.BIGJSON_VIEW_RUNS ?? 20);
-it('random steps, with answers at any time, end with one search and one filter in every file', async () => {
+/** Lets the time go on until it is over. No real clock has a say in the order of what happens. */
+async function onFakeTime(run: () => Promise<void>): Promise<void> {
+  vi.useFakeTimers();
+  let isOver = false;
+  const end = run().finally(() => {
+    isOver = true;
+  });
+  end.catch(() => {});
+  while (!isOver) await vi.advanceTimersByTimeAsync(1);
+  await end;
+}
+
+const randomSteps = async () => {
   let seed = Number(process.env.BIGJSON_VIEW_SEED ?? 5);
   const random = (below: number) => {
     seed = (seed * 48_271) % 2_147_483_647;
@@ -1195,4 +1333,7 @@ it('random steps, with answers at any time, end with one search and one filter i
     }
     client.close();
   }
+};
+it('random steps, with answers at any time, end with one search and one filter in every file', async () => {
+  await onFakeTime(randomSteps);
 }, 60_000);

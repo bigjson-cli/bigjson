@@ -20,7 +20,7 @@ Run bigjson on the server with `--no-open`, forward its port with SSH, and open 
 ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-With `-t`, bigjson on the server ends when the connection does, also when the network fails. Save often when you edit: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start), or copy there a program that was built on a system like it. The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
+With `-t`, bigjson on the server ends when the connection does, also when the network fails. Save often: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
 
 ```sh
 bigjson --no-open --port 4191 events.jsonl
@@ -34,13 +34,19 @@ bigjson takes the first free port from 4191 to 4290 on `127.0.0.1`, or the port 
 
 ## `--host`
 
-`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. **Anyone who has the link can then open and change every file that you can open and change**, and the connection is not encrypted. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
+`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. **Whoever has the link can then open and change every file that you can**, and the connection is not encrypted, so others on the network can read along. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
 
 ```sh not run: opens a port to the network
 bigjson --host 0.0.0.0 --no-open events.jsonl
 ```
 
 Over such a link, a dropped file is matched by name, size and time only, and you confirm it.
+
+## What the page can reach
+
+The page can open every file that your user can read, and save to every file that your user can write. No option limits that. To allow less, start bigjson as a user who may do less.
+
+bigjson also writes files of its own: settings with the recent files, and for large files the index cache (`--no-cache` turns that off).
 
 ## The terminal
 

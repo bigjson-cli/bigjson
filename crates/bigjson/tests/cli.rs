@@ -24,8 +24,6 @@ fn every_option_has_its_long_and_short_form() {
         port: Some(5000),
         host: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
         no_open: true,
-        read_only: true,
-        root: vec!["a".into(), "b".into()],
         kind: Some(FileKind::Jsonl),
         no_cache: true,
         clear_cache: true,
@@ -43,7 +41,7 @@ fn every_option_has_its_long_and_short_form() {
             yes: true,
         },
     };
-    let rest = "--host 0.0.0.0 --no-open --read-only --root a --root b --as jsonl \
+    let rest = "--host 0.0.0.0 --no-open --as jsonl \
                 --no-cache --clear-cache --recursive --yes --session a_b \
                 --session-dir s --sessions";
     let short = read(&format!("-p 5000 {rest} -v x.json --from-dir d y")).expect("short forms");
@@ -66,8 +64,6 @@ fn nothing_given_is_the_default() {
             port: None,
             host: None,
             no_open: false,
-            read_only: false,
-            root: Vec::new(),
             kind: None,
             no_cache: false,
             clear_cache: false,
@@ -82,7 +78,15 @@ fn nothing_given_is_the_default() {
 
 #[test]
 fn wrong_options_have_exit_code_2() {
-    for wrong in ["--nope", "--port 70000", "--as csv", "--host example.com"] {
+    for wrong in [
+        "--nope",
+        "--port 70000",
+        "--as csv",
+        "--host example.com",
+        // There are none of these: whoever has the link may do what the user may.
+        "--read-only a.json",
+        "--root .",
+    ] {
         let error = read(wrong).expect_err(wrong);
         assert_eq!(error.exit_code(), 2, "{wrong}");
     }
@@ -99,8 +103,6 @@ fn help_lists_every_option() {
             "-p, --port <PORT>",
             "--host <ADDR>",
             "--no-open",
-            "--read-only",
-            "--root <DIR>",
             "--as <KIND>",
             "json",
             "jsonl",
@@ -396,7 +398,7 @@ fn standard_input_is_a_dash() {
 fn all_options_of_the_server_are_as_before() {
     for line in [
         "",
-        "-p 5000 --host 0.0.0.0 --no-open --read-only --root a --root b --as jsonl \
+        "-p 5000 --host 0.0.0.0 --no-open --as jsonl \
          --no-cache --clear-cache --recursive --yes --session a --session-dir s \
          --sessions -v x.json --from-dir d y",
         "a --from-dir d b --from-file m --from-pipe c --from-dir e",
@@ -613,8 +615,6 @@ fn every_help_text_is_in_the_catalogue() {
         ("port", &terminal::PORT),
         ("host", &terminal::HELP_HOST),
         ("no_open", &terminal::HELP_NO_OPEN),
-        ("read_only", &terminal::HELP_READ_ONLY),
-        ("root", &terminal::HELP_ROOT),
         ("kind", &terminal::HELP_KIND_OF_FILES),
         ("no_cache", &terminal::HELP_NO_CACHE),
         ("clear_cache", &terminal::HELP_CLEAR_CACHE),
