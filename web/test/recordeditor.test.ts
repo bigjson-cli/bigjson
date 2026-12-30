@@ -290,6 +290,18 @@ it('it tells whether it has a text that was not applied', async () => {
   expect(hasDraft()).toBe(false);
 });
 
+it('it tells of a text in a list of the file that is not on the screen', async () => {
+  const page = await show();
+  const file = page.session.active as FileTab;
+  await page.openOn(0);
+  await page.type('{"n":7}');
+  page.session.zoomTo([page.id(1), 'tags'], 'tags');
+  await until(() => page.session.place?.path.length === 2, 'the list');
+  await settle();
+  expect(page.session.place?.editor).toBeNull();
+  expect(page.editor.hasDraft(file)).toBe(true);
+});
+
 describe('Esc and Cancel drop it', () => {
   it('nothing is sent, and the focus is on the line', async () => {
     for (const how of ['Escape', 'Cancel']) {
