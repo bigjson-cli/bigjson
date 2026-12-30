@@ -915,6 +915,38 @@ describe('the files in view', () => {
     expect(await viewNow(started(bare).tab)).toEqual(bare);
   });
 
+  it('give their filter to the file that is shown when no page does', async () => {
+    const [stages, list] = [[{ id: 1, text: 'n > 1', fraction: 0 }], { container: ['0'], fraction: 0 }];
+    const { tab } = started();
+    const save = async (active: string | null, places: SessionView['places'], filter: string) => {
+      await tab.ask('session.save', { view: { ...view, active, places, wanted: { search: 's', filter } } });
+      return viewNow(tab);
+    };
+    const { filter: _, ...bare } = place;
+    // Its stage was about the filter of before, and the stages stay.
+    expect((await save(EVENTS, [{ ...place, stages, stage: 1 }], 'n > 2'))?.places).toEqual([
+      { ...place, filter: 'n > 2', stages },
+    ]);
+    expect((await save(EVENTS, [place], ''))?.places).toMatchObject([bare]);
+    expect((await viewNow(tab))?.places[0]).not.toHaveProperty('filter');
+    const inside = { file: USERS, ...list };
+    expect((await save(USERS, [inside], 'n > 2'))?.places).toContainEqual({
+      ...{ file: USERS, container: [], filter: 'n > 2', fraction: 0 },
+    });
+    // A file that is not in view keeps its own.
+    const apart = { ...view, chosen: [USERS], wanted: { filter: 'n > 9' } };
+    await tab.ask('session.save', { view: apart });
+    expect(await viewNow(tab)).toEqual(apart);
+    // Nothing is on the screen: the first of them is.
+    expect(await save(null, [place], 'n > 1')).toMatchObject({ active: EVENTS });
+    // The shown file is closed, and the next one takes its place, also after a new start.
+    await save(EVENTS, [place], 'n > 1');
+    await tab.ask('file.close', { file: await fileId(tab, EVENTS) });
+    const left = await viewNow(tab);
+    expect(left).toMatchObject({ active: USERS, chosen: [USERS], wanted: { search: 's', filter: 'n > 1' } });
+    expect(await openAgain(tab)).toEqual(left);
+  });
+
   it('go along with a file, and without one that is closed', async () => {
     const { tab, server } = started(view);
     const id = await fileId(tab);
