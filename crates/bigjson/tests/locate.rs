@@ -54,11 +54,7 @@ impl Place {
     }
 
     fn locate(&self, request: &FsLocate, near: &[PathBuf]) -> FsLocateAnswer {
-        self.locate_in(&[], request, near)
-    }
-
-    fn locate_in(&self, roots: &[PathBuf], request: &FsLocate, near: &[PathBuf]) -> FsLocateAnswer {
-        let access = Access::new(roots, &self.folders).expect("the roots are folders");
+        let access = Access::new(&self.folders);
         Browser::new(self.folders.clone(), access).locate(request, near)
     }
 }
@@ -216,37 +212,18 @@ fn downloads_is_searched() {
     assert!(answer.sure);
 }
 
-#[test]
-fn roots_limit_the_search() {
-    let mut place = Place::new();
-    let near = place.put("near", CONTENT);
-    place.put("start", CONTENT);
-    place.put("user", CONTENT);
-    let inside = place.path.join("start").join("root");
-    fs::create_dir(&inside).expect("a folder");
-    place.folders.user = vec![place.path.join("user")];
-    let near = [near];
-    let roots = [inside];
-    let answer = place.locate_in(&roots, &dropped(CONTENT), &near);
-    assert!(paths(&answer).is_empty());
-
-    // A root below the start folder is searched, although the start folder
-    // itself is not allowed.
-    let file = place.put("start/root", CONTENT);
-    let answer = place.locate_in(&roots, &dropped(CONTENT), &near);
-    assert_eq!(paths(&answer), [shown(&file)]);
-}
-
 #[cfg(unix)]
 #[test]
-fn a_link_does_not_lead_the_search_out() {
+fn a_link_to_the_file_leads_there_and_one_to_a_folder_does_not() {
     use std::os::unix::fs::symlink;
 
     let place = Place::new();
     let file = place.put("out", CONTENT);
-    let root = place.path.join("start");
-    symlink(&file, root.join(NAME)).expect("a link");
-    symlink(place.path.join("out"), root.join("folder")).expect("a link");
-    let answer = place.locate_in(&[root], &dropped(CONTENT), &[]);
+    let start = place.path.join("start");
+    symlink(place.path.join("out"), start.join("folder")).expect("a link");
+    let answer = place.locate(&dropped(CONTENT), &[]);
     assert!(paths(&answer).is_empty());
+    symlink(&file, start.join(NAME)).expect("a link");
+    let answer = place.locate(&dropped(CONTENT), &[]);
+    assert_eq!(paths(&answer), [shown(&file)]);
 }

@@ -286,8 +286,8 @@ pub struct TextRange {
 /// - `exists`: the target of an export or of Save as exists.
 /// - `upload`: an upload failed.
 /// - `internal`: something went wrong inside bigjson.
-/// - `outside_root`: the path is outside the folders given with `--root`.
-/// - `read_only`: bigjson was started with `--read-only`.
+/// - `outside_root`: a file of a session is not opened, because somebody else made the
+///   session, or because a link leads out of the project.
 /// - `saving`: the file is being saved.
 /// - `bad_request`: the message cannot be read, its `op` is not known, or a field
 ///   is missing or has the wrong type. A fault of the page, not of the user. If
@@ -333,7 +333,6 @@ pub enum ErrorCode {
     Upload,
     Internal,
     OutsideRoot,
-    ReadOnly,
     Saving,
     BadRequest,
     NotOpen,

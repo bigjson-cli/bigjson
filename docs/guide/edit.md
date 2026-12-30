@@ -4,11 +4,9 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-With `--read-only` there is no editing: the page has no controls for it, and bigjson writes to none of your files.
-
 ```sh
 cargo xtask gen --records 1000 --out events.jsonl
-bigjson --read-only events.jsonl
+bigjson events.jsonl
 ```
 
 ## Change one value

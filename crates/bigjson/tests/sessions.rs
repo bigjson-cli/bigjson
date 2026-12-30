@@ -807,11 +807,10 @@ fn missing_files_are_mended() {
 fn what_cannot_be_mended_stays_missing() {
     let place = Place::new();
     place.write("in/a.json", "[1]");
-    let outside = place.write("out/b.json", "[1]");
-    let root = shown_path(&place.path("in"));
+    let folder = shown_path(&place.path("in"));
     let place = place.start(&["--session", "a", "in/a.json"]).stop();
     fs::remove_file(place.path("in/a.json")).expect("it was there");
-    let server = place.start(&["--session", "a", "--root", &root]);
+    let server = place.start(&["--session", "a"]);
     let (mut tab, hello) = server.greeted_tab();
     let path = shown_path(&server.path("in/a.json"));
     assert_eq!(hello["session"]["missing"][0]["path"], path);
@@ -823,8 +822,8 @@ fn what_cannot_be_mended_stays_missing() {
         missing(&session)[0].1.clone()
     };
     assert_eq!(mended(mend(&[&path], "open")), "not_found");
-    let to = json!({ "files": [path], "how": "move", "path": outside });
-    assert_eq!(mended(to), "outside_root");
+    let to = json!({ "files": [path], "how": "move", "path": folder });
+    assert_eq!(mended(to), "is_folder");
     assert_eq!(names_in(&state(&server.stop())), ["a.json"]);
 }
 

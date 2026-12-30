@@ -426,9 +426,6 @@ export class Session {
     const session = this;
     return {
       client: this.client,
-      get canEdit() {
-        return session.canEdit;
-      },
       get active() {
         return session.#active;
       },
@@ -558,17 +555,9 @@ export class Session {
   get openDialog(): string | null {
     return this.client.hello?.openDialog ?? null;
   }
-  /** Started with `--read-only`. */
-  get readOnly(): boolean {
-    return this.client.hello?.readOnly ?? false;
-  }
-
-  /**
-   * Whether the page offers editing: not with `--read-only`, and not before the server has
-   * said that. All that changes records asks this; what writes a file asks `readOnly`.
-   */
+  /** Whether the page offers editing: not before the server has answered. */
   get canEdit(): boolean {
-    return this.client.hello !== null && !this.readOnly;
+    return this.client.hello !== null;
   }
   /** Whether the place is on the screen: `place`, or that of another file of the list. */
   isShown(place: Place): boolean {
@@ -1969,7 +1958,7 @@ export class Session {
     const last = { fraction: place.fraction, size: info.size };
     const windows = new Windows(this.client, info.id, place.path, view, limits, last, isFiltered);
     windows.setWhole(place.folds.expanded);
-    windows.keeping = () => (this.canEdit ? place.kept() : []);
+    windows.keeping = () => place.kept();
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {
