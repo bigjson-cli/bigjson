@@ -178,4 +178,6 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 ### l6d, l6b, l7
 - l6d: the UI reference says other words than the page for the keys of the editor and for 'Add a filter with "and"'. The table of codes in Appendix C of the language research names the old exit codes.
 - l6b: separators for counts change `no_room_for_stages` on purpose. It owns the comparisons of sentences in the demo.
+- l6b: `files.too_large` says "This is too large: 1.0 MB. The limit is 1.0 MB." just above a limit: show exact bytes when both sizes look the same.
+- l6b: `quitting.piped_in_no_session` behind `sessions.input_open` gives "Piped data is still arriving, and the piped data is in no session": "…, and it is in no session" needs a part of its own.
 - l7: `filters.pattern_too_large` and `queries.pattern_too_large` are an allowed pair; `indexes.not_in_a_session` is never reached; `no_words_stand_outside_of_the_catalogue` misses a single short word.

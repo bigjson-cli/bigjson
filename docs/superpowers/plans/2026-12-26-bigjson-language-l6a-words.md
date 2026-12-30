@@ -27,8 +27,9 @@ the table. What holds for many of them:
 - **`on the disk`** everywhere, as in the examples of the research.
 - **`files.too_large`** says "This is too large", and not "This record": it is also said of a
   value that was typed.
-- **`stdin`**, the name of piped data in the list of files, stays, and stays in `old.txt`: the
-  page compares the name (`sessionspanel.ts`), and the design spec gives it.
+- **`stdin`**, the name of piped data in the list of files, stays: the page compares the name
+  (`sessionspanel.ts`), and the design spec gives it. It is a term of its own, and the rule
+  `pipe` passes over the area `copies` (decided after the review).
 
 ## Tasks
 

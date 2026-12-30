@@ -1,6 +1,6 @@
 # Language package l6a: the new words, before and after
 
-For the owner. Every text of the product keeps to the dictionary (`crates/bigjson-text/words.toml`) and the style guide now. This file has each message that changed: 252 messages, and 17 of them have a new kind. A kind says where a text stands (a button, a part behind `·`), and so whether it begins with a capital letter. `␣` is a blank at the edge of a text, `<br>` parts the form for one from the form for more.
+For the owner. Every text of the product keeps to the dictionary (`crates/bigjson-text/words.toml`) and the style guide now. This file has each message that changed: 253 messages. 238 have new words, and 18 have a new kind. A kind says where a text stands (a button, a part behind `·`), and so whether it begins with a capital letter. `␣` is a blank at the edge of a text, `<br>` parts the form for one from the form for more.
 
 ## The words that changed most
 
@@ -23,6 +23,10 @@ A sentence that stands alone has no full stop any more, and a status that stands
 
 | Id | The research | Here | Why |
 |---|---|---|---|
+| `records.search_on` | Continue the search | Continue | The long button was cut on a phone |
+| `filters.nested_too_deeply` | This filter has too many levels of ( ) | This filter has too many levels | It also comes for many `not` without a bracket |
+| `status_bar.too_large` | {count} untested | {count:record} untested | It says what is counted |
+| `terminal.help_clear_cache` | Clear the index cache first (section 5) | … , and delete the copies of dropped files | The option deletes them too |
 | `files.too_large` | This record has {size}. The limit is {limit}. | This is too large: {size}. The limit is {limit}. | It is also said of a value that somebody types, and then it is no record |
 | `files.bad_id` | This record is no longer there | not changed | The sentence loses its place `{place}`, so code changes: l6b |
 | `banners.changed`, `banners.deleted` | begin with the name of the file | "This file …" | They need a new place `{name}`: l6b |
@@ -44,20 +48,18 @@ A sentence that stands alone has no full stop any more, and a status that stands
 | `reader`, 15 messages | nine hold; the six with folded and unfolded say collapsed and expanded |
 | `pending.switch_with_changes`, `pending.switch_while_saving` | changed: both titles ask now, with the words of their buttons |
 
-## What stays in `old.txt`
+## `old.txt` is empty
 
-One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of files. The design spec names it, and `web/src/sessionspanel.ts` compares the name with `'stdin'` to count the copies that are lost with a session. So another name is a change of code and of the spec.
+`copies.stdin_name`, the name `stdin` that piped data has in the list of files, stays. The dictionary has the name as a term of its own now, and the rule `pipe` passes over the area `copies`.
 
-## Proposals: changes of the dictionary that this package did not make
+## Decided after the review
 
-| What | Advice |
+| What | Decided |
 |---|---|
-| `copies.stdin_name` | Keep the name `stdin`, and let the rule `pipe` pass over the area `copies` (`not_in`). Or "Piped data", with l6b |
-| Plain words that l2 wanted to take out: `p`, `could` | No text needs them any more: take them out |
-| `toggle`, `sidebar` | "Toggle sidebar" would become "Show or hide files and fields". The simple view makes this bar anew, so decide it there |
-| `outliers` | "Type outliers" and "Format outliers" are hard words. "Other types" and "Other formats" use known words, but say less |
-| `[reviewer]`, "open on its own" | Its one text is gone (`records.only_container`): the line can go |
-| Rule 5 of the plan's page "After l1 is on `main`" | It still says "fold, unfold (not collapse, expand …)" |
+| The plain word `could` | taken out. `p` was gone already |
+| "Toggle sidebar" | waits for the simple view |
+| "Type outliers", "Format outliers" | stay for now |
+| `files.too_large`, and `quitting.piped_in_no_session` behind another thing | l6b: see the notes for later packages |
 
 ## All changed messages
 
@@ -86,6 +88,7 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | Id | Before | After | Kind |
 |---|---|---|---|
 | `copy_failed` | `The file could not be copied: {error:system}` | `The file cannot be copied: {error:system}` | error |
+| `stdin_name` | `stdin` | no change | label → part |
 | `stdin_not_stored` | `Standard input cannot be stored: {error:system}` | `The piped data cannot be copied: {error:system}` | error |
 | `no_space_for_stdin` | `There is not enough space to store standard input` | `There is not enough space to copy the piped data` | error |
 | `stdin_unreadable` | `Standard input cannot be read: {error:system}` | `The piped data cannot be read: {error:system}` | error |
@@ -137,7 +140,7 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | `left_broken` | `{count:number} broken one`<br>`{count:number} broken ones` | `{count:number} broken record`<br>`{count:number} broken records` | part |
 | `left_large` | `{count:number} that is too large or took too much work`<br>`{count:number} that are too large or took too much work` | `{count:record} that is too large or took too much work`<br>`{count:record} that are too large or took too much work` | part |
 | `left_large_from` | `{count:number} that is too large or took too much work: it is record {first:number}`<br>`{count:number} that are too large or took too much work: the first is record {first:number}` | `{count:record} that is too large or took too much work: it is record {first:number}`<br>`{count:record} that are too large or took too much work: the first is record {first:number}` | part |
-| `out_dash` | `--out: the export goes to standard output without --out. A file of this name is given as ./-` | `--out: leave it away to write to standard output, or give ./- for a file of this name` | error |
+| `out_dash` | `--out: the export goes to standard output without --out. A file of this name is given as ./-` | `--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.` | error |
 | `out_nameless` | `{name} leads to a file that has no name any more, so it cannot be replaced.` | `{name} leads to a file that has no name any more, so it cannot be replaced` | error |
 | `out_not_regular` | `{name} is not a regular file, so it cannot be replaced.` | `{name} is not a regular file, so it cannot be replaced` | error |
 
@@ -174,7 +177,7 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | Id | Before | After | Kind |
 |---|---|---|---|
 | `not_a_date_or_number` | `"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract` | `"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract.` | error |
-| `nested_too_deeply` | `This condition is nested too deeply` | `This filter has too many levels of ( )` | error |
+| `nested_too_deeply` | `This condition is nested too deeply` | `This filter has too many levels` | error |
 | `unknown_operator` | `Unknown operator "{source}".` | `Unknown operator "{source}"` | error |
 | `needs_text_not_pattern` | `"{name}" needs text, use "matches" for a pattern` | `"{name}" needs a text. Use "matches" for a regular expression.` | error |
 | `matches_needs_pattern` | `"matches" needs a pattern such as /time ?out/i` | `"matches" needs a regular expression such as /time ?out/i` | error |
@@ -203,7 +206,7 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 
 | Id | Before | After | Kind |
 |---|---|---|---|
-| `not_built` | `The index could not be built.` | `The index cannot be built` | error |
+| `not_built` | `The index could not be built.` | `The index was not built` | error |
 | `unknown` | `Nothing is known about the indexes yet.` | `Nothing is known about the indexes yet` | empty |
 | `list_is_indexed` | `{list} is indexed: {field} is a part of it.` | `{list} is indexed: {field} is a part of it` | hint |
 | `go_on` | `Go on` | `Continue` | action |
@@ -302,7 +305,7 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | `not_read_yet` | `This part is shown as soon as the file has been read so far.` | `This part is shown as soon as the file has been read so far` | notification |
 | `only_container` | `Only an array or an object can be opened on its own.` | `You can zoom in only on a list or an object` | error |
 | `number_unknown` | `This can be opened as soon as the number of the record is known.` | `You can zoom in as soon as the number of the record is known` | error |
-| `search_on` | `Search on` | `Continue the search` | action |
+| `search_on` | `Search on` | `Continue` | action |
 | `searching_checked` | `searching… {count:number} records checked` | `Searching… {count:record} checked` | status |
 | `reading_file` | `reading the file…` | `Reading the file…` | status |
 | `searching` | `searching…` | `Searching…` | status |
@@ -403,15 +406,15 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | `counting` | `counting… {percent:plain}%` | `Counting… {percent:plain}%` | status |
 | `matches` | `{count:number} match` | `{count:match}` | status |
 | `counted_in` | `counted in {elapsed:seconds}` | no change | status → part |
-| `too_large` | `{count:record} too large to test` | `{count:number} untested` | status |
-| `unmarked` | `Matches of the pattern are not marked` | `Matches of the regular expression are not marked` | status |
+| `too_large` | `{count:record} too large to test` | `{count:record} untested` | status |
+| `unmarked` | `Matches of the pattern are not marked` | `Some matches are not marked` | status |
 | `indexing_percent` | `indexing {percent:plain}%` | no change | status → part |
 | `indexed` | `indexed` | no change | status → part |
 | `indexing` | `indexing` | no change | status → part |
 | `record_at` | `record {number:number} · {share:percent}` | `Record {number:number} · {share:percent}` | status |
-| `member_at` | `member {number:number} · {share:percent}` | `Key {number:number} · {share:percent}` | status |
+| `member_at` | `member {number:number} · {share:percent}` | `Key number {number:number} · {share:percent}` | status |
 | `record_about` | `record ≈{number:number} · {share:percent}` | `Record ≈{number:number} · {share:percent}` | status |
-| `member_about` | `member ≈{number:number} · {share:percent}` | `Key ≈{number:number} · {share:percent}` | status |
+| `member_about` | `member ≈{number:number} · {share:percent}` | `Key number ≈{number:number} · {share:percent}` | status |
 | `members` | `{count:member}` | `{count:key}` | status |
 
 ### storage
@@ -439,12 +442,12 @@ One id: `copies.stdin_name`, the name `stdin` that piped data has in the list of
 | `not_possible` | `This is not possible here.` | `This is not possible here` | error |
 | `nothing_here` | `There is nothing here.` | `There is nothing here` | error |
 | `secret_damaged` | `it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else.` | `it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else` | reason |
-| `cache_not_emptied` | `The cache cannot be emptied: {error:system}` | `bigjson cannot clear the index cache: {error:system}` | error |
+| `cache_not_emptied` | `The cache cannot be emptied: {error:system}` | `bigjson cannot clear the index cache and the copies: {error:system}` | error |
 | `left_alone` | `{path} is {kind:text}, so {effect:text}.` | `{path} is {kind:text}, so {effect:text}` | warning |
 | `not_emptied` | `--clear-cache does not empty it` | `--clear-cache does not clear it` | part |
 | `about` | `View, filter, edit and export very large JSON and JSONL files in the browser` | `Open, filter, edit and export very large JSON and JSONL files in the browser` | help |
 | `help_kind_of_files` | `Treat the given files as this kind` | `Read the given files as this format` | help |
-| `help_clear_cache` | `Empty the cache folder first` | `Clear the index cache first` | help |
+| `help_clear_cache` | `Empty the cache folder first` | `Clear the index cache first, and delete the copies of dropped files` | help |
 | `help_verbose` | `Log what the server does to the terminal, never the content of records` | `Log to the terminal what bigjson does, never the content of records` | help |
 | `help_kind_of_file` | `Treat the file as this kind` | `Read the file as this format` | help |
 | `help_input_paths0` | `` The same with a zero byte after each path, as from `find -print0` `` | `The same with a zero byte after each path, as from find -print0` | help |
