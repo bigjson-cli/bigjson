@@ -1239,6 +1239,7 @@ fn what_was_written_can_be_read() {
         });
         state.view.places.extend((0..20).map(|_| place_in(file)));
         state.view.places.push(place_in(Path::new("relative")));
+        state.view.chosen = vec!["relative".to_owned(), "/data/a.jsonl".to_owned()];
         state.files[0].indexed = vec![IndexedFields {
             container: ContainerPath(Vec::new()),
             fields: (0..17).map(|number| number.to_string()).collect(),
@@ -1257,6 +1258,7 @@ fn what_was_written_can_be_read() {
     assert_eq!(state.name, "a");
     assert_eq!(state.view.active, None);
     assert_eq!(state.view.places.len(), 21);
+    assert_eq!(state.view.chosen, ["/data/a.jsonl"]);
     assert_eq!(
         (state.view.places[0].fraction, state.view.places[1].fraction),
         (0.0, 1.0)
@@ -1265,7 +1267,10 @@ fn what_was_written_can_be_read() {
     assert_eq!(state.files.len(), 1);
     assert_eq!(state.files[0].indexed[0].fields.len(), 16);
     drop(locked);
-    assert_eq!(open(&sessions, &made).state(), state);
+    // Nothing is on the screen, so the files in view say nothing.
+    let mut read = state;
+    read.view.chosen.clear();
+    assert_eq!(open(&sessions, &made).state(), read);
 
     // The same numbers in a state that somebody else wrote.
     let mut forged = stored(&sessions, &made);

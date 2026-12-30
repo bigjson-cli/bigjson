@@ -2037,18 +2037,22 @@ fn the_choice_follows_its_files() {
 /// A missing file is found where another one of the session is open, and both were in view.
 #[test]
 fn two_files_in_view_become_one() {
-    let (place, [a, b, c]) = three_files();
-    let server = place.start(&THREE);
-    save_view(&mut server.tab(), &view_with(&[&b, &a, &c], "", "a == 1"));
-    let place = server.stop();
-    fs::remove_file(&a).expect("it was there");
-    let server = place.start(&SESSION);
-    let mut tab = server.tab();
-    let to = json!({ "files": [a], "how": "move", "path": c });
-    tab.ask("session.mend", to);
-    let session = tab.event("session.updated")["session"].take();
-    assert_eq!(session["missing"], json!([]));
-    assert_eq!(session["view"]["chosen"], json!([b, c]));
+    // Also when only the missing one was in view.
+    for is_in_view in [true, false] {
+        let (place, [a, b, c]) = three_files();
+        let server = place.start(&THREE);
+        let all: &[&str] = if is_in_view { &[&b, &a, &c] } else { &[&b, &a] };
+        save_view(&mut server.tab(), &view_with(all, "", "a == 1"));
+        let place = server.stop();
+        fs::remove_file(&a).expect("it was there");
+        let server = place.start(&SESSION);
+        let mut tab = server.tab();
+        let to = json!({ "files": [a], "how": "move", "path": c });
+        tab.ask("session.mend", to);
+        let session = tab.event("session.updated")["session"].take();
+        assert_eq!(session["missing"], json!([]));
+        assert_eq!(session["view"]["chosen"], json!([b, c]), "{is_in_view}");
+    }
 }
 
 /// `bigjson new.json` with a session that has three files in view.
