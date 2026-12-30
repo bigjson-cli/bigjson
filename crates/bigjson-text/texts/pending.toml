@@ -53,7 +53,7 @@ text = "Saved"
 
 [saved_without_draft]
 kind = "notification"
-where = "a save while the JSON editor has a text that was not applied"
+where = "a save, or Save as, while the JSON editor has a text that was not applied"
 text = "Saved, but not the record that you are editing. Apply it and save again."
 
 [draft_not_saved]

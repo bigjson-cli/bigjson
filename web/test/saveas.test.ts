@@ -126,6 +126,22 @@ describe('Save as', () => {
     expect([file.pending.count, session.active]).toEqual([0, file]);
   });
 
+  it('says that the text in the JSON editor is not in the new file', async () => {
+    const { session, change, file } = await dialogOf();
+    choose('Cancel');
+    await change(0, 9);
+    session.editors?.editor.insert(null, true);
+    const { place } = session;
+    if (place?.editor) place.editor.text = '{"new":1}';
+    button('Save as…', document.querySelector('.banner.disk') as HTMLElement).click();
+    type('/c.jsonl');
+    choose('Save');
+    await until(() => session.notice !== null, 'the word');
+    expect([session.notice, file.info.name]).toEqual([pending.savedWithoutDraft, 'c.jsonl']);
+    // It is still there, to be applied to the new file.
+    expect(session.place?.editor?.text).toBe('{"new":1}');
+  });
+
   it('says what becomes of piped data', async () => {
     const { session, backend, file } = await dialogOf();
     const tell = (state?: 'arriving' | 'ended') =>

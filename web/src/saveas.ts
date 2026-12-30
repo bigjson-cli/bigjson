@@ -123,7 +123,11 @@ export function saveFailed(session: Session, file: FileTab, thrown: unknown, to:
 /** A copy lies in a folder of the program, so for that it is only a name. */
 const suggestedPath = ({ path, name }: OpenFile): string => (nameOf(path) === name ? path : name);
 
-export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: string): void } {
+/** `hasDraft`: `RecordEditor.hasDraft`. That text is not in the new file either, and it is said. */
+export function mountSaveAs(
+  session: Session,
+  hasDraft: (file: FileTab) => boolean,
+): { open(file?: FileTab, reason?: string): void } {
   function open(file: FileTab | null = session.active, reason?: string): void {
     if (!file) return;
     let isRunning = false;
@@ -222,7 +226,8 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
         const isWritten = await runSave(session, file, () => session.changes.saveAs(file, path, overwrite));
         isRunning = false;
         dialog.close();
-        if (isWritten) tellOf(session, file, pending.savedAs(shownName(nameOf(path))));
+        const word = hasDraft(file) ? pending.savedWithoutDraft : pending.savedAs(shownName(nameOf(path)));
+        if (isWritten) tellOf(session, file, word);
       } catch (error) {
         isRunning = false;
         failed(asError(error), path);
