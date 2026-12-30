@@ -1,5 +1,6 @@
 // Save in the demo server. Nothing is written in truth: the records with their changes become
 // the file, in memory, and each gets the place that it would have.
+import { bytesApart } from '../format.ts';
 import type { Anchor, ContainerPath, OpenFile, RecordId, SaveAnswer } from '../protocol/index.ts';
 import type { Text } from '../text.ts';
 import * as editing from '../texts/editing.ts';
@@ -54,7 +55,7 @@ function faultAt(step: SaveStep, { path, size }: OpenFile): Refusal {
     case 'allow':
       return new Refusal('cannot_replace', saving.hasNames(2));
     case 'room':
-      return new Refusal('no_space', saving.tooLittleSpace(Math.floor(size / 2), size));
+      return new Refusal('no_space', saving.tooLittleSpace(...bytesApart(Math.floor(size / 2), size)));
     case 'rename':
       return new Refusal('locked', saving.locked);
     default:

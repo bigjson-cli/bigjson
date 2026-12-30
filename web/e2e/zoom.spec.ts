@@ -1,6 +1,7 @@
 // Zooming into a list of a document and back, and the actions of a row.
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
+import * as banners from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
@@ -150,4 +151,128 @@ test('shows where a document breaks, and reopens it as lines', async ({ page, ru
   await page.getByRole('button', { name: sidebar.reopenJsonl }).click();
   await expect(page.locator('#st-records')).toHaveText('5 records');
   await expect(record(page, '4')).toContainText('nonsense');
+});
+
+test('the button behind a long text is seen and clicked without Wrap', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('long.jsonl');
+  // Behind `Copy value` stands the start of a text above 1 MiB.
+  const long = { id: 1, text: 'word '.repeat(300), last: true };
+  writeFileSync(path, `${JSON.stringify(long)}\n${JSON.stringify({ id: 2, body: 'x'.repeat(1_200_000) })}\n`);
+  await openPage(page, await run({ files: [path] }));
+  await record(page, '2').locator('.gut .fold').click();
+  await rows(page).filter({ hasText: '"body":' }).locator('.stub').click();
+  await record(page, '1').locator('.gut .fold').click();
+  const row = rows(page).filter({ hasText: '"text":' });
+  const body = rows(page).filter({ hasText: '"body":' });
+  const more = row.getByRole('button', { name: records.showMore });
+  const copy = body.getByRole('button', { name: records.copyValue });
+  for (const width of [1280, 700, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    for (const [line, button] of [
+      [row, more],
+      [body, copy],
+    ] as const) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect((await line.boundingBox())?.height, `one line per row at ${width}`).toBe(22);
+      // Nothing lies over it, also not the actions of the line under the pointer.
+      await line.locator('.k').hover();
+      await button.click({ trial: true });
+    }
+  }
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(row).toContainText('word word');
+});
+
+/** A document of a shop, and what another program makes of it. */
+const shop = (members: object) => JSON.stringify({ name: 'demo', version: 1, ...members }, null, 1);
+const crumbs = (page: Page) => page.locator('#crumbs button');
+
+async function zoomInto(page: Page, name: string): Promise<void> {
+  await page.locator('#zoom-into').click();
+  await page.locator('.zoom-lists .item', { hasText: name }).click();
+  await expect(crumbs(page).last()).toHaveText(name);
+}
+
+async function reload(page: Page): Promise<void> {
+  await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
+  await expect(page.locator('.banner.disk')).toBeHidden();
+}
+
+test('a list is found by its name after a reload', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('shop.json');
+  const orders = [{ order: 1 }, { order: 2 }, { order: 3 }];
+  const settings = { currency: 'EUR', limits: { daily: 100 } };
+  writeFileSync(path, shop({ orders, settings }));
+  await openPage(page, await run({ files: [path] }));
+  await zoomInto(page, 'orders');
+  await expect(rows(page)).toHaveCount(3);
+
+  await test.step('it stands elsewhere, and another one where it was', async () => {
+    writeFileSync(path, shop({ settings, orders: [...orders, { order: 4 }] }));
+    await reload(page);
+    await expect(rows(page)).toHaveText([/"order":1/, /"order":2/, /"order":3/, /"order":4/]);
+    await expect(crumbs(page)).toHaveText(['shop.json', 'orders']);
+    await expect(page.locator('#fields .path')).toHaveText(['order']);
+  });
+  await test.step('it is gone, and another one stands where it was', async () => {
+    writeFileSync(path, shop({ settings, others: orders }));
+    await reload(page);
+    await expect(page.locator('.toast')).toHaveText(records.partGone);
+    await expect(rows(page)).toHaveCount(4);
+    await expect(page.locator('#place-line')).not.toContainText('orders');
+    await expect(rows(page).last()).toContainText('"others"');
+  });
+});
+
+test('another tab finds the list by its name, too', async ({ page, run, context }, testInfo) => {
+  const path = testInfo.outputPath('shop.json');
+  const settings = { currency: 'EUR' };
+  writeFileSync(path, shop({ orders: [{ order: 1 }], settings }));
+  const program = await run({ files: [path] });
+  await openPage(page, program);
+  await zoomInto(page, 'orders');
+  const other = await context.newPage();
+  await openPage(other, program);
+  writeFileSync(path, shop({ settings, orders: [{ order: 1 }, { order: 2 }] }));
+  await reload(other);
+  await expect(rows(page)).toHaveText([/"order":1/, /"order":2/]);
+  await expect(crumbs(page)).toHaveText(['shop.json', 'orders']);
+
+  // A menu that names the lists by where they were is not left open.
+  await page.bringToFront();
+  await crumbs(page).first().click();
+  await page.locator('#zoom-into').click();
+  await expect(page.locator('.zoom-lists .item')).toHaveText([/^settings/, /^orders/]);
+  writeFileSync(path, shop({ orders: [{ order: 1 }], settings }));
+  await reload(other);
+  await expect(page.locator('.zoom-lists')).toBeHidden();
+  await zoomInto(page, 'orders');
+  await expect(rows(page)).toHaveText([/"order":1/]);
+});
+
+test('a place in a list is given up for the list when the file has changed', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('shop.json');
+  const order = (n: number) => ({ order: n, lines: [{ line: n * 10 }, { line: n * 10 + 1 }] });
+  writeFileSync(path, shop({ orders: [1, 2, 3].map(order) }));
+  await openPage(page, await run({ files: [path] }));
+  await zoomInto(page, 'orders');
+  await record(page, '2').locator('.gut .fold').click();
+  await rows(page)
+    .filter({ hasText: /^\s*"lines": / })
+    .locator('.code > .k')
+    .click();
+  const actions = page.getByRole('group', { name: records.lineActions });
+  await actions.getByRole('button', { name: common.more }).click();
+  await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
+  await expect(crumbs(page)).toHaveText(['shop.json', 'orders', 'Record 2', 'lines']);
+  // The second one is another order now.
+  writeFileSync(path, shop({ orders: [1, 9, 2, 3].map(order) }));
+  await reload(page);
+  await expect(page.locator('.toast')).toHaveText(records.partGone);
+  await expect(crumbs(page)).toHaveText(['shop.json', 'orders']);
+  await expect(rows(page).filter({ hasText: '"order":9' })).toBeVisible();
 });

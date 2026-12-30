@@ -98,19 +98,11 @@ text = "bigjson export writes records to a file or to standard output. See bigjs
 
 [help_host]
 kind = "help"
-text = "Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files"
+text = "Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link"
 
 [help_no_open]
 kind = "help"
 text = "Do not open the browser"
-
-[help_read_only]
-kind = "help"
-text = "Never write to your files. An export can only be downloaded"
-
-[help_root]
-kind = "help"
-text = "Limit file access to this folder. Can be given more than once"
 
 [help_kind_of_files]
 kind = "help"
@@ -150,7 +142,7 @@ text = "The file to read, or - for standard input. That is first copied to the d
 
 [help_filter]
 kind = "help"
-text = "Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT"
+text = "Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT"
 
 [help_query]
 kind = "help"
@@ -245,11 +237,6 @@ kind = "error"
 code = "internal"
 text = "This version of bigjson cannot do this yet"
 
-[read_only]
-kind = "error"
-code = "read_only"
-text = "bigjson was started with --read-only, so your files cannot be changed"
-
 [message_unreadable]
 kind = "error"
 code = "bad_request"
@@ -274,7 +261,7 @@ text = "Something went wrong inside bigjson, at {place:text}"
 
 [open_to_network]
 kind = "warning"
-text = "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted"
+text = "Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link."
 
 [press_to_stop]
 kind = "hint"

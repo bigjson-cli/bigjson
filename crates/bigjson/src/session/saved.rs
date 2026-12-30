@@ -17,7 +17,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MESSAGE_MAX_BYTES, MIB, SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
 use bigjson_core::saved::IndexFolder;
-use bigjson_text::{Text, sessions};
+use bigjson_text::{Text, files, sessions};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -46,8 +46,8 @@ use crate::server::testing::{Clock, Gate, Hooks};
 use crate::server::work::Work;
 use crate::stages::KnownTrees;
 
-/// Room in a message for what stands beside the files and the session: the limits, the
-/// folders of `--root`, and the message itself.
+/// Room in a message for what stands beside the files and the session: the limits, and
+/// the message itself.
 const REST_MAX_BYTES: u64 = MIB;
 
 /// The session that is open.
@@ -339,16 +339,25 @@ impl Current {
 
     /// Says that a file is not open, and why. A new reason takes the place of the old
     /// one.
-    pub fn is_missing(&self, file: &SavedFile, why: Failure, is_held: bool) {
+    pub fn is_missing(&self, file: &SavedFile, why: Failure) {
+        self.is_not_open(file, MissingWhy::Failed(why.code), why.message);
+    }
+
+    /// The same for one that waits for a word of the user.
+    pub fn is_held(&self, file: &SavedFile, why: Held) {
+        let message = match why {
+            Held::Held => &files::MADE_BY_ANOTHER,
+            Held::Link => &files::LINK_LEADS_OUT,
+        };
+        self.is_not_open(file, MissingWhy::Held(why), message.to_string());
+    }
+
+    fn is_not_open(&self, file: &SavedFile, why: MissingWhy, message: String) {
         let row = MissingFile {
             path: shown_path(&self.path_of(&file.place)),
             name: self.name_of(&file.place),
-            why: if is_held {
-                MissingWhy::Held(Held::Held)
-            } else {
-                MissingWhy::Failed(why.code)
-            },
-            message: why.message,
+            why,
+            message,
         };
         let mut missing = lock(&self.missing);
         match missing.iter_mut().find(|(key, _)| *key == file.key) {
@@ -373,7 +382,7 @@ impl Current {
         lock(&self.open_at).insert(key.clone(), shown_path(path));
     }
 
-    /// The reasons, but for the files that somebody else named: they were not opened.
+    /// The reasons, but for the files that wait for a word of the user.
     pub fn why_missing(&self) -> Vec<Failure> {
         let missing = lock(&self.missing);
         let failed = missing.iter().filter_map(|(_, row)| match row.why {

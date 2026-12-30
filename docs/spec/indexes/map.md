@@ -16,8 +16,6 @@ command line | --no-cache, --clear-cache
 --clear-cache | empties the index cache first, and deletes the downloads and the copies of dropped files that nobody uses; without a file, --session and --sessions the program ends then
 --session | the fields that this session has indexed are indexed when it is opened
 --session-dir | the indexes of a session lie in its folder, so in this folder
---root | `Rebuild all…` is refused when the path of the file leads outside of these folders now
---read-only | changes nothing here: indexes are made, stopped, deleted and built anew as without it
 
 ## objects
 file | has one index of its records; a list in a JSON document has its own
@@ -77,7 +75,6 @@ internal | "This is a fault of bigjson" | text indexes.fault
 internal | "bigjson cannot clear the index cache and the copies: {error:system}" | text terminal.cache_not_emptied
 not_open | "This file is not open" | text files.file_not_open
 not_found | "No file at {path}" | text files.not_found
-outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
 no_permission | "You are not allowed to read {path}" | text files.no_permission
 read_failed | "The file cannot be read: {reason:system}" | text files.cannot_be_read
 container_gone | "This list is no longer there" | text files.list_gone
@@ -210,14 +207,13 @@ g4 * busy | the file has no pending changes, or the user has said yes to losing 
 g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
 g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g8 * outside_root | the path of the file still leads into the folders of --root | - | text paths.outside_root | fn browse::access::Access::resolve
-g9 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g10 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g11 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g12 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g13 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g14 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g15 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>; field_data=<deleted, then built>; field_list=<deleted, then built>
 ev: files.updated; index.progress; index.updated
 fx: reads the whole file again and ends its views, in all tabs (files); pending changes of the file are discarded (editing)
@@ -352,14 +348,13 @@ g4 * busy | the file has no pending changes, or the user has said yes to losing 
 g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
 g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g8 * outside_root | the path of the file still leads into the folders of --root | - | text paths.outside_root | fn browse::access::Access::resolve
-g9 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g10 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g11 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g12 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g13 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g14 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g15 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>
 ev: files.updated; index.progress
 fx: reads the whole file again and ends its views, in all tabs (files)
@@ -434,6 +429,7 @@ R-56 | a build on a full disk fails with "There is not enough space for the inde
 R-57 | with pending changes a filter goes on reading the indexes, which are of the file on the disk; records that were changed, added or deleted are looked at one by one as they are now | fn core::pass::chunk::Job::whole
 R-58 | chunks that an index on a field has lost are built again, once until the file is opened or read again or a session is made: after a filter has met damage in them, or when the file has grown after somebody deleted the data file, which is then made again; a field that is building meanwhile is ready only with them | fn files::indexes::Files::look_for_lost_chunks; files::indexes::Files::has_lost_chunks; files::indexes::File::want_indexes; core::fields::part::Part::append | at T-9; T-10; T-11
 R-59 | on Windows, an index file that another program has open is replaced or deleted as soon as that program lets it go, tried for up to 1 second; when the session is left, all files have that second together | fn core::saved::patiently_while; core::saved::is_held; core::saved::with_one_patience; files::switch::Files::leave | at T-7
+R-60 | a list in a document that is opened before the state of its file is written into the session is held until then, also when nobody shows it any more, so that the index of its records can be saved; of each file the newest 8, and none when nothing of the file can be kept or it leaves the session | fn files::File::track_of; files::restore::File::hold_until_kept; files::restore::File::is_to_be_kept; files::restore::File::keep_from_now; files::indexes::File::has_no_home | at T-17
 
 ## effects
 E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}." with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14

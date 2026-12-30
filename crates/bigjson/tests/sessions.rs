@@ -807,11 +807,10 @@ fn missing_files_are_mended() {
 fn what_cannot_be_mended_stays_missing() {
     let place = Place::new();
     place.write("in/a.json", "[1]");
-    let outside = place.write("out/b.json", "[1]");
-    let root = shown_path(&place.path("in"));
+    let folder = shown_path(&place.path("in"));
     let place = place.start(&["--session", "a", "in/a.json"]).stop();
     fs::remove_file(place.path("in/a.json")).expect("it was there");
-    let server = place.start(&["--session", "a", "--root", &root]);
+    let server = place.start(&["--session", "a"]);
     let (mut tab, hello) = server.greeted_tab();
     let path = shown_path(&server.path("in/a.json"));
     assert_eq!(hello["session"]["missing"][0]["path"], path);
@@ -823,8 +822,8 @@ fn what_cannot_be_mended_stays_missing() {
         missing(&session)[0].1.clone()
     };
     assert_eq!(mended(mend(&[&path], "open")), "not_found");
-    let to = json!({ "files": [path], "how": "move", "path": outside });
-    assert_eq!(mended(to), "outside_root");
+    let to = json!({ "files": [path], "how": "move", "path": folder });
+    assert_eq!(mended(to), "is_folder");
     assert_eq!(names_in(&state(&server.stop())), ["a.json"]);
 }
 
@@ -983,7 +982,7 @@ fn a_link_that_came_later_leads_nowhere() {
     let (mut tab, hello) = server.greeted_tab();
     // `c.json` is `e.json` now.
     assert_eq!(open(&hello), ["e.json", "x.json"]);
-    let held = |name: &str| (name.to_owned(), "held".to_owned());
+    let held = |name: &str| (name.to_owned(), "link".to_owned());
     let said = &server.running().failures()[0].message;
     assert!(
         said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
@@ -996,6 +995,73 @@ fn a_link_that_came_later_leads_nowhere() {
     tab.ask("session.mend", mend(&[path], "open"));
     let session = tab.event("session.updated")["session"].take();
     assert_eq!(missing(&session), [held("b.json")]);
+    assert_eq!(
+        session["missing"][0]["message"],
+        bigjson_text::files::LINK_LEADS_OUT.as_str()
+    );
+    // The next start does not look at it, and knows the reason all the same. That of a file
+    // that somebody else named is another one.
+    drop(tab);
+    let place = server.stop();
+    let folder = place.path("p/sessions");
+    let mut inside = fs::read_dir(&folder).expect("the sessions").flatten();
+    let made = inside.find(|entry| entry.path().is_dir());
+    let state = state_in(&made.expect("a session").path());
+    let entry = |name: &str| {
+        let files = state["files"].as_array().expect("files");
+        let is_it = |file: &&Value| file["path"].as_str().expect("a path").ends_with(name);
+        files.iter().find(is_it).expect("it is there").clone()
+    };
+    assert_eq!(
+        (&entry("b.json")["held"], &entry("b.json")["link"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(entry("x.json").get("link"), None);
+    let server = place.start(&args);
+    let hello = server.greeted_tab().1;
+    assert_eq!(open(&hello), ["e.json", "x.json"]);
+    assert_eq!(missing(&hello["session"]), [held("b.json")]);
+
+    // The same state is of somebody else now: what it says about the reason does not count.
+    let place = server.stop();
+    fs::remove_dir_all(&folder).expect("it goes");
+    let mut theirs = state.clone();
+    theirs["files"].as_array_mut().expect("files").push(
+        json!({ "key": "00000000000000aa", "path": "/outside/y.json",
+            "origin": { "from": "named" }, "held": true, "link": true }),
+    );
+    forge(&folder, "a-12345678", &theirs);
+    let server = place.start(&args);
+    let (mut tab, hello) = server.greeted_tab();
+    let whys = |session: &Value| -> Vec<String> {
+        missing(session).into_iter().map(|(_, why)| why).collect()
+    };
+    // Also the file outside that was open, and the link that the user had allowed.
+    assert!(!open(&hello).iter().any(|name| name == "x.json"));
+    let rows = whys(&hello["session"]);
+    assert!(
+        rows.len() >= 3 && rows.iter().all(|why| why == "held"),
+        "{rows:?}"
+    );
+    let messages = hello["session"]["missing"].as_array().expect("rows");
+    assert!(
+        messages
+            .iter()
+            .all(|row| row["message"] == bigjson_text::files::MADE_BY_ANOTHER.as_str())
+    );
+    // Nor does it when the user's bigjson has written it, and both reasons are there then.
+    let own = server.write("p/own.json", "[7]");
+    tab.open(&own);
+    drop(tab);
+    let place = server.stop();
+    fs::remove_file(&own).expect("it goes");
+    std::os::unix::fs::symlink(&outside, &own).expect("a link");
+    let server = place.start(&args);
+    let hello = server.greeted_tab().1;
+    let mut both = rows.clone();
+    both.push("link".to_owned());
+    assert_eq!(whys(&hello["session"]), both);
+    assert!(!open(&hello).iter().any(|name| name == "x.json"));
 }
 
 #[cfg(unix)]
@@ -1319,6 +1385,42 @@ fn a_copy_that_is_opened_again_stays() {
     tab.ask("file.close", json!({ "file": file["id"] }));
     turn(&clock, SESSION_WRITE_DELAY);
     wait_gone(&copy);
+}
+
+/// bigjson makes no links there. The yes of the user is for a copy, and not for what
+/// somebody else has put in its place.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_was_replaced_by_a_link_is_not_opened() {
+    let place = Place::new();
+    let secret = place.write("secret.json", "[1]");
+    let name = format!("{:032x}.json", 7);
+    let mut state = state_of("a", &["/x"]);
+    let file = &mut state["files"][0];
+    file.as_object_mut().expect("an object").remove("path");
+    file["copy"] = name.as_str().into();
+    file["origin"]["from"] = "dropped".into();
+    let sessions = place.folders().sessions;
+    let copies = sessions.join("a-12345678").join("copies");
+    fs::create_dir_all(&copies).expect("a folder");
+    let copy = copies.join(&name);
+    std::os::unix::fs::symlink(&secret, &copy).expect("a link");
+    forge(&sessions, "a-12345678", &state);
+
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    let row = |why: &str| [(name.clone(), why.to_owned())];
+    assert_eq!(missing(&hello["session"]), row("held"));
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(missing(&session), row("not_found"));
+    assert_eq!(tab.ask("hello", json!({}))["files"], json!([]));
+    // Without the link the same yes opens it.
+    fs::remove_file(&copy).expect("the link goes");
+    fs::write(&copy, "[1]").expect("a copy");
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let hello = hello_that(&mut tab, "the copy", |hello| hello["files"] != json!([]));
+    assert_eq!(hello["files"][0]["path"], shown_path(&copy));
 }
 
 /// A missing file is opened by two tabs at once, in both ways.

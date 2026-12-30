@@ -7,7 +7,8 @@ use ts_rs::TS;
 use super::changes::{
     BulkPreview, BulkPreviewAnswer, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeList,
     ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeUndo, ChangesExport, ChangesExportAnswer,
-    ContainerFind, ContainerFindAnswer, Export, ExportAnswer, Save, SaveAnswer, SaveAs,
+    ContainerFind, ContainerFindAnswer, ContainerNamed, Export, ExportAnswer, Save, SaveAnswer,
+    SaveAs,
 };
 use super::common::Empty;
 use super::fields::{
@@ -142,6 +143,7 @@ requests! {
     ChangesExport "changes.export" => ChangesExportAnswer;
     BulkPreview "bulk.preview" => BulkPreviewAnswer;
     ContainerFind "container.find" => ContainerFindAnswer;
+    ContainerNamed "container.named" => ContainerFindAnswer;
     Save "save" => SaveAnswer;
     SaveAs "save.as" => FileAnswer;
     SchemaInfer "schema.infer" => SchemaInferAnswer;

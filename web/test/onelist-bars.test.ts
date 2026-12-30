@@ -3,12 +3,14 @@
 // message when nothing matches, and the line between two files.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { FileTab } from '../src/files.ts';
+import type { FileTab, LineRef, TabFile } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
 import { isGivenUp, Marks } from '../src/marks.ts';
 import { mountPanels } from '../src/panels.ts';
+import type { View } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import type { Says } from '../src/tallies.ts';
 import type { ServerMessage } from '../src/transport.ts';
@@ -30,10 +32,13 @@ beforeEach(async () => {
   giveSizes();
   document.body.replaceChildren();
   // `a` has 3 records, `b` 4 and `c` 5.
-  const samples = ['a', 'b', 'c'].map((name, at) => ({
+  const samples: SampleFile[] = ['a', 'b', 'c'].map((name, at) => ({
     ...fileOf(Array.from({ length: at + 3 }, (_, n) => `{"f":"${name}","n":${n}}`)),
     name: `${name}.jsonl`,
   }));
+  // One object, which no list of several files has.
+  const [order] = SAMPLE_FILES.filter(({ kind }) => kind === 'json') as [SampleFile];
+  samples.push({ ...order, name: 'one.json' });
   backend = new TestBackend(new DemoServer({ samples, sessions: [] }));
   buildLayout(document.body);
   session = new Session(testClient(backend));
@@ -95,6 +100,8 @@ it('as long as a file is not counted it is the number so far', async () => {
   expect(said('search-count')).toMatch(/^\d so far$/);
   expect($('search-count').getAttribute('aria-busy')).toBe('true');
   expect(said('st-count')).toMatch(/^Counting… \d+%$/);
+  const [percent] = /\d+%/.exec(said('st-count') ?? '') ?? [];
+  expect($('count-progress').style.width).toBe(percent);
   isHeld = false;
   backend.letIn();
   await settle();
@@ -129,9 +136,13 @@ it('the place is the record under the mouse with its file, or else the first one
 it('Go to says of which file it is', async () => {
   await show(0, 1);
   $('st-position').click();
-  expect(document.querySelector('.goto .form-note')?.textContent).toMatch(
-    /^a\.jsonl · A record number up to 3,/,
-  );
+  const hint = () => document.querySelector('.goto .form-note')?.textContent;
+  expect(hint()).toBe('A record number up to 3 in a.jsonl, or a percentage, first or last of these 2 files');
+  $('st-position').click();
+  vi.spyOn(file(0).place.windows?.view as View, 'records', 'get').mockReturnValue(null);
+  vi.spyOn(file(0), 'found', 'get').mockReturnValue(null as never);
+  $('st-position').click();
+  expect(hint()).toBe('A record number in a.jsonl, or a percentage, first or last of these 2 files');
 });
 
 it('without a match it names the files, and offers those that have some', async () => {
@@ -144,9 +155,15 @@ it('without a match it names the files, and offers those that have some', async 
     'Look in all files, 1 match',
     'Show all records',
   ]);
+  nothing()?.buttons[0]?.focus();
   nothing()?.buttons[0]?.click();
+  // The button goes, and the focus goes to the records.
+  expect(document.activeElement).toBe($('viewport'));
   await settle();
-  expect(session.inView).toHaveLength(3);
+  expect(document.activeElement).toBe($('viewport'));
+  // The object is not among them.
+  expect(session.files).toHaveLength(4);
+  expect(session.inView.map(({ info }) => info.name)).toEqual(['a.jsonl', 'b.jsonl', 'c.jsonl']);
   expect(nothing()).toBeNull();
   expect(rows()).toHaveLength(1);
   // One file alone offers it, too.
@@ -227,4 +244,80 @@ it('when a file cannot be counted it is the sum of the others, without a share',
   // Its own view has counted it.
   count.mockRestore();
   expect(bars()).toEqual(['3 match · 42.9%', '3 matches · 42.86%']);
+});
+
+it('with all lists in view nothing else is offered, also when an object is open', async () => {
+  await show(0, 1, 2);
+  await session.setFilter('n == 9');
+  await until(() => nothing() !== null, 'the message');
+  vi.spyOn(session.tallies, 'all', 'get').mockReturnValue({ is: 'known', matched: 7, bytes: 7 });
+  session.emit('counts');
+  expect(nothing()?.buttons.map((it) => it.textContent)).toEqual(['Show all records']);
+  await show(0);
+  await until(() => nothing() !== null, 'the message');
+  expect(nothing()?.buttons).toHaveLength(2);
+});
+
+it('the focus goes to the records when the button goes by itself', async () => {
+  await show(0, 1);
+  await session.setFilter('n == 4');
+  await until(() => nothing()?.buttons.length === 2, 'the message');
+  nothing()?.buttons[0]?.focus();
+  // The file with the matches is closed, or changed.
+  vi.spyOn(session.tallies, 'all', 'get').mockReturnValue({ is: 'known', matched: 0, bytes: 0 });
+  session.emit('counts');
+  expect(document.activeElement).toBe($('viewport'));
+});
+
+it('the count of another search is not shown beside one that is typed', async () => {
+  await show(0, 1);
+  await session.setSearch('"n":2', { isNow: true });
+  await settle();
+  expect(said('search-count')).toBe('2 match · 28.6%');
+  const next = session.setSearch('"n":3');
+  expect(said('search-count')).toBe('');
+  // It is on its way.
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  const isApplied = session.setSearch('"n":3', { isNow: true });
+  await settle();
+  expect(said('search-count')).toBe('');
+  backend.release();
+  await Promise.all([next, isApplied]);
+  await settle();
+  expect(said('search-count')).toBe('1 match · 14.3%');
+});
+
+it('the count of an old view stands in for no tally', async () => {
+  await show(0, 1);
+  await session.setFilter('n >= 2');
+  await settle();
+  const { place } = file(1) as TabFile;
+  const own = { matched: 2, checked: 4, isWhole: true, hasFailed: false, isCounting: false };
+  const { tallies } = session;
+  const of = tallies.of.bind(tallies);
+  vi.spyOn(tallies, 'of').mockImplementation((id) => (id === place.file.info.id ? { is: 'failed' } : of(id)));
+  expect(session.countInView).toEqual({ ...own, matched: 3, checked: 7 });
+  // The filter of the files is another one, and the view of the second file is still that of before.
+  vi.spyOn(place, 'applied', 'get').mockReturnValue({ ...place.applied, filter: 'n >= 0' });
+  expect(session.countInView).toEqual({ ...own, matched: 1, checked: 3, hasFailed: true });
+});
+
+it('a reader hears the file at its first line, and whenever it is another one', async () => {
+  await show(0, 1);
+  const heard = async (key: string) => {
+    $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    await until(
+      () => Boolean(document.querySelector('#viewport > .said, #viewport .said')?.textContent),
+      'the sentence',
+    );
+    return document.querySelector('#viewport > .said, #viewport .said')?.textContent;
+  };
+  session.view.select?.(session.view.lineAt(rows()[0] as Element) as LineRef);
+  session.view.focus();
+  expect(await heard('ArrowDown')).toMatch(/^a\.jsonl, Record 2/);
+  expect(await heard('ArrowDown')).toMatch(/^Record 3/);
+  expect(await heard('ArrowDown')).toMatch(/^b\.jsonl, Record 1/);
+  expect(await heard('ArrowDown')).toMatch(/^Record 2/);
+  expect(await heard('ArrowUp')).toMatch(/^b\.jsonl, Record 1/);
+  expect(await heard('ArrowUp')).toMatch(/^a\.jsonl, Record 3/);
 });

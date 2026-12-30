@@ -4,12 +4,7 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-With `--read-only` there is no editing: the page has no controls for it, and bigjson writes to none of your files.
-
-```sh
-cargo xtask gen --records 1000 --out events.jsonl
-bigjson --read-only events.jsonl
-```
+While several files are shown, there is no editing: show one file to edit its records. **Edit** is off and says `Show one file to edit its records`, and **Bulk edit** and **Export…** say `show one file first`. Pending changes stay as they are while you look at more files.
 
 ## Change one value
 
@@ -44,10 +39,11 @@ A bulk change does one thing to every record that the filter lets through:
 | Rename a field | The field gets the new name. A field that has that name already is removed |
 | Delete the records | The record is marked deleted |
 
-<!-- after v12: how to open a bulk change: the menu More, then Bulk edit, and the names of its four entries -->
-<!-- after v12: how to say which records, by the filter and the search -->
+Search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter it is off and says `search or filter first`.
 
-A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
+The dialog names the search and the filter that choose the records.
+
+A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. **Add to pending changes** adds it, and is off until all of them are counted. Nothing is written to the file until you press **Save**. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
 
 A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so a bulk change that deletes leaves it: filter on `$valid == false` to find it.
 
@@ -69,7 +65,9 @@ Pending changes live in memory. **They are lost if bigjson is killed or crashes.
 
 ## Save
 
-**Save** writes a new copy of the file beside it, then puts it in the place of the old one. So a save that fails leaves your file as it was.
+**Save** writes a new file beside yours, `.<name>.bigjson-….tmp`, and gives it the name of your file in one step. So a save that fails or is stopped leaves your file as it was, and when bigjson is killed your file is the old one or the new one, whole. A kill can leave the temporary file behind; the next save of that file deletes it.
+
+**There is no backup** of the old file, and **Undo** is empty after a save.
 
 What Save keeps and what it does not:
 
@@ -85,13 +83,23 @@ What Save needs:
 - A folder that accepts a new file.
 - Linux or macOS. On Windows bigjson cannot save in place yet: use **Save as…**.
 
+A file that another program has changed in any other way than by adding lines at its end is never written over. The same holds for a file that only grew, when you have changed its last record and that had no line end yet.
+
+On macOS and Windows only automated tests have saved files, also with **Save as…**. Nobody has tried it there by hand yet.
+
 While a save runs, you can read and scroll, but not change. **Stop** ends it, and your changes stay pending.
 
 ## Save as
 
-**Save as…** writes the file with its changes under another path, and opens that file in place of the old one. The old file stays as it was. bigjson asks before it replaces a file that exists. Where Save cannot work, the message offers it.
+**Save as…** writes the file with its changes under another path, and opens that file in place of the old one. The old file stays as it was. bigjson asks before it replaces a file that exists. Where Save cannot work, the message offers it, and the dialog opens by itself with the reason: a file with a hard link, a write-protected file, a folder that takes no new file, a full disk, or a copy that bigjson deletes. After **Replace** to the question `Replace it?` the file that was there is gone.
 
-A dropped file that was copied, and piped data, are copies of bigjson: **Save** refuses them when bigjson would delete them, and **Save as…** keeps your work.
+A dropped file that was copied, and piped data, are copies of bigjson: **Save** refuses them when bigjson would delete them, and **Save as…** keeps your work. When you save piped data under a name, bigjson stops reading and deletes its copy: what is added after the save has begun is lost.
+
+## When another program continues to write
+
+A server may write its log while you edit it. bigjson asks first if the file has grown since you opened it. What was written until the save ends is in the new file. Most programs keep the old file open, so what they write after that goes into a file that nobody can open any more, and is lost. bigjson looks for this right after the save and once more 10 seconds later, and shows a warning. What comes later is not noticed.
+
+Exports from the page have the pending changes in them, as they were when the export began, also when you save meanwhile. An export stops when its file is closed or read again. `bigjson export` on the command line reads the file on the disk and knows of no pending changes.
 
 ## When something goes wrong
 

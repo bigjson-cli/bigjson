@@ -8,7 +8,7 @@ This document describes the preview as built. It is for the people who port it t
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
-Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query · 20 Stages · 21 Editing in the product.
+Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query · 20 Stages · 21 Editing in the product · 23 The simple view. Section 23 replaces parts of the earlier ones.
 
 ---
 
@@ -1004,7 +1004,7 @@ They stay in the file list, below the open ones, in the muted color. They cannot
       Not opened: somebody else made this session
 ```
 
-- The second line has the reason: `Not found` · `You are not allowed to read it` · `Outside the folders of --root` · `Not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
+- The second line has the reason: `Not found` · `You are not allowed to read it` · `Not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
 - A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Remove from the session`.
 - When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`. Files inside the project are open already (design document, section 14a, "What is trusted").
 - With all files missing, the content shows `None of the files of this session can be opened`, with the list in the sidebar.
@@ -1197,7 +1197,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 ### The query
 
-- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
+- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`.
 
@@ -1236,7 +1236,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 | Key | Where | Action | Dialog |
 |---|---|---|---|
-| `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`, or `Download` with `--read-only`; nothing while the button is disabled | yes |
+| `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`; nothing while the button is disabled | yes |
 | `Enter` | query field | A new line; with the completion list open: accept | **no** |
 | `Tab` | query field | Accept a completion; else to the next control | yes, as for the filter |
 | `Ctrl Space`; `↓` on the last line | query field | Open completion | yes, as for the filter |
@@ -1252,7 +1252,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 | Element | Roles and attributes |
 |---|---|
-| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the colored copy is `aria-hidden` |
+| Query field | `textarea`, label `Query`, with `aria-haspopup="listbox"`, `aria-controls` and `aria-autocomplete="list"`: ARIA has no `combobox` with several lines; the colored copy is `aria-hidden` |
 | Error of the query | `role="alert"` |
 | Preview | `role="region"`, label `Preview`; it can be focused |
 | Line below the preview | `role="status"` |
@@ -1363,7 +1363,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 
 ## 21. Editing in the product **[product]**
 
-What pending changes are and what Save does: [design document](2026-12-23-bigjson-design.md), sections 10 and 11. This section has the dialogs, the questions and the messages as they are built. Where it says nothing, section 7 holds. With `--read-only` there is no control of this section, `Enter`, a double-click and the keys of the group `Edit` do nothing, and the server refuses each change.
+What pending changes are and what Save does: [design document](2026-12-23-bigjson-design.md), sections 10 and 11. This section has the dialogs, the questions and the messages as they are built. Where it says nothing, section 7 holds.
 
 ### Where section 7 no longer holds
 
@@ -1479,3 +1479,79 @@ In the terminal the first Ctrl+C asks: `FILE has pending changes. Press Ctrl+C a
 | Field for a new name | label `New key`; `aria-busy` while it waits for the record |
 | Pending bar | `role="group"`, `Pending changes`; its number has `role="status"` |
 | Lines | the sentence of a line ends with `new record`, `deleted`, `changed` or `no longer matches` |
+
+---
+
+## 23. The simple view **[product]**
+
+What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-view-design.md) and of the [filter popup](2026-12-30-bigjson-filter-popup-design.md). This section says what of this reference no longer holds, and names what is on the screen. The schema check is not part of Release 1: there is no button `Schema`.
+
+### What it replaces
+
+| Earlier | Now |
+|---|---|
+| Section 3, "Filter bar", "Suggestion strip" and "View bar" | One bar above the records: the search, `Filter` and `More`. The records start below it |
+| Section 5, the filter bar: the input, the order of `Esc`, the history and the cheat sheet | The filter popup, with `Recent` and `Syntax`. The language, the colors, the errors and the completion list are those of section 5 |
+| Section 5, the suggestions below the bar | `Suggested` in the popup |
+| Section 10, the keys of the filter input, and `N` and `Ctrl Enter` "apply, and make it a stage" | The keys below |
+| Section 13, the row "Filter input" | The roles below |
+| Section 19, the button `Export…` beside `Bulk edit` | The entries of `More` |
+| Section 20, stages | Gone. A session that has stages opens with their filters joined, and says so |
+| Section 21, the button `Bulk edit` | The entry of `More` |
+| Section 8, "Sidebar list" and "Switching files", and section 15 as far as it says that a filter belongs to one list | The files in view, below |
+
+### The bar
+
+| Part | What it does |
+|---|---|
+| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. Off in an object: `An object has no records to search` |
+| Count, in the field | `N match · P%`, or `N so far` while bigjson reads. `Clear the search` beside it |
+| `Filter` | Opens the popup. It has the accent while a filter is applied |
+| `More` | The menu below |
+
+A search and a filter narrow the list together. The applied filter stands on a second line, `Filter`, with `Remove the filter`; a click on it opens the popup. `Changes not applied` says that the draft of the popup differs.
+
+### The popup
+
+`Code` or `Tree`, then `Tidy up` (only in `Code`) and `Close`; the lists `Suggested`, `Recent` and `Syntax`; a line with the state (`Applied`, `No filter`, `Not applied yet`, or what is wrong), `Clear` and `Apply`. It opens with `Filter`, `F`, a click on the applied filter, or a click on a field of the sidebar, which adds a row for it. `Esc`, `Close` and a press outside close it and keep the draft. The first time it opens as `Tree`; then as the view that was used last. A click in `Suggested` or `Syntax` adds with `and`; a click in `Recent` replaces the draft, `Shift click` adds with `and`.
+
+### The menu `More`
+
+| Entry | What it does |
+|---|---|
+| `Export…`, or `Export N records…` | Opens the dialog of section 19 |
+| `Bulk edit`, or `Bulk edit N records` | Opens below it `Set a field…`, `Remove a field…`, `Rename a field…`, `Delete matching records…`. Off without a search or a filter (`search or filter first`) and while the count runs (`still counting`) |
+| `Expand levels` | `1`, `2`, `3`, `All` |
+| `Collapse all` | The menu stays open |
+| `Colors`, `Wrap long lines` | On or off |
+
+### The files in view
+
+With more than one open file the sidebar list begins with `All files`, and each file has a box. A click on a name views only that file; on the file that is in view alone it goes back to the files before. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`). `All files` views all, and once more goes back. `Shift click` adds every file from the last clicked one; `Ctrl click` / `⌘ click` is the box. A file that is one object is viewed on its own and its box is off. A zoom into a list leaves only that file.
+
+The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. The title says `2 files` or `All 5 files`; the status bar names file and record; the fields are headed `Fields of 2 files`. One search and one filter count for all of them; a list inside of a file, and a file that is one object, have their own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
+
+While several files are in view, nothing is edited and nothing is exported: `Edit` is off (`Show one file to edit its records`), and so are `Bulk edit` and `Export…` (`show one file first`). Everything else about a record works: expanding, copying, zooming in, `Go to record`. `Expand levels` and `Collapse all` act on all files in view.
+
+### Keyboard, narrow windows, roles
+
+| Key | Where | Action |
+|---|---|---|
+| `/` | global | Go to the search, and select its text |
+| `F` | global | Open the popup |
+| `Ctrl Enter` / `⌘Enter` | popup | Apply |
+| `Enter` | `Code` | A new line; with the completion list open: accept |
+| `Enter` | a box of `Tree` | Apply |
+| `Ctrl Z`, `Ctrl Shift Z` | popup | Undo, redo the draft; never the pending changes |
+| `↑` `↓` | the list of files | Move along the names, or along the boxes |
+| `Enter`, `Space` | the name of a file | View only this file; add it or take it out |
+| `Ctrl A` / `⌘A` | the list of files | View all files |
+
+At 720px and less the lists of the popup stand below the editor. At 640px and less the rows of `Tree` grow narrower. At 520px and less `Filter` shows only its icon.
+
+| Element | Roles and attributes |
+|---|---|
+| Search | `searchbox`, label `Search the records`; its count has `role="status"`, and `aria-busy` while it climbs |
+| Popup | `dialog`, label `Filter`, not modal; `Code` and `Tree` are a `tablist`, and so are the three lists; the state has `role="status"` |
+| Text of `Code` | `textarea`, label `Filter as code`, `aria-multiline="true"` |
+| Menu | `menu`, label `More`; its entries `menuitem`, `menuitemradio`, `menuitemcheckbox` |

@@ -2,8 +2,12 @@
 // matches of every file, and what a session keeps of both.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as inView from '../src/texts/files_in_view.ts';
-import { applied, applyFilter, expect, record, savedSessions, test } from './page.ts';
+import * as records from '../src/texts/records.ts';
+import * as sidebar from '../src/texts/sidebar.ts';
+import { applied, applyFilter, expect, record, rows, savedSessions, test } from './page.ts';
 
 const write = (folder: string, name: string, from: number, count: number): string => {
   const path = join(folder, name);
@@ -90,4 +94,66 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await isWhole();
   await row('b.jsonl').locator('.open').click();
   await expect(applied(page)).toHaveText('n >= 900');
+});
+
+test('a file that is read as one object leaves the list of records, and comes back', async ({
+  page,
+  run,
+  context,
+}, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const one = join(folder, 'one.jsonl');
+  writeFileSync(one, '{"x": 1}\n');
+  const files = [write(folder, 'a.jsonl', 0, 3), write(folder, 'b.jsonl', 10, 3), one];
+  const program = await run({ files });
+  const other = await context.newPage();
+  const title = (tab: Page) => tab.locator('#file-name');
+  const row = (name: string) => page.locator('#files .file').filter({ hasText: name });
+  const box = (name: string) => page.getByRole('checkbox', { name: inView.inViewName(name) });
+  const reopen = async (entry: string) => {
+    await row('one.json').hover();
+    await row('one.json').getByRole('button', { name: common.more }).click();
+    await page.getByRole('menuitem', { name: entry }).click();
+  };
+  for (const tab of [page, other]) {
+    await tab.goto(program.url);
+    await tab.locator('.all-files .open').click();
+    await expect(title(tab)).toHaveText(inView.allTitle(3));
+  }
+
+  // A page behind another one draws slowly.
+  await page.bringToFront();
+  await reopen(sidebar.reopenJson);
+  // Where it was asked for, it is shown alone; the other tab goes on with those that are left.
+  await expect(title(page)).toHaveText('one.jsonl');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.locator('#viewport')).toContainText('"x"');
+  await expect(title(other)).toHaveText(inView.allTitle(2));
+  await expect(rows(other)).toHaveCount(6);
+  await expect(other.locator('#viewport')).not.toContainText(records.searching);
+  await expect(box('one.jsonl')).toHaveAttribute('aria-disabled', 'true');
+  // A click on its name leads back to the others.
+  await row('one.jsonl').locator('.open').click();
+  await expect(title(page)).toHaveText(inView.allTitle(2));
+  await expect(page).toHaveTitle(new RegExp(inView.allTitle(2)));
+  await expect(rows(page)).toHaveCount(6);
+
+  await reopen(sidebar.reopenJsonl);
+  await box('one.jsonl').click();
+  await expect(title(page)).toHaveText(inView.allTitle(3));
+  await expect(rows(page)).toHaveCount(7);
+
+  await test.step('only one other file is in view', async () => {
+    await box('a.jsonl').click();
+    await expect(title(page)).toHaveText(inView.filesTitle(2));
+    await reopen(sidebar.reopenJson);
+    await expect(title(page)).toHaveText('one.jsonl');
+    await row('one.jsonl').locator('.open').click();
+    await expect(title(page)).toHaveText('b.jsonl');
+    await expect(rows(page)).toHaveCount(3);
+    await reopen(sidebar.reopenJsonl);
+    await page.locator('.all-files .open').click();
+    await expect(title(page)).toHaveText(inView.allTitle(3));
+    await expect(rows(page)).toHaveCount(7);
+  });
 });

@@ -410,13 +410,12 @@ impl Files {
 
     /// An error: the disk cannot be asked now, so nothing is known.
     fn state_on_disk(&self, file: &File) -> Result<DiskState, Failure> {
-        // A link can lie at the path now, and lead out of the roots.
+        // A link can lie at the path now, and lead to another file.
         match self.shared.access.resolve(&file.path) {
             Ok(real) if real == file.path => {}
             Ok(_) => return Ok(DiskState::Changed),
             Err(failure) => match failure.code {
                 ErrorCode::NotFound => return Ok(DiskState::Gone),
-                ErrorCode::OutsideRoot => return Ok(DiskState::Changed),
                 _ => return Err(failure),
             },
         }
@@ -529,7 +528,7 @@ mod tests {
         std::fs::write(&path, "1\n").expect("it is written");
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -571,7 +570,7 @@ mod tests {
         std::fs::write(&path, "1\n2").expect("it is written");
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -609,7 +608,7 @@ mod tests {
         std::fs::write(&path, "1\n").expect("it is written");
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()

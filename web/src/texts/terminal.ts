@@ -43,8 +43,8 @@ export const helpFile: Text = /* @__PURE__ */ made(`The file to read, or - for s
 /** help: Files to open. For a folder, the file dialog opens there */
 export const helpFiles: Text = /* @__PURE__ */ made(`Files to open. For a folder, the file dialog opens there`);
 
-/** help: Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT */
-export const helpFilter: Text = /* @__PURE__ */ made(`Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT`);
+/** help: Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT */
+export const helpFilter: Text = /* @__PURE__ */ made(`Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT`);
 
 /** help: Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl */
 export const helpFormat: Text = /* @__PURE__ */ made(`Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl`);
@@ -58,8 +58,8 @@ export const helpFromFile: Text = /* @__PURE__ */ made(`Open the files that this
 /** help: Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open */
 export const helpFromPipe: Text = /* @__PURE__ */ made(`Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open`);
 
-/** help: Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files */
-export const helpHost: Text = /* @__PURE__ */ made(`Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files`);
+/** help: Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link */
+export const helpHost: Text = /* @__PURE__ */ made(`Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link`);
 
 /** help: Export this list inside a JSON document, not its top, such as data.orders */
 export const helpIn: Text = /* @__PURE__ */ made(`Export this list inside a JSON document, not its top, such as data.orders`);
@@ -103,14 +103,8 @@ export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes
 /** help: Read the query from this file */
 export const helpQueryFile: Text = /* @__PURE__ */ made(`Read the query from this file`);
 
-/** help: Never write to your files. An export can only be downloaded */
-export const helpReadOnly: Text = /* @__PURE__ */ made(`Never write to your files. An export can only be downloaded`);
-
 /** help: With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links */
 export const helpRecursive: Text = /* @__PURE__ */ made(`With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links`);
-
-/** help: Limit file access to this folder. Can be given more than once */
-export const helpRoot: Text = /* @__PURE__ */ made(`Limit file access to this folder. Can be given more than once`);
 
 /** help: Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it */
 export const helpSession: Text = /* @__PURE__ */ made(`Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it`);
@@ -214,8 +208,8 @@ export const nothingPipedExport: Text = /* @__PURE__ */ made(`bigjson export - n
 /** hint: Open this link in your browser: {url} */
 export const openTheLink = (url: string): Text => made(`Open this link in your browser: ${url}`);
 
-/** warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted */
-export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted`);
+/** warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link. */
+export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.`);
 
 /** help: Use this port */
 export const port: Text = /* @__PURE__ */ made(`Use this port`);
@@ -225,9 +219,6 @@ export const portInUse = (port: number): Text => made(`Port ${port} is in use. C
 
 /** hint: Press Ctrl+C to stop bigjson */
 export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson`);
-
-/** error: bigjson was started with --read-only, so your files cannot be changed */
-export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so your files cannot be changed`);
 
 /** reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else */
 export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else`);

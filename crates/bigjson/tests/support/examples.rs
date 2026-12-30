@@ -130,6 +130,7 @@ pub mod changes {
         r#"{"id": 18, "op": "bulk.preview", "view": 3, "action": {"op": "delete"}}"#,
         r#"{"id": 26, "op": "container.find", "file": 1, "container": [], "record": "120",
             "path": ["items"]}"#,
+        r#"{"id": 29, "op": "container.named", "file": 1, "name": "orders"}"#,
         r#"{"id": 19, "op": "save", "file": 1}"#,
         r#"{"id": 24, "op": "save", "file": 1, "force": true}"#,
         r#"{"id": 20, "op": "save.as", "file": 1, "path": "/data/b.jsonl"}"#,

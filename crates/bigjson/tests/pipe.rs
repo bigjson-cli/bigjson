@@ -414,11 +414,10 @@ fn a_terminal_is_no_pipe() {
 
 /// The copy is bigjson's own, and it is needed.
 #[test]
-fn read_only_and_no_cache_write_the_copy_all_the_same() {
-    let args = [&PIPE[..], &["--read-only", "--no-cache", "--root", "."]].concat();
+fn no_cache_writes_the_copy_all_the_same() {
+    let args = [&PIPE[..], &["--no-cache"]].concat();
     let program = Program::fed(Place::new(), &args, b"1\n2\n");
     let (mut tab, hello) = program.greeted_tab();
-    assert_eq!(hello["readOnly"], true);
     assert_eq!(
         opened(&mut tab, &hello)["name"],
         copies::STDIN_NAME.as_str()

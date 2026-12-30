@@ -101,6 +101,9 @@ pub fn kind_and_state(kind: impl Display, state: &Text) -> Text { Text::made(for
 /// hint: {share} look like {kind}
 pub fn look_like(kind: impl Display, share: impl Display) -> Text { Text::made(format!("{share} look like {kind}")) }
 
+/// status: {count:key} · {size:bytes}
+pub fn members_and_size(count: u64, size: u64) -> Text { let count = format::counted(count, "key", "keys"); let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
+
 /// empty: No matching field
 pub static NO_FIELD: Text = Text::fixed("No matching field");
 
@@ -133,9 +136,6 @@ pub static OTHER_STAYS: Text = Text::fixed("The other file stays on the disk as 
 
 /// hint: The other files stay on the disk as they are
 pub static OTHERS_STAY: Text = Text::fixed("The other files stay on the disk as they are");
-
-/// status: Outside the folders of --root
-pub static OUTSIDE_ROOT: Text = Text::fixed("Outside the folders of --root");
 
 /// hint: Only a part of the fields is listed
 pub static PARTLY: Text = Text::fixed("Only a part of the fields is listed");

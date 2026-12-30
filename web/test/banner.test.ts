@@ -79,13 +79,8 @@ it('a changed file with changes', async () => {
   button(pending.discardAndReload, dialog()).click();
   await until(() => banner('disk') === null, 'the end of the reload');
   expect(backend.requests('file.reload')).toMatchObject([{ file: 1, drop: 6 }]);
-  // Without them it is the banner of before, and with `--read-only` too.
+  // Without them it is the banner of before.
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
-  expect(banner('disk')?.textContent).toBe(
-    `${NAME} changed on the disk. Reload it to see the new content.Reload`,
-  );
-  Object.assign(session.client.hello as object, { readOnly: true });
-  pushed(backend, 1, 60);
   expect(banner('disk')?.textContent).toBe(
     `${NAME} changed on the disk. Reload it to see the new content.Reload`,
   );
@@ -148,11 +143,8 @@ it('a file that is gone', async () => {
   session.activate(second);
   expect(banner('disk')).toBeNull();
   session.activate(first);
-  // What cannot be read any more cannot be saved, and with `--read-only` nothing can.
+  // What cannot be read any more cannot be saved.
   gone(false);
-  expect(banner('disk')?.querySelector('button')).toBeNull();
-  Object.assign(session.client.hello as object, { readOnly: true });
-  gone(true);
   expect(banner('disk')?.querySelector('button')).toBeNull();
 });
 
@@ -264,6 +256,47 @@ it('a file that changed since the session was used', async () => {
   backend.push({ ev: 'file.changed', file: first.info.id, what: 'changed', canSaveAs: true });
   expect(banner('disk')).not.toBeNull();
   expect(banner('since')).toBeNull();
+});
+
+it('the note about a changed file with several in view names the file', async () => {
+  const names = ['a.jsonl', 'b.jsonl'];
+  const samples = names.map((name) => ({ ...events, dir: '/', name }));
+  const { session } = await openPage({
+    samples,
+    sessions: [used({ files: ['/a.jsonl', '/b.jsonl'], changed: ['/b.jsonl'] })],
+  });
+  const [first, other] = session.files as [FileTab, FileTab];
+  const said = () => banner('since')?.querySelector('span')?.textContent;
+  expect(banner('since')).toBeNull();
+  session.choose({ files: [first.info.id, other.info.id], before: null, last: first.info.id });
+  expect(said()).toBe(`b.jsonl · ${SINCE}`);
+  session.standAt(other);
+  expect(said()).toBe(`b.jsonl · ${SINCE}`);
+  button('Close', banner('since') as HTMLElement).click();
+  expect(banner('since')).toBeNull();
+  session.standAt(first);
+  expect(banner('since')).toBeNull();
+});
+
+it('the note about a changed file follows the first row, and is not said twice', async () => {
+  const names = ['a.jsonl', 'b.jsonl'];
+  const both = names.map((name) => `/${name}`);
+  const { session } = await openPage({
+    samples: names.map((name) => ({ ...events, dir: '/', name })),
+    sessions: [used({ files: both, changed: both })],
+  });
+  const [first, other] = session.files as [FileTab, FileTab];
+  session.choose({ files: [first.info.id, other.info.id], before: null, last: first.info.id });
+  const text = banner('since')?.querySelector('span') as HTMLElement;
+  expect(text.textContent).toBe(`a.jsonl · ${SINCE}`);
+  const watcher = new MutationObserver(() => {});
+  watcher.observe(text, { childList: true, characterData: true, subtree: true });
+  session.emit('files');
+  expect(watcher.takeRecords()).toEqual([]);
+  session.standAt(other);
+  expect(text.textContent).toBe(`b.jsonl · ${SINCE}`);
+  expect(watcher.takeRecords()).not.toEqual([]);
+  watcher.disconnect();
 });
 
 it('the note about a changed file goes', async () => {
@@ -451,7 +484,7 @@ it('an empty list offers a first record', async () => {
   expect(button()?.textContent).toBe('Insert record');
   button()?.click();
   expect(insert).toHaveBeenCalledExactlyOnceWith(null);
-  // Not where the reason is another one, in an object, and with `--read-only`.
+  // Not where the reason is another one, and not in an object.
   const { place } = session;
   if (place) place.failed = { code: 'read_failed', message: 'The file cannot be read.' } as never;
   nothing = 'failed';
@@ -465,9 +498,6 @@ it('an empty list offers a first record', async () => {
   kind.mockRestore();
   session.emit('frame');
   expect(button()).not.toBeNull();
-  Object.assign(session.client.hello as object, { readOnly: true });
-  session.emit('frame');
-  expect(button()).toBeNull();
 });
 
 // Spec, section 6: a notice says how many records were added, whichever tab or

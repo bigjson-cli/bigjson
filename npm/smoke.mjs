@@ -8,7 +8,7 @@
 // their names never leave the computer and nothing stays behind.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -267,7 +267,9 @@ async function smoke() {
 	}
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The real path, because that is the one of a module. Else a script that is reached through
+// a link would do nothing, and that would look like a pass.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	smoke().catch((error) => {
 		console.error(error.message);
 		process.exitCode = 1;

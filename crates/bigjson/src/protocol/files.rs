@@ -19,10 +19,6 @@ pub struct HelloAnswer {
     pub version: String,
     /// A random name for this run of the server.
     pub run: String,
-    /// Started with `--read-only`.
-    pub read_only: bool,
-    /// The folders given with `--root`. Empty when there is no such limit.
-    pub roots: Vec<String>,
     pub limits: Limits,
     /// The files that are open already, in the order they were opened.
     pub files: Vec<OpenFile>,
@@ -296,6 +292,12 @@ pub struct OpenFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub indexes: Option<u64>,
+    /// How often it was read again and was another one: a record id, and so a container path,
+    /// leads elsewhere since. What had a name is found by `container.named`. A save is not
+    /// counted, it tells the new ids. Absent: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved: Option<u64>,
 }
 
 /// Whether more of standard input can come.

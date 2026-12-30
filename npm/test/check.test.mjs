@@ -21,6 +21,7 @@ import {
 	checkTree,
 	checkVersions,
 	entriesOf,
+	isolated,
 	kindOf,
 	passed,
 	readPackages,
@@ -495,7 +496,7 @@ test("no network", linux, async (t) => {
 	failed(await checkNoNetwork(of("#!/bin/sh\nexit 3\n"), work), /ended with 3 and no link/);
 	// One that makes no new network, on a machine that has one.
 	const useless = path.join(work, "useless");
-	writeFileSync(useless, '#!/bin/sh\nshift 5\nexec "$@"\n');
+	writeFileSync(useless, '#!/bin/sh\nshift 7\nexec "$@"\n');
 	chmodSync(useless, 0o755);
 	const hasNetwork = Object.values(networkInterfaces())
 		.flat()
@@ -503,6 +504,22 @@ test("no network", linux, async (t) => {
 	if (hasNetwork) {
 		failed(await checkNoNetwork(of(serving()), work, useless), /there was a network/);
 	}
+});
+
+test("a user without any rights gets a network of its own", linux, (t) => {
+	const nobody = ["--reuid=65534", "--regid=65534", "--clear-groups"];
+	const asNobody = (command, args) =>
+		process.getuid() === 0
+			? spawnSync("setpriv", [...nobody, command, ...args], { cwd: "/", encoding: "utf8" })
+			: spawnSync(command, args, { cwd: "/", encoding: "utf8" });
+	// AppArmor can allow such a user and still take the rights away.
+	if (asNobody("unshare", ["-r", "unshare", "-n", "true"]).status !== 0) {
+		t.skip("this machine gives a user without rights no network of its own");
+		return;
+	}
+	const [command, before] = isolated();
+	const run = asNobody(command, [...before, "cat", "/sys/class/net/lo/flags"]);
+	assert.equal(run.stdout.trim(), "0x9", run.stderr);
 });
 
 test("a check that cannot be done does not pass", linux, async (t) => {

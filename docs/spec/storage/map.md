@@ -15,8 +15,6 @@ command line | --clear-cache, --no-cache, --session-dir; the variable BIGJSON_DA
 --session-dir | moves only the sessions; a relative folder counts from the folder of the start; index cache, copies, preferences and secret stay where they are
 --no-cache | a file without a session: no saved index is read or written; the indexes of a session are saved as without it; also for `bigjson export`
 --clear-cache | empties the index cache, the copies outside of sessions and the downloads; without files, --session and --sessions it then ends the program
---read-only | forbids nothing here: preferences are saved and the dialog clears as without it
---root | does not move any folder of bigjson; the copies can be opened whatever it names
 --from-pipe | data is stored as a copy: in the open session, else with the copies, where it is deleted at the end; a list of paths is not stored
 --sessions | lists the sessions of the folder; before that, leftovers in that folder are deleted
 
@@ -356,7 +354,7 @@ R-50 | what lies in the old folders is used when it is copied, while no bigjson 
 ## effects
 E-1 | a session is chosen with `Open` or `Delete…` in the dialog `Storage` | the dialog closes and the switch begins, or the question to delete the session is asked (sessions) | fn storagepanel#showStorage | at A-1
 E-2 | a session is open | its histories take the place of those of the user, and are kept in its state; a new session starts with those that have a star (sessions) | fn session::requests::prefs; session::requests::set_pref | at A-10; A-11; A-12
-E-3 | a dropped file is copied without a session | its copy lies with the copies, and `Save` on it says "This is a copy of a dropped file, and it is deleted after {count:day}. Use Save as." (saving) | fn files::save_as::Files::no_place_to_save | at A-14
+E-3 | a dropped file is copied without a session | its copy lies with the copies, and `Save` on it says "This is a copy of a dropped file. After {count:day}, the next start of bigjson deletes it. Use Save as." (saving) | fn files::save_as::Files::no_place_to_save | at A-14
 E-4 | the disk is full or the folder cannot be written while a dropped file is copied, or the folder of copies is a link | "The file cannot be copied: {error:system}", and nothing of the copy is left (opening) | fn browse::upload::failure
 E-5 | the disk is full while standard input is copied | "There is not enough space for the rest of the piped data. What came until then stays open." (opening); for `bigjson export` "There is not enough space to copy the piped data" (exports) | fn pipe::not_written; pipe::copy_all
 E-6 | a copy is copied into a session and the disk is full | "There is not enough space to copy this file into the session" (sessions) | fn browse::upload::copy_into

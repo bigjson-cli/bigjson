@@ -67,24 +67,14 @@ test('exports an array', async ({ page, run }, testInfo) => {
 });
 
 test('downloads the matches', async ({ page, run }, testInfo) => {
-  const files = [twoThousand()];
-  for (const args of [[], ['--read-only']]) {
-    const program = await run({ files, args });
-    await openPage(page, program);
-    const found = await filtered(page);
-    const readOnly = args.length > 0;
-    await expect(exportButton(page)).toHaveCount(readOnly ? 0 : 1);
-    await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveCount(
-      readOnly ? 0 : 1,
-    );
-    const download = page.waitForEvent('download');
-    await dialog(page).getByRole('button', { name: 'Download' }).click();
-    const file = testInfo.outputPath(`download-${readOnly}.jsonl`);
-    await (await download).saveAs(file);
-    expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
-    await expect(dialog(page)).toHaveCount(0);
-    await program.stop();
-  }
+  await openPage(page, await run({ files: [twoThousand()] }));
+  const found = await filtered(page);
+  const download = page.waitForEvent('download');
+  await dialog(page).getByRole('button', { name: 'Download' }).click();
+  const file = testInfo.outputPath('download.jsonl');
+  await (await download).saveAs(file);
+  expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
+  await expect(dialog(page)).toHaveCount(0);
 });
 
 test('asks before it replaces', async ({ page, run }, testInfo) => {
@@ -103,6 +93,24 @@ test('asks before it replaces', async ({ page, run }, testInfo) => {
 });
 
 // ------------------------------------------ what the reviews of the server found
+
+test('a question with a long name keeps its buttons in sight', async ({ page, run }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await filtered(page);
+  const name = `${'a'.repeat(234)}.jsonl`;
+  const path = testInfo.outputPath(name);
+  writeFileSync(path, 'mine');
+  await writeTo(page, path);
+  await exportButton(page).click();
+  const question = page.getByRole('dialog', { name: exportTexts.replaceTitle(name) });
+  await expect(question).toBeVisible();
+  const [scrolled, shown] = await question.evaluate((element) => [element.scrollWidth, element.clientWidth]);
+  expect(scrolled).toBe(shown);
+  for (const button of await question.getByRole('button').all()) {
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+});
 
 test('a download has the name that the page suggests', async ({ page, run }, testInfo) => {
   const path = testInfo.outputPath('events.log');

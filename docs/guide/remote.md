@@ -10,17 +10,17 @@ cargo xtask gen --records 1000 --out events.jsonl
 
 **Nothing leaves your computer.** bigjson has no accounts, no telemetry and no update check, and makes no connection to anywhere. The page talks only to the bigjson that served it.
 
-With `--host`, you let other computers on a network reach it. See below.
+With `--host`, you let other computers on a network reach it. Use [SSH](#through-ssh-recommended) instead when you can.
 
 ## Through SSH (recommended)
 
 Run bigjson on the server with `--no-open`, forward its port with SSH, and open the printed link on your own computer.
 
 ```sh not run: needs a server
-ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --read-only --no-open --port 4191 /var/log/app.jsonl'
+ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-With `-t`, bigjson on the server ends when the connection does, also when the network fails. Leave out `--read-only` when you want to edit, and save often: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
+With `-t`, bigjson on the server ends when the connection does, also when the network fails. Save often: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
 
 ```sh
 bigjson --no-open --port 4191 events.jsonl
@@ -34,7 +34,12 @@ bigjson takes the first free port from 4191 to 4290 on `127.0.0.1`, or the port 
 
 ## `--host`
 
-`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. **Anyone on the network who has the link can then reach your files**, and the connection is not encrypted. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
+The safer way to reach bigjson from another computer is the SSH tunnel above: bigjson then listens on `127.0.0.1` alone.
+
+`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer.
+
+- **Nothing but the key in the link keeps other computers out. There is no password.** Whoever has the link can list every folder, open every file that you can read, and change or write files wherever you can write. No option limits that.
+- **The link is `http://`, and not encrypted.** Whoever can read the traffic of the network can read the key and the records.
 
 ```sh not run: opens a port to the network
 bigjson --host 0.0.0.0 --no-open events.jsonl
@@ -42,19 +47,11 @@ bigjson --host 0.0.0.0 --no-open events.jsonl
 
 Over such a link, a dropped file is matched by name, size and time only, and you confirm it.
 
-## Limit what the page can reach
+## What the page can reach
 
-`--root <DIR>` limits everything to that folder: browsing, opening, saving and exporting. Give it more than once for more folders. A symbolic link that leads outside does not open. bigjson's own copies and the open session are always allowed.
+The page can open every file that your user can read, and save to every file that your user can write. No option limits that. To allow less, start bigjson as a user who may do less.
 
-```sh
-bigjson --root . events.jsonl
-```
-
-`--read-only` means that bigjson writes to none of your files, and an export can only be downloaded. bigjson still writes its own: settings with the recent files, and for large files the index cache (`--no-cache` turns that off).
-
-```sh
-bigjson --read-only --root . events.jsonl
-```
+bigjson also writes files of its own: settings with the recent files, and for large files the index cache (`--no-cache` turns that off).
 
 ## The terminal
 
