@@ -1145,7 +1145,9 @@ it('a preview shows the first three', async () => {
   const view = await openAndCount(tab, [], '$bytes > 0');
   const preview = async (action: BulkAction) => {
     const { samples, ...facts } = await tab.ask('bulk.preview', { view: view.id, action });
+    const tooLarge = action.op === 'delete' ? undefined : 0;
     expect(facts).toMatchObject({ count: 6, complete: true });
+    expect(facts.tooLarge).toBe(tooLarge);
     expect(samples.map(({ id, number }) => [id, number])).toEqual([
       [ids[1], 2],
       [id, null],
@@ -1451,6 +1453,10 @@ describe('limits are those of the program', () => {
     ];
     const { tab } = start([{ ...file, content } as SampleFile]);
     const view = await openAndCount(tab, [], '$key == "fits" or $key == "above"');
+    const preview = (action: BulkAction) => tab.ask('bulk.preview', { view: view.id, action });
+    expect(await preview({ op: 'set', path: '.', text: '[]' })).toMatchObject({ count: 2, tooLarge: 1 });
+    expect(await preview({ op: 'delete' })).not.toHaveProperty('tooLarge');
+    expect(countOf(tab, view)).toMatchObject({ matched: 2, checked: 2, skipped: 0 });
     await bulk(tab, view, { op: 'set', path: '.', text: '[]' });
     expect((await read(tab)).map(({ state }) => state)).toEqual(['edited', undefined]);
   }, 30_000);

@@ -67,6 +67,9 @@ pub(crate) struct PendingNow {
     pub count: u64,
     pub is_undoable: bool,
     pub is_redoable: bool,
+    /// The `rev` of the last step with which a bulk change came or went. A profile of an older
+    /// state is out of date: see [`Files::profile_again`].
+    pub bulk_rev: u64,
     /// A save runs. This stops it.
     pub saving: Option<Cancel>,
 }
@@ -89,6 +92,7 @@ impl FilePending {
                 count: 0,
                 is_undoable: false,
                 is_redoable: false,
+                bulk_rev: 0,
                 saving: None,
             }),
         }
@@ -417,13 +421,15 @@ impl Files {
         });
         let (before, now) = {
             let mut now = lock(&file.pending.now);
+            let rev = now.rev + 1;
             let next = PendingNow {
                 overlay: steps.overlay(),
-                rev: now.rev + 1,
+                rev,
                 first_rev: now.first_rev,
                 count: steps.count() as u64,
                 is_undoable: steps.can_undo(),
                 is_redoable: steps.can_redo(),
+                bulk_rev: if applied.is_bulk { rev } else { now.bulk_rev },
                 saving: None,
             };
             (std::mem::replace(&mut *now, next.clone()), next)
@@ -533,6 +539,12 @@ pub(crate) fn refused(refused: Refused) -> Failure {
 pub(crate) fn pretend(file: &File, count: u64, rev: u64) {
     let mut now = lock(&file.pending.now);
     (now.count, now.rev) = (count, rev);
+}
+
+/// Stands in for a bulk change, with this `rev`.
+#[cfg(test)]
+pub(super) fn pretend_bulk(file: &File, rev: u64) {
+    lock(&file.pending.now).bulk_rev = rev;
 }
 
 /// As a save that runs until the result is dropped.

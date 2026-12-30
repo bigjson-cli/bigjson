@@ -1,20 +1,25 @@
 //! The first outputs of an export, as a text.
 
 use std::borrow::Cow;
+use std::sync::{LazyLock, Mutex};
 
 use super::now::{is_left_out, look, text_of_new};
 use super::{First, Made, Maker, Matching, Preview};
 use crate::cancel::Cancel;
-use crate::container::Container;
+use crate::container::{Container, LongRecords, Walk};
 use crate::error::Error;
 use crate::limits::{TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES};
 use crate::overlay::Laid;
-use crate::pass::{Candidate, read_record};
+use crate::pass::{Candidate, read_into, read_record};
 use crate::rows::{Row, RowOf, RowsInOrder};
 use crate::scan::decode_string;
 use crate::source::ReadAt;
 use crate::span::Span;
 use crate::table::Frame;
+
+/// The places for the long records of all previews. Each reads one record after the other, and
+/// there can be some at once. Whoever has a place here asks for no other one here.
+pub(super) static ROOM: LazyLock<(Mutex<()>, LongRecords)> = LazyLock::new(Default::default);
 
 /// Stands at the end of a text that was cut.
 const CUT: &str = "…";
@@ -153,9 +158,17 @@ impl Reader {
         if text.len() > TESTED_RECORD_MAX_BYTES || !has_short_name {
             return maker.make_beginning(&candidate, (source, text), most, out, cancel);
         }
-        read_record(source, text, &mut self.text, cancel)?;
+        let (alone, long) = &*ROOM;
+        let how = Walk {
+            cancel,
+            alone,
+            long,
+        };
+        let mut held = how.hold_for(text.len())?;
+        let memory = held.memory(&mut self.text, text.range().len());
+        read_into(source, text.start, memory, cancel)?;
         let candidate = Candidate {
-            text: Some(&self.text),
+            text: Some(memory),
             ..candidate
         };
         maker.make(&candidate, out, cancel)

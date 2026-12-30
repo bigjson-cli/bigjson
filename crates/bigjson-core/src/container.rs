@@ -280,6 +280,17 @@ impl Kept {
 /// the system, and can hold some for each thread.
 const PIECE_ROOM_BYTES: usize = (TESTED_RECORD_MAX_BYTES + MIB) as usize;
 
+/// The address space to ask for when a text of so many bytes is read or made outside of these
+/// places. That of a long one is as large as a piece here, so that it goes back to the system
+/// as soon as it is dropped.
+pub(crate) fn room_for(bytes: usize) -> usize {
+    if bytes as u64 > LONG_RECORD_ABOVE_BYTES {
+        bytes.max(PIECE_ROOM_BYTES)
+    } else {
+        bytes
+    }
+}
+
 /// A piece of memory. Dropped, it is kept for the next one, or goes when nobody is at work.
 #[derive(Debug)]
 pub(crate) struct Piece<'a> {
@@ -860,6 +871,17 @@ mod tests {
 
     fn in_memory(bytes: u64) -> usize {
         usize::try_from(bytes).expect("it is in memory")
+    }
+
+    /// The C library of Linux keeps what is freed in pieces up to 32 MiB.
+    #[test]
+    fn a_long_text_does_not_stay_with_its_thread() {
+        let long = in_memory(LONG_RECORD_ABOVE_BYTES);
+        assert_eq!(room_for(long), long);
+        assert!(room_for(long + 1) as u64 > 32 * MIB);
+        let most = 2 * PIECE_ROOM_BYTES;
+        assert_eq!(room_for(most), most);
+        assert_eq!(room_for(0), 0);
     }
 
     #[test]
