@@ -19,12 +19,12 @@
 | What becomes of the stages of a session? | The way to the shown stage becomes the filter. Every stage stays in the session and stands in `Recent`. Nothing is deleted |
 | One list over several files: where? | In the page, over one view for each file near the screen |
 | Can the popup and the bar be used before the files? | Yes. Packages v1 to v12 make a whole that can be released. n1 to n8 come after |
-| What of phase 4 comes first? | c1 at once, then c2. s3 waits for v11. See "Phase 4 beside it" |
+| What of phase 4 comes first? | c1 at once, then c2. s3 waits for v10. See "Phase 4 beside it" |
 | Is anything slow? | No: see the numbers below |
 
 ## What was tried before this plan was written
 
-The seams were built in a scratch copy of `d1113f8`, which is thrown away. All numbers are from Linux with 4 cores, the release build and the real program unless a row says otherwise.
+The seams were built in scratch copies of `d1113f8` and `b9ed002`, which are thrown away. All numbers are from Linux with 4 cores, the release build and the real program unless a row says otherwise.
 
 | What | Result |
 |---|---|
@@ -45,16 +45,21 @@ The seams were built in a scratch copy of `d1113f8`, which is thrown away. All n
 | 500 files of which only the last one matches | 1 view is opened when the counts are known, 500 when they are not |
 | **One field list for 500 files** | 145 ms; for one file it equals today's profile |
 | `cargo clippy` over the core and the program | clean, after `wanted` was put into a `Box`: `enum Look` in `saved_sessions.rs` had become too large |
+| **A bulk change, until the new count is there**, with the size of the matches | 99,961 events: 427 ms, before 415 ms. 1,000,000 short records: 2.7 s, before 3.1 s. When the size of each changed record is asked for alone: 983 ms and 8.2 s, and two tests of `changed_views` fail |
+| **From a key in the search to the first rows**, 500 files, 163 MB, over the socket without drawing | a common word: 351 ms, 300 of them the pause. A word that only the last file has: 923 ms and 2 views when the page waits for the counts, 1,070 ms and about 150 views when it does not |
+| The joined list with 3,000 random lists, in which files fail and jumps cross the looks ahead | every record that can be read, once and in order, down and up; it always ends |
+| Steps over three files, 3,000 random runs of 30 steps | each step is taken back whole, and no other with it |
 | The new texts against the dictionary | pass with the changes of "Words" |
 
 **Learned on the way**
 
 - The design of the popup names `count(tags) >= 2` as an example. The language refuses it: `count` takes a list and a condition. Every text of ours says `count(tags, . == "a") >= 2`.
-- **The size of the matches** differed at first between a chunk that was read and one that an index answered: an index knows where records start, not where they end. Now a record counts from its start to the start of the next one in its chunk, and the last one to the end of its text. All tests of the pass then agree but one, whose fixed limit counts the bytes of `Checked`.
+- **The size of the matches** differed at first between a chunk that was read and one that an index answered: an index knows where records start, not where they end. Now a record counts from its start to the start of the next one in its chunk, and the last one to the end of its text. All tests of the pass then agree but one, whose fixed limit counts the bytes of `Checked`. The sizes of the records that a change has turned come from **one** `pick` for each chunk.
 - Another request of the same tab replaces an `analyze` that is on its way. The lists under the boxes would so end the check of the draft: they need a lane of their own.
 - The completion offers no field behind a comparison yet.
 - An `analyze` that was replaced rejects with `cancelled`. Whoever asks has to catch it.
-- **The compiler does not say that a new field of a session is not written.** `content.rs` takes it out of what is kept as unknown, so it would be lost at the next save.
+- **The compiler does not say that a new field of a session is lost.** There are four places: `content.rs` reads it, `content.rs` writes it, `Current::show` in `session/saved.rs` copies it from the message of the page, and the paths in it have to follow when a file moves or leaves. See the pitfall of v2.
+- **A search of `Windows` that fails calls nobody.** A list that waits for the call hangs: the joined list has to look whether the search still runs.
 
 **Not tried:** the popup with its real look; the session, the choice and the joined list together in the real page; editing in the joined list; an export of several views; a tally with a schema; a file that changes while it is counted; Firefox and WebKit.
 
@@ -94,52 +99,55 @@ The seams were built in a scratch copy of `d1113f8`, which is thrown away. All n
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **v1** Tree and search in the core | core: new `src/cond/form.rs`, `src/cond.rs`, `src/cond/{chain,complete,eval,facts,program,tree}.rs`, `src/cond/chain/`, `src/cond/columns/plan.rs`, `src/cond/pattern.rs` (a test), `benches/stages.rs`, new `tests/{form,search}.rs`, `tests/{stages_property,usage_stages}.rs`; in the program one line each in `src/session/{chain,stages}.rs` and `tests/stages.rs`; the Conditions reference and its cases, both copies | p4-s2, 5-p1 | Opus: a wrong tree changes what a filter means | `claude/v1-core` |
-| **v2** Protocol and server | the program: `src/protocol.rs`, `src/protocol/`, `src/session/{analyze,chain,export,requests,saved}.rs`, `src/session/saved/`, `src/saved_sessions/`, `src/saved_sessions.rs`, `src/files.rs`, `src/files/{convert,switch}.rs`, `src/stages.rs`, `src/stages/`, `src/prefs.rs`, `src/server/work.rs`; `tests/{protocol,support,typescript}/`, `tests/{analyze,chains,prefs,sessions,filter}.rs`; the generated `web/src/protocol/`; one line each in `web/src/demo/{server,shapes}.ts`, so that the page compiles | v1, p4-c1 | Opus: the state of a session is the user's work | `claude/v2-server` |
-| **v3** The demo server | `web/src/demo/`: new `form.ts`, new `handlers/tally.ts`, `handlers/{analyze,view,profile}.ts`, `query.ts`, `stages.ts`, `shapes.ts`, `server.ts`, `sessions.ts`, `limits.ts`; their tests; new `web/test/{demo-form,demo-search,demo-tally}.test.ts`; `web/contract/` | v2 | Opus: the page is built on it, and it has to say what the program says | `claude/v3-demo` |
-| **v4** Seams in the page, words | new `web/src/{filtertext,filterdraft}.ts` with tests; `web/src/{session,files,savestate,layers,limits}.ts` with tests; stubs `web/src/{filterpopup,codefield,filtertree,filterlists,filterhelp,searchbar,viewmenu,found}.ts` and `web/src/styles/{popup,tree,lists,bar}.css`; `web/index.html`, `web/demo.html`; `crates/bigjson-text/` | v3, l6a, 5-o, 5-p2, the owner's answer to question 1 | Opus: it touches the core of the page | `claude/v4-page-seams` |
+| **v1** Tree and search in the core | core: `src/limits.rs`, new `src/cond/form.rs`, `src/cond.rs`, `src/cond/{chain,complete,eval,facts,program,tree}.rs`, `src/cond/chain/`, `src/cond/columns/plan.rs`, `src/cond/pattern.rs` (a test), `benches/stages.rs`, new `tests/{form,search}.rs`, `tests/{stages_property,usage_stages}.rs`; in the program one line each in `src/session/{chain,stages}.rs` and `tests/stages.rs`; `fuzz/src/conditions.rs` (two lines); the Conditions reference and its cases, both copies | p4-s2, 5-p1 | Opus: a wrong tree changes what a filter means | `claude/v1-core` |
+| **v2** Protocol and server | the program: `src/protocol.rs`, `src/protocol/`, `src/session/{analyze,chain,changes,export,query,saved,stages,tab}.rs`, `src/session/saved/`, `src/saved_sessions/`, `src/saved_sessions.rs`, `src/files/{convert,restore,switch}.rs`, `src/stages.rs`, `src/stages/`, `src/prefs.rs`, `src/server/work.rs`; `tests/{protocol,support,typescript}/`, `tests/{analyze,bulk,chains,prefs,sessions,stages}.rs`; beside p4-c1 the few lines that a new message needs in `src/files.rs`, `src/session/requests.rs` and `tests/{filter,requests}.rs`; core: `src/overlay/changes.rs`, `src/overlay/changes/steps.rs`, `tests/usage_bulk.rs`; the generated `web/src/protocol/`; one line each in `web/src/demo/{server,shapes}.ts`, so that the page compiles | v1 | Opus: the state of a session is the user's work | `claude/v2-server` |
+| **v3** The demo server | `web/src/demo/`: new `form.ts`, new `handlers/tally.ts`, `handlers/{analyze,changes,export,view,profile}.ts`, `query.ts`, `stages.ts`, `shapes.ts`, `server.ts`, `sessions.ts`, `limits.ts`; their tests; new `web/test/{demo-form,demo-search,demo-tally}.test.ts`; `web/contract/` | v2 | Opus: the page is built on it, and it has to say what the program says | `claude/v3-demo` |
+| **v4** Seams in the page, words | new `web/src/{filtertext,filtervalue,filterdraft,wanted}.ts` with tests; `web/src/{session,files,savestate,layers,limits}.ts` with tests; stubs `web/src/{filterpopup,codefield,filtertree,filterlists,filterhelp,searchbar,viewmenu,found}.ts` and `web/src/styles/{popup,tree,lists,bar}.css`; `web/index.html`, `web/demo.html`; `crates/bigjson-text/` | v3, l6a, 5-o, 5-p2, the owner's answer to question 1 | Opus: it touches the core of the page | `claude/v4-page-seams` |
 | **v5** The popup with Code | `web/src/{filterpopup,codefield}.ts`, `web/src/styles/popup.css` (stubs); new `web/test/{filterpopup,codefield}.test.ts` | v4 | Opus: focus, undo and answers that cross | `claude/v5-popup` |
 | **v6** Tree | `web/src/filtertree.ts`, `web/src/styles/tree.css` (stubs); new `web/test/filtertree.test.ts` | v4 | Opus: many small states, and an edit must never change another row | `claude/v6-tree` |
 | **v7** Suggested, Recent, Syntax | `web/src/{filterlists,filterhelp}.ts`, `web/src/styles/lists.css` (stubs); new `web/test/{filterlists,filterhelp}.test.ts` | v4 | Sonnet: lists with their rules written down | `claude/v7-lists` |
 | **v8** The bar and its menu | `web/src/{searchbar,viewmenu}.ts`, `web/src/styles/bar.css` (stubs); `web/src/{layout,panels,sidebar,statusbar,help,rowactions,bulk,bulkedit}.ts`; `web/src/styles/{filter,layout,panels}.css`; deletes `web/src/{filterbar,suggestbar,viewbar}.ts`; their tests; `web/e2e/`; `web/design/steps.ts`, `design/` | v5, v6, v7 | Opus: it takes the old controls away, and nothing may be lost with them | `claude/v8-bar` |
 | **v9** What was found, in the row | `web/src/found.ts` (stub); `web/src/{render,dataview,marks,markworker}.ts`, `web/src/styles/data.css`; new `web/test/found.test.ts`, `web/test/{render,states,marks,markworker}.test.ts` | v4 | Opus: it runs for each row while the user scrolls | `claude/v9-found` |
-| **v10** The stages go | `web/src/{session,files,savestate,stages,bulk,pending,recordeditor,saveas,statusbar,help,dataview,scroller,rowactions,indexpanel,panels,layout,filterlists,bulkedit}.ts`; deletes `web/src/{stagebar,stagespanel}.ts`, `web/src/styles/stages.css`; their tests; `web/e2e/{stages,stages-queries}.spec.ts` | v8, v9 | Opus: the user's filters must survive | `claude/v10-stages` |
-| **v11** The program lets go of them | the program: `src/session/{stages,requests}.rs`, `src/stages.rs`, `src/protocol/{stages,requests,events}.rs`; the generated types; `web/src/demo/{stages,shapes}.ts`, `web/src/demo/handlers/stages.ts`; tests | v10 | Sonnet: it removes two requests | `claude/v11-less` |
+| **v10** The stages go | `web/src/{session,files,savestate,wanted,stages,bulk,pending,recordeditor,saveas,statusbar,help,dataview,scroller,rowactions,indexpanel,panels,layout,filterlists,bulkedit}.ts`; deletes `web/src/{stagebar,stagespanel}.ts`, `web/src/styles/stages.css`; their tests; `web/e2e/{stages,stages-queries}.spec.ts` | v8, v9 | Opus: the user's filters must survive | `claude/v10-stages` |
+| **v11** The program lets go of them | the program: `src/session/{stages,requests,tab}.rs`, `src/stages.rs`, `src/protocol/{stages,requests,events}.rs`; the generated types; `web/src/demo/{stages,shapes}.ts`, `web/src/demo/handlers/stages.ts`; tests | v10, n1 | Sonnet: it removes two requests | `claude/v11-less` |
 | **v12** Joining one | new `web/e2e/{popup,simple-view}.spec.ts`, `web/contract/`, `README.md`, the UI reference (new section 23), `design/parts/SimpleView.html` | v11 | Opus: its faults lie between two programs | `claude/v12-joining` |
 
 ### Part two: the files in view
 
 | Package | Files it owns | Needs on `main` | Model | Branch |
 |---|---|---|---|---|
-| **n1** Counts of many files | core: `src/pass.rs`, `src/pass/`, `tests/{pass_property,pass_changes,usage_pass}.rs`; the program: new `src/session/tally.rs`, `src/session/filter.rs`, `src/session/filter/`, `src/session.rs`, `src/session/{requests,tab}.rs`; new `tests/tally.rs` | v11 | Opus: passes, tabs and files that grow | `claude/n1-tally` |
-| **n2** The choice | new `web/src/{chosen,scope,tallies}.ts`; `web/src/{session,files,savestate,sidebar,topbar,searchbar}.ts`, `web/src/styles/panels.css`; their tests | v12, p4-s3 | Opus: it changes to whom a filter belongs | `claude/n2-choice` |
-| **n3** One list | new `web/src/{joined,rowkey}.ts`; `web/src/{dataview,scroller,lines,statusbar,banner,session,files}.ts`, `web/src/styles/data.css`; their tests | n1, n2, p4-f1, p4-f2 | Opus: the most delicate part of the page | `claude/n3-joined` |
-| **n4** The fields of several files | core: `src/profile.rs`, `src/profile/sample.rs`, new `tests/usage_profile_lists.rs`; the program: `src/files/profiles.rs`, `src/session/requests.rs`, `tests/requests.rs`; `web/src/demo/{profile.ts,handlers/profile.ts}`; `web/src/{sidebar,filterlists,session,files}.ts` | n3, p4-c2 | Opus: shares that are not right look right | `claude/n4-fields` |
-| **n5** Changes in several files | new `web/src/filesteps.ts`; `web/src/{changes,pending,editing,recordeditor,rowactions,saveas,bulkedit,help,session,files}.ts`; their tests | n6, p4-q | Opus: the user's work | `claude/n5-changes` |
-| **n6** An export of several files | the program: `src/session/export.rs`, `src/export.rs`, `src/export/`, `src/session/query.rs`, `tests/export.rs`; `web/src/{bulk,session}.ts`, `web/src/demo/handlers/export.ts`; their tests | n4, question 2 | Opus: one file out of many, and a query that counts over all | `claude/n6-export` |
+| **n1** Counts of many files | core: `src/pass.rs`, `src/pass/`, `tests/{pass_property,pass_changes,usage_pass}.rs`; the program: new `src/session/tally.rs`, `src/session/filter.rs`, `src/session/filter/`, `src/session.rs`, `src/session/{requests,tab}.rs`; new `tests/tally.rs` | v2, p4-c1 | Opus: passes, tabs and files that grow | `claude/n1-tally` |
+| **n2** The choice | new `web/src/{chosen,scope,tallies}.ts`; `web/src/{session,files,savestate,sidebar,topbar,searchbar}.ts`, `web/src/styles/panels.css`; their tests | v12, p4-f1 | Opus: it changes to whom a filter belongs | `claude/n2-choice` |
+| **n3** One list | new `web/src/{joined,rowkey}.ts`; `web/src/{dataview,scroller,lines,statusbar,banner,session,files}.ts`, `web/src/styles/data.css`; their tests | n1, p4-f2; it starts from the branch of n2 | Opus: the most delicate part of the page | `claude/n3-joined` |
+| **n4** The fields of several files | core: `src/profile.rs`, `src/profile/sample.rs`, new `tests/usage_profile_lists.rs`; the program: `src/files/profiles.rs`, `src/session/{analyze,requests}.rs`, `tests/{analyze,requests}.rs`; `web/src/demo/{profile.ts,handlers/{analyze,profile}.ts}`; `web/src/{sidebar,filterlists,session,files}.ts` | n3, p4-c2 | Opus: shares that are not right look right | `claude/n4-fields` |
+| **n5** Changes in several files | new `web/src/filesteps.ts`; `web/src/{changes,pending,editing,recordeditor,rowactions,saveas,bulkedit,viewmenu,help,session,files}.ts`; their tests | n6, p4-q, question 4 | Opus: the user's work | `claude/n5-changes` |
+| **n6** An export of several files | first half, the program: `src/session/export.rs`, `src/export.rs`, `src/export/`, `src/session/query.rs`, `tests/export.rs`. Second half, the page: `web/src/{bulk,session}.ts`, `web/src/demo/handlers/export.ts`; their tests | first half: v11, question 2. Second half: n4 | Opus: one file out of many, and a query that counts over all | `claude/n6-export-program`, `claude/n6-export` |
 | **n7** A check over several files | `web/src/{schemacheck,schemapanel,tallies}.ts`, `web/src/styles/schema.css`; their tests; the program: `src/session/tally.rs`, `tests/tally.rs` | n5, p4-j | Opus: each file has a schema of its own | `claude/n7-check` |
 | **n8** Joining two | new `web/e2e/files-in-view.spec.ts`, `web/contract/`, `README.md`, the UI reference (section 23), `design/parts/` | n7 | Opus: as v12 | `claude/n8-joining` |
 
 ```text
 p4-s2, 5-p1, l6a, 5-o, 5-p2 on main; question 1 answered
 
-  v1 core ----+
-              +--> v2 server --> v3 demo --> v4 seams of the page --+--> v5 popup, Code --+
-  p4-c1 ------+                                                     +--> v6 Tree ---------+--> v8 the bar --+
-    |                                                               +--> v7 lists --------+                 |
-    +--> p4-c2 (beside all of this)                                 +--> v9 in the row ---------------------+
-                                                                                                            |
-  v10 the stages go (after v8 and v9) <---------------------------------------------------------------------+
-    +--> v11 the program lets go --+--> v12 joining one: can be released
-                                   +--> n1 tally
-                                   +--> p4-s3 --> p4-d --> p4-w --> p4-f1, p4-f2 --> p4-j --> p4-q
+  v1 core --> v2 server --> v3 demo --> v4 seams of the page --+--> v5 popup, Code --+
+                |                                              +--> v6 Tree ---------+--> v8 the bar --+
+                |                                              +--> v7 lists --------+                 |
+                |                                              +--> v9 in the row ---------------------+
+  p4-c1 --------+--> n1 tally                                                                          |
+    |  (beside v1, v2)                                                                                 |
+    +--> p4-c2 (beside all of this)                                                                    |
+                                                                                                       |
+  v10 the stages go (after v8 and v9) <----------------------------------------------------------------+
+    +--> v11 the program lets go (after n1) --+--> v12 joining one: can be released
+    |                                         +--> n6, first half (question 2)
+    +--> p4-s3 --> p4-d --> p4-w --> p4-f1, p4-f2 --> p4-j --> p4-q
 
-  n2 the choice (v12, p4-s3)
-    +--> n3 one list (n1, p4-f1, p4-f2) --> n4 fields (p4-c2) --> n6 export --> n5 changes (p4-q)
+  n2 the choice (v12, p4-f1)
+    +--> n3 one list (n1, p4-f2; from the branch of n2, both merged together)
+           --> n4 fields (p4-c2) --> n6 export, second half --> n5 changes (p4-q, question 4)
            --> n7 check over files (p4-j) --> n8 joining two
 ```
 
-At most four run side by side in part one (v5, v6, v7, v9), and beside them p4-c2. In part two the page's `session.ts` is wanted by nearly all, so n3, n4, n6 and n5 follow each other.
+At most four run side by side in part one (v5, v6, v7, v9), and beside them p4-c2 and n1. In part two the page's `session.ts` is wanted by nearly all, so n3, n4, n6 and n5 follow each other.
 
 **Who goes first in a shared file**
 
@@ -147,24 +155,30 @@ At most four run side by side in part one (v5, v6, v7, v9), and beside them p4-c
 |---|---|
 | `web/src/session.ts`, `files.ts`, `savestate.ts` | v4, v10, p4-s3, n2, n3, n4, n6 (`session.ts`), n5 |
 | `web/src/layout.ts`, `panels.ts` | v8, v10, p4-s3 |
+| `web/src/searchbar.ts`, `viewmenu.ts` | v8, p4-f1, n2 (`searchbar.ts`), n5 (`viewmenu.ts`) |
+| `web/src/schemacheck.ts` | p4-s3, p4-w, n7 |
+| `web/src/wanted.ts` | v4, v10 |
 | `web/src/dataview.ts` | v9, v10, p4-f2, n3 |
 | `web/src/bulk.ts`, `rowactions.ts` | v8, v10, p4-f2, n6 (`bulk.ts`), n5 (`rowactions.ts`) |
 | `web/src/statusbar.ts` | v8, v10, p4-f1, n3 |
 | `web/src/sidebar.ts`, `filterlists.ts` | v8 and v7, v10 (`filterlists.ts`), n2 (`sidebar.ts`), n4 |
 | `web/src/render.ts`, `styles/data.css` | v9, p4-f2, n3 |
-| the program's `session/requests.rs`, `files.rs`, `tests/filter.rs` | p4-c1, v2; then `requests.rs`: v11, n1, n4 |
+| the program's `files.rs`, `session/requests.rs`, `tests/{filter,requests}.rs` | p4-c1 and v2 side by side: v2 has a few lines there, and whoever comes second merges. Then `requests.rs`: n1, v11, n4 |
+| the program's `session/tab.rs` | v2 (a test), n1, v11 |
+| the program's `session/analyze.rs`; `session/export.rs`, `query.rs` | v2, then n4; v2, then n6 |
 | the program's `session/filter.rs` | p4-c1, n1, p4-q |
-| `web/src/demo/shapes.ts`, `server.ts` | v2 (one line), v3, v11, p4-s3 |
-| `design/`, `web/design/steps.ts` | v8. v9 leaves them alone: the one of the two that is merged last draws `SimpleSearch` |
+| `web/src/demo/shapes.ts`, `server.ts` | v2 (one line), v3; then v11 (`shapes.ts`) beside p4-s3 (`server.ts`) |
+| `design/`, `web/design/steps.ts` | v8. v9 leaves them alone: the one of the two that is merged last draws `SimpleSearch`. Later p4-f1 and p4-f2: **p4-f2 is merged last** and draws the screens of the check again |
+| `README.md`, `web/contract/` | v12, p4-j, n8: each has parts of its own there, and whoever comes second merges |
 | `crates/bigjson-text/` | l6a, v4. A later package that needs a text of phase 4 or 5 adds it in its own area |
 
 p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merges behind it: nothing else hangs on that order.
 
 ## Phase 4 beside it
 
-**What can start now:** c1 after p4-s2, beside v1, then c2 beside everything. v2 waits for c1, because both have `files.rs` and `session/requests.rs`.
+**What can start now:** c1 after p4-s2, beside v1 and v2, then c2 beside everything.
 
-**What waits:** s3 waits for v11, so that it hangs its hooks on a page without stages. d, w, f1, f2, j and q follow it as in plan 4.
+**What waits:** s3 waits for v10, so that it hangs its hooks on a page without stages. d, w, f1, f2, j and q follow it as in plan 4.
 
 **What changes in plan 4**, by its sections. The coordinator puts these sentences into the plan before s3 starts:
 
@@ -172,7 +186,9 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 |---|---|
 | "Decided in the plan" 14 | The search and the filter narrow a check. `within` has them as links, the search first. There is no stage on the screen |
 | 15 | "Next stage" is gone. A check is still no filter |
-| 25 | **`Check` loses `filter`**, and is split in two. Which records are listed: `isOn`, `show`, `kind`. The schema of the list: `schema`, `isEdited`, `isPartly`. n2 moves the first to the scope and leaves the second with each file. `CheckDraft` stays with the schema |
+| 21 | The engine and the program can still check the members of an object. The page does not offer it: in an object container `Schema` is off (Simple, 8) |
+| 23, 24 | The second line has no name for the schema. `Reading a sample…` stands in the search field, in the place of the count. `Inferred schema · N fields` or `Edited schema · N fields`, with `, partly`, is the head of the drawer |
+| 25 | **`Check` loses `filter`**, and s3 writes it split in two from the start: `CheckView` says which records are listed (`isOn`, `show`, `kind`), `CheckSchema` the schema of the list (`schema`, `isEdited`, `isPartly`). `Check` is both. So n2 can move the first to the scope and leave the second with each file, and `schemacheck.ts` stays as w has made it. `CheckDraft` stays with the schema |
 | 26 | Stays, for each file |
 | 28 | `Filter by this`, a suggestion and a filter of the history narrow the check and do not end it. A click on a field opens the popup, also in a check. `Show in context` ends search, filter and check together |
 | 29 | `Bulk edit` is off in a check and says `not in a schema check` (Simple, 6). **This is against package q of plan 4:** see question 3 |
@@ -181,10 +197,11 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 | 32 | Places with an own schema go last from a state that is too large. What it says of stages holds for the kept trees |
 | "Seams", TypeScript, `schemacheck.ts` | `newCheck(filter)`, `offCheck`, the field `filter` and the last sentence of `CheckHost.open` go. `specOf(check, within)` stays: `within` are the links of the search and the filter |
 | "Seams", TypeScript, hooks | Written anew on the `main` that has v10. The elements `modes`, `schema-bar` and `edit-schema` of the layout do not come: the second line has them, from v8. The hook in `help.ts` goes |
-| Package s3 | Its tests `the filter behind a check is saved`, `another stage has no old filter`, `a check does not count for its stage`, `the slash does nothing during a check` and `a filter ends a check` go. New: `a filter narrows a check`, `the search narrows a check` |
+| Package s3 | Its tests `the filter behind a check is saved`, `another stage has no old filter`, `a check does not count for its stage`, `the slash does nothing during a check` and `a filter ends a check` go. New: `a filter narrows a check`, `the search narrows a check`, `the two halves of a check` |
 | Package w | `off goes back to the filter` becomes `off leaves search and filter as they are`. `a stage under a check` goes |
-| Package f1 | Its files are `schemapanel.ts`, `styles/schema.css`, `statusbar.ts` and their tests. `suggestbar.ts`, `sidebar.ts` and `stagebar.ts` go from its list. The texts of the bar are those of Simple, 2 and 5: `N do not fit · P%`, in the search field. Task 1 is `the button changes the line`, for the second line that v8 has made |
-| Package f2 | The empty messages: `Every match fits the schema` when a search or a filter is on. The button is `Show all records`. A reason and what the search has found stand in one place: the reason wins |
+| Package f1 | **It makes the check visible in the bar.** Its files are `searchbar.ts`, `viewmenu.ts`, `schemapanel.ts`, `styles/{bar,schema}.css`, `statusbar.ts`, their tests, and `design/`. `suggestbar.ts`, `sidebar.ts` and `stagebar.ts` go from its list, and `filterbar.ts` is no more. The texts of the bar are those of Simple, 2 and 5 |
+| Package f1, task 1 | `the button changes the line`: `Schema` turns the check on and off, with the accent. The count says `N do not fit · P%`, `N fit · P%`, `N so far`. The second line has `Does not fit` and `Fits`, the kind with `×`, `Edit schema` and `×`. `the switch is off without a list` becomes `the button is off without a list`: also in an object container. New: `the menu knows a check`: `Bulk edit` is off with `not in a schema check`, or what question 3 says. `next stage waits` and `a field does nothing during a check` go |
+| Package f2 | The empty messages: `Every match fits the schema` when a search or a filter is on. The button is `Show all records`. A reason and what the search has found stand in one place: the reason wins. It is merged after f1 and draws the screens of the check in `design/` |
 | Package j | `checks a stage` becomes `checks what search and filter leave`: every combination equals the command line with `and` |
 | Package q | Waits for question 3 |
 
@@ -197,13 +214,13 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 3. **A row** has a path, a name with `$`, or one function around one of them at its left, and the same or one value at its right. Everything else is code. `1 == a` is code too: its field is not at the left.
 4. **The values of `in` come one by one**, and each value of text also without its quotes. So the page needs not to read a list or a string.
 5. **More than 500 nodes give no tree.** The page sees it by itself: it has asked for the tree, the text has no error and is not empty, and there is none.
-6. **After an edit in the tree the boxes stay as they were drawn.** The answer of the server says only whether the text is right. The tree of the server is taken when the user opens the view, comes from Code, undoes a step or adds a filter. Otherwise a level would vanish while somebody fills it.
+6. **After an edit in the tree the boxes stay as they were drawn.** The answer of the server says only whether the text is right. The tree of the server is taken only for a text that has none yet: the applied filter, a text that was typed in Code, a filter that a list adds. Otherwise a level would vanish while somebody fills it. So a look into Code and back keeps an unfinished row, and a step that is taken back brings the tree that it had.
 7. **A field box that holds more than a field** makes a text that reads as another tree. After each answer the page compares its own rows with those of the server: `field`, `op` and the number of values, in order. The first that differs is marked, with `This is not a field name`, and `Apply` is off.
 8. **A box of code** goes into the text in parentheses after it was edited, and is analyzed once alone. So `a) or (b` cannot change the rows around it. The parentheses go when the text is read again.
-9. **The lists under the boxes ask `analyze` with a small text of their own**, `level == ` with the caret at its end, without `tree`. The program and the session work off this kind in a lane of its own: `Kind::List`.
+9. **The lists under the boxes ask `analyze` with a small text of their own**, `level == ` with the caret at its end, without `tree`. The program and the session work off this kind in a lane of its own: `Kind::List` in `server/work.rs`.
 10. **Fields behind a comparison** come after the values, those of the same type first, also in Code. The 50 best.
-11. **Undo** keeps 200 steps for each list, as long as the page is open. Typing in one box is one step until another box is used.
-12. **The draft, the view of the popup and the unfinished rows** belong to the list, as the draft of the bar does today. `filterView` is a setting. The draft is not in the session; the applied filter is.
+11. **Undo** keeps 200 steps for each list, as long as the page is open. Typing in one box is one step until another box is used. The applied filter, with which a draft starts, is no step, and neither is the layout.
+12. **The draft, the view of the popup and the unfinished rows** belong to the list, as the draft of the bar does today. `filterView` is a setting. The draft is not in the session; the applied filter is. **A draft is "applied"** when it has the same words as the applied filter: white space does not count, or the layout alone would say `Changes not applied`.
 
 **The search**
 
@@ -222,10 +239,10 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 
 **The stages**
 
-22. **When a session or a tab brings a list with stages**, the page asks `stages.text` for the way to the shown stage with the filter in the bar. The answer becomes the filter. The note says: `The stages of this file are one filter now. The others are in Recent.`
+22. **When a session or a tab brings a list whose place names a `stage`**, the page asks `stages.text` for the way to the shown stage with the filter in the bar. The answer becomes the filter. The note says: `The stages of this file are one filter now. The others are in Recent.` The trees stay in the state, but after the first save the place names no `stage` any more, so the note comes once.
 23. **Every stage of the list stands in `Recent`**, below the history, under `Stages of before`, with its name or its text. A click asks `stages.text` for its way and puts that into the draft. A rest is one too: `joined_text` writes it.
-24. **The state of the session keeps the trees as they are**, and writes them back. An older bigjson finds them again. They go when the user removes the file from the session, as today. The page sends them no more; v2 keeps what a message does not name.
-25. **When a way does not fit into one filter** (it is too long or has too many regular expressions), the view opens without a filter, the note says so, and the stage is in `Recent`. A click shows the reason of the server.
+24. **The state of the session keeps the trees as they are**, and writes them back. An older bigjson finds them again. They go when the user removes the file from the session, as today. The page sends them no more. The program keeps the trees that a message does not name already today, and drops only `stage`.
+25. **When a way does not fit into one filter** (it is too long or has too many regular expressions), the view opens without a filter, the note says so, and the stage is in `Recent`. The filter that stood in the bar stays as the draft. A click shows the reason of the server.
 26. **In the protocol** `within`, `stages.get`, `stages.text` and `SessionPlace.stages` stay. `stages.change` and `stages.updated` go with v11. `rest` stays for the kept stages.
 27. **Exports and queries** name a view, and a view has a chain. So one that started from a stage starts from the filter that it became, with the same records. The dialog says `Where` with the search and the filter. The command line knows no stages, and does not change.
 28. **The count and the share** are about all records of the list: `matched` of `checked`. Before, the share was that of the stage above. With the stages this number goes, too.
@@ -233,23 +250,65 @@ p4-q has `session/filter.rs` after n1. When n1 is late, q goes first and n1 merg
 **Several files**
 
 29. **The list is joined in the page, not in the program.** The program would need record ids, change states, saves, moved anchors, growth and `not_open` for a view over many files. All of that exists for one file, on both sides, and is tested. In the page the scroller already reads its records through one small interface, `Source`.
-30. **A view is opened for a file when the list comes near it**, 8 files ahead in the direction of scrolling, and stays while it is among the 24 used last. A file without a match, by its tally, is passed over without a view, unless it has pending changes: a changed record can stay listed.
+30. **A view is opened for a file when the list comes near it**, 8 files ahead in the direction of scrolling, and stays while it is among the 24 used last, or has the open editor. While a tally runs, only the file to which the user goes and the next one are opened: behind them the page waits for the counts, because most files may have nothing. A file without a match, by its tally, is passed over without a view, unless it has pending changes: a changed record can stay listed.
 31. **The scrollbar** is over the bytes of all files. A file has its share by its size; inside it, all is as today. Marks come from the tick marks of open views; a file without a view has its matches spread evenly.
 32. **A row is named** `file/record` in the list and in the scroller. `LineRef` gets `file`. Whoever acts on a line asks `session.placeOf(line)` and no longer `session.place`.
 33. **`session.place` is that of the file of the first row**, or of the file with the open editor. What is about one file, such as `Go to record`, the index panel and `Save as`, is about that one and names it.
-34. **Counting.** One tally for each tab: first the files in view, in the order of the list, then the others, 8 at a time. The design says "one by one" for the others: a small file is one chunk for one thread, so the other threads would wait, and it took about 2.5 times as long. Counts are kept in the page by the text of the spec and the change state of the file. A file that changes is counted again alone.
+34. **Counting.** One tally for each tab: first the files in view, in the order of the list, then the others, 8 at a time. The design says "one by one" for the others: a small file is one chunk for one thread, so the other threads would wait, and it took about 2.5 times as long. Counts are kept in the page by the text of the spec and the change state of the file. A file that changes is counted again alone. A tally takes 500 files: with more open files, those in view come first, and one behind the first 500 says `…`, as does `All files`.
 35. **The size of the matches** is the bytes that they take in the file, from the start of a record to the next one. For `All files` they add up. A changed record counts with its size in the file, a new record with nothing.
-36. **The fields of several files** come from one sample over all of them: at least 20 records of each file, else by their bytes. The shares are then those of the records together, and the suggested filters are made as for one file. The page does not add up profiles: a share of a share would not be right.
+36. **The fields of several files** come from one sample over all of them: at least 20 records of each file, else by their bytes. The shares are then those of the records together, and the suggested filters are made as for one file. The page does not add up profiles: a share of a share would not be right. The boxes and Code offer the fields of the same files: `analyze` has `more`, too.
 37. **A file that is one object** says so in `OpenFile.holds`, before a view of it is opened.
-38. **A bulk change over files** is one change in each file. The page adds them one after the other. When one is refused, it takes back the ones before, and says which file refused. `Undo` takes back all of them; a step of another tab in one of the files is taken back in its place, as today.
-39. **`Save` saves every file in view that has changes**, one after the other. The first that fails stops the row, and the bar names it. The bar says `7 changes in 2 files`. `Changes` lists them under their files.
+38. **A bulk change over files** is one change in each file. The page adds them one after the other. When one is refused, it takes back the ones before, and says which file refused. It names each of them by `seq`, so that it never takes back what another tab has done meanwhile; a file in which that has happened keeps the change, and is named. After a lost connection it takes back nothing, and the bar names the files that have the change already. `Undo` takes back all of them. The server takes back the last step of a file, so a newer step that shares a file with the wanted one goes first, also when it is in a file that is out of view. A step of another tab in one of the files is taken back in its place, as today.
+39. **`Save` saves every file in view that has changes**, one after the other. The first that fails stops the row, and the bar names it. The bar says `7 changes in 2 files`, and behind it `3 changes in files out of view` when there are any. `Changes` lists them under their files. Question 4 asks the owner for this.
 40. **A check over files:** `isOn`, `show` and the kind are of the scope, the schema is of the file. A kind that a file does not know lists nothing of it.
 41. **An opened file** is in view alone, as today. The click on it leads back to the files before.
-42. **What a session keeps:** `chosen`, and `wanted` with search and filter of the files in view. Beside it each root place keeps its `filter`, so that an older bigjson shows it. A state without `wanted` is an old one: the filter of the shown file becomes that of the view, and the filters of the other files go into the history, unless they are there.
+42. **What a session keeps:** `chosen`, and `wanted` with search and filter of the files in view. The page always sends both. **Only the root place of `active` carries the filter too**, so that an older bigjson shows it. An older one keeps `chosen` and `wanted` as they were and changes the rest. So they count only when `active` is in `chosen` and the filter of its root place equals `wanted.filter`. The program looks at that when it reads a state, and gives a page both or neither. Without them it is an old state: the filter of the shown file becomes that of the view, and the filters of the other files go into the history, unless they are there.
+43. **A file that fails** never stops the list. When its view cannot be opened, the list has one row for it, which says why. When a search in it fails, it is passed over until the user moves; the reason is told as for one file. When everything has failed, the list says so, and not that nothing matches.
+44. **When the file of the first row is taken out of the view**, the list goes on at the first record behind it.
+
+## Limits
+
+The numbers are constants in `limits.rs`: see the first seam.
+
+| Limit | What it means |
+|---|---|
+| 500 nodes of a filter | A longer one has no tree and is edited as code |
+| 200 steps of a draft | The oldest goes |
+| 500 files in one tally, 8 counted at once | See decision 34 |
+| 24 views for the files in view, 8 files ahead | Each view has up to 3,000 records in the page: 72,000 in all, where one file has 3,000 today. The report of n3 has the memory of the page with 24 full views |
+| **The first 4 KiB of a record** | The page has no more of a row. When the first match of the search lies behind them, the record is listed and counted, and the right of its row shows nothing. To find the place would mean to read each such record whole |
 
 ## Seams
 
-All of this compiled in the form in which it stands here, together, on `d1113f8`. The Rust parts are formatted; the TypeScript parts pass `tsc` and the linter.
+All of this compiled in the form in which it stands here, together, on `b9ed002`, but for the stubs of the popup. The Rust parts are formatted and pass `clippy`; the TypeScript parts pass `tsc` and the linter.
+
+### Limits (`limits.rs`, by v1)
+
+v1 writes all of them. v3 repeats `FORM_NODES` in `web/src/demo/limits.ts`, v4 the three of the page in `web/src/limits.ts`. `test/limits.test.ts` compares them, and counts how many there are.
+
+```rust
+/// Nodes of the tree of a filter. A longer one has none.
+pub const FORM_NODES_MAX: usize = 500;
+
+/// Files that one tally names.
+pub const TALLY_FILES_MAX: usize = 500;
+
+/// Files of a tally that are counted at once. A small file is one chunk, which one thread
+/// tests, so one after the other would leave the other threads without work.
+pub const TALLY_FILES_AT_ONCE: usize = 8;
+
+/// Time between two messages of one tally.
+pub const TALLY_INTERVAL: Duration = Duration::from_millis(120);
+
+/// Files in view with something in them that are opened before they are on the screen.
+pub const UI_FILES_AHEAD: usize = 8;
+
+/// Views that the page keeps for files in view. Each has up to `UI_WINDOW_CACHE_RECORDS`.
+pub const UI_VIEWS_KEPT: usize = 24;
+
+/// Steps that the draft of the filter popup can take back.
+pub const UI_FILTER_STEPS: usize = 200;
+```
 
 ### Core: the tree of a filter (`cond/form.rs`, by v1)
 
@@ -261,9 +320,7 @@ use std::ops::Range;
 
 use super::TextSpan;
 use super::lexer::{Arithmetic, Comparison, Keyword, Lexeme, Lexical};
-
-/// The most nodes of a form. A longer condition has none.
-pub const FORM_NODES_MAX: usize = 500;
+use crate::limits::FORM_NODES_MAX;
 
 /// A node of a [`form`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -517,8 +574,8 @@ impl Cut<'_> {
                 };
                 (op, 1)
             }
-            Lexical::Keyword(Keyword::Not) if next(Keyword::In) => ("not in", 2),
-            Lexical::Keyword(Keyword::Is) if next(Keyword::Not) => ("is not", 2),
+            Lexical::Keyword(Keyword::Not) if next(Keyword::In) => ("not in", 2), // not a text: the language
+            Lexical::Keyword(Keyword::Is) if next(Keyword::Not) => ("is not", 2), // not a text: the language
             Lexical::Keyword(keyword) => {
                 let op = match keyword {
                     Keyword::In => "in",
@@ -628,9 +685,10 @@ impl Cut<'_> {
 In `cond.rs`:
 
 ```rust
-pub use form::{FORM_NODES_MAX, Form, Operand, OperandKind, Part};
+pub use form::{Form, Operand, OperandKind, Part};
 
-/// The form of a condition. `None`: it does not compile, or has more than [`FORM_NODES_MAX`] nodes.
+/// The form of a condition. `None`: it does not compile, or has more than
+/// [`FORM_NODES_MAX`](crate::limits::FORM_NODES_MAX) nodes.
 #[must_use]
 pub fn form(text: &str) -> Option<Form> {
     let tokens = lexer::tokens(text);
@@ -798,6 +856,12 @@ The marks of all searches come first, then those of the last link.
  }
  
 @@
+     pub file: FileId,
+     pub container: ContainerPath,
++    /// Other files, whose fields are offered together with those of `file`. As in `profile.get`.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    #[ts(as = "Option<Vec<FileId>>", optional)]
++    pub more: Vec<FileId>,
      pub text: String,
      pub cursor: u64,
 +    /// The answer has the tree of the filter. Absent means no.
@@ -956,6 +1020,15 @@ The marks of all searches come first, then those of the last link.
      #[serde(default, skip_serializing_if = "Option::is_none")]
 --- crates/bigjson/src/protocol/changes.rs
 @@
+ pub struct ChangeUndo {
+     pub file: FileId,
++    /// From the answer to `change.add`: refused unless the last step is this change.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    #[ts(optional)]
++    pub seq: Option<u64>,
+ }
+ 
+@@
  pub struct Export {
      pub view: ViewId,
 +    /// Views of other files, whose records come behind those of `view`, in this order.
@@ -1075,6 +1148,13 @@ pub struct FileCount {
 ```diff
 --- crates/bigjson/src/session/analyze.rs
 @@
+ use bigjson_core::limits::MIB;
+ 
+-use super::requests::Context;
++use super::requests::{Context, not_yet};
+ use super::tab::{Call, Tab};
+ use crate::failure::Failure;
+@@
  use crate::protocol::{
      Analyze, AnalyzeAnswer, Completion, CompletionKind, ContainerPath, ErrorCode, FileId,
 -    FilterError, Token, TokenKind,
@@ -1082,6 +1162,14 @@ pub struct FileCount {
 +    TokenKind,
  };
  use crate::server::work::{Kind, Typed, Work};
+@@
+ ) -> Result<AnalyzeAnswer, Failure> {
+     check_length(&request.text)?;
++    if !request.more.is_empty() {
++        return Err(not_yet());
++    }
+     let track = track(files, work, call, request.file, &request.container).await?;
+     let files = files.clone();
 @@
              let cursor = usize::try_from(request.cursor).unwrap_or(usize::MAX);
              let analysis = cond::analyze(&request.text, cursor, track.kind(), profile.as_deref());
@@ -1153,6 +1241,7 @@ pub struct FileCount {
                  text,
                  cursor: 1,
 +                tree: false,
++                more: Vec::new(),
              };
              let (files, work) = (self.files.clone(), self.work.clone());
 --- crates/bigjson/src/session/chain.rs
@@ -1210,7 +1299,76 @@ pub struct FileCount {
 +            search: false,
          }
      }
+--- crates/bigjson/src/session/stages.rs
+@@
+ 
+ use super::chain::Chain;
++use super::message::bad_request;
+ use super::requests::Context;
+ use super::tab::{Call, Event, Kind, Tab};
+@@
+         filter_of("")?;
+     }
++    if within.iter().any(|link| link.search) {
++        // not a text: no page of ours asks for it
++        return Err(bad_request("a search is no filter"));
++    }
+     let links = within.iter().map(|link| Link {
+         text: &link.text,
+         is_rest: link.rest,
++        is_search: false,
+     });
+     let links: Vec<_> = links.collect();
+--- crates/bigjson/src/session/changes.rs
+@@
+ /// `change.undo`.
+ pub(super) async fn undo(context: &Context, request: ChangeUndo) -> Result<(), Failure> {
+-    plain_step(context, request.file, Step::Undo).await
++    let _turn = context.tab.turn(Kind::Step).await;
++    let make = move |file: &Arc<File>| {
++        // One of an older state becomes 0, which no change has.
++        let first = file.pending_now().first_rev;
++        Ok(match request.seq {
++            Some(seq) => Step::UndoOf(seq.saturating_sub(first)),
++            None => Step::Undo,
++        })
++    };
++    step(context, request.file, make, |_| Empty {}).await
+ }
+ 
 --- crates/bigjson/src/saved_sessions/content.rs
+@@
+ use crate::protocol::{
+     ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionStage,
+-    SessionView, StageId,
++    SessionView, SessionWanted, StageId,
+ };
+ 
+@@
+     active: Option<FileName>,
+     places: Vec<PlaceEntry>,
++    #[serde(skip_serializing_if = "Vec::is_empty")]
++    chosen: Vec<FileName>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    wanted: Option<Box<SessionWanted>>,
+     #[serde(flatten)]
+     unknown: Others,
+@@
+     filter: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
++    search: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
+     query: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+@@
+                     .map(|place| place_entry(place, context, unknown))
+                     .collect(),
++                chosen: (state.view.chosen.iter())
++                    .map(|file| context.name_of(file))
++                    .collect(),
++                wanted: state.view.wanted.clone(),
+                 unknown: unknown.of(&["view"]),
+             },
 @@
              file: context.file_of(file)?,
              filter: place.take("filter")?,
@@ -1225,20 +1383,103 @@ pub struct FileCount {
 +    let chosen = chosen.collect::<Result<_, _>>()?;
 +    let wanted = entry.take("wanted")?;
      unknown.keep(&["view"], entry.others());
-     Ok(SessionView {
+-    Ok(SessionView {
++    let mut view = SessionView {
          active: active.transpose()?,
          places,
+-    })
 +        chosen,
 +        wanted,
-     })
++    };
++    if !is_of_one_time(&view) {
++        view.chosen.clear();
++        view.wanted = None;
++    }
++    Ok(view)
++}
++
++/// Whether the files in view and what narrows them belong to the rest of the state. An older
++/// bigjson keeps both as they were, and changes the file on the screen and its filter.
++fn is_of_one_time(view: &SessionView) -> bool {
++    let (Some(active), Some(wanted)) = (&view.active, &view.wanted) else {
++        return false;
++    };
++    let mut places = view.places.iter();
++    let whole = places.find(|place| place.file == *active && place.container.0.is_empty());
++    let filter = whole.and_then(|place| place.filter.as_deref());
++    view.chosen.contains(active) && filter.unwrap_or_default() == wanted.filter
  }
---- crates/bigjson/src/files.rs
+ 
 @@
-             name: self.name.clone(),
-             kind: self.kind,
-+            holds: convert::view_kind(self.root.kind()),
-             size,
-             pending: self.pending_now().count,
+         container: place.container.clone(),
+         filter: place.filter.clone(),
++        search: place.search.clone(),
+         query: place.query.clone(),
+         anchor: place.anchor.clone(),
+@@
+     view.active = view.active.take().filter(|file| is_full(file));
+     view.places.retain(|place| is_full(&place.file));
++    view.chosen.retain(|file| is_full(file));
+     let trees = cut(state);
+     LeftOut {
+--- crates/bigjson/src/session/saved.rs
+@@
+             view.places.retain(|place| !gone(&place.file));
+             view.active = view.active.take().filter(|active| !gone(active));
++            view.chosen.retain(|file| !gone(file));
+             state.named.retain(|named| !keys.contains(&named.file));
+         });
+@@
+             let new = view.active.filter(|active| is_known(active));
+             state.view.active = new.or(old.filter(|active| is_missing(active)));
++            view.chosen.retain(|file| is_known(file));
++            state.view.chosen = view.chosen;
++            state.view.wanted = view.wanted;
+             for name in names {
+                 let is_there = |other: &NamedContainer| {
+@@
+ fn rename(view: &mut SessionView, names: &HashMap<String, String>) {
+     let places = view.places.iter_mut().map(|place| &mut place.file);
+-    for path in view.active.iter_mut().chain(places) {
++    let named = view.active.iter_mut().chain(&mut view.chosen);
++    for path in named.chain(places) {
+         if let Some(name) = names.get(path) {
+             path.clone_from(name);
+--- crates/bigjson/src/files/restore.rs
+@@
+                 state.view.places.retain(|place| is_other(&place.file));
+                 state.view.active = state.view.active.take().filter(|path| is_other(path));
++                state.view.chosen.retain(|path| is_other(path));
+                 tidy_names(state, current);
+             }
+@@
+     /// This file is on the screen of the next page.
+     pub(crate) fn show_first(&self, current: &Current, path: &Path) {
+-        current
+-            .locked()
+-            .change(|state| state.view.active = Some(shown_path(path)));
++        current.locked().change(|state| {
++            state.view.active = Some(shown_path(path));
++            state.view.chosen = vec![shown_path(path)];
++        });
+     }
+ 
+@@
+         state.view.active = Some(new.to_owned());
+     }
++    for file in state.view.chosen.iter_mut().filter(|file| *file == old) {
++        new.clone_into(file);
++    }
+     let mut seen: HashSet<ContainerPath> = HashSet::new();
+     state.view.places.retain_mut(|place| {
+@@
+         state.view.active = Some(new.clone());
+     }
++    for file in state.view.chosen.iter_mut().filter(|file| **file == old) {
++        file.clone_from(&new);
++    }
+     if state.view.places.iter().any(|place| place.file == new) {
+         return;
 --- crates/bigjson/src/files/switch.rs
 @@
              plan.view = SessionView {
@@ -1247,9 +1488,51 @@ pub struct FileCount {
 +                wanted: state.view.wanted.clone(),
                  places: (state.view.places.iter())
                      .filter_map(|place| {
+--- crates/bigjson/src/files.rs
+@@
+             name: self.name.clone(),
+             kind: self.kind,
++            holds: convert::view_kind(self.root.kind()),
+             size,
+             pending: self.pending_now().count,
 ```
 
-`content.rs` reads here and does not write yet: `ViewEntry` and `PlaceEntry` need the new fields as well.
+Left out are the literals in the tests, which need the new fields. `analyze` with `more` is refused until n4.
+
+### Core: undo of one change only (by v2)
+
+For `ChangeUndo.seq`. A step that is undone and done again keeps its number.
+
+```diff
+--- crates/bigjson-core/src/overlay/changes.rs
+@@
+     /// Takes back the last step.
+     Undo,
++    /// The same, unless the last step is not the one that made the change with this number.
++    UndoOf(u64),
+     /// Does it again.
+     Redo,
+@@
+             } => steps.add_bulk(&at, set, action, label, cancel),
+             Step::Undo => steps.undo(cancel),
++            Step::UndoOf(seq) => steps.undo_of(seq, cancel),
+             Step::Redo => steps.redo(cancel),
+             Step::Revert(seq) => steps.revert(seq, cancel),
+--- crates/bigjson-core/src/overlay/changes/steps.rs
+@@
+     }
+ 
++    pub fn undo_of(&self, seq: u64, cancel: &Cancel) -> Result<Ready, Refused> {
++        let last = self.done.last().map(|step| &step.entries);
++        if !matches!(last, Some(Entries::Added(change)) if change.seq == seq) {
++            return Err(Refused::NoSuchChange);
++        }
++        self.undo(cancel)
++    }
++
+     pub fn redo(&self, cancel: &Cancel) -> Result<Ready, Refused> {
+         self.walk(self.undone.last(), false, Doing::Redo, cancel)
+```
 
 ### Core: the size of the matches (by n1)
 
@@ -1342,6 +1625,13 @@ pub struct FileCount {
          self.too_large -= checked.too_large.len() as u64;
 --- crates/bigjson-core/src/pass/chunk.rs
 @@
+         }
+         let mut buffer = Vec::new();
++        // Those that count now and did not before, or the other way round.
++        let mut turned = Vec::new();
+         let mut one = |record: &Record, position: u32, given: Given<'_>| {
+             if goes_on && board.has_matched(position) {
+@@
              let was_broken = board.asks_if_broken(position)
                  && self.was_broken(past.at, record, given, how, &mut buffer)?;
 +            let did_count = board.counts(position);
@@ -1349,34 +1639,54 @@ pub struct FileCount {
              let seen = self.look(&*self.laid, record, given, how, &mut buffer)?;
              board.put(position, record.start, seen);
 +            if did_count != board.counts(position) {
-+                let size = self.size_at(chunk, position, old.records)?;
-+                if did_count {
-+                    board.matched_bytes -= size;
-+                } else {
-+                    board.matched_bytes += size;
-+                }
++                turned.push((position, did_count));
 +            }
              if asked.has(position)
                  && !seen.matches()
 @@
+             return Err(Error::Changed);
+         }
++        turned.sort_unstable();
++        let places: Vec<u32> = turned.iter().map(|&(position, _)| position).collect();
++        let sizes = self.sizes_at(chunk, &places, old.records)?;
++        for ((_, did_count), size) in turned.into_iter().zip(sizes) {
++            if did_count {
++                board.matched_bytes -= size;
++            } else {
++                board.matched_bytes += size;
++            }
++        }
+         Ok(Outcome::Checked(Box::new(Checked {
+             open_end: old.open_end,
+@@
      }
  
-+    /// The bytes of the file from the start of a record to that of the next one in its chunk; of
-+    /// the last one, to the end of its text.
-+    fn size_at(&self, chunk: &Chunk, position: u32, records: u32) -> Result<u64, Error> {
-+        let both = [position, position + 1];
-+        let wanted = if both[1] < records {
-+            &both[..]
-+        } else {
-+            &both[..1]
-+        };
-+        let found = self.container.pick(chunk, wanted, &self.cancel)?;
-+        let first = found.first().ok_or(Error::Changed)?;
-+        let end = match found.get(1) {
-+            Some(next) => next.start,
-+            None => first.text_end.ok_or(Error::Changed)?,
-+        };
-+        Ok(end.saturating_sub(first.start))
++    /// The bytes of the file from the start of each of these records to that of the next one in
++    /// the chunk; of the last one, to the end of its text. `places` go up. All are picked at
++    /// once: one pick for each would make a bulk change slow.
++    fn sizes_at(&self, chunk: &Chunk, places: &[u32], records: u32) -> Result<Vec<u64>, Error> {
++        if places.is_empty() {
++            return Ok(Vec::new());
++        }
++        let both = places.iter().flat_map(|&place| [place, place + 1]);
++        let mut wanted: Vec<u32> = both.filter(|&place| place < records).collect();
++        wanted.dedup();
++        let found = self.container.pick(chunk, &wanted, &self.cancel)?;
++        if found.len() != wanted.len() {
++            return Err(Error::Changed);
++        }
++        let mut found = wanted.into_iter().zip(&found).peekable();
++        let mut sizes = Vec::with_capacity(places.len());
++        for &place in places {
++            while found.next_if(|&(at, _)| at < place).is_some() {}
++            let (_, record) = found.next().ok_or(Error::Fault)?;
++            let end = match found.peek() {
++                Some((next, record)) if *next == place + 1 => record.start,
++                _ => record.text_end.ok_or(Error::Changed)?,
++            };
++            sizes.push(end.saturating_sub(record.start));
++        }
++        Ok(sizes)
 +    }
 +
      /// Finds out about all records of a chunk.
@@ -1422,13 +1732,16 @@ pub struct FileCount {
 @@
              add(&mut board, position);
          }
++        let mut unknown = Vec::new();
 +        for position in board.counted() {
 +            let place = in_memory(position);
-+            board.matched_bytes +=
-+                match (answered.starts.get(place), answered.starts.get(place + 1)) {
-+                    (Some(start), Some(next)) => next - start,
-+                    _ => self.size_at(chunk, position, answered.records)?,
-+                };
++            match (answered.starts.get(place), answered.starts.get(place + 1)) {
++                (Some(start), Some(next)) => board.matched_bytes += next - start,
++                _ => unknown.push(position),
++            }
++        }
++        for size in self.sizes_at(chunk, &unknown, answered.records)? {
++            board.matched_bytes += size;
 +        }
          Ok(Checked {
              open_end: answered.is_open_ended.then_some(end),
@@ -1446,12 +1759,14 @@ p4-s2 has changed these files when n1 starts: the diff is written again on them.
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use bigjson_core::limits::{TALLY_FILES_AT_ONCE, TALLY_FILES_MAX, TALLY_INTERVAL};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
 
 use super::chain::Chain;
 use super::filter::{CompiledFilter, Filter};
+use super::message::bad_request;
 use super::requests::{Context, not_yet};
 use super::tab::{Event, Tab};
 use crate::failure::Failure;
@@ -1463,16 +1778,14 @@ use crate::protocol::{
 };
 use crate::server::work::Work;
 
-/// So many files are counted at once. A small file is one chunk, which one thread tests, so
-/// one after the other would leave the other threads without work.
-const AT_ONCE: usize = 8;
-/// Between two messages of one tally.
-const TOLD_EVERY: Duration = Duration::from_millis(120);
-
 pub(super) async fn open(context: &Context, request: TallyOpen) -> Result<(), Failure> {
     let ViewSpec::Filter { text, within } = request.spec else {
         return Err(not_yet());
     };
+    if request.files.len() > TALLY_FILES_MAX {
+        // not a text: no page of ours asks for it
+        return Err(bad_request("a tally names too many files"));
+    }
     // What is wrong with the filter is said here and once.
     Chain::of(text.clone(), within.clone())?;
     let tally = TallyId(context.call.id());
@@ -1527,7 +1840,7 @@ async fn run(
     let mut counts: Vec<FileCount> = Vec::new();
     let mut due = Instant::now();
     loop {
-        while running.len() < AT_ONCE
+        while running.len() < TALLY_FILES_AT_ONCE
             && let Some(file) = left.next()
         {
             let (one, told) = (Arc::clone(&one), told.clone());
@@ -1555,7 +1868,7 @@ async fn run(
                 if is_done {
                     return;
                 }
-                due = Instant::now() + TOLD_EVERY;
+                due = Instant::now() + TALLY_INTERVAL;
             }
         }
     }
@@ -1625,7 +1938,7 @@ impl One {
 }
 ```
 
-The trial ends a tally when all files are counted. n1 keeps it: see its tasks.
+The trial ends a tally when all files are counted. n1 keeps it: see its tasks. A search of blanks alone gives no chain, and then every file would be `failed`: the page sends no such tally, and n1 refuses it.
 
 ### Core: one profile of several lists (by n4)
 
@@ -1701,9 +2014,9 @@ The trial reads all records that a sample looks at and takes every so many-th. n
 // The tree of a filter, as `analyze` gives it: levels of `and` and `or`, and rows. It is cut from
 // the tokens, as in the program (`cond/form.rs`).
 import type { FilterJoin, FilterNode, FilterValue, FilterValueKind } from '../protocol/index.ts';
+import { FORM_NODES } from './limits.ts';
 import { type Lexeme, parse, tokenize } from './query.ts';
 
-const NODES_MAX = 500;
 const LITERALS: Partial<Record<Lexeme['type'], FilterValueKind>> = {
   ...{ string: 'text', number: 'number', bool: 'bool', null: 'null' },
   ...{ date: 'date', regex: 'pattern', kind: 'kind' },
@@ -1727,7 +2040,7 @@ class Cut {
   readonly #tokens: readonly Lexeme[];
   /** For each `(` and `[` the token that closes it, and for each other one itself. */
   readonly #ends: number[];
-  #left = NODES_MAX;
+  #left = FORM_NODES;
 
   constructor(text: string, tokens: readonly Lexeme[]) {
     this.#text = text;
@@ -1833,8 +2146,10 @@ class Cut {
       return /^[=!<>]/.test(op) ? [op, 1] : null;
     }
     if (token?.type !== 'keyword') return null;
-    if (token.value === 'not') return this.#is(at + 1, 'keyword', 'in') ? ['not in', 2] : null;
-    if (token.value === 'is' && this.#is(at + 1, 'keyword', 'not')) return ['is not', 2];
+    // not a text: the language of filters
+    const [notIn, isNot] = ['not in', 'is not'];
+    if (token.value === 'not') return this.#is(at + 1, 'keyword', 'in') ? [notIn, 2] : null;
+    if (token.value === 'is' && this.#is(at + 1, 'keyword', 'not')) return [isNot, 2];
     return token.value === 'and' || token.value === 'or' ? null : [String(token.value), 1];
   }
 
@@ -2021,7 +2336,7 @@ class Cut {
 ```ts
 // The text of a filter from its tree, and the layout of a text. What a text means, only the
 // server knows: here are words, quotes and white space.
-import type { FilterJoin, FilterNode, Token } from './protocol/index.ts';
+import type { FilterJoin, FilterNode, FilterValue, Token } from './protocol/index.ts';
 
 /** A level of the popup. */
 export interface Level {
@@ -2029,21 +2344,29 @@ export interface Level {
   readonly join: FilterJoin;
   readonly nodes: readonly (Level | Row | Code)[];
 }
-/** `right` is ready to stand in the filter; for `in` it is what stands in the brackets. */
 export interface Row {
   readonly not: boolean;
   readonly field: string;
   readonly op: string;
-  readonly right: string;
+  /** What stands at the right, each value ready for the filter. One, but for `in` and `not in`. */
+  readonly right: readonly FilterValue[];
+  /** The switch of the box. It stays when the box is empty. */
+  readonly rightIs: 'value' | 'field';
+  /** The filter says `[]`. Not so for a box in which nothing stands yet: `rightOf` of `filtervalue.ts`. */
+  readonly isEmptyList?: boolean;
 }
 export interface Code {
   readonly not: boolean;
   readonly code: string;
 }
 
-/** Whether a row has all that it needs. `[]` is a list too. */
-export const isWhole = ({ field, op, right }: Pick<Row, 'field' | 'op' | 'right'>): boolean =>
-  field.trim() !== '' && (right.trim() !== '' || ['exists', 'missing', 'in', 'not in'].includes(op));
+// not a text: the language of filters
+export const isOfList = (op: string): boolean => op === 'in' || op === 'not in';
+export const hasRight = (op: string): boolean => op !== 'exists' && op !== 'missing';
+
+/** Whether a row has all that it needs. */
+export const isWhole = ({ field, op, right, isEmptyList }: Row): boolean =>
+  field.trim() !== '' && (!hasRight(op) || right.length > 0 || (isOfList(op) && isEmptyList === true));
 
 const isLevel = (node: Level | Row | Code): node is Level => 'nodes' in node;
 
@@ -2067,18 +2390,23 @@ function nodeText(node: Level | Row | Code, depth: number): string {
     const pad = '  '.repeat(depth);
     const inside = nodesOf(node, depth + 1);
     if (!inside) return '';
-    return `${node.not ? 'not ' : ''}(\n${pad}  ${inside}\n${pad})`;
+    // not a text: the language of filters
+    const turned = node.not ? 'not ' : '';
+    return `${turned}(\n${pad}  ${inside}\n${pad})`;
   }
   const text = 'code' in node ? node.code.trim() : rowText(node);
   if (!text) return '';
+  // not a text: the language of filters
   return node.not ? `not (${text})` : text;
 }
 
 /** Nothing for a row that is not finished: it is not part of the filter yet. */
-function rowText({ field, op, right }: Row): string {
-  if (!isWhole({ field, op, right })) return '';
-  if (op === 'exists' || op === 'missing') return `${op}(${field})`;
-  return `${field} ${op} ${op === 'in' || op === 'not in' ? `[${right}]` : right}`;
+function rowText(row: Row): string {
+  const { field, op, right } = row;
+  if (!isWhole(row)) return '';
+  if (!hasRight(op)) return `${op}(${field})`;
+  const written = right.map(({ text }) => text).join(', ');
+  return `${field} ${op} ${isOfList(op) ? `[${written}]` : written}`;
 }
 
 /** The level that the popup shows for the tree of the server. */
@@ -2091,7 +2419,9 @@ function drawnOf(node: FilterNode): Level | Row | Code {
   const not = node.not ?? false;
   if (node.kind === 'level') return { not, join: node.join, nodes: node.nodes.map(drawnOf) };
   if (node.kind === 'code') return { not, code: node.text };
-  return { not, field: node.field, op: node.op, right: node.right.map(({ text }) => text).join(', ') };
+  const { field, op, right } = node;
+  const rightIs = right[0]?.is === 'field' ? 'field' : 'value';
+  return { not, field, op, right, rightIs, ...(isOfList(op) && right.length === 0 && { isEmptyList: true }) };
 }
 
 /** One test in each line, by the tokens of the server. It moves white space only. */
@@ -2158,6 +2488,83 @@ export function onOneLine(text: string, tokens: readonly Token[]): string {
     })
     .join('');
 }
+
+/** The words of a text without the white space between them: two texts with the same ones are one filter. */
+export const wordsOf = (text: string, tokens: readonly Token[]): string =>
+  tokens.map(({ start, end }) => text.slice(start, end)).join('\n');
+```
+
+### Page: what a box says (`filtervalue.ts`, by v4)
+
+For Tree (v6): `rightOf` and `shownRight` are the only way from a box to a row and back, for `in`, `matches` and `is` too. `typesOf` takes `Field` of the profile, whose `types` have a `type` each. The kinds that it gives are for the row alone: what a text is, the program says.
+
+```ts
+// What a box of the tree says, as the filter has it, and the other way round (design of the
+// popup, "How a value is written"). What a text means, only the server knows.
+import { hasRight, isOfList, type Row } from './filtertext.ts';
+import type { Field, FilterValue, ValueType } from './protocol/index.ts';
+
+const NUMBER = /^-?\s*\d+(\.\d+)?(e[+-]?\d+)?$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/i;
+const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/s;
+/** One item of a list: everything up to a comma that is not in quotes. */
+const ITEM = /(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,])+/gs;
+const PATTERN = /^\/(?:[^/\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+\/[imsx]*$/s;
+
+/** One value. The rules are in the order of the design: the first that fits. */
+function oneValue(typed: string, seen: readonly ValueType[]): FilterValue {
+  const text = typed.trim();
+  const isOnlyText = seen.length > 0 && seen.every((type) => type === 'string' || type === 'null');
+  if (QUOTED.test(text)) return { is: 'text', text };
+  if (/^null$/i.test(text)) return { is: 'null', text };
+  if (DATE.test(text)) return { is: 'date', text };
+  if (!isOnlyText && /^(true|false)$/i.test(text)) return { is: 'bool', text };
+  if (!isOnlyText && NUMBER.test(text)) return { is: 'number', text };
+  return { is: 'text', text: JSON.stringify(text), plain: text };
+}
+
+/** Every `/` that would end the pattern gets a `\`. */
+const inSlashes = (typed: string): string =>
+  `/${typed.replace(/\\.|\//gs, (part) => (part === '/' ? '\\/' : part))}/`;
+
+/** The right side of a row from what was typed into its box. Empty: the row is not finished. */
+export function rightOf(
+  { op, rightIs }: Pick<Row, 'op' | 'rightIs'>,
+  typed: string,
+  seen: readonly ValueType[],
+): FilterValue[] {
+  const text = typed.trim();
+  if (!text || !hasRight(op)) return [];
+  if (rightIs === 'field') return [{ is: 'field', text }];
+  // not a text: the language of filters
+  if (op === 'is' || op === 'is not') return [{ is: 'kind', text }];
+  if (op === 'matches') return [{ is: 'pattern', text: PATTERN.test(text) ? text : inSlashes(text) }];
+  if (!isOfList(op)) return [oneValue(text, seen)];
+  const items = typed.match(ITEM)?.filter((item) => item.trim() !== '') ?? [];
+  return items.map((item) => oneValue(item, seen));
+}
+
+/** What the box shows. A text has no quotes, unless it would be read as something else without them. */
+export function shownRight({ op, right }: Pick<Row, 'op' | 'right'>, seen: readonly ValueType[]): string {
+  const shown = right.map(({ is, text, plain }) => {
+    if (is !== 'text' || plain === undefined || JSON.stringify(plain) !== text) return text;
+    const again = rightOf({ op, rightIs: 'value' }, plain, seen);
+    return again.length === 1 && again[0]?.text === text ? plain : text;
+  });
+  return shown.join(', ');
+}
+
+export const typesOf = (field: Field | undefined): ValueType[] => field?.types.map(({ type }) => type) ?? [];
+
+/** Which comparisons can have another field at their right. The others have no switch. */
+const WITH_FIELD: ReadonlySet<string> = new Set([
+  ...['==', '!=', '>', '>=', '<', '<='],
+  ...['contains', 'icontains', 'startswith', 'endswith'],
+]);
+
+/** The switch of a row, `null` when it has none. */
+export const switchOf = ({ op, rightIs }: Pick<Row, 'op' | 'rightIs'>): Row['rightIs'] | null =>
+  WITH_FIELD.has(op) ? rightIs : null;
 ```
 
 ### Page: the draft (`filterdraft.ts`, by v4)
@@ -2167,8 +2574,18 @@ One for each list. `DraftHost.analyze` is `session.analyze`, which gives `null` 
 ```ts
 // The draft of the filter popup: its text, its tree, and the steps back. Both views edit it.
 // What a text means, only the server knows: each text that is written here goes to `analyze`.
-import { type Code, isWhole, type Level, levelOf, type Row, writtenOf } from './filtertext.ts';
-import type { AnalyzeAnswer, Field, ValueType } from './protocol/index.ts';
+import {
+  type Code,
+  isWhole,
+  type Level,
+  laidOut,
+  levelOf,
+  type Row,
+  wordsOf,
+  writtenOf,
+} from './filtertext.ts';
+import { UI_FILTER_STEPS } from './limits.ts';
+import type { AnalyzeAnswer } from './protocol/index.ts';
 
 /** What the draft needs of the page. */
 export interface DraftHost {
@@ -2186,7 +2603,7 @@ export type DraftState =
   /** It has an error, or a box of the tree cannot be read. */
   | { is: 'wrong'; message: string; start: number; end: number }
   /** A row has no field or no value yet. `field` is empty when that is missing. */
-  | { is: 'unfinished'; field: string; wants: 'field' | 'value' | 'other field' };
+  | { is: 'unfinished'; field: string; wants: 'field' | 'value' | 'other' };
 
 interface Step {
   readonly text: string;
@@ -2194,7 +2611,8 @@ interface Step {
 }
 
 const EMPTY: Level = { not: false, join: 'and', nodes: [] };
-const STEPS_MAX = 200;
+/** A longer text is shown as it is. */
+const LAID_OUT_MAX_CHARS = 20_000;
 
 export class FilterDraft {
   readonly #host: DraftHost;
@@ -2204,6 +2622,10 @@ export class FilterDraft {
   #forth: Step[] = [];
   /** What the last step was about: the same again is no new step. */
   #about: string | null = null;
+  /** The newest request for the draft itself. */
+  #asked: Promise<unknown> = Promise.resolve();
+  /** Filters are added one after the other. */
+  #adding: Promise<void> = Promise.resolve();
 
   constructor(host: DraftHost) {
     this.#host = host;
@@ -2230,12 +2652,37 @@ export class FilterDraft {
     return error ? { is: 'wrong', ...error } : { is: 'right' };
   }
 
-  /** Typed in Code. */
+  /** Whether the draft is the applied filter, whose words `wordsOf` gives. `null`: not known yet. */
+  isApplied(words: string): boolean | null {
+    const { text } = this.#now;
+    if (!text.trim()) return words === '';
+    return this.#answer && wordsOf(text, this.#answer.tokens) === words;
+  }
+
+  /** The applied filter: what the draft is at first, and nothing to undo. */
+  async start(text: string): Promise<void> {
+    this.#back.length = 0;
+    this.#set({ text, tree: null });
+    this.#forth = [];
+    this.#about = null;
+    await this.#ask(text.length);
+  }
+
+  /** Typed in Code. The same text again is a caret that has moved. */
   async setText(text: string, cursor = text.length): Promise<void> {
     if (text !== this.#now.text) this.#take({ text, tree: null }, 'text');
-    const answer = await this.#ask(cursor);
-    if (answer) this.#now = { text, tree: treeOf(text, answer) };
-    this.#host.changed();
+    await this.#ask(cursor);
+  }
+
+  /** Code is opened. Only white space moves: it is no step, and the tree stays with its unfinished rows. */
+  async layOut(): Promise<void> {
+    await this.#settled();
+    const { text, tree } = this.#now;
+    if (!this.#answer || this.#answer.error || text.length > LAID_OUT_MAX_CHARS) return;
+    const laid = laidOut(text, this.#answer.tokens);
+    if (laid === text) return;
+    this.#set({ text: laid, tree });
+    await this.#ask(laid.length);
   }
 
   /** An edit in Tree. `about` names the box, so that typing in it is one step. */
@@ -2243,14 +2690,19 @@ export class FilterDraft {
     this.#take({ text: writtenOf(tree), tree }, about);
     // The tree stays as it was drawn: a box keeps its words, also when they cannot be read.
     await this.#ask(0);
-    this.#host.changed();
   }
 
   /** `and` this filter, which a list offers. An `or` or a `not` at the top becomes a level of its own. */
-  async add(text: string): Promise<void> {
+  add(text: string): Promise<void> {
+    this.#adding = this.#adding.then(() => this.#add(text));
+    return this.#adding;
+  }
+
+  async #add(text: string): Promise<void> {
+    await this.#settled(); // before that there may be no tree
     const { tree } = this.#now;
     const answer = tree && (await this.#host.analyze(text, 0));
-    if (!tree || !answer?.tree) return;
+    if (!tree || !answer?.tree || this.#now.tree !== tree) return;
     const more = levelOf(answer.tree);
     const isOwn = tree.not || (tree.join === 'or' && tree.nodes.length > 1);
     const before = isOwn ? [tree] : tree.nodes.filter((node) => !isBlank(node));
@@ -2263,28 +2715,43 @@ export class FilterDraft {
     const step = from.pop();
     if (!step) return;
     to.push(this.#now);
-    this.#now = step;
     this.#about = null;
+    this.#set(step);
     await this.#ask(0);
-    this.#host.changed();
   }
 
   #take(step: Step, about: string | null): void {
     if (about === null || about !== this.#about) this.#back.push(this.#now);
-    if (this.#back.length > STEPS_MAX) this.#back.shift();
+    if (this.#back.length > UI_FILTER_STEPS) this.#back.shift();
     this.#forth = [];
     this.#about = about;
+    this.#set(step);
+  }
+
+  #set(step: Step): void {
     this.#now = step;
     this.#answer = null;
     this.#host.changed();
   }
 
-  async #ask(cursor: number): Promise<AnalyzeAnswer | null> {
+  /** Until every answer about the draft is here. */
+  async #settled(): Promise<void> {
+    for (let asked: unknown = null; asked !== this.#asked; ) {
+      asked = this.#asked;
+      await asked;
+    }
+  }
+
+  /** Asks about the draft. A step that has no tree yet gets it: also one that was left before its answer. */
+  async #ask(cursor: number): Promise<void> {
     const { text } = this.#now;
-    const answer = await this.#host.analyze(text, cursor);
-    if (!answer || this.#now.text !== text) return null;
+    const asked = this.#host.analyze(text, cursor);
+    this.#asked = asked;
+    const answer = await asked;
+    if (!answer || this.#now.text !== text) return;
     this.#answer = answer;
-    return answer;
+    this.#now = { text, tree: this.#now.tree ?? treeOf(text, answer) };
+    this.#host.changed();
   }
 }
 
@@ -2298,7 +2765,7 @@ const isBlank = (node: Level | Row | Code): boolean =>
     ? node.nodes.every(isBlank)
     : 'code' in node
       ? !node.code.trim()
-      : !node.field && !node.right;
+      : !node.field.trim() && node.right.length === 0;
 
 function unfinishedIn(level: Level): Extract<DraftState, { is: 'unfinished' }> | null {
   for (const node of level.nodes) {
@@ -2308,39 +2775,18 @@ function unfinishedIn(level: Level): Extract<DraftState, { is: 'unfinished' }> |
       if (inside) return inside;
     } else if (!node.field.trim()) return { is: 'unfinished', field: '', wants: 'field' };
     else if (!isWhole(node)) {
-      return { is: 'unfinished', field: node.field, wants: 'value' };
+      return {
+        is: 'unfinished',
+        field: node.field,
+        wants: node.rightIs === 'field' ? 'other' : 'value',
+      };
     }
   }
   return null;
 }
-
-// ------------------------------------------------------------------ values
-
-const NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
-const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/i;
-const QUOTED = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/s;
-
-/** What the box says, as the filter has it (design of the popup, "How a value is written"). */
-export function writtenValue(typed: string, seen: readonly ValueType[]): string {
-  const text = typed.trim();
-  if (QUOTED.test(text) || text === 'null' || DATE.test(text)) return text;
-  const isOnlyText = seen.length > 0 && seen.every((type) => type === 'string' || type === 'null');
-  const isWord = text === 'true' || text === 'false' || NUMBER.test(text);
-  return isWord && !isOnlyText ? text : JSON.stringify(text);
-}
-
-/** What the box shows of a value: a text without its quotes, unless it would be read as another one. */
-export function shownValue(written: string, plain: string | undefined, seen: readonly ValueType[]): string {
-  if (plain === undefined) return written;
-  const isSafe =
-    plain !== '' && plain === plain.trim() && writtenValue(plain, seen) === JSON.stringify(plain);
-  return isSafe && JSON.stringify(plain) === written ? plain : written;
-}
-
-export const typesOf = (field: Field | undefined): ValueType[] => field?.types.map(({ type }) => type) ?? [];
 ```
 
-Decisions 7 and 8 are not in it: v4 adds them, with their tests. `typesOf` takes `Field` of the profile, whose `types` have a `type` each.
+Decisions 7 and 8 are not in it: v4 adds them, with their tests. `LAID_OUT_MAX_CHARS` is the border that `queryfield.ts` has as `COLOURED_LENGTH`. `isApplied` gets the words of the applied filter from the tokens with which the second line draws it.
 
 ### Page: the parts of the popup (stubs by v4)
 
@@ -2543,19 +2989,29 @@ export function splitKey(key: RowKey): { file: string; id: RecordId } {
   const at = key.indexOf('/');
   return { file: key.slice(0, Math.max(0, at)), id: key.slice(at + 1) };
 }
+
+/**
+ * Where to go on when the file of a row is taken out of the list: the place in `now` of the first
+ * file that stood behind it. After the last one it is the end of `now`.
+ */
+export function placeBehind(file: string, before: readonly string[], now: readonly string[]): number {
+  const places = new Map(now.map((key, at) => [key, at]));
+  const behind = before.slice(before.indexOf(file) + 1).find((key) => places.has(key));
+  return behind === undefined ? now.length : (places.get(behind) as number);
+}
 ```
 
 ```ts
 // The records of several files as one list: a source for the scroller, made of one source for
 // each file. Of its records nothing is kept here but which file is at which border.
 
-import type { Line } from './lines.ts';
+import { ROOT } from './jsontext.ts';
+import { UI_FILES_AHEAD } from './limits.ts';
+import { Line } from './lines.ts';
 import type { Direction, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { type RowKey, rowKey, splitKey } from './rowkey.ts';
 import type { Source } from './scroller.ts';
-
-/** So many files with something in them are opened before they are on the screen. */
-const FILES_AHEAD = 8;
+import type { Text } from './text.ts';
 
 /** A file of the list. */
 export interface Part {
@@ -2565,19 +3021,68 @@ export interface Part {
   readonly bytes: number;
   /** It is known that nothing of it is listed. It is passed over, and no view is opened. */
   readonly isEmpty: boolean;
+  /** Its count is on its way and has found nothing yet, so `isEmpty` can still come. */
+  readonly isCounting: boolean;
   /** `null` until its view is open. */
   readonly source: Source | null;
-  /** Asks for its view. `Joined.changed` is called when it is there, or when `isEmpty` is known. */
+  /** Why its view could not be opened. The list has one row for it, which says so. */
+  readonly failed: Text | null;
+  /** Asks for its view. `Joined.changed` is called when one of these fields is another one. */
   open(): void;
+}
+
+export interface JoinedHost {
+  /** Something can be drawn that was not there before, or a search has ended. */
+  changed(): void;
+  /** Draws the row of a file that has failed: a line without a record, with a reason. */
+  draw(line: Line): HTMLElement;
 }
 
 /** A search that goes on in the next file when one has nothing. */
 interface Wish {
   at: number;
   from: WindowFrom;
-  dir: Direction;
-  found(id: RowKey | null): void;
-  isAsked: boolean;
+  readonly dir: Direction;
+  /** Nothing was found the other way. */
+  readonly isBack: boolean;
+  /** Files are passed over while they are counted, but not this one: the user goes there. */
+  readonly first: number;
+  readonly found: (id: RowKey | null) => void;
+  /** Who was asked. */
+  asked: Source | null;
+}
+
+/** The outermost record of a file, once it is known. Before that, who was asked for it. */
+type Edge = { readonly asked: Source } | { readonly id: RecordId | null };
+
+/** The one row of a file that cannot be shown. Its id is empty, as that of every row without a record. */
+class FailedRow implements Source {
+  readonly #lines: readonly Line[];
+  readonly draw: (line: Line) => HTMLElement;
+
+  constructor(part: Part, why: Text, draw: (line: Line) => HTMLElement) {
+    const line = new Line(rowKey(part, ''), ROOT, 'waiting');
+    line.reason = why;
+    this.#lines = [line];
+    this.draw = draw;
+  }
+
+  readonly seeking = false;
+  readonly stopped = false;
+  readonly isEmpty = false;
+  readonly isPartly = false;
+  readonly note = '';
+  has = (id: RecordId): boolean => id === '';
+  record = (): null => null;
+  lines = (): readonly Line[] => this.#lines;
+  next = (): 'end' => 'end';
+  fraction = (_id: RecordId, share: number): number => share;
+  seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
+  stopSeek(): void {}
+  moved(): void {}
+  look(): void {}
+  isFirstRecord = (): boolean => true;
+  digits = (): number => 0;
 }
 
 export class Joined implements Source {
@@ -2585,24 +3090,35 @@ export class Joined implements Source {
   /** Where each file begins, and the end of the last one. */
   readonly #starts: readonly number[];
   readonly #places: ReadonlyMap<string, number>;
-  /** The first record of a file that is listed, and the last one, once they were looked for. */
-  readonly #edges = new Map<string, RecordId | 'asked' | 'none'>();
-  readonly #tell: () => void;
+  /** By direction and file: the record at which one comes in when one goes that way. */
+  readonly #edges = new Map<string, Edge>();
+  /** Files in which a search has failed. They are passed over until the user moves. */
+  readonly #failed = new Set<string>();
+  readonly #rows = new Map<string, FailedRow>();
+  readonly #host: JoinedHost;
   #wish: Wish | null = null;
 
-  constructor(parts: readonly Part[], tell: () => void) {
+  constructor(parts: readonly Part[], host: JoinedHost) {
     this.#parts = parts;
-    this.#tell = tell;
+    this.#host = host;
     let sum = 0;
     this.#starts = [0, ...parts.map(({ bytes }) => (sum += Math.max(1, bytes)))];
     this.#places = new Map(parts.map(({ key }, at) => [key, at]));
+  }
+
+  #source(part: Part | undefined): Source | null {
+    if (!part) return null;
+    if (part.source || !part.failed) return part.source;
+    const row = this.#rows.get(part.key) ?? new FailedRow(part, part.failed, (line) => this.#host.draw(line));
+    this.#rows.set(part.key, row);
+    return row;
   }
 
   /** The file of a row, and its id there. */
   #of(key: RowKey): { at: number; source: Source | null; id: RecordId } {
     const { file, id } = splitKey(key);
     const at = this.#places.get(file) ?? -1;
-    return { at, id, source: this.#parts[at]?.source ?? null };
+    return { at, id, source: this.#source(this.#parts[at]) };
   }
 
   /** The place of a file in the list; -1: it is not in it. */
@@ -2641,39 +3157,72 @@ export class Joined implements Source {
   /** The record of a file at which one comes in when one goes this way. */
   #edge(at: number, dir: Direction): RowKey | 'pending' | 'none' {
     const part = this.#parts[at] as Part;
-    if (part.isEmpty) return 'none';
-    const { source } = part;
+    if (part.isEmpty || this.#failed.has(part.key)) return 'none';
+    // A source has one search at a time, and that of the user goes first.
+    if (this.#wish?.at === at) return 'pending';
+    const source = this.#source(part);
     if (!source) {
       part.open();
       return 'pending';
     }
-    const name = `${dir} ${part.key}`;
-    const known = this.#edges.get(name);
-    if (known === 'none') return source.isEmpty ? 'none' : this.#look(source, name, dir);
-    if (known === undefined || (known !== 'asked' && !source.has(known))) {
-      return this.#look(source, name, dir);
-    }
-    if (known === 'asked') return source.seeking ? 'pending' : this.#look(source, name, dir);
-    const beyond = source.next(known, dir === 1 ? -1 : 1);
-    if (beyond === 'end') return rowKey(part, known);
+    const known = this.#edges.get(`${dir} ${part.key}`);
+    if (!known || ('asked' in known && known.asked !== source)) return this.#look(part, source, dir);
+    if ('asked' in known) return source.stopped ? this.#look(part, source, dir) : 'pending';
+    if (known.id === null) return source.isEmpty ? 'none' : this.#look(part, source, dir);
+    if (!source.has(known.id)) return this.#look(part, source, dir);
+    const beyond = source.next(known.id, dir === 1 ? -1 : 1);
+    if (beyond === 'end') return rowKey(part, known.id);
     // The server has not said yet that nothing stands before it. Or something does: the file has grown.
-    return beyond === 'pending' ? beyond : this.#look(source, name, dir);
+    return beyond === 'pending' ? beyond : this.#look(part, source, dir);
   }
 
-  #look(source: Source, name: string, dir: Direction): 'pending' {
-    this.#edges.set(name, 'asked');
+  #look(part: Part, source: Source, dir: Direction): 'pending' {
+    if (source.stopped) return 'pending'; // the user has said so
+    this.#forgetAsked(part);
+    const name = `${dir} ${part.key}`;
+    const edge = { asked: source };
+    this.#edges.set(name, edge);
     source.seek({ fraction: dir === 1 ? 0 : 1 }, dir, (id) => {
-      this.#edges.set(name, id ?? 'none');
-      this.#tell();
+      if (this.#edges.get(name) !== edge) return;
+      this.#edges.set(name, { id });
+      this.#host.changed();
     });
     return 'pending';
   }
 
-  /** A file has its view now, or its count, or other records. */
+  /** Another search takes the place of the one for an edge, which then never ends. */
+  #forgetAsked({ key }: Part): void {
+    for (const name of [`1 ${key}`, `-1 ${key}`]) {
+      const edge = this.#edges.get(name);
+      if (edge && 'asked' in edge) this.#edges.delete(name);
+    }
+  }
+
+  /** One of the fields of a part is another one, or a source has other records or has ended a search. */
   changed(): void {
+    // A search that has ended without calling anybody has failed.
+    const hasFailed = (source: Source, part: Part) =>
+      source === this.#source(part) && !source.seeking && !source.stopped;
+    for (const part of this.#parts) {
+      for (const name of [`1 ${part.key}`, `-1 ${part.key}`]) {
+        const edge = this.#edges.get(name);
+        if (!edge || !('asked' in edge) || !hasFailed(edge.asked, part)) continue;
+        this.#edges.delete(name);
+        this.#failed.add(part.key);
+      }
+    }
     const wish = this.#wish;
-    if (wish && !wish.isAsked) this.#go(wish);
-    this.#tell();
+    const part = this.#parts[wish?.at ?? -1];
+    if (wish && part) {
+      const { asked } = wish;
+      if (!asked || asked !== this.#source(part)) this.#go({ ...wish, asked: null });
+      else if (asked.stopped) this.#wish = null;
+      else if (hasFailed(asked, part)) {
+        this.#failed.add(part.key);
+        this.#goOn(wish);
+      }
+    }
+    this.#host.changed();
   }
 
   // ------------------------------------------------------------------ places
@@ -2685,39 +3234,50 @@ export class Joined implements Source {
     return source ? (start + source.fraction(id, share) * (end - start)) / all : 0;
   }
 
+  /** The file of an id has to be in the list: see `placeBehind`. */
   seek(from: WindowFrom, dir: Direction, found: (key: RowKey | null) => void): void {
-    this.stopSeek();
+    if ('number' in from) throw new Error('A number belongs to one file.');
     if ('id' in from) {
-      const { file, id } = splitKey(from.id);
-      const at = this.#places.get(file) ?? 0;
-      this.#go({ at, from: { id }, dir, found, isAsked: false });
+      const { at, id } = this.#of(from.id);
+      if (at < 0) throw new Error('The file of this row is not in the list.');
+      this.#begin(at, { id }, dir, found);
       return;
     }
-    if ('number' in from) throw new Error('A number belongs to one file.');
     const offset = from.fraction * (this.#starts.at(-1) as number);
     const after = this.#starts.findIndex((start) => start > offset);
     const at = after < 0 ? this.#parts.length - 1 : after - 1;
     const [start = 0, end = 1] = this.#starts.slice(at, at + 2);
-    this.#go({ at, from: { fraction: (offset - start) / (end - start) }, dir, found, isAsked: false });
+    this.#begin(at, { fraction: (offset - start) / (end - start) }, dir, found);
+  }
+
+  /** The first record from the start of a file on; behind the last file, the last record. */
+  seekFile(at: number, found: (key: RowKey | null) => void): void {
+    this.#begin(at, { fraction: 0 }, 1, found);
+  }
+
+  #begin(at: number, from: WindowFrom, dir: Direction, found: (key: RowKey | null) => void): void {
+    this.stopSeek();
+    this.#go({ at, from, dir, isBack: false, first: at, found, asked: null });
   }
 
   /** Looks in the file of the wish, and in the next one when nothing is there; at last the other way. */
-  #go(wish: Wish, isBack = false): void {
+  #go(wish: Wish): void {
     this.#wish = wish;
     for (;;) {
       const part = this.#parts[wish.at];
       if (!part) break;
-      if (!part.isEmpty) {
-        const { source } = part;
+      if (!part.isEmpty && !this.#failed.has(part.key)) {
+        const source = this.#source(part);
         if (!source) {
-          part.open();
-          return;
+          if (!part.isCounting || wish.at === wish.first) part.open();
+          return; // `changed` goes on
         }
-        wish.isAsked = true;
+        this.#forgetAsked(part);
+        wish.asked = source;
         source.seek(wish.from, wish.dir, (id) => {
           if (this.#wish !== wish) return;
           if (id === null) {
-            this.#next(wish, isBack);
+            this.#goOn(wish);
             return;
           }
           this.#wish = null;
@@ -2728,25 +3288,26 @@ export class Joined implements Source {
       wish.at += wish.dir;
       wish.from = { fraction: wish.dir === 1 ? 0 : 1 };
     }
-    if (isBack) {
-      this.#wish = null;
-      wish.found(null);
+    if (!wish.isBack) {
+      const dir: Direction = wish.dir === 1 ? -1 : 1;
+      const at = dir === 1 ? 0 : this.#parts.length - 1;
+      this.#go({ ...wish, at, dir, isBack: true, from: { fraction: dir === 1 ? 0 : 1 }, asked: null });
       return;
     }
-    const dir: Direction = wish.dir === 1 ? -1 : 1;
-    const at = dir === 1 ? 0 : this.#parts.length - 1;
-    this.#go({ ...wish, at, dir, from: { fraction: dir === 1 ? 0 : 1 }, isAsked: false }, true);
+    this.#wish = null;
+    // As in a list of one file: nobody is called when a search has failed.
+    if (this.#failed.size === 0) wish.found(null);
   }
 
-  #next(wish: Wish, isBack: boolean): void {
-    const at = wish.at + wish.dir;
-    this.#go({ ...wish, at, from: { fraction: wish.dir === 1 ? 0 : 1 }, isAsked: false }, isBack);
+  #goOn(wish: Wish): void {
+    const from = { fraction: wish.dir === 1 ? 0 : 1 };
+    this.#go({ ...wish, at: wish.at + wish.dir, from, asked: null });
   }
 
   stopSeek(): void {
-    const at = this.#wish?.at;
+    const asked = this.#wish?.asked;
     this.#wish = null;
-    if (at !== undefined) this.#parts[at]?.source?.stopSeek();
+    asked?.stopSeek();
   }
   get seeking(): boolean {
     return this.#wish !== null;
@@ -2755,12 +3316,13 @@ export class Joined implements Source {
   // ------------------------------------------------------------ all together
 
   get #open(): Source[] {
-    return this.#parts.flatMap(({ source }) => source ?? []);
+    return this.#parts.flatMap((part) => this.#source(part) ?? []);
   }
   get stopped(): boolean {
     return this.#open.some(({ stopped }) => stopped);
   }
   moved(): void {
+    this.#failed.clear();
     for (const source of this.#open) source.moved();
   }
   isFirstRecord(key: RowKey): boolean {
@@ -2768,24 +3330,34 @@ export class Joined implements Source {
     return at === 0 && (source?.isFirstRecord(id) ?? false);
   }
   get isEmpty(): boolean {
-    return this.#parts.every(({ isEmpty, source }) => isEmpty || source?.isEmpty);
+    return this.#parts.every((part) => part.isEmpty || this.#source(part)?.isEmpty);
   }
   look(top: RowKey, bottom: RowKey, dir: Direction): void {
     const [first, last] = [this.#of(top), this.#of(bottom)];
     this.#fetchAhead(dir === 1 ? last.at : first.at, dir);
     for (let at = first.at; at <= last.at; at++) {
-      const { source, key } = this.#parts[at] as Part;
+      const part = this.#parts[at] as Part;
+      const source = this.#source(part);
       if (!source) continue;
-      const from = at === first.at ? first.id : this.#edges.get(`1 ${key}`);
-      const to = at === last.at ? last.id : this.#edges.get(`-1 ${key}`);
+      const from = at === first.at ? first.id : this.#edgeOf(part, 1);
+      const to = at === last.at ? last.id : this.#edgeOf(part, -1);
       const [one, other] = [from ?? to, to ?? from];
       if (one && other && source.has(one) && source.has(other)) source.look(one, other, dir);
     }
   }
-  /** Opens the files that come next and looks for their first records, so that nobody waits at a border. */
+  #edgeOf({ key }: Part, dir: Direction): RecordId | null {
+    const edge = this.#edges.get(`${dir} ${key}`);
+    return edge && 'id' in edge ? edge.id : null;
+  }
+  /**
+   * Opens the files that come next and looks for their first records, so that nobody waits at a
+   * border. While they are counted only the next one: most of them may have nothing.
+   */
   #fetchAhead(at: number, dir: Direction): void {
-    let left = FILES_AHEAD;
+    let left = UI_FILES_AHEAD;
     for (let next = at + dir; this.#parts[next] && left > 0; next += dir) {
+      const { isCounting, source } = this.#parts[next] as Part;
+      if (isCounting && !source && next !== at + dir) return;
       if (this.#edge(next, dir) !== 'none') left -= 1;
     }
   }
@@ -2807,7 +3379,7 @@ export class Joined implements Source {
 }
 ```
 
-A part is made from a place: `source` is its `Rows`, `isEmpty` its tally with 0 matches and no pending change, `open` is `session.openPart(place)`. In the trial the rows gave their lines the joined key as `id`, and used the plain id for windows and folds.
+A part is made from a place, and lives as long as its file is in the list: its fields are asked anew each time. `source` is its `Rows`, `isEmpty` its tally with 0 matches, done, and no pending change, `isCounting` a tally that is not done and has 0 matches so far, `failed` the reason of a `view.open` that was refused, `open` is `session.openPart(place)`. When the files in view change, n3 makes a new `Joined`: for the first row it calls `seek` with its id, or, when its file has gone, `seekFile(placeBehind(…))`. In the trial the rows gave their lines the joined key as `id`, and used the plain id for windows and folds.
 
 ### Page: steps over several files (`filesteps.ts`, by n5)
 
@@ -2835,36 +3407,49 @@ export class FileSteps {
   }
 
   /** A step was made in these files: one for an edit, more for a bulk change. */
-  made(files: readonly FileId[]): void {
+  noted(files: readonly FileId[]): void {
     this.#done.push(files);
     this.#undone = this.#undone.map((step) => step.filter((id) => !files.includes(id)));
   }
 
   /** The files whose newest step `undo` takes back: of those in view, the last that this tab made. */
   next(view: readonly FileId[], isRedo = false): readonly FileId[] {
+    return this.#next(view, isRedo).files;
+  }
+
+  #next(view: readonly FileId[], isRedo: boolean): { at: number; files: readonly FileId[] } {
     const can = (id: FileId) => (isRedo ? this.#host.canRedo(id) : this.#host.canUndo(id));
     const steps = isRedo ? this.#undone : this.#done;
-    const step = steps.findLast((files) => files.some((id) => view.includes(id) && can(id)));
+    let at = steps.findLastIndex((files) => files.some((id) => view.includes(id) && can(id)));
     // A step of another tab, or of the session before: the first file in view that has one.
-    return step?.filter(can) ?? view.filter(can).slice(0, 1);
+    if (at < 0) return { at, files: view.filter(can).slice(0, 1) };
+    // The server takes back the last step of each file, so a newer one in any of its files goes first.
+    const shares = (one: number, other: number) => steps[one]?.some((id) => steps[other]?.includes(id));
+    for (let newer = steps.length - 1; newer > at; newer--) {
+      if (!shares(newer, at)) continue;
+      at = newer;
+      newer = steps.length;
+    }
+    return { at, files: steps[at]?.filter(can) ?? [] };
   }
 
   async undo(view: readonly FileId[], isRedo = false): Promise<void> {
-    const files = this.next(view, isRedo);
+    const { at, files } = this.#next(view, isRedo);
     if (files.length === 0) return;
     const [from, to] = isRedo ? [this.#undone, this.#done] : [this.#done, this.#undone];
-    const at = from.findLastIndex((step) => files.every((id) => step.includes(id)));
-    if (at >= 0) from.splice(at, 1);
+    const [step] = at < 0 ? [] : from.splice(at, 1);
     const run = isRedo ? this.#host.redo : this.#host.undo;
-    const made = await Promise.all(files.map((id) => run.call(this.#host, id)));
-    to.push(files.filter((_, index) => made[index]));
+    const answers = await Promise.all(files.map((id) => run.call(this.#host, id)));
+    const refused = files.filter((_, index) => !answers[index]);
+    if (step && refused.length > 0) from.splice(at, 0, refused);
+    if (refused.length < files.length) to.push(files.filter((_, index) => answers[index]));
   }
 }
 ```
 
 ## Words
 
-v4 writes all texts of both parts into four areas, with these words. They were tried: `cargo texts` runs, and `cargo test -p bigjson-text-tools` passes with the changes below. **The owner has to say yes to them first** (question 1).
+v4 writes all texts of both parts into four new areas, and three lines into `help_dialog.toml`, with these words. They were tried: `cargo texts` runs, and `cargo test -p bigjson-text-tools` passes with the changes below. **The owner has to say yes to them first** (question 1).
 
 **`words.toml`:** new terms, and rules that do not hold in the area of the approved words.
 
@@ -2918,6 +3503,7 @@ Kinds are in brackets. `one` and `other` stand with `/` between them.
 | `bulk_edit_in_files` (action) | `Bulk edit {count:record} in {files:number} files` |
 | `narrow_first` (part) | `search or filter first` |
 | `not_in_check` (part) | `not in a schema check` |
+| `still_counting` (part) | `still counting` |
 | `expand_levels` (label) | `Expand levels` |
 | `collapse_all` (action) | `Collapse all` |
 | `wrap_lines` (action) | `Wrap long lines` |
@@ -2927,6 +3513,7 @@ Kinds are in brackets. `one` and `other` stand with `/` between them.
 | `look_in_all` (action) | `Look in all files, {count:number} match` |
 | `show_all` (action) | `Show all records` |
 | `found_at` (reader) | `Found at {path:data}: {value:data}` |
+| `was_searched` (label) | `Search: {typed:apart}` |
 | `stages_joined` (status) | `The stages of this file are one filter now. The others are in Recent.` |
 | `stages_not_joined` (status) | `The stages of this file are too long for one filter. They are in Recent.` |
 | `recent_stages` (title) | `Stages of before` |
@@ -2959,6 +3546,19 @@ Kinds are in brackets. `one` and `other` stand with `/` between them.
 | `record_of` (status) | `{file:data} · record {number:number}` |
 | `schema_of` (label) | `File` |
 | `changes_in_files` (status) | `{count:change} in {files:number} files` |
+| `changes_elsewhere` (status) | `{count:change} in files out of view` |
+| `file_failed` (error) | `{file:data} cannot be shown: {reason:text}` |
+| `bulk_refused` (error) | `{file:data} did not take the change, so the other files do not have it either: {reason:text}` |
+| `bulk_stays` (error) | `The change stays in {files:data}, because another tab changed them meanwhile` |
+| `bulk_half_done` (error) | `The connection was lost. The change is in {files:data} and not in the other files.` |
+
+**`help_dialog.toml`**, for the dialog with the keys. `focus_filter` goes with v8.
+
+| Id | Words |
+|---|---|
+| `go_to_search` (help) | `Go to the search` |
+| `open_filter` (help) | `Open the filter` |
+| `search_to_records` (help) | `Go to the records` |
 
 **`filter_popup.toml`**
 
@@ -3104,7 +3704,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Files:** those of the map. Must not touch: `parser.rs`, `lexer.rs`, `query/`.
 
-**Interfaces.** Produces: `cond::{form, Form, Part, Operand, OperandKind, FORM_NODES_MAX}`, `Link::is_search`, for v2.
+**Interfaces.** Produces: `cond::{form, Form, Part, Operand, OperandKind}`, `Link::is_search`, for v2; the limits of the whole plan.
 
 *Task 1: the tree* (`tests/form.rs`; the cases in the reference).
 
@@ -3141,6 +3741,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 - `is_group` looks at the bracket that closes the first one: `(a) == b` is no group.
 - The place of code is without its `not` and its parentheses, or `not not` is written. The trial had that fault.
 - `needs.rs` says nothing of a search: it may not say "missing", because it ignores the case.
+- `fuzz/src/conditions.rs` makes `Link`s, and `fuzz/` is outside of the workspace: no check of the workspace says that it does not compile. `cargo check` in `fuzz/` does. 5-n works in that folder: give it the two lines `is_search: false` when it is at work.
 - The completion of queries uses `complete_within`: fields of the same type are looked up from its own names.
 
 **Done when** all checks pass, and `cargo bench` on filters is as before within 3 %.
@@ -3151,9 +3752,9 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Goal:** every message of this plan is there. `analyze` gives the tree, a view takes a search, a session keeps the new fields.
 
-**Read first:** "Seams", protocol and server; decisions 9, 15, 16, 24, 42; `saved_sessions/content.rs`, `Unknown`.
+**Read first:** "Seams", protocol and server; decisions 9, 15, 16, 24, 38, 42; `saved_sessions/content.rs`, `Unknown`; `Current::show` in `session/saved.rs`; `move_places` and `hand_over` in `files/restore.rs`.
 
-**Interfaces.** Produces: all of `web/src/protocol/index.ts` for both parts. `tally.open`, `profile.get` with `more` and `export` with `more` are refused as "not yet"; `tally.close` answers.
+**Interfaces.** Produces: all of `web/src/protocol/index.ts` for both parts. `tally.open`, and `analyze`, `profile.get` and `export` with `more`, are refused as "not yet"; `tally.close` answers. `change.undo` with `seq` works.
 
 | Test | Input | Result |
 |---|---|---|
@@ -3164,7 +3765,12 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `a_chain_as_text_has_no_search` | `stages.text` with a search | `bad_request` |
 | `the_drawer_knows_a_search` | a bulk change on a search | `where` with the link |
 | `a_session_keeps_the_new_fields` | write, read, write; copies; files that have gone; a session folder that has moved | `chosen`, `wanted` and `search` as before; a name of a file that is gone is left out |
+| `a_session_saves_the_choice` | `session.save` over the socket, the state on the disk | `chosen`, `wanted` and `search` are in it |
+| `the_choice_follows_its_files` | a chosen file found at another path, read again, opened as a copy elsewhere, replaced by `Save as`, taken out of the session | the new path; the last one is no more in `chosen` |
 | `an_older_bigjson_keeps_them` | the state read with the fields as unknown | written back as they were |
+| `what_an_older_bigjson_changed_wins` | new, then old, then new: the old one showed another file; another filter in the same file; took the place away | neither `chosen` nor `wanted`; `active` and its filter as the old one left them |
+| `a_file_that_is_opened_is_alone` | `bigjson new.jsonl` on a session with three files in view | `chosen` is that file |
+| `one_change_is_taken_back` | `change.undo` with the `seq` of a bulk change; another tab has made a step since; undone already; an older state of the file | done; `change_refused`, and nothing has changed, three times |
 | `trees_are_kept_without_being_named` | `session.save` with a place that has no `stages` | the tree of the state stays, for each place |
 | `a_file_says_what_it_holds` | JSONL, `[…]`, `{…}`, a lone number | `list`, `list`, `object`, and what the view of it says |
 | `the_view_of_the_filter_is_a_setting` | `filterView`; a settings file with `stripFolded` | kept; read without a warning |
@@ -3173,13 +3779,15 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Pitfalls**
 
-- `ViewEntry` and `PlaceEntry` write, `view_of` reads. Forgetting one side loses the field, and nothing complains.
+- **A new field of a session is lost in silence in four places.** `view_of` reads it, `ViewEntry` and `PlaceEntry` write it, `Current::show` copies `active` and `places` from the message and nothing else, and `rename`, `take_out`, `move_places`, `hand_over`, the removal in `files/restore.rs`, the cut of the files in `content.rs` and the copy of a session in `switch.rs` handle paths. Each has a test above.
+- `Kind::List` is a lane of `server/work.rs`, where `analyze` waits. The `Kind` of `session/tab.rs` is another one and gets nothing.
+- `Step::UndoOf` looks at the last step while the steps of the file are held. To ask before and undo behind it would leave a gap for another tab.
 - A search goes into the state and into messages, never into the log.
-- `trees_are_kept…`: today a page that names a place without stages takes its tree away. That rule changes here, and `stages-session.test.ts` of the page has a test of the old one until v10.
+- `trees_are_kept…`: `KnownTrees::put_into` does it already. A page that names a place without stages takes no tree away, and only `stage` is dropped. The test holds it.
 
 **Done when** all checks pass, `contract` and `e2e` included: the page of today works on it.
 
-**Model:** Opus. **Needs:** v1, p4-c1. **Branch:** `claude/v2-server`.
+**Model:** Opus. **Needs:** v1. **Branch:** `claude/v2-server`.
 
 ## Package v3: The demo server
 
@@ -3197,6 +3805,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `a profile of several files` | `more` with 1 and 2 files | the fields of the records together |
 | `an export of several views` | `more`, JSONL and JSON | the records one file after the other |
 | `fields come behind the values` | the table of v1, task 3 | equal |
+| `one change is taken back` | the table of v2 for `change.undo` with `seq` | equal |
 
 - [ ] Commits `feat: give the tree of a filter in the demo server`, `feat: search and tally in the demo server`
 
@@ -3204,6 +3813,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 - `isPath` in the demo: `-` and `*` count only behind `[`.
 - The size of the matches in the demo is the bytes of its made-up file, with the line end.
+- `REPLACED` in `demo/server.ts` has one lane for `analyze`: a request with `tree` and one without do not replace each other.
 - The demo offers `query.ts`'s tokens without blanks; the places are those of the program.
 
 **Done when** all checks of `web/` pass, `contract` on the built program included.
@@ -3216,20 +3826,29 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Read first:** "Seams", page; "Words"; decisions 6 to 12, 18, 19; `session.ts` from `draftFilter` to `showInContext`; `files.ts`.
 
-*Task 1: words and text* (`test/filtertext.test.ts`, `test/filterdraft.test.ts`).
+*Task 1: words and text* (`test/filtertext.test.ts`, `test/filtervalue.test.ts`, `test/filterdraft.test.ts`).
 
 | Test | Input | Result |
 |---|---|---|
 | `the text of a tree gives the tree` | the cases, 10,000 random ones, on the demo | the same tree |
 | `the layout moves white space only` | the same texts, laid out twice | the same tokens; the second time nothing changes |
 | `the filter of the design` | section 4 of Popup | letter by letter |
-| `one line for the second line` | a laid-out text; quotes with line breaks in them | single blanks; the text in quotes as it is |
-| `each value both ways` | the five rules of Popup 5, with fields seen as text, number, both and never | from the box to the text and back |
+| `one line for the second line` | a laid-out text; two blanks in quotes; a regular expression with a line break in it | single blanks; quotes and the expression as they are |
+| `each value both ways` | the five rules of Popup 5, with fields seen as text, number, both and never; `TRUE`, `NULL`, `- 5` | from the box to the text and back. Typed again, each is what it was |
+| `a row knows its right side` | `a == b`; `c in ["x, y", 1]`; `m matches /x/i`; `e in []` | a field; a text with its `plain` and a number, shown as `"x, y", 1`; a pattern; a list that is empty and whole |
+| `one function writes the right side` | `in`: `a, "b, c", 5`, commas without a value; `matches`: `a/b`, `/a/i`, `/v1/orders`; `is`; a field | `["a", "b, c", 5]`; `/a\/b/`, `/a/i`, `/\/v1\/orders/`; the word; as typed |
 | `an edit keeps every other box` | one of 20 rows is edited, with single quotes, `1.0`, a code row and a `not` around it | all others letter by letter |
 | `a field box is no filter` | `a == 1 or b`, `a b`, `len(a`, `)`, `a) or (b` | that row is wrong, no other; the text of the others stays |
 | `a box of code stays whole` | `a or b` typed into it | in parentheses in the text; the rows around it as before |
 | `steps of the draft` | typing in two boxes, `add`, undo, redo, a new step after undo | one step for each box; the 201st goes |
+| `undo before the answer` | a text, another edit before its answer, undo | the text with its tree, and `right` |
+| `the applied filter is no step` | `start`, then undo; an edit, then undo twice | the applied filter, each time |
+| `a look into Code changes nothing` | an unfinished row; `layOut`; the caret moved; back | the same tree with its row; no step; still `applied` |
+| `a list without a value` | `status in` with an empty box; `status in []` from the server | not finished, and no part of the text; right |
+| `what an unfinished row wants` | no field; no value; the switch on `field` and an empty box | `field`; `value`; `other` |
+| `applied or not` | the layout; `(a)and(b)`; another word | applied; applied; not |
 | `adding to an or` | a top with `or`; with `not`; empty; an unfinished row | a level of its own, twice; the filter alone; the row stays |
+| `adding while it is read` | `add` twice, right behind a key in Code | both are in the filter, in their order |
 | `an old answer is dropped` | two texts, answered in the other order | the state is that of the last one |
 
 *Task 2: the session* (`test/session.test.ts`, `test/filter-session.test.ts`, `test/savestate.test.ts`, on the demo with `delay`).
@@ -3244,6 +3863,8 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `a search survives` | a lost connection, a reload, another file and back, a session | the same view |
 | `a list under a box and the draft` | both at once | both have an answer |
 
+`test/limits.test.ts` compares the new limits of the page and of the demo with `limits.rs`, and counts them.
+
 *Task 3: stubs, style sheets, stub elements of the popup in `layers.ts`.* A popover gets `isKept`: a press on the list of a box does not close the popup.
 
 - [ ] Commits `feat: add the words of the simple view`, `feat: write a filter from its tree`, `feat: hold a search beside the filter`
@@ -3251,8 +3872,10 @@ The usages, records and other words of the help are no texts: they are syntax an
 **Pitfalls**
 
 - `#open` in `session.ts` takes one text today. It takes a `Wanted` from here on, and `opening`, `waiting`, `#noteScreen` and `savestate.ts` with it.
+- `DraftHost.analyze` gives `null` for a request that was replaced. The filter that `add` asks about is one too: a key that is typed in that moment ends it, and nothing is added.
+- A pair of words such as `not in` is a text for `cargo test -p bigjson-text-tools`: say `// not a text` above it, as the seams do.
 - `place.filter` is `null` when all records are shown. With a search alone it is there, with an empty text. Code that reads `filter.text === ''` as "a stage" is wrong then: `dataview.ts`, `rowactions.ts` and `bulk.ts`. Until v8 no search can be typed; v8 and v10 have these files. List what you find.
-- `useCondition` adds to the applied filter, not to the draft of the popup. When the draft differs from the applied filter, it stays, and `Changes not applied` shows.
+- `useCondition` adds to the applied filter, not to the draft of the popup. A draft that is as the applied filter starts anew with the new one (`start`). When the draft differs from the applied filter, it stays, and `Changes not applied` shows.
 
 **Done when** all checks pass and `npm run design` shows no change.
 
@@ -3275,7 +3898,8 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `a text is laid out when Code opens` | with an error and above 20,000 characters: as it was typed |
 | `enter keeps the indentation` | in a group, at the start, over a selection; the browser's undo does not reach another field |
 | `undo stays in the popup` | `Ctrl Z` with pending changes in the file: the draft goes back, the file stays as it is |
-| `code and tree show one draft` | from one to the other and back, with an error |
+| `code and tree show one draft` | from one to the other and back: with an error; with an unfinished row, which stays when nothing was typed in Code |
+| `the first undo` | with an applied filter: `Ctrl Z` right after the popup has opened does nothing |
 | `nothing moves behind it` | the first row before, during and after |
 
 - [ ] Commits `feat: open the filter in a popup`, `feat: edit the filter as code`
@@ -3294,7 +3918,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Goal:** the filter is built and edited as rows and levels, by pointer and by keyboard alone.
 
-**Read first:** Popup 5, 9 to 11; the preview, `drawTree` and `combo`; decisions 3, 6 to 9; `FilterDraft`.
+**Read first:** Popup 5, 9 to 11; the preview, `drawTree` and `combo`; decisions 3, 6 to 9; `FilterDraft`; `rightOf`, `shownRight` and `switchOf` of `filtervalue.ts`.
 
 | Test | Result |
 |---|---|
@@ -3302,6 +3926,8 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `each kind of row is drawn` | field, comparison and value; `exists` without a value; `in` with several; a field at the right; code with its tooltip; `not ==` |
 | `a choice from a list` | the field written right, `."user agent"`; a value; a field at the right sets the switch; `in` adds one; `Tab` goes on to the next box |
 | `comparisons fit the field` | by the answer of `analyze` for `field `; always `exists` and `missing`; with an unknown field all |
+| `the switch comes from the answer` | `a == b` shows `field`; `a == "b"` shows `value`; `matches`, `in` and `is` have none |
+| `an empty list box` | `in` without a value is not finished; `[]` that was read is, until its box is edited |
 | `another comparison keeps the value` | `==` to `>`, to `contains`, to `exists` and back, to `in`; to `is` it is empty |
 | `levels` | `+ Filter`, `+ and/or level` with two empty rows and the other word, the switch, `not`, a row into a level; an empty level goes, the top stays |
 | `the seventh level is code` | six are drawn |
@@ -3317,6 +3943,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Pitfalls**
 
+- Tree splits no list and strips no quotes by itself: a row has its values one by one with `is` and `plain`. An edit of a right side drops `isEmptyList`.
 - A redraw while somebody types takes the caret away. Draw a row anew only when its own node has changed.
 - The answer for a list can come after the box has gone on: compare box and text.
 - The width of a row at 640px and less: Popup 10. Two lines only for a finger.
@@ -3366,20 +3993,23 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `search keys` | `/` selects; `Enter` at once and to the records; `Esc` empties, then to the records |
 | `the second line` | filter in colours on one line, `×`, `Changes not applied`; a click opens the popup |
 | `the buttons say what is on` | the accent, `aria-expanded`, `aria-pressed` |
-| `an object container` | search, `Filter` and `Schema` off; the menu of its lists; the breadcrumb only in a list of a record |
+| `an object container` | search, `Filter` and `Schema` off; the menu of its lists in the line of the breadcrumb, which stands there **also at the root**, where the file itself is the object |
+| `the keys in the help` | `/`, `F`, `Enter`, each tried |
 | `a field in the sidebar` | the popup with a row for it; in an object it goes to the member |
 | `every old control has a new place` | a table: old id, new way, tried each |
 
-`Schema` is there and off, with `Check the records against a schema`, until p4-s3.
+`Schema` is there and off, with `Check the records against a schema`. p4-f1 turns it on: see "Phase 4 beside it". Leave it the button, the place of the count and the second line.
 
 *Task 2: the menu* (`test/viewmenu.test.ts`).
 
 | Test | Result |
 |---|---|
-| `the entries` | the words with and without a filter; `Export…` off without a record; `Bulk edit` off with its reason |
+| `the entries` | the words with and without a filter; `Export…` off without a record; `Bulk edit` off with its reason: `search or filter first`, or `still counting` |
 | `what stays open` | the levels, `Collapse all`, `Colours`, `Wrap long lines`; the focus stays on the entry |
 | `what closes it` | the export, the four bulk edits, `Esc` with the focus on `More` |
 | `the levels` | the pressed one; `Collapse all` off when nothing is open |
+
+The dialog with the keys gets `/`, `F` and `Enter` with the words of "Words"; `Focus the filter` goes. The drawer of the changes and the dialogs of a bulk change say `Search: …` for a link that is a search (`bulk.ts`).
 
 *Task 3: the old tests.* The e2e specs reach the filter through `web/e2e/page.ts`: give it `applyFilter(text)` by `F`, Code, the text and `Ctrl Enter`, and `search(text)`. `web/design/steps.ts` in the same way. The screens `Simple*` and `Filter*` become steps of the running page. In `design/system/components/` the parts `FilterBar`, `SuggestionStrip` and `ViewBar` go, `SearchBar`, `FilterPopup` and `ViewMenu` get their rules.
 
@@ -3419,7 +4049,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Pitfalls**
 
-- The text of a row is at most 4 KiB. For a match behind it the page knows nothing. Do not read each record whole: the note stays out, as decided.
+- The text of a row is at most 4 KiB. For a match behind it the page knows nothing. Do not read each record whole: the note stays out (see "Limits").
 - The case folding of JavaScript with `iu` is that of the regex crate for all letters but a few; where they differ, the row is listed without a mark.
 
 **Done when** all checks of `web/` pass. Until v8 is there the search is set from a test.
@@ -3434,9 +4064,10 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 | Test | Input | Result |
 |---|---|---|
-| `a way becomes one filter` | a session with a tree, a rest, a name, a filter in the bar, an outline | one `stages.text`; the same records as before; the note, once |
+| `a way becomes one filter` | a session with a tree, a rest, a name, a filter in the bar, an outline | one `stages.text`; the same records as before; the note |
+| `the note comes once` | the same session saved, closed and opened again; one whose places name no `stage` | no note and no `stages.text`; `Recent` has the stages |
 | `every stage is in recent` | 500 stages in a tree | each with its name or text; a click puts its way into the draft; nothing is applied |
-| `a way that is too long` | the refusal | no filter; the note; the stage in `Recent`; its reason on a click |
+| `a way that is too long` | the refusal | no filter; the note; the stage in `Recent`; its reason on a click; the text of the bar is the draft, not applied |
 | `the trees stay in the session` | open, filter, save, open with the state read as text | `stages` letter by letter |
 | `an export starts from the filter` | a stage and a query on it | the same outputs as before the change |
 | `nothing names a stage` | the page searched for the word | only `Stages of before` and the note |
@@ -3470,7 +4101,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 
 **Pitfall:** the limits for trees stay where a state is read: it can come from anybody.
 
-**Model:** Sonnet. **Needs:** v10. **Branch:** `claude/v11-less`.
+**Model:** Sonnet. **Needs:** v10, n1. **Branch:** `claude/v11-less`.
 
 ## Package v12: Joining one
 
@@ -3510,6 +4141,7 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `the_bytes_of_the_matches` | by hand: `\n`, `\r\n`, no last line end, an array with blanks, a record over several chunks |
 | `every_record_is_the_whole_file` | a filter that all match: the sum of a list without a record over a border is its bytes, less what stands behind the last record |
 | the property tests of the pass | equal between a chunk that was read, one that an index answered, and one that a change has touched |
+| `a_bulk_change_is_as_fast` | `a_million_records_change_at_once` and `one_edit_after_a_bulk_change` of the program's `tests/changed_views.rs` pass unchanged. By hand, before and after: the time until the count is there |
 
 *Task 2: the tally* (`tests/tally.rs`).
 
@@ -3521,26 +4153,27 @@ The usages, records and other words of the help are no texts: they are syntax an
 | `a_new_tally_ends_the_old_one` | while 8 are at work | its passes stop; no event after the answer |
 | `a_tally_follows_its_files` | an edit, undo, a save, a line behind the file, a reload, a closed file | one new count of that file; `done` again |
 | `a_file_that_cannot_be_counted` | an object; one that was cut; one that is closed | `failed`; the others go on |
+| `a_tally_of_nothing` | a search of blanks alone; 501 files | `bad_request`, twice |
 | `a_refused_filter_is_said_once` | `level ==` | the error of the request, with its span; no event |
 | `a_schema_for_each_file` | two schemas, and one file without | counts of the views; the third by its inferred schema |
 | `the_user_goes_first` | a window of a view waits while a tally counts a large file | the window is answered before the next file begins |
 | `it_leaves_with_its_tab` | the tab closes | no pass, no task, no room of a condition is left |
 | `memory` | 500 files | the results are inside the limit of the passes |
 
-A tally that is done holds no pass. It listens for the steps and the growth of its files and counts such a file anew. A request names at most 500 files.
+The page compares the id of the tally: an event of the one before can be on its way when the answer comes. A tally that is done holds no pass. It listens for the steps and the growth of its files and counts such a file anew.
 
 - [ ] Commits `feat: know the size of the matches`, `feat: count many files with one request`
 
 **Pitfalls**
 
-- `Chunk` has no end for a record that goes on into the next chunk: `size_at` reads one record.
+- `Chunk` has no end for a record that goes on into the next chunk: `sizes_at` reads the last one. **One `pick` for all records of a chunk that have turned**: one for each makes a bulk change over 1,000,000 records three times as slow, and the tests of the pass do not notice. Run `tests/changed_views.rs` of the program.
 - The room for conditions is by tab, file and container: a tally and a view of one file have the same `List`. In the trial the tally took the place of the view's filter in the count of rooms. Give a tally a `List` that no view has.
 - `watch` tells of each chunk. The pause between two looks begins at 1 ms and doubles up to 50 ms.
 - `kept_results_stay_within_their_limit` has a fixed number that grows by 8 bytes for each chunk.
 
 **Done when** all checks pass; 500 files of 1,000 records take less than 1 s; one filter over 323 MB is as fast as before within 3 %.
 
-**Model:** Opus. **Needs:** v11. **Branch:** `claude/n1-tally`.
+**Model:** Opus. **Needs:** v2, p4-c1. **Branch:** `claude/n1-tally`.
 
 ## Package n2: The choice
 
@@ -3548,7 +4181,7 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 **Read first:** Simple 7 whole; the preview, `files` and `look`; decisions 30, 33, 34, 37, 41, 42; `sidebar.ts`, `savestate.ts`.
 
-**Before n3** the list shows the file that was clicked last of those in view. So this package is merged with n3 in one go: its branch is reviewed alone and waits.
+**Before n3** the list shows the file that was clicked last of those in view. So this package is merged with n3 in one go: its branch is reviewed alone and waits. n3 starts from that branch.
 
 | Test | Input | Result |
 |---|---|---|
@@ -3564,34 +4197,45 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 | `search and filter stay` | another file, some files, a popup with an unfinished row | the same words in all of them |
 | `a list inside a file` | zoom in, a filter there, `Backspace` | its own; the files are back with theirs |
 | `the title` | one, two, all | the name; `2 files`; `All 5 files`; the names in the tooltip |
-| `a session` | save, open; one from before; an older bigjson | decision 42 |
+| `a session` | save, open; one from before; after an older bigjson | decision 42. What is sent: `chosen` and `wanted` always, and `filter` in the root place of `active` alone. 500 files in view with a filter of 1 MiB: the message has it twice |
 | `keys` | Simple 9 | |
 | `five hundred files` | with `Find a file` | a click is on the screen in less than 100 ms |
+| `more than a tally takes` | 501 open files | those in view are in the tally; `…` at the one that is left, and at `All files` |
+| `all files stays on top` | the list scrolled to its end, 40 files | `All files` is where it was, and works |
+| `the menu of a file` | each file, in view and not | at the end of its row, by pointer and by keyboard, and it does what it did |
 
 - [ ] Commits `feat: choose the files in view`, `feat: say the matches of each file`
 
 **Pitfalls**
 
 - `draft`, `filterDraft`, `search`, `filter` and `refused` move from the place to a `Scope`. The place reads them from there, so that v5 to v9 stay as they are.
+- Of a check only `CheckView` goes to the scope. The place gives both halves on, so `schemacheck.ts` and what f1 and f2 have made stay.
 - `files.updated` comes with each close. `listChanged` keeps the choice.
 - `loadStages` of v10 works on the file that is shown first. The way of the others goes into `Recent` only.
 
 **Done when** all checks of `web/` pass.
 
-**Model:** Opus. **Needs:** v12, p4-s3. **Branch:** `claude/n2-choice`.
+**Model:** Opus. **Needs:** v12, p4-f1. **Branch:** `claude/n2-choice`.
 
 ## Package n3: One list
 
 **Goal:** the records of all files in view stand one file after the other, and everything about scrolling works over the borders.
 
-**Read first:** "Seams", one list; decisions 29 to 33; `scroller.ts` (`Source`), `dataview.ts` (`Rows`), `windows.ts` (`seek`, `next`).
+**Read first:** "Seams", one list; decisions 29 to 33, 43 and 44; `scroller.ts` (`Source`), `dataview.ts` (`Rows`), `windows.ts` (`seek`, `next`).
 
 | Test | Input | Result |
 |---|---|---|
 | `every record once and in order` | 1 to 200 files, random matches, down and up, by wheel, keys, page and thumb | the records of the files one after the other |
 | `borders` | empty files at the start, in the middle, at the end; two in a row; all empty | passed over; the message with `Look in all files, 44 match` |
 | `files open ahead` | 200 files | at most 24 views; no wait at a border on the demo with a delay of 20 ms |
-| `the place stays` | files added above and below, taken out, reordered; the file of the first row taken out | the same record at the top; the first record after it |
+| `it waits for the counts` | 500 files, a word that only the last one has, a tally that is held | the first file is opened, no other; then the last one |
+| `forty files without a match` | the counts are not known, 24 views | the message that nothing matches; at most 80 views were opened |
+| `a file that cannot be read is passed over` | the window of a file in the middle fails; a jump into it; all files fail | the files behind it follow, it is asked once until the user moves; the next record; `failed`, and not "no match" |
+| `a file that cannot be opened` | `view.open` refused, in the middle and alone | one row that says why; the others are there |
+| `a jump goes before a look ahead` | `End` before the view of the last file is there | the last record |
+| `an open editor keeps its view` | an editor in the first file, then a walk over 60 files and back | the text that was typed, and the row in its place |
+| `a new filter keeps the rows until the first new ones are here` | a filter while three files are in view, a delay of 300 ms | no empty list between; dimmed as with one file |
+| `the place stays` | files added above and below, taken out, reordered; the file of the first row taken out | the same record at the top; the first record behind it, also when the file was the last one |
 | `the thumb` | sizes of 1 KB and 1 GB; a file that is being indexed | over the bytes of all; monotone |
 | `a file grows` | in the middle, while the user is below it | the rows on the screen stay |
 | `a file is reloaded, saved, closed` | each, on the screen and off it | its rows anew; the others are not touched |
@@ -3609,12 +4253,14 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 - `session.place` is asked at about 60 places in 14 modules. Go through all of them with the question "the place of what?". n5 and n6 have those about changes and exports: list them there.
 - Record ids are offsets: two files have the same ones. A `Map` by id alone is wrong everywhere in the data view.
 - A search of `Windows` for the first record replaces another one that runs: `look` for the edge only when the part is not on the screen.
+- A source calls nobody when its search fails, is replaced or is stopped. `Joined` knows it from `seeking`, `stopped` and who was asked: `changed` has to be called after each of them, or the list waits for ever.
+- Never `?? 0` for a file that is not in the list: an id is also a record of another file. `seek` throws for it.
 - `next(known, …)` says `pending` at a border until the server has said that nothing stands before. That is no reason to look again: the trial looped there.
 - `Windows.told`, `kept` and the pins of a save stay with each place.
 
-**Done when** all checks pass; the frame time is as before; the walk over 200 files is in the report.
+**Done when** all checks pass; the frame time is as before; the walk over 200 files is in the report, and the memory of the page with 24 full views.
 
-**Model:** Opus. **Needs:** n1, n2, p4-f1, p4-f2. **Branch:** `claude/n3-joined`.
+**Model:** Opus. **Needs:** n1, p4-f2, and the branch of n2, from which it starts. **Branch:** `claude/n3-joined`.
 
 ## Package n4: The fields of several files
 
@@ -3631,12 +4277,14 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 | `profile_ready` | once the index of the last one is there |
 | page: `Fields of 2 files` | the heading, the share for each field; a click opens the popup |
 | page: `suggested for all in view` | the groups; `Zoom in` never |
+| `the_fields_of_all_files_are_offered` | `analyze` with `more`: a field, and values, that only the second file has; one file; 500 | offered in the boxes and in Code; the answer of today; within the time of one more profile, and none is made for a key |
 
 - [ ] Commits `feat: sample several files together`, `feat: list the fields of all files in view`
 
 **Pitfalls**
 
 - `sample` reads up to 20,000 records of a small file to its end. With 500 files the trial read all of them, 145 ms. Give it the number of places.
+- `analyze` comes with each key. It uses the last common profile of these files, and makes none.
 - The order of the fields is that of the first file. A later file adds behind.
 - The choice of 20 changes the profile of 500 files with each click: wait 200 ms, and drop an old answer.
 
@@ -3646,17 +4294,23 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 **Goal:** a record is edited where it stands, a bulk change goes over all files in view as one step, and `Save` saves them.
 
+**Before it starts:** question 4 is answered.
+
 **Read first:** decisions 38, 39; "Seams", steps; `changes.ts` whole; `quitting` in `saveas.ts`.
 
 | Test | Input | Result |
 |---|---|---|
 | `an edit goes to its file` | equal ids in two files; edit, rename, insert, delete, the JSON editor | the change in that file alone |
 | `a bulk change is one step` | 3 files, one without a match | two changes; undo and redo at once |
-| `one file refuses` | it is being saved; it has no room; its view has ended | the others are taken back; the sentence names the file |
+| `one file refuses` | it is being saved; it has no room; its view has ended | the others are taken back; `bulk_refused` names the file |
+| `another tab was quicker` | the third file refuses; meanwhile another tab has deleted a record in the first | that deletion stays, and so does the change in the first file; `bulk_stays` names it |
+| `the connection is lost in the middle` | after the first of three files | nothing is taken back; `bulk_half_done` names the first |
 | `undo in order` | edits in two files, by turns, and another tab between them | each step once; the newest first |
-| `the count must be done` | one of the files still counts | `Bulk edit` waits; the menu says so |
+| `a newer step goes first` | a bulk change in files 1 and 3, an edit in 1, `Undo` with only 3 in view | the edit, whole; the next `Undo` takes back the bulk change in both |
+| `the count must be done` | one of the files still counts | `Bulk edit` is off and says `still counting` |
 | `save saves all in view` | 3 files, the second has changed on disk | the first is saved, the third not; the question is about the second |
-| `the bar and the drawer` | | `7 changes in 2 files`; the drawer under each file |
+| `the bar and the drawer` | changes in two files in view and in one that is not | `7 changes in 2 files`, `3 changes in files out of view`; the drawer under each file |
+| `the views are closed again` | a bulk change over 200 files | as many views as before |
 | `a file out of view keeps its changes` | taken out of view, closed | its count in its row; the question before a loss, as today |
 | `random steps` (500, against a model of three files) | edits, bulk changes, undo, redo, save, choice | each file as its own model |
 
@@ -3664,15 +4318,18 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 **Pitfalls**
 
-- A bulk change needs the view of each file with its count done. Files without a view are opened for it, 200 at a time: the program takes 256 requests of a tab at once.
+- A bulk change needs the view of each file with its count done. Files without a view are opened for it, 200 at a time: the program takes 256 requests of a tab at once. They are closed when the change is made or refused.
+- `change.undo` without `seq` takes back whatever is last. Only the button `Undo` may send it so.
 - `rev` belongs to one file. Nothing of `Changes` may be looked up by a record id alone.
 - 500 files with a bulk change each take their share of the 512 MiB for pending changes together.
 
-**Model:** Opus. **Needs:** n6, p4-q. **Branch:** `claude/n5-changes`.
+**Model:** Opus. **Needs:** n6, p4-q, question 4. **Branch:** `claude/n5-changes`.
 
 ## Package n6: An export of several files
 
 **Goal:** `Export N records…` writes what is listed, from all files in view, into one file.
+
+**In two halves, each with its pull request.** The program can start after v11 and does not touch the page. The page follows n4.
 
 | Test | Input | Result |
 |---|---|---|
@@ -3690,7 +4347,7 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 **Pitfall:** the name of a column can stand in a later file. The header is written before the first record: collect the columns of all profiles first, as n4 does.
 
-**Model:** Opus. **Needs:** n4, question 2. **Branch:** `claude/n6-export`.
+**Model:** Opus. **Needs:** the program v11 and question 2, the page n4. **Branches:** `claude/n6-export-program`, `claude/n6-export`.
 
 ## Package n7: A check over several files
 
@@ -3747,12 +4404,12 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 | Section | Package |
 |---|---|
-| Simple 1, 2, 5, 8, 9, 10 | v8; the check in p4-s3, p4-f1 |
-| Simple 3 | v1, v4, v8, v9 |
+| Simple 1, 2, 5, 8, 9, 10 | v8; the button, the count and the line of the check in p4-f1 |
+| Simple 3 | v1, v4, v8, v9; the place of a match behind the first 4 KiB is not shown ("Limits") |
 | Simple 4 | v4, v10; p4-c1, p4-s3 |
-| Simple 6 | v8; `not in a schema check` with p4-s3 |
-| Simple 7, "What a click does", "What a row says" | n2, n1 |
-| Simple 7, "The records of several files" | n3; the fields n4; the panel n7 |
+| Simple 6 | v8; `not in a schema check` in p4-f1; `in N files` in n5 |
+| Simple 7, "What a click does", "What a row says", `All files` on top, the menu of a file | n2, n1 |
+| Simple 7, "The records of several files" | n3; the fields n4, also in the boxes of the popup; the panel n7 |
 | Simple 7, "What the program needs" | v2, n1, n3, n4; bulk edit n5, export n6; the session v2 and n2 |
 | Popup 1 to 4, 7, 9, 10, 11 | v5 |
 | Popup 5 | v1, v4, v6 |
@@ -3763,13 +4420,14 @@ A tally that is done holds no pass. It listens for the steps and the growth of i
 
 ## Points about the designs
 
-No package changes them. The coordinator settles these with a `docs:` pull request:
+No package changes them. They are corrected on the branch `claude/docs-simple-view-points`, which the coordinator merges:
 
-1. Popup 5, "What is not one field and one value" and the list of what is code: `count(tags) >= 2` is no filter. `count(tags, . == "a") >= 2` is.
+1. Popup 5, "What is not one field and one value": `count(tags) >= 2` is no filter. `count(tags, . == "a") >= 2` is.
 2. Simple 7, "the others after them, in the background and one by one": 8 at a time (decision 34).
-3. Simple 7, the two sentences with a full stop, and the words of "Words" above.
+3. Simple 7, Popup 5 and Popup 6: the four sentences that stand alone have no full stop, there and in the preview, and `matches` "fits a regular expression".
 4. Simple 3, the last point: the sentence of decision 13, which also finds an escape as it is written.
-5. Design spec: section 8b (stages), 12 (the table of requests: `tally.open`, `tally.close`, `more`, `tree`, `search`), 14a (what a session holds) and 15 follow with v12 and n8.
+5. Design spec, sections 8b (stages), 12 (requests), 14a (what a session holds) and 15: a line each that says what the simple view changes there and that it is not built. v12 and n8 write these sections anew.
+6. Simple 3 promises the first place of what is found at the right of each cut row. **A match behind the first 4 KiB of a record shows nothing at the right.** This is accepted, and stands there as a limit.
 
 ## Not in this plan
 
@@ -3779,7 +4437,7 @@ No package changes them. The coordinator settles these with a `docs:` pull reque
 | A search with regular expressions or whole words | The filter has them |
 | Going from match to match with keys | Not in the designs |
 | Sorting or mixing the records of several files | Simple 7: one file after the other |
-| The place of a match behind the first 4 KiB of a record | It would read each record whole for each row |
+| The place of a match behind the first 4 KiB of a record | It would read each record whole for each row: see "Limits" |
 | A field index that answers a search | An index has values, not texts |
 
 ## Questions for the owner
@@ -3789,6 +4447,6 @@ No package changes them. The coordinator settles these with a `docs:` pull reque
 | 1 | The approved words need four new terms, exceptions from two rules and 20 plain words in the dictionary ("Words"). `v` and `f` for the narrow switch are among them. Yes? | **Yes.** They are the words that you approved in the preview. v4 waits for it |
 | 2 | An export from several files makes one file for now, one file after the other. Right, until the export into several files has its design? | **Yes.** n6 waits for it, and nothing else |
 | 3 | The menu says that `Bulk edit` is `not in a schema check`. The spec and package q of phase 4 offer it there: "change all records of one kind". Which one holds? | **Offer it in a check** when a kind is chosen, as acceptance 4 of phase 4 says. It is the quickest way to mend a file. The menu would then say `choose a kind first`. If not, package q goes |
-| 4 | The stages of old sessions stay in the session and in `Recent` for good. Is that enough, or shall the list be cleared with `Clear history`? | **Keep them.** They take little room, and nobody has to decide anything |
+| 4 | With several files in view, one press of `Save` writes every one of them that has changes. The design does not say so. Is that right? | **Yes.** What you see is what is saved. The bar also says when files out of view still have changes. n5 waits for it |
 
-Questions 2 to 4 stop nothing before n6 and p4-q.
+Questions 2 to 4 stop nothing before n6, p4-q and n5.
