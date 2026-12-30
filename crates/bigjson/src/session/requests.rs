@@ -660,12 +660,14 @@ impl Context {
         request: ProfileGet,
         charge: Option<OwnedSemaphorePermit>,
     ) -> Result<(), Failure> {
-        if !request.more.is_empty() {
-            return Err(not_yet());
+        let files = &self.app.files;
+        let (file, container) = (request.file, &request.container);
+        if let Some(ids) = analyze::several(files, file, container, &request.more)? {
+            drop(charge);
+            return files.answer_common(&self.tab, &self.call, &ids).await;
         }
         let (_file, track) = self.track(request.file, request.container).await?;
         drop(charge);
-        let files = &self.app.files;
         files.answer_profile(&self.tab, &self.call, &track);
         // It is taken only as long as somebody holds the container.
         self.call.ended().await;

@@ -103,6 +103,37 @@ fn fields_of_the_file_are_offered() {
     assert_eq!(answer["completions"][0]["to"], 1);
 }
 
+/// Those that only another file has, with their values, as soon as the page has asked for the
+/// fields of all.
+#[test]
+fn the_fields_of_all_files_are_offered() {
+    let (server, mut tab, one) = with_lines(Hooks::default());
+    let other = tab.open(&server.write("b.jsonl", "{\"left\":\"yes\"}\n"));
+    let several = json!({ "file": one["id"], "container": [], "more": [other["id"]] });
+    let with_more = |text: &str| {
+        let mut fields = fields(&one, text, text.len());
+        fields["more"] = several["more"].clone();
+        fields
+    };
+    // Until then, those of the first one.
+    tab.ask("profile.get", json!({ "file": one["id"], "container": [] }));
+    let answer = tab.ask("analyze", with_more("le"));
+    let alone = tab.ask("analyze", fields(&one, "le", 2));
+    assert_eq!(answer["completions"], alone["completions"]);
+    tab.ask("profile.get", several.clone());
+    let answer = tab.ask("analyze", with_more("le"));
+    assert_eq!(labels(&answer)[..2], ["level", "left"]);
+    assert_eq!(answer["completions"][1]["detail"], "str · 33.3%");
+    let answer = tab.ask("analyze", with_more("left == "));
+    assert_eq!(labels(&answer)[0], "\"yes\"");
+    let answer = analyze(&mut tab, &one, "le");
+    assert!(!labels(&answer).contains(&"left".to_owned()));
+
+    let mut inside = with_more("le");
+    inside["container"] = json!([0]);
+    assert_eq!(tab.refused("analyze", inside), "bad_request");
+}
+
 #[test]
 fn nothing_waits_for_the_profile() {
     let gate = Gate::new();
