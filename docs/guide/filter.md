@@ -2,9 +2,47 @@
 
 A filter is a test on one record. bigjson shows the records for which it is true. It reads fields by their path, such as `user.email`, compares them, and joins tests with `and`, `or` and `not`. It never changes your data, and it never fails on a record: a test that cannot be answered is false.
 
-[Open files](files.md) · [export](export.md) · [limits](limits.md)
+[Open files](files.md) · [export](export.md) · [keys](keyboard.md) · [limits](limits.md)
 
-<!-- after v12: where a filter is typed and applied in the page, the search field, what is marked, the suggested filters and the history -->
+In the page there are two ways to narrow the records, and they work together: a record is listed when it passes both.
+
+## Search
+
+The field **Search the records**, above the records, finds a text anywhere in a record: in names, values and numbers, in any letter case. The key `/` goes there.
+
+- The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc empties the field, and when it is empty, goes to the records.
+- The field counts what is found, such as `28 match · 2.8%`, or `so far` while bigjson still reads.
+- What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
+- An object has no records to search, so the field is off there.
+
+The command line has no search. A filter such as `/timed/i` finds a text whatever its letters are.
+
+## The filter in the page
+
+The button **Filter**, or the key `F`, opens the filter in a popup. So does a click on a field in the sidebar, which adds a line for that field, and a click on the filter that stands above the records.
+
+Nothing changes in the records until you choose **Apply**, or press Ctrl Enter (⌘ Enter on a Mac). Esc, the × of the popup or a click outside close it and keep what you typed. **Clear** empties it, without applying that. The foot says how the text stands: `Applied`, `No filter`, `Not applied yet`, or what is wrong. **Apply** is off while something is wrong or missing.
+
+The applied filter stands above the records. A click on it opens the popup, and the × beside it, **Remove the filter**, shows all records again. `Changes not applied` says that the popup holds another text.
+
+The popup shows one filter in two ways. A change in one shows in the other, and bigjson remembers which one you used last.
+
+- **Code** is a text field. Enter makes a new line, **Tidy up** lays the text out again, and it offers the completions of fields, operators and values as you type.
+- **Tree** has one line for each test: a field, a comparison and a value. The switch at the left of the value says whether the right side is a value or another field. **and** and **or** say how the lines of a level join, **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. Tree can show a filter only when its text has no error.
+
+In Tree you type the value without quotes: `error` becomes `"error"`. Numbers, `true`, `false`, `null` and dates are read as they look, and in a field that holds only text, `200` is a text.
+
+Beside the two views stand three lists:
+
+| List | What a click does |
+|---|---|
+| **Suggested** | Adds a filter that fits your file, with `and`. The share says how many records of a sample it matches |
+| **Recent** | Replaces the text with a filter that you used before. Shift click adds it with `and`. The star keeps one at the top, **Clear history** removes the others |
+| **Syntax** | Adds an example of an operator or a function. Search the list, or point at a line to see what it matches and what it does not |
+
+Ctrl Z and Ctrl Shift Z undo and redo what you did in the popup. They do not touch the pending changes of your file.
+
+**Filter by this**, the button beside a value, and the filters in the card of a field apply at once. Shift click there adds to the applied filter.
 
 The examples below run on these files:
 
