@@ -159,8 +159,24 @@ const RENAMED: [(&str, &str); 2] = [
         r"(?x)
         \b(?:im|ex)port\ \*(?:\ as\ \w+)?\ from\ '[./]*/text\.ts'
         | \b(?:im|ex)port\ \{[^}]*\b(?:(?:data|told)\ as\ \w+|made\b)[^}]*\}\ from\ '[./]*/text\.ts'
-        | \bimport\('[./]*/text\.ts'\)
-        | =\s*(?:data|told)\s*;",
+        | \bimport\('[./]*/text\.ts'\)",
+    ),
+];
+
+/// The same in a file that has the two of `text.ts`: elsewhere it is a variable of its own.
+const KEPT: &str = r"=\s*(?:data|told)\s*;";
+
+/// Words that go to one of them without a call that names them: `['Saved'].map(data)`.
+const HANDED: [(&str, &str); 2] = [
+    (
+        ".rs",
+        r#"(?x)
+        (?:\b(?:Some|Ok|Err)\(\s*&?"[^"]*"\s*\) | (?:^|[^\w\])])\[[^\[\]]*"[^\[\]]*\])
+        \s*(?:\.\s*(?:iter|into_iter)\(\)\s*)?\.\s*map(?:_err)?\(\s*(?:bigjson_text::)?Text::data\s*\)"#,
+    ),
+    (
+        ".ts",
+        r"(?:^|[^\w\])])\[[^\[\]]*['`][^\[\]]*\]\s*\.\s*(?:map|flatMap)\(\s*(?:data|told)\s*\)",
     ),
 ];
 
@@ -396,15 +412,51 @@ fn areas_in(code: &str, is_rust: bool) -> Vec<String> {
             .map(|one| one[1].to_owned())
             .collect();
     }
-    let imports = pattern(r"use bigjson_text::(?:\{([^}]*)\}|([^;{]*));");
-    let names = imports.captures_iter(code).flat_map(|one| {
-        let list = one.get(1).or(one.get(2)).expect("a list").as_str();
-        list.split(',').collect::<Vec<_>>()
-    });
-    names
-        .filter_map(|name| name.split_whitespace().last())
-        .map(str::to_owned)
+    let uses = uses_of_texts(code).into_iter();
+    uses.filter(|(path, _)| !path.contains("::"))
+        .map(|(_, own)| own)
         .collect()
+}
+
+/// What a Rust file imports of `bigjson_text`: each path below it, and the name in this file.
+fn uses_of_texts(code: &str) -> Vec<(String, String)> {
+    let uses = Regex::new(r"\buse bigjson_text::([^;]*);").expect("a pattern");
+    let mut found = Vec::new();
+    for one in uses.captures_iter(code) {
+        read_use("", &one[1], &mut found);
+    }
+    found
+}
+
+/// Reads one part of a `use`, below `path`: `a`, `a as b`, `a::B`, `{…, …}`, `a::{self, …}`.
+fn read_use(path: &str, part: &str, found: &mut Vec<(String, String)>) {
+    let part = part.trim();
+    if let Some((before, inside)) = part.split_once('{') {
+        let path = format!("{path}{before}");
+        let inside = inside.rsplit_once('}').map_or(inside, |(inside, _)| inside);
+        let mut depth = 0_usize;
+        let pieces = inside.split(|sign| {
+            match sign {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            sign == ',' && depth == 0
+        });
+        for piece in pieces {
+            read_use(&path, piece, found);
+        }
+        return;
+    }
+    if part.is_empty() {
+        return;
+    }
+    let (name, own) = part.split_once(" as ").unwrap_or((part, part));
+    let whole = format!("{path}{}", name.trim());
+    let whole = whole.strip_suffix("::self").unwrap_or(&whole);
+    let own = if own == "self" { whole } else { own };
+    let own = own.rsplit("::").next().unwrap_or(own).trim();
+    found.push((whole.to_owned(), own.to_owned()));
 }
 
 /// Each place that decides something by the words of a text.
@@ -474,8 +526,8 @@ fn doors_of(name: &str) -> &'static Regex {
     find
 }
 
-/// The lines of [`THE_DOORS`] that do not stand in their file once.
-fn stale_doors(codes: &[(String, String)]) -> Vec<String> {
+/// The lines of `doors` that do not stand in their file once.
+fn stale_doors(codes: &[(String, String)], doors: &[(&str, &str, &str)]) -> Vec<String> {
     let times = |file: &str, line: &str| {
         let code = codes.iter().find(|(name, _)| name == file);
         code.map_or(0, |(name, code)| {
@@ -483,7 +535,7 @@ fn stale_doors(codes: &[(String, String)]) -> Vec<String> {
             code.lines().filter(|one| one.trim() == line).count()
         })
     };
-    let stale = THE_DOORS.iter().filter(|(file, line, why)| {
+    let stale = doors.iter().filter(|(file, line, why)| {
         times(file, line) != 1 || why.is_empty() || !doors_of(file).is_match(line)
     });
     stale
@@ -502,7 +554,7 @@ fn no_words_stand_outside_of_the_catalogue() {
          the line above its statement.",
         wrong.join("\n")
     );
-    let stale = stale_doors(&codes);
+    let stale = stale_doors(&codes, &THE_DOORS);
     assert!(stale.is_empty(), "no line of a door: {}", stale.join("\n"));
 
     // A file more is seen, whatever its name is.
@@ -516,6 +568,33 @@ fn no_words_stand_outside_of_the_catalogue() {
             "web/src/a.ts:1: the words \"one two\"",
             "web/src/a.ts:2: the words \"three four\""
         ]
+    );
+}
+
+/// A line is a door in its own file alone, and there once.
+#[test]
+fn a_door_stands_in_one_place() {
+    let line = "template.innerHTML = MARKUP;";
+    assert_eq!(found_in("web/src/layout.ts", line), [""; 0]);
+    assert_eq!(
+        found_in("web/src/other.ts", line),
+        ["web/src/other.ts:1: the door .innerHTML ="]
+    );
+    let layout = |code: String| [("web/src/layout.ts".to_owned(), code)];
+    let stale = |code: String, door| stale_doors(&layout(code), &[door]).len();
+    let door = ("web/src/layout.ts", line, "a reason");
+    assert_eq!(stale(format!("a;\n  {line}\n"), door), 0);
+    assert_eq!(stale(format!("{line}\n{line}\n"), door), 1);
+    assert_eq!(stale("a;\n".to_owned(), door), 1);
+    assert_eq!(
+        stale(line.to_owned(), ("web/src/gone.ts", line, "a reason")),
+        1
+    );
+    assert_eq!(stale(line.to_owned(), ("web/src/layout.ts", line, "")), 1);
+    // A line that no pattern finds needs no place in the list.
+    assert_eq!(
+        stale("a;\n".to_owned(), ("web/src/layout.ts", "a;", "a reason")),
+        1
     );
 }
 
@@ -537,9 +616,26 @@ fn from_data(name: &str, code: &str) -> (usize, Vec<String>) {
     let (_, renamed) = names
         .find(|(end, _)| name.ends_with(end))
         .expect("Rust or TypeScript");
-    for one in Regex::new(renamed).expect("a pattern").find_iter(code) {
+    let pattern = |pattern: &str| Regex::new(pattern).expect("a pattern");
+    let mut renamed: Vec<_> = pattern(renamed).find_iter(code).collect();
+    let has_them = pattern(r"\bimport \{[^}]*\b(?:data|told)\b[^}]*\} from '[./]*/text\.ts'");
+    let kept = pattern(KEPT);
+    if !is_rust && has_them.is_match(code) {
+        renamed.extend(kept.find_iter(code));
+    }
+    for one in renamed {
         let line = line_at(code, one.start()).0;
         wrong.push(format!("{name}:{line}: another name: {}", one.as_str()));
+    }
+    let mut ways = HANDED.iter();
+    let (_, handed) = ways
+        .find(|(end, _)| name.ends_with(end))
+        .expect("Rust or TypeScript");
+    for one in pattern(handed).find_iter(code) {
+        let (line, text) = line_at(code, one.end() - 1);
+        if !free[line - 1] {
+            wrong.push(format!("{name}:{line}: {text}"));
+        }
     }
     for one in find.find_iter(code) {
         let (line, text) = line_at(code, one.end() - 1);
@@ -617,7 +713,15 @@ fn data_is_no_text() {
         ("a.ts", "export { told as plain } from './text.ts';"),
         // It is for the written texts alone.
         ("a.ts", "import { made, type Text } from './text.ts';"),
-        ("a.ts", "const plain = data;\nsay(el, plain('Saved'));"),
+        (
+            "a.ts",
+            "import { data, type Text } from './text.ts';\nconst plain = data;\nsay(el, plain('Saved'));",
+        ),
+        // Handed on without a call.
+        ("a.ts", "const all = ['Saved', name].map(data);"),
+        ("a.ts", "f(\n  ['Saved']\n    .map(told),\n);"),
+        ("a.rs", "let a = Some(\"Saved\").map(Text::data);"),
+        ("a.rs", "let a = [\"Saved\"].into_iter().map(Text::data);"),
         (
             "a.rs",
             "use bigjson_text::{Text as Words, files};\nlet a = Words::data(\"Saved\");",
@@ -641,6 +745,11 @@ fn data_is_no_text() {
         ("a.ts", "this.told(told);\ntold(told: Counts): void {"),
         ("a.rs", "let a = Text::data(path.display());"),
         ("a.rs", "let a = names.map_or(b, Text::data);"),
+        ("a.rs", "let a = Some(name).map(Text::data);"),
+        ("a.ts", "const all = names['one'].map(data);"),
+        ("a.ts", "const all = [name, other].map(data);"),
+        // A variable of its own.
+        ("a.ts", "const data = read();\nthis.last = data;"),
     ] {
         assert_eq!(from_data(name, code).1, [""; 0], "{code}");
     }
@@ -690,6 +799,10 @@ fn each_way_to_read_a_sentence_is_seen() {
         ("a.rs", "if text == files_texts::GONE {}"),
         ("a.rs", "if *text != &sessions::GONE {}"),
         ("a.rs", "if sessions::GONE == text {}"),
+        (
+            "a.rs",
+            "use bigjson_text::{paths::{self, GONE}, saving};\nif text == paths::GONE {}",
+        ),
     ] {
         let code = format!("{}{code}", if name == "a.ts" { page } else { area });
         assert_eq!(reads_in(name, &code).len(), 1, "{code}");
@@ -1024,12 +1137,13 @@ fn used_in(name: &str, code: &str) -> BTreeSet<String> {
     if name.starts_with("npm/") {
         areas.push(("texts".to_owned(), "launcher".to_owned()));
     } else if is_rust {
-        let imports = pattern(r"\buse bigjson_text::(?:\{([^}]*)\}|([^;{]*));");
-        for one in imports.captures_iter(&code) {
-            let list = one.get(1).or(one.get(2)).expect("a list").as_str();
-            for one in list.split(',') {
-                let (area, own) = one.split_once(" as ").unwrap_or((one, one));
-                areas.push((own.trim().to_owned(), area.trim().to_owned()));
+        for (path, own) in uses_of_texts(&code) {
+            match path.split_once("::") {
+                // The compiler warns of an import that nobody uses.
+                Some((area, name)) => {
+                    used.insert(format!("{area}.{}", name.to_lowercase()));
+                }
+                None => areas.push((own, path)),
             }
         }
         for one in pattern(r"\bbigjson_text::(\w+)::(\w+)").captures_iter(&code) {
@@ -1181,6 +1295,16 @@ fn each_way_to_use_a_message_is_seen() {
             "a.rs",
             "use bigjson_text::files;\nbigjson_text::saving::A;\n#[cfg(test)]\nmod tests {\nfiles::B;\n}",
             &["saving.a"],
+        ),
+        (
+            "a.rs",
+            "use bigjson_text::files::{GONE, not_found as none};\nfn a() { GONE.clone(); none(1) }",
+            &["files.gone", "files.not_found"],
+        ),
+        (
+            "a.rs",
+            "use bigjson_text::{\n    Text,\n    files::{self, GONE},\n    saving::{self as texts},\n};\nfiles::A; texts::B;",
+            &["files.a", "files.gone", "saving.b"],
         ),
         (
             "npm/a.js",

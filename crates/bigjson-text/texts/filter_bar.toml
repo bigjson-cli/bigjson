@@ -10,7 +10,7 @@ text = "Query"
 
 [at_line_column]
 kind = "error"
-where = "under the query field"
+where = "under the query field and the filter as code; bigjson export: an option whose text is refused"
 text = "{message} (line {line:plain}, column {column:plain})"
 
 [placeholder]
