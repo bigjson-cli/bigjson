@@ -26,7 +26,7 @@ With `-t`, bigjson on the server ends when the connection does, also when the ne
 bigjson --no-open --port 4191 events.jsonl
 ```
 
-Everything about files then means the disks of the server: paths, the dialog that opens files, and the search for a dropped file. A file that you drop from your own computer is not found there, so bigjson offers to open a copy. That sends the whole file to the server and keeps it there for up to 7 days.
+Everything about files then means the disks of the server: paths, the dialog that opens files, and the search for a dropped file. A file that you drop from your own computer is not found there, so bigjson offers to open a copy. The whole file then goes to the server, where bigjson deletes the copy after 7 days.
 
 ## The port
 
