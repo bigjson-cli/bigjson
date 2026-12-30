@@ -6,7 +6,7 @@
 - [x] 2. The frame, `filterpopup.ts` and `popup.css`: place, views, foot, keys, `Apply`, closing, the focus
 - [x] 3. The real draft and the session of `v4a` and `v4c`
 - [x] 4. The real tree and lists of `v6` and `v7`: a test opens the whole popup in the demo page
-- [ ] 5. Merge, all checks, pictures at 1280, 700 and 390px, report
+- [x] 5. Merge, all checks, pictures at 1280, 700 and 390px, report
 
 ## Decisions
 
@@ -19,3 +19,6 @@
 - **After `Apply` the focus is on `Filter`.** After `×` and `Esc` it goes where it was, as with every popover.
 - **`filterLists` is the whole right side**, with its three tabs: so v7 has decided.
 - **The button `Filter`** is found by its id, `filter-button`. v8 makes it. Without one the popup stands at the top of the records.
+- **A second `Apply` for another text takes the place of the first.** A tree whose answer is missing is not applied: its text can say something else than the tree shows. Code is sent after 800 ms, because it is what the user sees.
+- **While the popup is open and the focus is on nothing,** every key belongs to the popup.
+- **Half of a pair of UTF-16** becomes U+FFFD where it enters the draft.

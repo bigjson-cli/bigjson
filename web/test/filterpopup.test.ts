@@ -494,6 +494,18 @@ it('a question that the server refuses has its reason in the foot', async () => 
   expect([popup.isOpen, state(), set.mock.calls.length]).toEqual([true, 'Not like this', 0]);
 });
 
+it('what is shown is what is sent, also for half of a pair', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('level == "\ud83d"');
+  expect(area().value).toBe('level == "\ufffd"');
+  expect(area().selectionStart).toBe(11);
+  await says(filterPopup.notAppliedYet);
+  key('Enter', { ctrlKey: true });
+  await until(() => !opened.popup.isOpen, 'the popup to close');
+  expect(opened.session.place?.filter?.text).toBe('level == "\ufffd"');
+});
+
 it('apply takes back a filter that is empty now', async () => {
   const opened = await page();
   const { session, popup } = opened;
@@ -852,6 +864,38 @@ it('the parts hear of each change', async () => {
   const last = [trees[0]?.changed, lists[0]?.changed];
   await draft().setText('n > 6');
   expect([trees[0]?.changed, lists[0]?.changed]).toEqual(last);
+});
+
+it('a tree that was being read when the connection broke is read again', async () => {
+  const { backend, session, popup, draft } = await page();
+  popup.open();
+  const lose = async () => {
+    backend.lose();
+    await until(() => session.client.state !== 'open', 'the loss');
+    backend.reply = () => undefined;
+  };
+  // The answer about the whole is there, and that about the box is lost.
+  backend.reply = (request) =>
+    request.op === 'analyze' && request.text.endsWith('== 1') ? 'hold' : undefined;
+  void draft().setTree(level(row('n == 1 or level', '==', '"x"')));
+  await until(() => draft().answer !== null, 'the first answer');
+  await lose();
+  expect(draft().state.is).toBe('asking');
+  await says(filterPopup.noFieldName);
+  expect(apply().disabled).toBe(true);
+});
+
+it('what is typed without a connection is read when it is back', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  backend.lose();
+  await until(() => session.client.state !== 'open', 'the loss');
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  key('Enter', { ctrlKey: true });
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('n > 5');
 });
 
 it('a lost answer is asked for again when the connection is back', async () => {

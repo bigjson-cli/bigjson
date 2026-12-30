@@ -8,7 +8,7 @@
 - [x] 4. `change.undo` with `seq`
 - [x] 5. `OpenFile.holds`
 - [x] 6. A filter on a file that was replaced: point 4 of the brief
-- [ ] 7. `claude/simple` merged, all checks
+- [x] 7. `claude/simple` merged, all checks
 
 ## Decisions
 

@@ -191,7 +191,8 @@ pub struct SessionView {
     /// The file on the screen.
     pub active: Option<String>,
     /// The containers that were looked at, at most 20 for each file, the newest
-    /// first. The first one of a file is the one that it shows.
+    /// first. The first one of a file is the one that it shows. The file on the screen can
+    /// have 21: its list of the whole file stays when 20 lists with stages take all the room.
     pub places: Vec<SessionPlace>,
     /// The files in view, in the order of the list. Absent: `active` alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
