@@ -87,3 +87,11 @@ fn token_and_completion_kinds() {
 fn inferred_schemas() {
     answer::<SchemaInfer>(r#"{"re": 3, "schema": "{\n  \"type\": \"object\"\n}"}"#);
 }
+
+#[test]
+fn an_inferred_schema_can_be_partly() {
+    // The round trip in `answer` says that it is written as it stands here.
+    let whole = answer::<SchemaInfer>(r#"{"re": 3, "schema": "{}"}"#);
+    let partly = answer::<SchemaInfer>(r#"{"re": 3, "schema": "{}", "partly": true}"#);
+    assert_eq!((whole.partly, partly.partly), (false, true));
+}
