@@ -40,16 +40,23 @@ Counted with `grep` over the source, the tests in the files among them.
 - **Two messages with the same words** become one when they say the same thing. They stay two, in the
   short list, when one is a piece of another sentence, when two languages or crates each have their
   own, or when the words only happen to be the same.
+- **`indexes.not_in_a_session` stays.** The program answers both cases of "no session" before it, so its
+  arm there went. The page shows it: `ContainerIndexes.refused` is `session` then.
+- **Parts of a line that are texts** (`1,204 matches · 3.2%`) go through `joined`, which takes texts
+  and one of three signs, and not through `data`.
+- **`sidebar.open_missing` stays beside `common.open`,** and `sidebar.kind_and_state` stands in `LATER`:
+  `sidebar.toml` is in the hands of l6b. `banners.start_again` and `export_dialog` "Where " are still
+  sentences that go on in an element; `around` of `dom.ts` can make them whole.
 - **Maps in `docs/spec/`:** ids and names that this package changes are corrected. `check.mjs` has 122
   errors at the start, from the simple view. They are not of this package, and no lock of a function
   that was out of date before is written.
 
 ## Tasks
 
-- [ ] 1. The doors of the page are strict in place; then `doors.ts` goes
-- [ ] 2. `Refusal` and both `QueryError` take a `Text`
-- [ ] 3. `Failure`, `say_problem`, `Refused` and the notices take a `Text`; the fields are private
-- [ ] 4. `data()` and `told()` where a text is there already; the places that were noted
-- [ ] 5. Messages that nobody uses, messages that say the same, sentences in pieces
-- [ ] 6. The four tests; `not-moved.txt`, `cargo not-moved` and `MAKERS` go. Each is seen to fail
-- [ ] 7. Maps, merge, all checks, the output of the program before and after
+- [x] 1. The doors of the page are strict in place; then `doors.ts` goes
+- [x] 2. `Refusal` and both `QueryError` take a `Text`
+- [x] 3. `Failure`, `say_problem`, `Refused` and the notices take a `Text`; the fields are private
+- [x] 4. `data()` and `told()` where a text is there already; the places that were noted
+- [x] 5. Messages that nobody uses, messages that say the same, sentences in pieces
+- [x] 6. The four tests; `not-moved.txt`, `cargo not-moved` and `MAKERS` go. Each is seen to fail
+- [x] 7. Maps, merge, all checks, the output of the program before and after
