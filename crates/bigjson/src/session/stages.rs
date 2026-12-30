@@ -527,6 +527,7 @@ mod tests {
             fraction: 0.0,
             stages: stages.collect(),
             stage: None,
+            check: None,
         }
     }
 

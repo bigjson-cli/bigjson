@@ -2,6 +2,7 @@
 
 use super::density::Density;
 use super::matches::{Collector, Matches};
+use super::notes::Kinds;
 use crate::container::Container;
 use crate::span::Span;
 
@@ -19,13 +20,14 @@ pub(super) struct Checked {
     /// Those that count.
     pub(super) matches: Matches,
     pub(super) matched: u32,
-    /// The positions of those that were too large. They are larger than a chunk, so there is
-    /// more than one only when changes have made them so.
+    /// The positions of those that were too large, or were not tested to their end.
     pub(super) too_large: Box<[u32]>,
     /// The positions of those that count and are above the size up to which a record is read.
     pub(super) large: Box<[u32]>,
     pub(super) broken: Broken,
     pub(super) density: Density,
+    /// How many of those that are not marked deleted have each kind, going up by its number.
+    pub(super) kinds: Box<[(u32, u32)]>,
     /// Where the file ended, when the last record ended with it and not with a
     /// line end. When the file grows, that record can go on, although it may start
     /// many chunks before the end.
@@ -83,7 +85,7 @@ impl Checked {
             size_of::<Changed>() as u64 + sets.map(Matches::bytes).iter().sum::<u64>()
         });
         let large = size_of_val(&*self.too_large) + size_of_val(&*self.large);
-        let own = size_of::<Self>() + places + large;
+        let own = size_of::<Self>() + places + large + size_of_val(&*self.kinds);
         own as u64 + self.matches.bytes() + self.density.bytes() + changed
     }
 
@@ -150,7 +152,7 @@ pub(super) enum Said {
         is_broken: bool,
         is_large: bool,
     },
-    /// It was too large to be read, and the result is unknown.
+    /// It was too large to be read, or to be tested to its end. The result is unknown.
     TooLarge,
 }
 
@@ -183,6 +185,7 @@ pub(super) struct Board {
     /// These have matched since the filter was applied. They stay listed when they do not
     /// any more.
     pub(super) once: Collector,
+    pub(super) kinds: Kinds,
 }
 
 impl Board {
@@ -197,6 +200,7 @@ impl Board {
             struck: Collector::default(),
             deleted: Collector::default(),
             once: Collector::default(),
+            kinds: Kinds::default(),
         }
     }
 
@@ -222,6 +226,7 @@ impl Board {
         board.density = checked.density.clone();
         board.too_large = checked.too_large.to_vec();
         board.large = checked.large.to_vec();
+        board.kinds = Kinds::of(&checked.kinds);
         board
     }
 
@@ -306,6 +311,7 @@ impl Board {
             struck,
             deleted,
             mut once,
+            kinds,
         } = self;
         density.shrink();
         too_large.sort_unstable();
@@ -345,6 +351,7 @@ impl Board {
             large: large.into(),
             broken,
             density,
+            kinds: kinds.finish(),
             open_end: None,
             is_answered: false,
             changed,

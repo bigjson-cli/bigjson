@@ -9,7 +9,10 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bigjson_core::limits::{FIELD_INDEXES_MAX, MIB, SESSION_FILES_MAX, SESSION_PLACES_MAX};
+use bigjson_core::limits::{
+    FIELD_INDEXES_MAX, MIB, SCHEMA_MAX_BYTES, SESSION_FILES_MAX, SESSION_PLACES_MAX,
+    VIOLATION_KIND_ASKED_MAX_BYTES,
+};
 use bigjson_core::saved::Seal;
 use bigjson_text::{Text, sessions};
 use serde::{Deserialize, Serialize};
@@ -27,8 +30,8 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::prefs::check_query_length;
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionPlace, SessionStage,
-    SessionView, StageId,
+    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionCheck, SessionPlace,
+    SessionStage, SessionView, StageId,
 };
 
 const FORMAT: u64 = 1;
@@ -39,7 +42,8 @@ const SEAL_LINE_BYTES: usize = r#"{"seal":""}"#.len() + 64 + 2;
 /// The most values that a state holds: texts, numbers, lists and objects. Each takes
 /// room in memory, however short it is in the file. 500 files with 20 places and 20
 /// entries of `named` each, 200 filters and 200 queries have about 204,000 when the
-/// containers lie 2 steps deep, and about 444,000 with 10 steps.
+/// containers lie 2 steps deep, and about 444,000 with 10 steps. A schema check in each
+/// place is 50,000 more.
 pub(super) const VALUES_MAX: usize = 500_000;
 
 /// The longest reason for a state that cannot be used.
@@ -269,6 +273,8 @@ struct PlaceEntry {
     stages: Vec<SessionStage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stage: Option<StageId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<SessionCheck>,
     #[serde(flatten)]
     unknown: Others,
 }
@@ -477,9 +483,9 @@ impl Content {
     }
 
     /// What there is room for. Until the whole file has at most `max` bytes, the oldest
-    /// filters and queries without a star are dropped, then the oldest places without a tree
-    /// of stages, then the other places, then the files that were added last. This one stays
-    /// as it is.
+    /// filters and queries without a star are dropped, then the oldest places without work of
+    /// the user ([`has_work`]), then the other places, then the files that were added last.
+    /// This one stays as it is.
     ///
     /// # Errors
     ///
@@ -764,6 +770,7 @@ fn view_of(
             stages: place.take("stages")?.unwrap_or_default(),
             stage: place.take("stage")?,
             container,
+            check: check_with_room(place.take("check")?),
         });
         let container = places.last().map(|place| text_of(&place.container));
         let entry = ["place", &name, &container.unwrap_or_default()];
@@ -791,7 +798,28 @@ fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> Pla
         fraction: place.fraction,
         stages: place.stages.clone(),
         stage: place.stage,
+        check: place.check.clone(),
     }
+}
+
+/// A check of which every part has a length that a request can have. One that is too long
+/// goes as a whole: a page that got it without its schema would show another one.
+pub(crate) fn check_with_room(check: Option<SessionCheck>) -> Option<SessionCheck> {
+    check.filter(|check| {
+        let has_room = |text: &Option<String>, most| {
+            let length = text.as_ref().map_or(0, String::len);
+            length as u64 <= most
+        };
+        has_room(&check.schema, SCHEMA_MAX_BYTES)
+            && has_room(&check.kind, VIOLATION_KIND_ASKED_MAX_BYTES as u64)
+    })
+}
+
+/// Whether a place has something that the user made, and that comes back from nowhere else:
+/// a tree of stages, or a schema of their own.
+fn has_work(place: &SessionPlace) -> bool {
+    let has_schema = |check: &SessionCheck| check.schema.is_some();
+    !place.stages.is_empty() || place.check.as_ref().is_some_and(has_schema)
 }
 
 /// To tell the files of places apart. As they are written, so that it holds in another
@@ -813,13 +841,13 @@ fn trees_in(state: &State) -> LostTrees {
     trees
 }
 
-/// The first place of each file that has a tree of stages in another one.
-fn shown_beside_trees(places: &[SessionPlace]) -> HashSet<(String, ContainerPath)> {
+/// The first place of each file that has work of the user in another one.
+fn shown_beside_work(places: &[SessionPlace]) -> HashSet<(String, ContainerPath)> {
     let mut first: HashMap<&str, &ContainerPath> = HashMap::new();
     let mut shown = HashSet::new();
     for place in places {
         let first = *first.entry(&place.file).or_insert(&place.container);
-        if !place.stages.is_empty() && *first != place.container {
+        if has_work(place) && *first != place.container {
             shown.insert((place.file.clone(), first.clone()));
         }
     }
@@ -886,34 +914,33 @@ fn fit_origin(file: &mut SavedFile) {
 /// that say nothing.
 ///
 /// The first place of a file is the one that it shows, and always stays. Of the others,
-/// those with a tree come first: a tree is work of the user, and a place alone is not.
+/// those with work of the user come first: see [`has_work`].
 /// Gives the lists whose trees had no room.
 fn cut(state: &mut State) -> LostTrees {
     const BESIDE_THE_FIRST: usize = SESSION_PLACES_MAX - 1;
-    let mut trees: HashMap<String, usize> = HashMap::new();
+    let mut works: HashMap<String, usize> = HashMap::new();
     let mut seen: HashSet<String> = HashSet::new();
     for place in &mut state.view.places {
         crate::stages::make_sound(place);
         let is_first = seen.insert(place.file.clone());
-        if !is_first && !place.stages.is_empty() {
-            *trees.entry(place.file.clone()).or_default() += 1;
+        if !is_first && has_work(place) {
+            *works.entry(place.file.clone()).or_default() += 1;
         }
     }
     let mut lost = LostTrees::new();
-    // How many with a tree, and how many without one, may still follow.
+    // How many with work, and how many without, may still follow.
     let mut left: HashMap<String, [usize; 2]> = HashMap::new();
     state.view.places.retain(|place| {
-        let Some([with_tree, without]) = left.get_mut(&place.file) else {
-            let trees = trees.get(&place.file).copied().unwrap_or_default();
-            let trees = trees.min(BESIDE_THE_FIRST);
-            left.insert(place.file.clone(), [trees, BESIDE_THE_FIRST - trees]);
+        let Some([with_work, without]) = left.get_mut(&place.file) else {
+            let works = works.get(&place.file).copied().unwrap_or_default();
+            let works = works.min(BESIDE_THE_FIRST);
+            left.insert(place.file.clone(), [works, BESIDE_THE_FIRST - works]);
             return true;
         };
-        let has_tree = !place.stages.is_empty();
-        let left = if has_tree { with_tree } else { without };
+        let left = if has_work(place) { with_work } else { without };
         let stays = *left > 0;
         *left = left.saturating_sub(1);
-        if !stays && has_tree {
+        if !stays && !place.stages.is_empty() {
             *lost.entry(place.file.clone()).or_default() += 1;
         }
         stays
@@ -997,8 +1024,9 @@ fn drop_names(state: &mut State, context: Context) {
 /// First the filters and names of stages are left out, of the file on the screen last. A page
 /// can ask for them, and not for where the stages were left, so that stays: a stage of the
 /// view without a text is one of which the page has to ask for the tree. Only when that is
-/// not enough, places go, from the end, and the file on the screen last again. Gives the files
-/// and lists of those.
+/// not enough, places go, from the end, and the file on the screen last again. Each goes as a
+/// whole: a page cannot ask for a schema either, and would save the place without it. Gives
+/// the files and lists of those.
 pub(crate) fn hold_view(view: &mut SessionView, most: usize) -> HashSet<(String, ContainerPath)> {
     let mut over = Over {
         bytes: length_of(view).saturating_sub(most),
@@ -1051,19 +1079,19 @@ fn leave_out_texts(place: &mut SessionPlace, over: &mut Over) {
     over.bytes = over.bytes.saturating_sub(less);
 }
 
-/// Drops the oldest places without a tree of stages, then the other ones, until there is not
-/// too much any more. A tree is work of the user, and a place alone is not. The list that a
-/// file with a tree shows goes with it, or the file would show another one. The file on the
-/// screen comes last, and of it the list that it shows.
+/// Drops the oldest places without work of the user, then the other ones, until there is not
+/// too much any more. The list that a file shows goes with the places of that file that have
+/// work, or the file would show another one. The file on the screen comes last, and of it the
+/// list that it shows.
 fn drop_oldest_places(view: &mut SessionView, over: &mut Over) {
-    let shown = shown_beside_trees(&view.places);
+    let shown = shown_beside_work(&view.places);
     let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
     let first = view.places.iter().find(|place| is_active(place));
     let on_screen = first.map(|place| place.container.clone());
     let places = &mut view.places;
     drop_oldest(places, over, |place| {
         let is_on_screen = is_active(place) && on_screen.as_ref() == Some(&place.container);
-        place.stages.is_empty()
+        !has_work(place)
             && !is_on_screen
             && !shown.contains(&(place.file.clone(), place.container.clone()))
     });

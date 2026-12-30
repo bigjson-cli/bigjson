@@ -8,6 +8,7 @@
 //! questions that they answer at once, and each through [`Pass::ask`]: a panic in an
 //! answer ends the pass and nothing else.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -153,13 +154,15 @@ enum NewSlot {
 }
 
 /// The sums over all chunks that are done, or were at an earlier moment.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) matched: u64,
     pub(super) checked: u64,
     pub(super) too_large: u64,
     pub(super) large: u64,
     pub(super) broken: u64,
+    /// How many records have each kind, by its number. None has 0.
+    kinds: BTreeMap<u32, u64>,
     /// The bytes that these chunks cover.
     pub(super) covered: u64,
     /// The bytes of those that the test did as a whole.
@@ -257,6 +260,9 @@ impl Tally {
         self.too_large += checked.too_large.len() as u64;
         self.large += checked.large.len() as u64;
         self.broken += u64::from(checked.broken.count());
+        for &(kind, records) in &checked.kinds {
+            *self.kinds.entry(kind).or_default() += u64::from(records);
+        }
         self.covered += checked.span.len();
         self.answered += checked.answered_bytes();
         self.chunks += 1;
@@ -269,6 +275,14 @@ impl Tally {
         self.too_large -= checked.too_large.len() as u64;
         self.large -= checked.large.len() as u64;
         self.broken -= u64::from(checked.broken.count());
+        for &(kind, records) in &checked.kinds {
+            if let Entry::Occupied(mut all) = self.kinds.entry(kind) {
+                *all.get_mut() -= u64::from(records);
+                if *all.get() == 0 {
+                    all.remove();
+                }
+            }
+        }
         self.covered -= checked.span.len();
         self.answered -= checked.answered_bytes();
         self.chunks -= 1;
@@ -866,7 +880,7 @@ impl Pass {
             is_complete: self.is_complete,
             // Nothing has happened that a view must hear of before the first job is done.
             told_complete: self.told_complete,
-            tally: self.tally,
+            tally: self.tally.clone(),
             cell: self.cell,
             spots: self.spots,
             holds: BTreeMap::new(),
@@ -991,6 +1005,20 @@ impl Pass {
         own as u64 + self.tally.bytes + self.new_records().map_or(0, |new| new.bytes())
     }
 
+    /// How many records have each kind, those included that are not in the file.
+    pub(super) fn kinds(&self) -> Vec<(u32, u64)> {
+        let of_new = self.new_records().filter(|new| !new.kinds.is_empty());
+        let Some(new) = of_new else {
+            let kinds = self.tally.kinds.iter();
+            return kinds.map(|(&kind, &records)| (kind, records)).collect();
+        };
+        let mut all = self.tally.kinds.clone();
+        for &(kind, records) in &new.kinds {
+            *all.entry(kind).or_default() += u64::from(records);
+        }
+        all.into_iter().collect()
+    }
+
     pub(super) fn failure(&self) -> Option<Error> {
         self.failure.as_ref().map(again)
     }
@@ -1086,7 +1114,7 @@ impl Pass {
         let is_open = |index: &u64| matches!(self.slots[in_memory(*index)], Slot::Open(_));
         let is_late = |slot: &Slot| matches!(slot, Slot::Open(past) if past.is_counted);
         let of = |is: &dyn Fn(&Slot) -> bool| self.slots.iter().filter(|slot| is(slot)).count();
-        (tally, spots) == (self.tally, self.spots)
+        (&tally, spots) == (&self.tally, self.spots)
             && self.open.iter().all(is_open)
             && self.late.is_subset(&self.open)
             && self.late.len() == of(&is_late)

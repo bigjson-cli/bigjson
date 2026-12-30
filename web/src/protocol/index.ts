@@ -1470,7 +1470,11 @@ export type SchemaInferAnswer = {
 /**
  * The text of the schema, indented.
  */
-schema: string, };
+schema: string, 
+/**
+ * Fields were left out, because the text would be too long. Absent means no.
+ */
+partly?: boolean, };
 
 export type SchemaShow = "violations" | "matches";
 
@@ -1486,6 +1490,19 @@ export type ServerEvent = { "ev": "index.progress" } & IndexProgress | { "ev": "
  * The top line: a record, a line in it from 0, and the pixels above the edge.
  */
 export type SessionAnchor = { id: RecordId, line: number, px: number, };
+
+/**
+ * The schema check of a container. `filter` is then the filter to which the user goes back.
+ */
+export type SessionCheck = { 
+/**
+ * The check is on the screen, and not the filter.
+ */
+on?: boolean, 
+/**
+ * The text that the user has written. Absent: the inferred schema.
+ */
+schema?: string, show: SchemaShow, kind?: string, };
 
 /**
  * `session.create`: makes a session and opens it.
@@ -1630,7 +1647,11 @@ stages?: Array<SessionStage>,
  * The stage on the screen: `filter`, `anchor` and `fraction` are about it. Absent:
  * all records.
  */
-stage?: StageId, };
+stage?: StageId, 
+/**
+ * Its schema check. Absent: it was never used, or it is as it is at first.
+ */
+check?: SessionCheck, };
 
 /**
  * `session.rename`.
@@ -2159,7 +2180,12 @@ export type ViewSpec = { "mode": "filter", text: string,
  * The chain of stages above `text`, from the top: only their records are
  * tested. `text` may be empty then. Absent: all records are.
  */
-within?: Array<StageFilter>, } | { "mode": "schema", schema: string, show: SchemaShow, kind?: string, };
+within?: Array<StageFilter>, } | { "mode": "schema", schema: string, show: SchemaShow, kind?: string, 
+/**
+ * The chain of stages, as for a filter: only their records are checked. Absent:
+ * all records are.
+ */
+within?: Array<StageFilter>, };
 
 /**
  * `view.window`: the next visible records from a place. Phase 1.

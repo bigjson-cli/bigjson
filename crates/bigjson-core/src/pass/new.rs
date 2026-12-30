@@ -8,6 +8,7 @@ use super::Candidate;
 use super::board::Said;
 use super::chunk::Job;
 use super::density::Density;
+use super::notes::{Kinds, Notes};
 use super::past::PastNew;
 use crate::error::Error;
 use crate::limits::TESTED_RECORD_MAX_BYTES;
@@ -26,6 +27,8 @@ pub(super) struct New {
     pub(super) broken: u64,
     /// At the places of the records before them.
     pub(super) density: Density,
+    /// How many of them have each kind.
+    pub(super) kinds: Box<[(u32, u32)]>,
     /// Those that have matched since the filter was applied, also when they are not there
     /// at the moment.
     once: Arc<HashSet<RecordId>>,
@@ -42,7 +45,8 @@ impl New {
     /// The bytes that it takes. The texts belong to the changes.
     pub(super) fn bytes(&self) -> u64 {
         let own = self.records.len() * size_of::<(Inserted, Said)>()
-            + self.once.capacity() * size_of::<RecordId>();
+            + self.once.capacity() * size_of::<RecordId>()
+            + size_of_val(&*self.kinds);
         own as u64 + self.density.bytes()
     }
 
@@ -101,12 +105,13 @@ impl Job {
 
     fn test_all(&self, laid: &dyn Laid, known: Option<&New>) -> Result<New, Error> {
         let inserted = laid.inserted(&self.cancel)?;
-        let known: HashMap<RecordId, &(Inserted, Said)> = match known {
-            Some(known) if !inserted.is_empty() => {
-                known.records.iter().map(|one| (one.0.id, one)).collect()
-            }
-            _ => HashMap::new(),
-        };
+        let known = known.filter(|_| !inserted.is_empty());
+        let mut kinds = known.map_or_else(Kinds::default, |known| Kinds::of(&known.kinds));
+        let has_kinds = !kinds.is_empty();
+        let known = known.map_or(&[][..], |known| &known.records);
+        let mut known: HashMap<RecordId, &(Inserted, Said)> =
+            known.iter().map(|one| (one.0.id, one)).collect();
+        let mut notes = Notes::default();
         let mut new = New {
             records: Vec::with_capacity(inserted.len()),
             ..New::default()
@@ -120,16 +125,14 @@ impl Job {
                 Some((before, said))
                     if Arc::ptr_eq(&before.text, &one.text) || before.text == one.text =>
                 {
+                    known.remove(&one.id);
                     *said
                 }
-                _ => self.ask(&Candidate {
-                    // It is in memory already, so it needs no place among the long ones.
-                    text: Some(&*one.text)
-                        .filter(|text| text.len() as u64 <= TESTED_RECORD_MAX_BYTES),
-                    bytes: one.text.len() as u64,
-                    number: None,
-                    key: None,
-                })?,
+                _ => {
+                    let said = self.ask(&as_candidate(one), &mut notes)?;
+                    kinds.add(&notes);
+                    said
+                }
             };
             match said {
                 Said::No => {}
@@ -146,7 +149,29 @@ impl Job {
             }
             new.records.push((one.clone(), said));
         }
+        if has_kinds {
+            // These are gone, or have another text. With the kinds beside each record they need
+            // not be asked again, but that can take far more room than the texts.
+            for (gone, _) in known.values() {
+                if self.cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                self.ask(&as_candidate(gone), &mut notes)?;
+                kinds.take_out(&notes)?;
+            }
+        }
+        new.kinds = kinds.finish();
         new.density.shrink();
         Ok(new)
+    }
+}
+
+fn as_candidate(new: &Inserted) -> Candidate<'_> {
+    Candidate {
+        // It is in memory already, so it needs no place among the long ones.
+        text: Some(&*new.text).filter(|text| text.len() as u64 <= TESTED_RECORD_MAX_BYTES),
+        bytes: new.text.len() as u64,
+        number: None,
+        key: None,
     }
 }
