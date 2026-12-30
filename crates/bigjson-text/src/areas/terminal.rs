@@ -89,8 +89,8 @@ pub static HELP_MISSING: Text = Text::fixed("What stands for a value that is not
 /// help: Do not read or write the index cache
 pub static HELP_NO_CACHE: Text = Text::fixed("Do not read or write the index cache");
 
-/// help: Do not put a ' before texts that begin with =, +, -, @, a tab or a carriage return. Spreadsheets run such cells of a table as formulas
-pub static HELP_NO_GUARD: Text = Text::fixed("Do not put a ' before texts that begin with =, +, -, @, a tab or a carriage return. Spreadsheets run such cells of a table as formulas");
+/// help: Do not put a ' before texts that begin with =, +, -, @ or a tab. Spreadsheets run such cells of a table as formulas
+pub static HELP_NO_GUARD: Text = Text::fixed("Do not put a ' before texts that begin with =, +, -, @ or a tab. Spreadsheets run such cells of a table as formulas");
 
 /// help: Do not open the browser
 pub static HELP_NO_OPEN: Text = Text::fixed("Do not open the browser");
