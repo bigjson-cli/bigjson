@@ -7,7 +7,6 @@ use bigjson_core::error::Error;
 use bigjson_core::source;
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
-use super::message::refused_in_read_only;
 use super::requests::Context;
 use super::tab::{Call, Tab};
 use crate::failure::Failure;
@@ -51,9 +50,6 @@ pub(super) async fn run(
     file: FileId,
     save: impl FnOnce(Of, Noted) + Send + 'static,
 ) -> Result<(), Failure> {
-    if context.app.read_only {
-        return Err(refused_in_read_only());
-    }
     let (files, work) = (&context.app.files, &context.app.work);
     let file = files.get(file)?;
     file.may_begin_to_save()?;

@@ -58,7 +58,6 @@ describe('answers', () => {
       ['clickstream-2026.jsonl', 'jsonl', 1_200_000_000, 0],
     ]);
     expect(hello.limits.windowRecords).toBe(200);
-    expect(hello).toMatchObject({ readOnly: false, roots: [] });
     expect(hello.run).not.toBe((await connect().ask('hello', {})).run);
   });
 });

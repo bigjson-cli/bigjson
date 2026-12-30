@@ -46,8 +46,8 @@ use crate::server::testing::{Clock, Gate, Hooks};
 use crate::server::work::Work;
 use crate::stages::KnownTrees;
 
-/// Room in a message for what stands beside the files and the session: the limits, the
-/// folders of `--root`, and the message itself.
+/// Room in a message for what stands beside the files and the session: the limits, and
+/// the message itself.
 const REST_MAX_BYTES: u64 = MIB;
 
 /// The session that is open.
