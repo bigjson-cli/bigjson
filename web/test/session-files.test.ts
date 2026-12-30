@@ -686,19 +686,19 @@ describe.each([
     await tellMissing(backend, { ...saved, name: 'my logs' }, []);
     session.client.close();
     expect(banner('connection')?.textContent).toBe(
-      `bigjson stopped.Start it again: ${start('--session="my logs"')}`,
+      `bigjson has stoppedStart it again: ${start('--session="my logs"')}`,
     );
     closePages();
     const other = await open(three());
     await tellMissing(other.backend, { ...(other.session.saved as OpenSession), name: '$(x)' }, []);
     other.session.client.close();
-    expect(banner('connection')?.textContent).toBe('bigjson stopped.Start it again with this session.');
+    expect(banner('connection')?.textContent).toBe('bigjson has stoppedStart it again with this session');
     closePages();
     // Without a session the files are named, as before.
     const plain = await open({ samples: [events] });
     plain.session.client.close();
     expect(banner('connection')?.textContent).toBe(
-      `bigjson stopped.Start it again: ${start(pathOf(events))}`,
+      `bigjson has stoppedStart it again: ${start(pathOf(events))}`,
     );
   });
 

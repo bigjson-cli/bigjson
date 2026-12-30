@@ -6,7 +6,7 @@ text = "Reload"
 
 [changed]
 kind = "warning"
-text = "This file changed on disk."
+text = "This file changed on the disk. Reload it to see the new content."
 
 [deleted]
 kind = "warning"
@@ -14,12 +14,12 @@ text = "This file was deleted. bigjson still shows what it had open."
 
 [records_added_unknown]
 kind = "notification"
-text = "Records were added."
+text = "Records were added"
 
 [records_added]
 kind = "notification"
-one = "{count:record} was added."
-other = "{count:record} were added."
+one = "{count:record} was added"
+other = "{count:record} were added"
 
 [of_file]
 kind = "notification"
@@ -57,11 +57,11 @@ text = "Connecting again…"
 
 [stopped]
 kind = "error"
-text = "bigjson stopped."
+text = "bigjson has stopped"
 
 [start_with_session]
 kind = "hint"
-text = "Start it again with this session."
+text = "Start it again with this session"
 
 [start_again]
 kind = "hint"
@@ -69,12 +69,12 @@ text = "Start it again: "
 
 [object_empty]
 kind = "empty"
-text = "This object has no members."
+text = "This object has no keys"
 
 [file_empty]
 kind = "empty"
-text = "This file has no records."
+text = "This file has no records"
 
 [list_empty]
 kind = "empty"
-text = "This list is empty."
+text = "This list is empty"

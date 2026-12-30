@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The banners, and the message where there are no records.
+// The banners, and the message where there are no records
 import { afterEach, expect, it, vi } from 'vitest';
 import { quoted, START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
@@ -26,7 +26,9 @@ it('the banner of a changed file', async () => {
     backend.push({ ev: 'file.changed', file: 1, what, canSaveAs: true, ...more });
   expect(banner('disk')).toBeNull();
   changed('changed');
-  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+  expect(banner('disk')?.textContent).toBe(
+    'This file changed on the disk. Reload it to see the new content.Reload',
+  );
   button('Reload', banner('disk') as HTMLElement).click();
   // Without changes nobody is asked.
   await until(() => banner('disk') === null, 'the end of the reload');
@@ -38,8 +40,8 @@ it('the banner of a changed file', async () => {
   );
   changed('grown', { added: 5 });
   expect(banner('disk')).toBeNull();
-  expect(session.notice).toBe('5 records were added.');
-  expect(document.querySelector('.toast')?.textContent).toBe('5 records were added.');
+  expect(session.notice).toBe('5 records were added');
+  expect(document.querySelector('.toast')?.textContent).toBe('5 records were added');
 });
 
 /** So many changes are pending, as an event says it. */
@@ -75,21 +77,25 @@ it('a changed file with changes', async () => {
   expect(backend.requests('file.reload')).toMatchObject([{ file: 1, drop: 6 }]);
   // Without them it is the banner of before, and with `--read-only` too.
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
-  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+  expect(banner('disk')?.textContent).toBe(
+    'This file changed on the disk. Reload it to see the new content.Reload',
+  );
   Object.assign(session.client.hello as object, { readOnly: true });
   pushed(backend, 1, 60);
-  expect(banner('disk')?.textContent).toBe('This file changed on disk.Reload');
+  expect(banner('disk')?.textContent).toBe(
+    'This file changed on the disk. Reload it to see the new content.Reload',
+  );
 });
 
 it('the banner of a changed file follows its changes', async () => {
   const { backend } = await openPage({ samples: [events] });
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
   const said = () => banner('disk')?.querySelector('span')?.textContent;
-  expect(said()).toBe('This file changed on disk.');
+  expect(said()).toBe('This file changed on the disk. Reload it to see the new content.');
   pushed(backend, 1);
   expect(said()).toBe(pending.cannotBeApplied);
   pushed(backend, 0, 6);
-  expect(said()).toBe('This file changed on disk.');
+  expect(said()).toBe('This file changed on the disk. Reload it to see the new content.');
 });
 
 it('the focus goes to the records when the banner goes', async () => {
@@ -303,7 +309,7 @@ it('a file that grew by no record is not told', async () => {
   expect(tell).not.toHaveBeenCalled();
   // And it starts no pause: what comes next is told at once.
   grown(5);
-  expect(tell).toHaveBeenCalledExactlyOnceWith('5 records were added.');
+  expect(tell).toHaveBeenCalledExactlyOnceWith('5 records were added');
 });
 
 /** The server tells of a file that grows all the time up to five times a second. */
@@ -318,18 +324,18 @@ it('a file that goes on growing is told in sums', async () => {
   try {
     for (let time = 0; time < 100; time++) grown(1, { added: 20 });
     grown(2, { added: 1 });
-    expect(told).toEqual(['20 records were added.', 'users.jsonl: 1 record was added.']);
+    expect(told).toEqual(['20 records were added', 'users.jsonl: 1 record was added']);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(told.slice(2)).toEqual(['1,980 records were added.']);
+    expect(told.slice(2)).toEqual(['1,980 records were added']);
     // The number is not always known.
     grown(1, {});
     grown(1, { added: 5 });
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(told.slice(3)).toEqual(['Records were added.']);
+    expect(told.slice(3)).toEqual(['Records were added']);
     // After a pause in which nothing came, the next one is told at once.
     await vi.advanceTimersByTimeAsync(10_000);
     grown(1, { added: 1 });
-    expect(told.slice(4)).toEqual(['1 record was added.']);
+    expect(told.slice(4)).toEqual(['1 record was added']);
     // A file that was closed meanwhile is not named any more.
     grown(1, { added: 7 });
     backend.push({ ev: 'files.updated', files: [] });
@@ -348,7 +354,7 @@ it('the server stopped', async () => {
   expect(banner('connection')?.textContent).toBe('Connecting again…');
   session.client.close();
   const text = banner('connection')?.textContent;
-  expect(text).toBe(`bigjson stopped.Start it again: ${START_COMMAND} ${events.dir}${events.name}`);
+  expect(text).toBe(`bigjson has stoppedStart it again: ${START_COMMAND} ${events.dir}${events.name}`);
 });
 
 it('the start command quotes what a shell would read', async () => {
@@ -402,7 +408,7 @@ it('why there are no records', async () => {
   const message = () => document.querySelector('.nothing:not([hidden]) span')?.textContent ?? null;
   nothing = 'empty';
   session.emit('frame');
-  expect(message()).toBe('This file has no records.');
+  expect(message()).toBe('This file has no records');
   nothing = null;
   session.emit('frame');
   expect(message()).toBeNull();
@@ -455,8 +461,8 @@ it('a file that is not on screen grew', async () => {
   const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
   const { backend, session } = await openPage({ samples: [events, users] });
   backend.push({ ev: 'file.changed', file: 2, what: 'grown', added: 5, canSaveAs: true });
-  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+  expect(session.notice).toBe('users.jsonl: 5 records were added');
   expect(banner('disk')).toBeNull();
   backend.push({ ev: 'file.changed', file: 9, what: 'grown', added: 1, canSaveAs: true });
-  expect(session.notice).toBe('users.jsonl: 5 records were added.');
+  expect(session.notice).toBe('users.jsonl: 5 records were added');
 });

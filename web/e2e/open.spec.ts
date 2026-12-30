@@ -107,7 +107,7 @@ test('says that it stopped', async ({ page, run }) => {
   await openPage(page, program);
   await program.stop();
   const banner = page.locator('.banner.connection');
-  await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
+  await expect(banner).toContainText('bigjson has stopped', { timeout: 7_000 });
   await expect(banner).toContainText('npx @bigjson/cli ');
 });
 

@@ -97,7 +97,7 @@ test('500 files can be used', async ({ page, run }, testInfo) => {
   await expect(page.locator('#file-name')).toHaveText('f499.jsonl');
   await program.stop();
   const banner = page.locator('.banner.connection');
-  await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
+  await expect(banner).toContainText('bigjson has stopped', { timeout: 7_000 });
   // It names all the files, and does not cover the records.
   expect((await banner.boundingBox())?.height).toBeLessThan(720 / 2);
 });
