@@ -14,10 +14,12 @@ import { type DemoRecord, wholeText } from './containers.ts';
 import { FORMATS } from './evaluate.ts';
 import type { DemoRow, DemoRows } from './overlay.ts';
 
-/** A list with at most so many records is read whole. Otherwise so many places … */
+/** So many places are looked at in a list that is not read whole. The real server takes 200. */
 const PLACES = 20;
-/** … with so many records each. The real server takes 200 places. */
-const PLACE_RECORDS = 100;
+/** A list with at most so many records is read whole. Several lists share them, by their bytes … */
+const SAMPLE_RECORDS = 2_000;
+/** … and each has so many at least. */
+const LEAST_RECORDS = 20;
 const MAX_DISTINCT = 50;
 const TOP_VALUES = 12;
 /** A format counts when so many of the field's texts fit it. */
@@ -90,12 +92,13 @@ function typeOf(value: unknown): ValueType {
   return typeof value as 'string' | 'boolean' | 'object';
 }
 
-/** The positions of the records of the sample, of the first `count` records. */
-function positions(count: number): number[] {
-  if (count <= PLACES * PLACE_RECORDS) return Array.from({ length: count }, (_, i) => i);
-  const step = (count - PLACE_RECORDS) / (PLACES - 1);
+/** The positions of the records of the sample, of the first `count` records: `most` at the most. */
+function positions(count: number, most = SAMPLE_RECORDS): number[] {
+  if (count <= most) return Array.from({ length: count }, (_, i) => i);
+  const together = Math.floor(most / PLACES);
+  const step = (count - together) / (PLACES - 1);
   return Array.from({ length: PLACES }, (_, place) => Math.floor(place * step)).flatMap((start) =>
-    Array.from({ length: PLACE_RECORDS }, (_, i) => start + i),
+    Array.from({ length: together }, (_, i) => start + i),
   );
 }
 
@@ -116,16 +119,34 @@ function rowsAt(rows: DemoRows, indexes: readonly number[]): DemoRow[] {
   return [...newRows(-1), ...found].filter(({ state }) => state !== 'deleted');
 }
 
+/** A list, and how many of its records are known so far. */
+export interface KnownList {
+  rows: DemoRows;
+  count: number;
+}
+
 /** @param count  how many records of the container are known so far */
-export function profileList(rows: DemoRows, count: number): ProfileGetAnswer {
-  const indexes = positions(count);
-  const sample = rowsAt(rows, indexes).map(({ record }) => record);
+export const profileList = (rows: DemoRows, count: number): ProfileGetAnswer =>
+  profileLists([{ rows, count }]);
+
+/** One profile of the records of several lists. A field that only a later one has comes behind. */
+export function profileLists(lists: readonly KnownList[]): ProfileGetAnswer {
+  const sizeOf = ({ rows: { container } }: KnownList) => container.end - container.start;
+  const bytes = lists.reduce((sum, list) => sum + sizeOf(list), 0);
+  let isWhole = true;
+  const sample = lists.flatMap((list) => {
+    const { rows, count } = list;
+    const share = Math.floor((SAMPLE_RECORDS * sizeOf(list)) / Math.max(1, bytes));
+    const indexes = positions(count, Math.max(LEAST_RECORDS, share));
+    isWhole &&= indexes.length === rows.container.count;
+    return rowsAt(rows, indexes).map(({ record }) => record);
+  });
   const root = treeOf(sample);
   return {
     fields: fieldsOf(root, [], Math.max(1, root.seen)),
     suggestions: suggestionsOf(root, sample),
     sampled: sample.length,
-    whole: indexes.length === rows.container.count,
+    whole: isWhole,
   };
 }
 

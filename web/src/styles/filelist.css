@@ -1,0 +1,209 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
+/* The list of the open files: their boxes, their matches, and `All files` on top. Package n2. */
+.file-list {
+  position: relative;
+  flex: none;
+  max-height: 55%;
+  padding-bottom: 6px;
+  overflow: auto;
+}
+.file-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.file-list.one .file-head {
+  border-bottom: 0;
+}
+.head-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 6px;
+}
+.file-head h2 {
+  margin: 0;
+  padding: 10px 12px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.file-head .field-search {
+  display: block;
+  width: calc(100% - 24px);
+}
+.listed {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+.file-list li.listed {
+  /* What a jump to a row leaves free for `All files` and the search. */
+  scroll-margin-top: 96px;
+  /* With hundreds of files only the rows on the screen are laid out. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 58px;
+}
+.listed.missing,
+.file-list.one .listed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.listed:hover {
+  background: var(--bg-hover);
+}
+.file-list li.listed.on {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.tickbox {
+  display: grid;
+  place-items: center end;
+  padding-right: 6px;
+}
+.tick {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--border-field);
+  border-radius: 4px;
+  background: var(--bg-input);
+}
+.tick .i {
+  display: none;
+  width: 11px;
+  height: 11px;
+  color: var(--accent-fg);
+}
+.tickbox:hover .tick {
+  border-color: var(--text);
+}
+.tickbox:is([aria-checked="true"], [aria-checked="mixed"]) .tick {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.tickbox[aria-checked="true"] .i {
+  display: block;
+}
+.tickbox[aria-checked="mixed"] .tick::after {
+  content: "";
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-fg);
+}
+.tickbox[aria-disabled="true"] {
+  cursor: default;
+}
+.tickbox[aria-disabled="true"][aria-checked="false"] .tick {
+  border-color: var(--border-strong);
+  background: none;
+}
+.pick {
+  min-width: 0;
+  min-height: 42px;
+  padding: 4px 10px 4px 4px;
+  color: var(--text-muted);
+  text-align: left;
+}
+.listed.missing .pick,
+.file-list.one .pick {
+  padding-left: 12px;
+}
+.listed.all .tickbox,
+.listed.all .pick {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+.listed.all .pick {
+  color: var(--text);
+  font-weight: 600;
+}
+.listed.on:not(.nil) .pick {
+  color: var(--text);
+}
+.pick .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pick .of-file,
+.pick small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+.listed:not(.nil) .matches {
+  color: var(--text);
+}
+.tickbox:focus-visible,
+.pick:focus-visible {
+  outline-offset: -2px;
+}
+/* All of it is border, which stays when the system chooses the colors. */
+.pick .changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 3px solid var(--modified);
+  border-radius: 50%;
+}
+/* Cut away, not gone: the Tab key reaches them. */
+.listed .row-button {
+  position: absolute;
+  top: 8px;
+  clip-path: inset(50%);
+}
+.listed .more {
+  right: 32px;
+}
+.listed .close {
+  right: 6px;
+}
+.listed.missing .more {
+  right: 6px;
+}
+.listed:hover .row-button,
+.listed:focus-within .row-button {
+  clip-path: none;
+}
+.file-list li.listed:hover .pick,
+.file-list li.listed:focus-within .pick {
+  padding-right: 58px;
+}
+.listed .progress {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 2px;
+  background: var(--accent);
+}
+@media (pointer: coarse) {
+  .listed {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .tickbox {
+    place-items: center;
+    padding-right: 0;
+  }
+  .listed .row-button {
+    clip-path: none;
+  }
+  .file-list li.listed .pick {
+    padding-right: 58px;
+  }
+}

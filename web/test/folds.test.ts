@@ -39,3 +39,26 @@ it('folds as in the preview', () => {
 it('the key of a path is its JSON text', () => {
   expect(keyOf(['a', 0])).toBe('["a",0]');
 });
+
+it('knows whether any record is open', () => {
+  const folds = new FoldState();
+  expect(folds.isAnyOpen).toBe(false);
+  // A level inside of a record that is closed cannot be seen.
+  folds.setOpen('1', ['a'], true);
+  expect(folds.isAnyOpen).toBe(false);
+  folds.setOpen('1', [], true);
+  expect(folds.isAnyOpen).toBe(true);
+  folds.setOpen('1', [], false);
+  expect(folds.isAnyOpen).toBe(false);
+  folds.openFully('2');
+  expect(folds.isAnyOpen).toBe(true);
+  folds.setOpen('2', [], false);
+  expect(folds.isAnyOpen).toBe(false);
+  folds.setAll(true, 1);
+  expect(folds.isAnyOpen).toBe(true);
+  // The others are open still.
+  folds.setOpen('3', [], false);
+  expect(folds.isAnyOpen).toBe(true);
+  folds.setAll(false);
+  expect(folds.isAnyOpen).toBe(false);
+});

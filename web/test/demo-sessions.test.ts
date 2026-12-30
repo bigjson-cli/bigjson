@@ -422,8 +422,9 @@ it('an index changes no record', async () => {
     await until(() => counted() !== undefined, 'the count');
     const window = { view: view.id, from: { fraction: 0.4 }, dir: 1, count: 50, inclusive: true } as const;
     const { records } = await tab.ask('view.window', window);
+    const { unindexed } = view;
     const { view: _, elapsed: __, fromIndex, ...count } = counted() as never as Record<string, unknown>;
-    return { records, count, fromIndex };
+    return { records, count, fromIndex, unindexed };
   };
   const before = await look();
   expect(before.fromIndex).toBeUndefined();
@@ -433,7 +434,8 @@ it('an index changes no record', async () => {
   const after = await look();
   expect(after.fromIndex).toBe(1);
   // A search is no filter whose fields an index could have, and it reads every record.
-  expect((await look([{ text: 'level_2 == 1', search: true }])).fromIndex).toBeUndefined();
+  const searched = await look([{ text: 'level_2 == 1', search: true }]);
+  expect([searched.fromIndex, searched.unindexed]).toEqual([undefined, undefined]);
   expect((await look([{ text: '  ', search: true }])).fromIndex).toBe(1);
   expect(after.records.length).toBeGreaterThan(20);
   expect([after.records, after.count]).toEqual([before.records, before.count]);
