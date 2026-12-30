@@ -9,7 +9,7 @@ use super::compare::position;
 use super::got::Got;
 use super::lists::range;
 use super::read::{self, Text};
-use super::work::{Res, Stop, Work};
+use super::work::{Res, Stop, TEXT_STEP_BYTES, Work};
 use crate::query::Value;
 use crate::query::lexer::is_space;
 use crate::query::tree::Method;
@@ -140,10 +140,7 @@ fn pad_start<'a>(text: Text<'_, 'a>, values: &[Got<'_, 'a>], work: &Work<'_>) ->
 const PIECE_BYTES: usize = 1 << 20;
 
 fn change<'a>(text: &str, change: fn(&str) -> String, work: &Work<'_>) -> Res<Value<'a>> {
-    work.text(text.len())?;
     let made = change_by(PIECE_BYTES, text, change, work)?;
-    // Some letters get longer.
-    work.text(made.len().saturating_sub(text.len()))?;
     Ok(Value::Text(Cow::Owned(made)))
 }
 
@@ -155,12 +152,20 @@ fn change_by(
     change: impl Fn(&str) -> String,
     work: &Work<'_>,
 ) -> Res<String> {
+    work.text(text.len())?;
     // Of all letters only this one looks at those around it.
     let has_sigma = text.len() > most && memmem::find(text.as_bytes(), "Σ".as_bytes()).is_some();
     let (first, mut rest) = text.split_at(piece(text, most, has_sigma));
     let mut made = change(first);
     made.reserve_exact(rest.len());
+    // Some letters get longer. Whole steps of that are counted before the next piece is made,
+    // so all pieces together cost what the text costs at once.
+    let mut counted = 0;
     while !rest.is_empty() {
+        let longer = made.len().saturating_sub(text.len());
+        let whole = longer - longer % TEXT_STEP_BYTES as usize;
+        work.text(whole - counted)?;
+        counted = whole;
         if work.cancel().is_cancelled() {
             return Err(Stop::Cancelled);
         }
@@ -168,6 +173,7 @@ fn change_by(
         made.push_str(&change(next));
         rest = after;
     }
+    work.text(made.len().saturating_sub(text.len()) - counted)?;
     Ok(made)
 }
 
@@ -253,7 +259,9 @@ fn places(text: &str, part: &str) -> impl Iterator<Item = usize> {
 mod tests {
     use std::cell::Cell;
 
-    use super::super::work::LIMITS;
+    use proptest::prelude::*;
+
+    use super::super::work::{LIMITS, Limits};
     use super::*;
     use crate::cancel::Cancel;
 
@@ -277,6 +285,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Sigmas, marks that they look over, letters that get longer or shorter, letters with
+    /// marks behind them, what half a surrogate pair is read as, and what ends a word.
+    const SPECIAL: [&str; 22] = [
+        "Σ", "σ", "ς", "İ", "ı", "ß", "ẞ", "ŉ", "ﬁ", "ΐ", "K", "Ⱥ", "e\u{301}", "\u{345}",
+        "\u{fffd}", "\u{ad}", "'", ".", " ", "7", "a", "😀",
+    ];
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4_000))]
+
+        #[test]
+        fn random_texts_in_pieces_change_as_the_whole(
+            parts in prop::collection::vec(prop::sample::select(&SPECIAL[..]), 0..60),
+            most in 4_usize..40,
+        ) {
+            let text = parts.concat();
+            let cancel = Cancel::new();
+            for change in [str::to_lowercase, str::to_uppercase] {
+                let (whole, pieces) = (change(&text), Work::new(&cancel, &LIMITS));
+                let made = change_by(most, &text, change, &pieces);
+                prop_assert_eq!(made.as_ref(), Ok(&whole));
+                // And they cost the same.
+                let once = Work::new(&cancel, &LIMITS);
+                change_by(usize::MAX, &text, change, &once).expect("nothing stops it");
+                prop_assert_eq!(pieces.made(), once.made());
+                prop_assert_eq!(pieces.counted(), once.counted());
+            }
+        }
+    }
+
+    /// Each of them at each place around the end of the first piece, as the program cuts it.
+    #[test]
+    fn letters_at_the_end_of_a_piece_change_as_in_the_whole() {
+        let cancel = Cancel::new();
+        let work = Work::new(&cancel, &LIMITS);
+        let before = "b".repeat(PIECE_BYTES);
+        for special in SPECIAL {
+            for behind in ["", "c", "'c", " c", ".Σ Σ"] {
+                for place in PIECE_BYTES - 5..=PIECE_BYTES + 1 {
+                    let text = format!("{}{special}{behind}", &before[..place.min(PIECE_BYTES)]);
+                    for change in [str::to_lowercase, str::to_uppercase] {
+                        let made = change_by(PIECE_BYTES, &text, change, &work);
+                        assert!(
+                            made == Ok(change(&text)),
+                            "{special:?} {behind:?} at {place}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A text that gets three times as long is stopped at its limit, and not when it is made.
+    #[test]
+    fn a_text_that_grows_stops_at_the_limit() {
+        let text = "ΐ".repeat(1_000);
+        let limits = Limits::new((text.len() as u64 + 640) / TEXT_STEP_BYTES, 0);
+        let cancel = Cancel::new();
+        let work = Work::new(&cancel, &limits);
+        let made = Cell::new(0);
+        let change = |piece: &str| {
+            let upper = piece.to_uppercase();
+            made.set(made.get() + upper.len());
+            upper
+        };
+        let ended = change_by(64, &text, change, &work);
+        assert_eq!(ended, Err(Stop::Failed));
+        // One piece more at the most.
+        let most = text.len() + 640 + 2 * 3 * 64;
+        assert!(made.get() <= most, "{} of {most}", made.get());
     }
 
     /// Seen without a clock: once the signal is set, no other piece is begun.
