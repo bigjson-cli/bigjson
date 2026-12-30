@@ -3,6 +3,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   closeSync,
   copyFileSync,
   existsSync,
@@ -12,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
   writeSync,
@@ -45,6 +47,7 @@ import {
   screen,
   sessionButton,
   test,
+  zoomIntoOrders,
 } from './page.ts';
 import { generate, large } from './program.ts';
 
@@ -283,7 +286,6 @@ test('each refusal leads to Save as', async ({ page, run }, testInfo) => {
   const path = join(folder, 'a.jsonl');
   const taken = join(folder, 'taken.jsonl');
   const open = join(folder, 'open.jsonl');
-  const small = testInfo.outputPath('small');
   const before = '{"n":1}\n{"n":2}\n';
   for (const each of [path, taken, open]) writeFileSync(each, before);
   linkSync(path, join(folder, 'second-name.jsonl'));
@@ -341,35 +343,36 @@ test('each refusal leads to Save as', async ({ page, run }, testInfo) => {
   } finally {
     locker.kill('SIGKILL');
   }
+});
 
-  await test.step('a full disk', async () => {
-    mkdirSync(small);
-    const isMounted = spawnSync('mount', ['-t', 'tmpfs', '-o', 'size=3m', 'none', small]).status === 0;
-    if (!isMounted) return; // only root can
-    try {
-      const line = `{"n":1,"text":"${'x'.repeat(1_000)}"}\n`;
-      const content = line.repeat(2_000);
-      writeFileSync(join(small, 'full.jsonl'), content);
-      const program = await run({ files: [join(small, 'full.jsonl')], data: testInfo.outputPath('second') });
-      await openPage(page, program);
-      await setValue(page, '1', 'n', '10');
-      await save(page);
-      await expect(saveAsDialog(page)).toContainText(
-        /^.*Saving needs about [\d.]+ MB, and [\d.]+ [KM]B are free/,
-      );
-      await writeAs(page, join(small, 'other.jsonl'));
-      await expect(saveAsDialog(page).getByRole('alert')).toHaveText(/Saving needs about/);
-      const room = testInfo.outputPath('room.jsonl');
-      await writeAs(page, room);
-      await expect(toast(page, pending.savedAs('room.jsonl'))).toBeVisible();
-      expect(readFileSync(room, 'utf8')).toBe(content.replace('"n":1', '"n":10'));
-      expect(readFileSync(join(small, 'full.jsonl'), 'utf8')).toBe(content);
-      expect(readdirSync(small)).toEqual(['full.jsonl']);
-      await program.stop();
-    } finally {
-      spawnSync('umount', ['-l', small]);
-    }
-  });
+test('a full disk leads to Save as', async ({ page, run }, testInfo) => {
+  const small = testInfo.outputPath('small');
+  mkdirSync(small);
+  const isMounted = spawnSync('mount', ['-t', 'tmpfs', '-o', 'size=3m', 'none', small]).status === 0;
+  test.skip(!isMounted, 'Only root can mount a small disk.');
+  try {
+    const line = `{"n":1,"text":"${'x'.repeat(1_000)}"}\n`;
+    const content = line.repeat(2_000);
+    writeFileSync(join(small, 'full.jsonl'), content);
+    const program = await run({ files: [join(small, 'full.jsonl')] });
+    await openPage(page, program);
+    await setValue(page, '1', 'n', '10');
+    await save(page);
+    await expect(saveAsDialog(page)).toContainText(
+      /^.*Saving needs about [\d.]+ MB, and [\d.]+ [KM]B are free/,
+    );
+    await writeAs(page, join(small, 'other.jsonl'));
+    await expect(saveAsDialog(page).getByRole('alert')).toHaveText(/Saving needs about/);
+    const room = testInfo.outputPath('room.jsonl');
+    await writeAs(page, room);
+    await expect(toast(page, pending.savedAs('room.jsonl'))).toBeVisible();
+    expect(readFileSync(room, 'utf8')).toBe(content.replace('"n":1', '"n":10'));
+    expect(readFileSync(join(small, 'full.jsonl'), 'utf8')).toBe(content);
+    expect(readdirSync(small)).toEqual(['full.jsonl']);
+    await program.stop();
+  } finally {
+    spawnSync('umount', ['-l', small]);
+  }
 });
 
 test('piped data is saved elsewhere, and what is lost by it is said', async ({ page, run }, testInfo) => {
@@ -792,6 +795,50 @@ test('an export and a save', async ({ page, context, run }, testInfo) => {
   expect(levels(elsewhere)).toEqual(['before', 'after', 'elsewhere']);
 });
 
+test('what ends an export is said', async ({ page, context, run }, testInfo) => {
+  test.setTimeout(300_000);
+  const path = testInfo.outputPath('orders.json');
+  copyFileSync(generate('orders.json', { dataset: 'orders', records: 200_000 }), path);
+  const program = await run({ files: [path] });
+  const exporter = await context.newPage();
+  for (const tab of [page, exporter]) await tab.goto(program.url);
+  await zoomIntoOrders(exporter);
+  const out = testInfo.outputPath('out.jsonl');
+  const begin = async () => {
+    await exporter.bringToFront();
+    await openExport(exporter);
+    await exportDialog(exporter).getByRole('combobox', { name: 'Query' }).fill(SLOW);
+    await exportTo(exporter, out);
+    await expect(exportDialog(exporter)).toContainText(exportTexts.exporting);
+    await page.bringToFront();
+  };
+  // Another tab deletes the list that is exported, and saves. The export goes on with what it has.
+  await begin();
+  await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
+  await actions(page).getByRole('button', { name: common.more }).click();
+  await page.getByRole('menuitem', { name: editing.deleteRecord }).click();
+  await isPending(page, 1);
+  await saved(page);
+  await expect(exportDialog(exporter)).toContainText(exportTexts.exporting);
+  await expect(exportDialog(exporter)).toHaveCount(0, { timeout: 200_000 });
+  await expect(toast(exporter, exportTexts.exported(200_000))).toBeVisible();
+  expect(python('import sys\nprint(sum(1 for _ in open(sys.argv[1])))', out)).toBe('200000\n');
+  rmSync(out);
+
+  // It reads the file again: that ends the export, and it is said.
+  copyFileSync(generate('orders.json', { dataset: 'orders', records: 200_000 }), path);
+  await page.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(rows(page).filter({ hasText: '"orders"' })).toBeVisible();
+  await exporter.bringToFront();
+  await zoomIntoOrders(exporter);
+  await begin();
+  appendFileSync(path, ' \n');
+  await page.getByRole('button', { name: 'Reload', exact: true }).click();
+  await expect(toast(exporter, pending.exportStopped)).toBeVisible();
+  await expect(exportDialog(exporter)).toHaveCount(0);
+  await expect.poll(() => existsSync(out) || unfinished(out).length > 0).toBe(false);
+});
+
 /** The field `level` of the first three lines. */
 const levels = (path: string): string[] =>
   JSON.parse(
@@ -959,6 +1006,8 @@ for (const way of ['save', 'save as'] as const) {
     await expect
       .poll(() => savedSessions(program).get('work')?.view.places[0]?.fraction)
       .toBeGreaterThan(0.4);
+    const placeOf = () => savedSessions(program).get('work')?.view.places[0];
+    const before = JSON.stringify(placeOf()?.anchor);
     let name = 'large.jsonl';
     if (way === 'save') {
       await saved(page);
@@ -985,9 +1034,13 @@ for (const way of ['save', 'save as'] as const) {
       await page.keyboard.press('Escape');
     };
     await isBack();
-    // The page tells the session where it is some seconds later.
-    const anchor = () => savedSessions(program).get('work')?.view.places[0]?.anchor;
-    await expect.poll(anchor).toBeTruthy();
+    // The page tells the session where it is some seconds later. Until then the place of before
+    // stands there, or only its share of the bytes.
+    const isTold = () => {
+      const { file: of, anchor } = placeOf() ?? {};
+      return Boolean(of?.endsWith(name) && anchor && JSON.stringify(anchor) !== before);
+    };
+    await expect.poll(isTold).toBe(true);
     await program.stop();
     const next = await run({ args });
     await page.goto(next.url);
