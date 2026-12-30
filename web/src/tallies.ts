@@ -26,9 +26,12 @@ export interface TallyHost {
   changed(): void;
 }
 
-/** `matched` of one that is counting: so many were found so far. */
+/**
+ * `counting`: more comes, and `matched` were found so far. `unknown`: nobody counts it, as those
+ * behind the first 500 files, so nobody may wait for it.
+ */
 export type Says =
-  | { readonly is: 'counting'; readonly matched: number }
+  | { readonly is: 'counting' | 'unknown'; readonly matched: number }
   | { readonly is: 'known'; readonly matched: number; readonly bytes: number }
   | { readonly is: 'failed' };
 
@@ -48,12 +51,11 @@ interface Running {
   readonly begun: Set<FileId>;
   /** `null` until the answer is there. */
   tally: TallyId | null;
-  isRefused: boolean;
   /** What came before the answer. */
   readonly early: TallyCounts[];
+  /** `ended`: what has no count yet gets none, but a change is followed. */
+  state: 'counting' | 'ended' | 'refused';
 }
-
-const COUNTING: Says = { is: 'counting', matched: 0 };
 
 export class Tallies {
   readonly #host: TallyHost;
@@ -108,13 +110,19 @@ export class Tallies {
   }
 
   #ask(key: string, files: readonly FileId[]): void {
-    const running: Running = { key, files, begun: new Set(), tally: null, isRefused: false, early: [] };
+    const before = this.#running?.tally ?? null;
+    const running: Running = {
+      ...{ key, files, begun: new Set(), tally: null, early: [] },
+      state: 'counting',
+    };
     this.#running = running;
     const connection = this.#connection;
     void this.#host.open(files).then((tally) => {
       if (connection !== this.#connection) return;
       if (tally === null) {
-        running.isRefused = true; // nobody may wait for its counts
+        running.state = 'refused';
+        // The program goes on with the one before, which nobody wants any more.
+        if (before !== null) this.#host.close(before);
         if (this.#running === running) this.#host.changed();
         return;
       }
@@ -147,6 +155,7 @@ export class Tallies {
       const { rev, reading } = file;
       kept?.set(count.file, { count, rev: count.failed ? rev : count.rev, reading });
     }
+    running.state = told.done ? 'ended' : 'counting';
     this.#host.changed();
   }
 
@@ -169,11 +178,28 @@ export class Tallies {
     }
   }
 
-  /** The newest count of a file, when it is of the file as it is now. */
+  #keptOf(id: FileId): Kept | null {
+    return this.#kept.get(this.#key ?? '')?.get(id) ?? null;
+  }
+
+  /**
+   * The newest count of a file, when it is of the file as it is now. The number of a change state
+   * only rises, and the page does not hear of each: a higher one is newer than what it knows.
+   */
   #count(id: FileId): FileCount | null {
     const file = this.#files.get(id);
-    const kept = this.#kept.get(this.#key ?? '')?.get(id);
-    return file && kept && kept.rev === file.rev && kept.reading === file.reading ? kept.count : null;
+    const kept = this.#keptOf(id);
+    return file && kept && kept.rev >= file.rev && kept.reading === file.reading ? kept.count : null;
+  }
+
+  /** Whether the tally that runs has still something to tell of a file. */
+  #isComing(id: FileId): boolean {
+    const running = this.#running;
+    if (!running?.files.includes(id)) return false;
+    // It follows the files that it has counted to their ends.
+    return (
+      running.state === 'counting' || (running.state === 'ended' && this.#keptOf(id)?.count.done === true)
+    );
   }
 
   #known(id: FileId): boolean {
@@ -184,18 +210,11 @@ export class Tallies {
   /** What the row of a file says. `null`: nothing, for nothing narrows the list or it is an object. */
   of(id: FileId): Says | null {
     if (this.#key === null || !this.#files.get(id)?.isList) return null;
-    const count = this.#count(id);
-    if (!count) return COUNTING;
-    const { matched, bytes, failed, done } = count;
-    if (failed) return { is: 'failed' };
-    return done ? { is: 'known', matched, bytes } : { is: 'counting', matched };
-  }
-
-  /** Whether a count of it will come. It does not for files behind the first 500, or without a tally. */
-  isOnItsWay(id: FileId): boolean {
-    const running = this.#running;
-    if (!running || running.isRefused || running.key !== this.#key) return false;
-    return running.files.includes(id) && !this.#known(id);
+    const { matched = 0, bytes = 0, failed = false, done = false } = this.#count(id) ?? {};
+    const isRefused = this.#running?.state === 'refused';
+    if (failed || (isRefused && !done)) return { is: 'failed' };
+    if (done) return { is: 'known', matched, bytes };
+    return { is: this.#isComing(id) ? 'counting' : 'unknown', matched };
   }
 
   /** What `All files` says: the sum over the lists that can be counted. */
@@ -203,13 +222,15 @@ export class Tallies {
     const says = [...this.#files.keys()].flatMap((id) => this.of(id) ?? []);
     if (says.length === 0) return null;
     if (says.every(({ is }) => is === 'failed')) return { is: 'failed' };
-    let [matched, bytes, isCounting] = [0, 0, false];
-    for (const one of says) {
-      if (one.is === 'failed') continue;
-      matched += one.matched;
-      if (one.is === 'known') bytes += one.bytes;
-      else isCounting = true;
-    }
-    return isCounting ? { is: 'counting', matched } : { is: 'known', matched, bytes };
+    const counted = says.filter((one) => one.is !== 'failed');
+    const matched = counted.reduce((sum, one) => sum + one.matched, 0);
+    const open = counted.filter((one) => one.is !== 'known');
+    if (open.length > 0)
+      return { is: open.some(({ is }) => is === 'counting') ? 'counting' : 'unknown', matched };
+    return {
+      is: 'known',
+      matched,
+      bytes: counted.reduce((sum, one) => sum + ('bytes' in one ? one.bytes : 0), 0),
+    };
   }
 }
