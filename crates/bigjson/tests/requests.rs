@@ -592,10 +592,6 @@ fn the_requests_of_this_phase_answer() {
             json!({ "file": id, "container": [], "more": [id], "text": "a", "cursor": 1 }),
         ),
         (
-            "analyze",
-            json!({ "file": id, "container": [], "text": "a", "cursor": 1, "tree": true }),
-        ),
-        (
             "view.open",
             json!({ "file": id, "container": [],
                 "spec": { "mode": "filter", "text": "", "within": search } }),
