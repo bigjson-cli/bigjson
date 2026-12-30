@@ -1475,6 +1475,7 @@ impl File {
             path: shown_path(&self.path),
             name: self.name.clone(),
             kind: self.kind,
+            holds: convert::view_kind(self.root.kind()),
             size,
             pending: self.pending_now().count,
             records,

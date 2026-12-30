@@ -520,6 +520,7 @@ mod tests {
             fraction: 0.5,
         });
         SessionPlace {
+            search: None,
             file: shown_path(file.path()),
             container,
             filter: None,
@@ -638,6 +639,8 @@ mod tests {
         let users = ContainerPath(vec![PathStep::Key("14".to_owned())]);
         wait_until("the list", || file.track(&users, &Cancel::new()).is_ok());
         let view = SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: None,
             places: vec![place_in(&file, users.clone(), &[stage(9)])],
         };
@@ -794,6 +797,8 @@ mod tests {
     async fn save_from(place: &Place, file: &Arc<File>, places: &[SessionPlace]) {
         let open = HashMap::from([(shown_path(file.path()), Arc::clone(file))]);
         let view = SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: None,
             places: places.to_vec(),
         };
@@ -1008,6 +1013,8 @@ mod tests {
                     number: files.number_of_view(),
                 };
                 let view = SessionView {
+                    chosen: Vec::new(),
+                    wanted: None,
                     active: None,
                     places: places.clone(),
                 };

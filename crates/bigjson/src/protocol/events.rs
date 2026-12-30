@@ -9,6 +9,7 @@ use super::files::OpenFile;
 use super::indexes::ContainerIndexes;
 use super::sessions::SessionUpdated;
 use super::stages::StagesUpdated;
+use super::tallies::TallyCounts;
 use super::views::{DocumentError, ViewRecord, WindowEnd};
 
 /// A message that the server sends by itself: `{"ev": "view.count", …}`.
@@ -24,6 +25,8 @@ pub enum ServerEvent {
     ProfileReady(ProfileReady),
     #[serde(rename = "view.count")]
     ViewCount(ViewCount),
+    #[serde(rename = "tally.counts")]
+    TallyCounts(TallyCounts),
     #[serde(rename = "view.records")]
     ViewRecords(ViewRecords),
     #[serde(rename = "changes.updated")]

@@ -9,7 +9,7 @@ use super::common::{ContainerPath, FileId, is_false};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 pub struct StageId(pub u32);
 
-/// The filter of a stage, as a link of a chain.
+/// A link of a chain: the search of the page, or the filter of a stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct StageFilter {
     pub text: String,
@@ -17,6 +17,11 @@ pub struct StageFilter {
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub rest: bool,
+    /// `text` is no condition but the search of the page: it is looked for in the whole record,
+    /// in any letter case. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub search: bool,
 }
 
 /// A stage. In a list of stages a parent stands before its children.

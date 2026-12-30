@@ -6,7 +6,7 @@ use bigjson::protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::examples::stages::{ADD, ADD_REST, CHAIN, DELETE, EDIT, RENAME, TEXT, UNNAME};
+use crate::examples::stages::{ADD, ADD_REST, CHAIN, DELETE, EDIT, RENAME, SEARCH, TEXT, UNNAME};
 use crate::{answer, request, round_trip};
 
 /// The two links of the examples.
@@ -14,6 +14,7 @@ fn links() -> Vec<StageFilter> {
     let link = |text: &str, rest| StageFilter {
         text: text.to_owned(),
         rest,
+        search: false,
     };
     vec![link("a", false), link("b", true)]
 }
@@ -51,6 +52,23 @@ fn a_chain_is_a_list_from_the_top() {
         panic!("not a stages.text");
     };
     assert_eq!(within, links());
+}
+
+#[test]
+fn a_search_is_a_link() {
+    let ClientRequest::ViewOpen(ViewOpen {
+        spec: Some(ViewSpec::Filter { within, .. }),
+        ..
+    }) = request(SEARCH)
+    else {
+        panic!("not a view.open with a filter");
+    };
+    let search = StageFilter {
+        text: " a ".to_owned(),
+        rest: false,
+        search: true,
+    };
+    assert_eq!(within, [search]);
 }
 
 #[test]
