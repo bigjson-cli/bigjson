@@ -191,11 +191,24 @@ test('is safe with names from a file', async ({ page, run }, testInfo) => {
     });
   writeFileSync(path, `${Array.from({ length: 40 }, (_, n) => line(n)).join('\n')}\n`);
   await openPage(page, await run({ files: [path] }));
+  // What is on the page for a moment only counts too.
+  await page.evaluate(() => {
+    const made: string[] = [];
+    Object.assign(window, { made });
+    new MutationObserver((changes) => {
+      for (const node of changes.flatMap(({ addedNodes }) => [...addedNodes])) {
+        if (!(node instanceof Element)) continue;
+        for (const one of [node, ...node.querySelectorAll('*')]) {
+          if (one.matches('img, script, [onerror]')) made.push(one.outerHTML);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
 
   // The search finds it, and says at the right of a row that is cut where it stands.
-  await search(page, 'ONERROR=');
+  await search(page, '<IMG SRC=X');
   expect(await matches(page)).toBe(40);
-  await expect(record(page, '1').locator('.found-at')).toContainText('onerror=');
+  await expect(record(page, '1').locator('.found-at')).toContainText('<img src=x');
   await page.locator('#search-clear').click();
 
   // A click on a field makes a row of it. Then the lists of its boxes.
@@ -237,10 +250,10 @@ test('is safe with names from a file', async ({ page, run }, testInfo) => {
 
   const injected = await page.evaluate(() => ({
     mark: (window as unknown as { mark?: number }).mark ?? null,
-    elements: document.querySelectorAll('body img, body script, body [onerror]').length,
+    made: (window as unknown as { made: string[] }).made,
   }));
   // The fixture of `page.ts` looks for violations of the policy.
-  expect(injected).toEqual({ mark: null, elements: 0 });
+  expect(injected).toEqual({ mark: null, made: [] });
 });
 
 for (const [width, height] of [
