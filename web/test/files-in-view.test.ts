@@ -948,6 +948,93 @@ describe('what happens in between', () => {
       expect(session.place?.filter?.search).toBe('jsonl');
     });
 
+    it('gives way to none, also from a file without a view', async () => {
+      const { session, backend, file } = await open();
+      const first = session.setFilter('n >= 5');
+      session.closePart(file(1).place);
+      session.standAt(file(1));
+      expect(file(1).place.windows).toBeNull();
+      const second = session.setFilter('');
+      backend.release();
+      expect([await first, await second]).toEqual([false, true]);
+      await settle();
+      expect(session.place?.filter).toBeNull();
+    });
+
+    it('gives way to the search that is there, and to `Show in context`, in the next file', async () => {
+      const { session, backend, file } = await open();
+      backend.release();
+      await session.setFilter('n >= 5');
+      session.openPart(file(1).place);
+      await settle();
+      const hold = () => {
+        backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      };
+      hold();
+      void session.setSearch('jsonl', { isNow: true });
+      session.standAt(file(1));
+      expect(file(1).place.windows).not.toBeNull();
+      void session.setSearch('', { isNow: true });
+      backend.release();
+      await settle();
+      expect(session.place?.filter?.search).toBeUndefined();
+      session.standAt(file(0));
+      hold();
+      void session.setFilter('n >= 7');
+      void session.showInContext({ id: '6', key: '', path: [], kind: 'compact', file: 2 } as never);
+      backend.release();
+      await settle();
+      expect(session.place?.filter).toBeNull();
+    });
+
+    it('goes along with a search in the next file, and a search gives way to none', async () => {
+      const { session, backend, file } = await open();
+      const first = session.setFilter('n >= 5');
+      session.standAt(file(1));
+      const second = session.setSearch('jsonl', { isNow: true });
+      backend.release();
+      expect([await first, await second]).toEqual([true, true]);
+      expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      void session.setSearch('n', { isNow: true });
+      session.standAt(file(0));
+      void session.setSearch('jsonl', { isNow: true });
+      backend.release();
+      await settle();
+      expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+    });
+
+    it.each([
+      ['refused', 0],
+      ['called back', 1],
+      ['refused in the next file', 2],
+    ])('that is %s leaves no rows of an older one', async (_, how) => {
+      const { session, backend, file, asked } = await open();
+      backend.release();
+      await settle();
+      session.openPart(file(1).place);
+      await settle();
+      backend.reply = (sent) => (sent.op === 'view.open' && sent.file === 2 ? 'hold' : undefined);
+      const { place } = file(1) as TabFile;
+      // With an editor the old rows stay until the new ones are there.
+      place.editor = { id: '0', isNew: false, text: '{}' } as never;
+      await session.setFilter('n >= 5');
+      session.standAt(file(1));
+      const old = place.windows?.view.id;
+      expect(old).toBeDefined();
+      void session.setFilter(how === 0 ? 'n >' : 'n >= 9');
+      if (how === 1) session.callBackFilter();
+      if (how === 2) {
+        session.standAt(file(0));
+        void session.setFilter('n >');
+      }
+      backend.release();
+      await settle();
+      expect(place.filter?.text).toBe('n >= 5');
+      if (place.windows) expect(asked().findLast(([id]) => id === 2)).toEqual([2, 'n >= 5']);
+      expect(place.windows?.view.id).not.toBe(old);
+    });
+
     it('in a list inside of a file is no news for the files', async () => {
       const { session, backend, file } = await open();
       void session.setFilter('n >= 5');

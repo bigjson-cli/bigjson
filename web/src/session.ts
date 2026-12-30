@@ -1570,10 +1570,11 @@ export class Session {
 
   /**
    * What the next view of a place shows, when nobody asks for something else: the search of now,
-   * with the filter that is on its way, or waits for the index, or is there.
+   * with the filter that is on its way, here or in another file, or waits for the index, or is there.
    */
   #nextOf(place: TabPlace): Wanted {
-    const asked = place.opening ?? place.waiting;
+    const others = place.scope === this.#scope ? this.#roots.map((other) => this.#newsOf(other)) : [];
+    const asked = place.opening ?? place.waiting ?? others.find(Boolean);
     return { ...(asked?.wanted ?? place.applied), search: place.nextSearch };
   }
 
@@ -1633,6 +1634,8 @@ export class Session {
       if (!news) continue;
       news.next = next;
       place.opening = null;
+      // Its rows are of what was there before the applied one.
+      if (this.#hasOldView(place)) this.#drop(place);
     }
   }
 
@@ -1707,7 +1710,6 @@ export class Session {
     place.opening = request;
     place.failed = null;
     request.isOpen = this.#opened(place, request, limits);
-    if (this.#newsOf(place)) this.#endNews(place, request.isOpen);
     pause?.end(request.isOpen);
     return request.isOpen;
   }
@@ -2003,7 +2005,7 @@ export class Session {
         }
         // The search that came with it is not refused.
         const isSearchLost = place.filter?.text !== text && !isSearchApplied(place);
-        if (!place.windows || isSearchLost) void this.#open(place);
+        if (!place.windows || isSearchLost || this.#hasOldView(place)) void this.#open(place);
       } else if (!place.windows) {
         place.failed = error;
         if (isOnScreen) {
@@ -2124,14 +2126,13 @@ export class Session {
     const wish = Symbol('filter');
     this.#wishes.set(place.scope, wish);
     const { joins } = place;
-    if (this.#isShown(place, wanted)) {
-      place.opening = null; // a view that is on its way is not wanted any more
-      this.#endNews(place, Promise.resolve(true));
-    } else if (
-      !(await this.#open(place, wanted)) ||
-      // Below the stage of a session it is only a part of what is applied.
-      (joins === null && place.applied.filter !== wanted.filter)
-    ) {
+    const isShown = this.#isShown(place, wanted);
+    if (isShown) place.opening = null; // a view that is on its way is not wanted any more
+    const isOpen = isShown ? Promise.resolve(true) : this.#open(place, wanted);
+    this.#endNews(place, isOpen);
+    // Below the stage of a session it is only a part of what is applied.
+    const isLost = async () => !(await isOpen) || (joins === null && place.applied.filter !== wanted.filter);
+    if (!isShown && (await isLost())) {
       if (this.#wishes.get(place.scope) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
@@ -2202,6 +2203,7 @@ export class Session {
     if (isSeen && !isShown) {
       const isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
+      this.#endNews(place, isOpen);
       if (place.pause !== pause) return;
       if (place === this.#place) this.emit('filter');
     } else if (before) {
@@ -2210,6 +2212,7 @@ export class Session {
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
+    if (isShown) this.#endNews(place, Promise.resolve(true));
     clearTimeout(pause?.timer);
     place.pause = null;
     pause?.end(isSearchApplied(place));
@@ -2248,7 +2251,8 @@ export class Session {
     this.#wishes.delete(place.scope);
     place.opening = null;
     // Before the first view there is nothing to stay with, so it is asked for again.
-    if (place.windows && (place.pause || isSearchApplied(place))) this.emit('filter');
+    const isRight = place.windows && !this.#hasOldView(place);
+    if (isRight && (place.pause || isSearchApplied(place))) this.emit('filter');
     else void this.#open(place);
   }
 
@@ -2269,7 +2273,9 @@ export class Session {
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place.scope);
-    await this.#open(place, NOTHING, { held: line });
+    const isOpen = this.#open(place, NOTHING, { held: line });
+    this.#endNews(place, isOpen);
+    await isOpen;
   }
 
   /** Stops the count of the view, and with it what still searches for its records. */
