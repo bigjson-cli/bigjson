@@ -67,6 +67,9 @@ export const notInFolder: Text = /* @__PURE__ */ made(`the file is not in its fo
 /** error: {option}: {name} is not UTF-8 text */
 export const notUtf8File = (name: string, option: string): Text => made(`${option}: ${name} is not UTF-8 text`);
 
+/** error: {option}: {problem:text} */
+export const ofOption = (option: string, problem: Text): Text => made(`${option}: ${problem}`);
+
 /** error: --out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -. */
 export const outDash: Text = /* @__PURE__ */ made(`--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.`);
 

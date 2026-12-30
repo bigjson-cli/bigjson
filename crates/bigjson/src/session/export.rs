@@ -519,10 +519,10 @@ mod tests {
                 } else {
                     taken.failure_of(error)
                 };
-                assert_eq!(failure.code, ErrorCode::TooLarge);
+                assert_eq!(failure.code(), ErrorCode::TooLarge);
                 let limit = CURRENT_SPLICES_MAX as u64;
                 let words = exporting::too_many_changes(limit);
-                assert_eq!(failure.message, words.as_str());
+                assert_eq!(failure.message(), words.as_str());
                 // Neither the file nor a part of it.
                 let left = std::fs::read_dir(folder.path()).expect("the folder");
                 assert_eq!(left.count(), 0);

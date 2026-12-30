@@ -766,7 +766,7 @@ mod tests {
             let failed = tokio::time::timeout(PATIENCE, waits)
                 .await
                 .expect("in time");
-            let code = failed.err().map(|failure| failure.code);
+            let code = failed.err().map(|failure| failure.code());
             assert_eq!(code, Some(crate::protocol::ErrorCode::NotOpen));
             files.stop();
         });
@@ -1162,7 +1162,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let failure = whole(&moment(3), false).expect_err("it is closed");
-        assert_eq!(failure.code, crate::protocol::ErrorCode::NotOpen);
+        assert_eq!(failure.code(), crate::protocol::ErrorCode::NotOpen);
         runtime.block_on(async { files.stop() });
     }
 

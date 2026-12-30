@@ -161,7 +161,7 @@ pub(super) async fn track(
     let track = work.run(&work.records, move || of.track(&path, &cancel));
     let track = track.await?;
     if let Err(failure) = &track
-        && failure.code == ErrorCode::Changed
+        && failure.code() == ErrorCode::Changed
     {
         files.check(&file);
     }
@@ -498,7 +498,7 @@ mod tests {
             let (_call, end) = place.ask_with(1, "a".repeat(MIB as usize + 1));
             let end = timeout(PATIENCE, end).await.expect("it waits for a place");
             let failure = end.expect("no panic").expect_err("it is too long");
-            assert_eq!(failure.code, ErrorCode::Filter);
+            assert_eq!(failure.code(), ErrorCode::Filter);
         });
     }
 

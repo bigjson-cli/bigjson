@@ -349,8 +349,8 @@ fn a_file_that_is_open_is_not_left_out() {
     let failures = server.running().failures();
     let said = failures
         .iter()
-        .find(|said| said.message.contains("left out"));
-    let said = &said.expect("a sentence").message;
+        .find(|said| said.message().contains("left out"));
+    let said = &said.expect("a sentence").message();
     assert!(said.contains("so 20 of them were"), "{said}");
 }
 
@@ -896,7 +896,7 @@ fn a_session_of_somebody_else_opens_nothing_outside() {
         .map(|(_, why)| why)
         .collect();
     assert_eq!(why, ["held"; 5]);
-    let said = &server.running().failures()[0].message;
+    let said = &server.running().failures()[0].message();
     assert!(
         said.starts_with(sessions::not_opened(5, &sessions::PAGE_ASKS_AS_ANOTHER_MADE_IT).as_str()),
         "{said}"
@@ -922,7 +922,7 @@ fn a_session_of_somebody_else_opens_nothing_outside() {
     let hello = server.greeted_tab().1;
     assert_eq!(open(&hello), ["a.json", "b.json", "outside.json"]);
     assert_eq!(missing(&hello["session"]), wanted);
-    let said = &server.running().failures()[0].message;
+    let said = &server.running().failures()[0].message();
     assert!(
         said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
         "{said}"
@@ -984,7 +984,7 @@ fn a_link_that_came_later_leads_nowhere() {
     // `c.json` is `e.json` now.
     assert_eq!(open(&hello), ["e.json", "x.json"]);
     let held = |name: &str| (name.to_owned(), "held".to_owned());
-    let said = &server.running().failures()[0].message;
+    let said = &server.running().failures()[0].message();
     assert!(
         said.starts_with(sessions::not_opened(2, &sessions::PAGE_ASKS).as_str()),
         "{said}"
@@ -1726,8 +1726,8 @@ fn what_is_not_remembered_is_told() {
     let said = server.running().failures();
     assert_eq!(said.len(), 1, "{said:?}");
     let reason = sessions::PATH_NOT_UTF8.as_str();
-    assert!(said[0].message.contains(reason), "{said:?}");
-    assert_eq!(tab.event("error")["message"], said[0].message);
+    assert!(said[0].message().contains(reason), "{said:?}");
+    assert_eq!(tab.event("error")["message"], said[0].message());
     // It can be closed as any other.
     for file in hello["files"].as_array().expect("a list") {
         tab.ask("file.close", json!({ "file": file["id"] }));

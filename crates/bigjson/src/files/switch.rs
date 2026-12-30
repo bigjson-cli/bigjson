@@ -28,13 +28,11 @@ use super::{File, Files, Hub, Track, lock};
 use crate::browse::{CopyFor, copy_into, shown_path};
 use crate::failure::Failure;
 use crate::pipe::Place;
-use crate::protocol::{
-    ErrorCode, HistoryEntry, MissingFile, OpenSession, SessionPlace, SessionView,
-};
+use crate::protocol::{ErrorCode, HistoryEntry, OpenSession, SessionPlace, SessionView};
 use crate::saved_sessions::{
     FileKey, FilePlace, NamedContainer, NotSaved, Origin, SavedFile, State,
 };
-use crate::session::saved::Current;
+use crate::session::saved::{Current, MissingRow};
 pub(crate) use loss::{Changed, Loss, NotLeft};
 
 use loss::{OpenNow, Unsaved};
@@ -522,7 +520,7 @@ struct Open {
 struct Plan {
     files: Vec<SavedFile>,
     open: Vec<Open>,
-    missing: Vec<(FileKey, MissingFile)>,
+    missing: Vec<(FileKey, MissingRow)>,
     /// What was on the screen in the session before.
     view: SessionView,
     named: Vec<NamedContainer>,
@@ -594,7 +592,7 @@ impl Making {
                 };
                 let new_path = shown_path(&next.path_of(&new.place));
                 if let Some((_, row)) = missing.iter().find(|(key, _)| *key == old) {
-                    let row = MissingFile {
+                    let row = MissingRow {
                         path: new_path.clone(),
                         ..row.clone()
                     };
@@ -811,7 +809,7 @@ mod tests {
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     let answer = |ended: Result<&Saved, &Failure>| {
-                        code = ended.err().map(|failure| failure.code);
+                        code = ended.err().map(|failure| failure.code());
                     };
                     let id = file.id();
                     files.save_file(id, false, || (), answer, &Cancel::new());
@@ -862,7 +860,7 @@ mod tests {
         let loss = files.changes_at_risk();
         assert_eq!((loss.saving.len(), loss.changed.len()), (1, 0));
         let asked = "a.jsonl is being saved. Stop the save and switch?";
-        assert_eq!(loss.question().message, asked);
+        assert_eq!(loss.question().message(), asked);
         drop(save);
         files.stop();
     }

@@ -592,7 +592,7 @@ mod tests {
                 Ok(()) => assert!(std::time::Instant::now() < until, "it waits for ever"),
             }
         };
-        let code = serde_json::to_value(failure.code).expect("a code");
+        let code = serde_json::to_value(failure.code()).expect("a code");
         assert_eq!(code, "read_failed");
         runtime.block_on(async { files.stop() });
     }
@@ -715,10 +715,10 @@ mod tests {
             });
             assert!(!path.exists(), "a part of it is left");
             let failure = Failure::of_download(written.expect_err("it fails"));
-            assert_eq!(serde_json::to_value(failure.code).expect("a code"), code);
+            assert_eq!(serde_json::to_value(failure.code()).expect("a code"), code);
             // The path is ours.
             let name = path.to_string_lossy();
-            assert!(!failure.message.contains(&*name), "{failure}");
+            assert!(!failure.message().contains(&*name), "{failure}");
         }
     }
 }

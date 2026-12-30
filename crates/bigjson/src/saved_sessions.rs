@@ -268,7 +268,7 @@ impl SavedSessions {
         drop(naming);
         let locked = self.open_as(&id, false).inspect_err(|failure| {
             // Else the name would be taken when the user tries again.
-            if failure.code != ErrorCode::SessionBusy
+            if failure.code() != ErrorCode::SessionBusy
                 && let Err(failure) = self.delete(&id)
             {
                 tracing::warn!("{failure}");

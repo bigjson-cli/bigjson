@@ -349,7 +349,7 @@ fn opened(place: &Place, text: impl AsRef<[u8]>) -> Result<State, Failure> {
 fn assert_damaged(place: &Place, text: impl AsRef<[u8]>) -> String {
     let text = text.as_ref();
     let failure = opened(place, text).expect_err("it is damaged");
-    assert_eq!(failure.code, ErrorCode::SessionDamaged);
+    assert_eq!(failure.code(), ErrorCode::SessionDamaged);
     let sessions = place.in_project();
     let list = sessions.list().expect("a list");
     assert_eq!(list[0].info.state, SessionState::Damaged);
@@ -360,7 +360,7 @@ fn assert_damaged(place: &Place, text: impl AsRef<[u8]>) -> String {
     assert_eq!(code(sessions.duplicate(&made, "b")), damaged);
     let left = fs::read(state_file(&sessions, &made)).expect("it is there");
     assert!(left == text, "the file is as before");
-    failure.message
+    failure.message().to_owned()
 }
 
 #[test]
@@ -697,10 +697,10 @@ fn a_path_that_is_not_utf8_is_not_remembered() {
     assert_eq!(locked.state(), before);
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
-    assert_eq!(refused[0].code, ErrorCode::WriteFailed);
+    assert_eq!(refused[0].code(), ErrorCode::WriteFailed);
     let path = "/data/b\u{fffd}.jsonl";
     let not_kept = sessions::not_remembered(path, &sessions::PATH_NOT_UTF8);
-    assert_eq!(refused[0].message, not_kept.as_str());
+    assert_eq!(refused[0].message(), not_kept.as_str());
     // It is told once.
     assert_eq!(locked.refused(), []);
     drop(locked);
@@ -789,8 +789,12 @@ fn a_full_state_drops_the_oldest() {
     assert_eq!(locked.write(), Ok(()));
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
-    assert_eq!(refused[0].code, ErrorCode::TooLarge);
-    assert!(refused[0].message.contains(&long), "{}", refused[0].message);
+    assert_eq!(refused[0].code(), ErrorCode::TooLarge);
+    assert!(
+        refused[0].message().contains(&long),
+        "{}",
+        refused[0].message()
+    );
     let state = locked.state();
     assert_eq!((state.files.len(), state.history.len()), (1, 22));
     assert!(on_disk() <= 10_000);
@@ -887,9 +891,9 @@ fn queries_go_before_files_when_the_state_is_full() {
     locked.change(|state| state.queries = vec![filter("s".repeat(20_000), true)]);
     let full = locked.state();
     let failure = Failure::from(locked.write().expect_err("it has no room"));
-    assert_eq!(failure.code, ErrorCode::WriteFailed);
+    assert_eq!(failure.code(), ErrorCode::WriteFailed);
     assert_eq!(
-        failure.message,
+        failure.message(),
         sessions::not_saved(&sessions::STARS_TOO_LARGE).as_str()
     );
     assert_eq!(locked.state(), full);
@@ -1042,7 +1046,7 @@ fn too_many_values_are_the_reason() {
     let locked = sessions.create("a", state).expect("a session");
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
-    let message = &refused[0].message;
+    let message = &refused[0].message();
     assert!(message.ends_with("500,000 values"), "{message}");
     assert_eq!(locked.state().files.len(), 1);
 }
@@ -1080,8 +1084,12 @@ fn a_large_state_of_somebody_else_costs_little() {
     ] {
         with_later(&later);
         let failure = sessions.open(&made).err().expect("it is damaged");
-        assert_eq!(failure.code, ErrorCode::SessionDamaged);
-        assert!(failure.message.contains("values"), "{}", failure.message);
+        assert_eq!(failure.code(), ErrorCode::SessionDamaged);
+        assert!(
+            failure.message().contains("values"),
+            "{}",
+            failure.message()
+        );
     }
     with_later(&format!("\"{}\"", r#",[{\","#.repeat(content::VALUES_MAX)));
     assert_eq!(code(sessions.open(&made)), None);
@@ -1202,7 +1210,7 @@ fn at_most_500_files_are_remembered() {
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
     let not_kept = sessions::not_remembered("/data/500.jsonl", &sessions::too_many_files(500));
-    assert_eq!(refused[0].message, not_kept.as_str());
+    assert_eq!(refused[0].message(), not_kept.as_str());
     let state = locked.state();
     assert_eq!((state.files.len(), &state.files[499].key), (500, &key(499)));
     // One is closed: there is room again.
@@ -1412,8 +1420,12 @@ fn what_cannot_be_read_is_not_written_over() {
     // Windows moves no folder with an open file in it.
     drop(long);
     let failure = sessions.open(&made).err().expect("it is too large");
-    assert_eq!(failure.code, ErrorCode::SessionDamaged);
-    assert!(failure.message.contains("67.1 MB"), "{}", failure.message);
+    assert_eq!(failure.code(), ErrorCode::SessionDamaged);
+    assert!(
+        failure.message().contains("67.1 MB"),
+        "{}",
+        failure.message()
+    );
     assert_eq!(
         fs::metadata(&file).expect("the state").len(),
         64 * 1024 * 1024 + 1
@@ -1516,9 +1528,9 @@ fn a_state_that_cannot_be_written_is_tried_again() {
     locked.change(|state| state.history.push(filter("a", false)));
     works.store(false, std::sync::atomic::Ordering::Relaxed);
     let failure = Failure::from(locked.write().expect_err("it cannot be written"));
-    assert_eq!(failure.code, ErrorCode::WriteFailed);
+    assert_eq!(failure.code(), ErrorCode::WriteFailed);
     assert_eq!(
-        failure.message,
+        failure.message(),
         sessions::not_saved("the disk is gone").as_str()
     );
     // A new name that cannot be stored is not the name.
@@ -1675,7 +1687,7 @@ fn places_with_a_tree_stay() {
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
     assert_eq!(
-        (refused[0].code, &*refused[0].message),
+        (refused[0].code(), &*refused[0].message()),
         (
             ErrorCode::TooLarge,
             sessions::no_room_for_stages("/data/a.json", 1).as_str()
@@ -1709,7 +1721,11 @@ fn the_first_place_of_a_file_stays() {
     let state = locked.state();
     assert_eq!(lists_of(&state, one), (0..20).collect::<Vec<_>>());
     assert_eq!(lists_of(&state, other), (0..20).collect::<Vec<_>>());
-    let messages: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
+    let messages: Vec<_> = locked
+        .refused()
+        .into_iter()
+        .map(|it| it.message().to_owned())
+        .collect();
     assert_eq!(
         messages,
         [sessions::no_room_for_stages("/data/a.json", 4).as_str()]
@@ -1943,7 +1959,7 @@ fn the_file_on_the_screen_leaves_a_state_last() {
 fn a_count_of_lists_is_written_as_in_the_page() {
     for (lists, counted) in [(1, "1 list"), (1_000, "1,000 lists")] {
         assert_eq!(
-            content::no_room_for_trees("a.json", lists).message,
+            content::no_room_for_trees("a.json", lists).message(),
             format!(
                 "The session has no room for the stages of {counted} in a.json. They are gone \
                  when you close the file, leave the session or end bigjson."
@@ -2113,7 +2129,11 @@ fn an_own_schema_is_dropped_last() {
     locked.change(|state| state.view.places = places(&text));
     assert_eq!(locked.write(), Ok(()));
     assert_eq!(lists_of(&locked.state(), FILE), [0, 19, 20]);
-    let told: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
+    let told: Vec<_> = locked
+        .refused()
+        .into_iter()
+        .map(|it| it.message().to_owned())
+        .collect();
     assert_eq!(told, [sessions::no_room_for_stages(FILE, 1).as_str()]);
 }
 

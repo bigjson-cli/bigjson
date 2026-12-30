@@ -98,9 +98,9 @@ impl Chain {
             is_search: link.search,
         });
         let links: Vec<_> = links.collect();
-        compile_chain(&links).map_err(|ChainError { link, error }| Failure {
-            link: self.places.get(link).map(|place| *place as u64),
-            ..error.into()
+        compile_chain(&links).map_err(|ChainError { link, error }| {
+            let place = self.places.get(link).map(|place| *place as u64);
+            Failure::from(error).with_link(place)
         })
     }
 }
@@ -183,17 +183,17 @@ mod tests {
         // A link that is wrong has the place that the page knows.
         let wrong = chain(&[search(" "), link("a ==", false)], "b");
         let failure = wrong.compile().err().expect("it is wrong");
-        assert_eq!(failure.link, Some(1));
+        assert_eq!(failure.link(), Some(1));
         let wrong = chain(&[search(" "), link("a", false)], "b ==");
         let failure = wrong.compile().err().expect("it is wrong");
-        assert_eq!(failure.link, None);
+        assert_eq!(failure.link(), None);
     }
 
     #[test]
     fn long_chains_are_refused() {
         let refused = |within: Vec<StageFilter>, text: &str| {
             let refused = Chain::of(text.to_owned(), within).err();
-            refused.map(|failure| (failure.code, failure.message))
+            refused.map(|failure| (failure.code(), failure.message().to_owned()))
         };
         assert!(matches!(Chain::of(" ".to_owned(), Vec::new()), Ok(None)));
         let links = |count: usize| vec![link("a", false); count];

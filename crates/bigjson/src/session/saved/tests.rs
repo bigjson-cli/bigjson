@@ -410,7 +410,7 @@ fn a_dropped_tree_is_told_once() {
         let first: Vec<_> = names[..20].iter().map(|name| list(name)).collect();
         assert_eq!(left, first);
     }
-    let told: Vec<_> = told.iter().map(|it| (it.code, &*it.message)).collect();
+    let told: Vec<_> = told.iter().map(|it| (it.code(), &*it.message())).collect();
     let sentence = "The session has no room for the stages of 1 list in /data/x.json. They are gone \
                     when you close the file, leave the session or end bigjson.";
     assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);
@@ -499,7 +499,7 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
     );
     let state = current.locked().state();
     for file in &state.files {
-        let why = Failure::new(ErrorCode::NotFound, "There is no such file");
+        let why = Failure::said(ErrorCode::NotFound, Text::data("There is no such file"));
         current.is_missing(file, why, false);
     }
     let many = (0..8).map(|number| SessionPlace {

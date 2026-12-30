@@ -59,7 +59,7 @@ pub(crate) struct Current {
     /// Its folder for copies. `None` when there can be none.
     copies: Option<PathBuf>,
     /// The files that are not open, and why.
-    missing: Mutex<Vec<(FileKey, MissingFile)>>,
+    missing: Mutex<Vec<(FileKey, MissingRow)>>,
     /// Where files are open that lie elsewhere in the session: copies of which it has one
     /// of its own. As the pages know them.
     open_at: Mutex<HashMap<FileKey, String>>,
@@ -228,9 +228,9 @@ impl Current {
     }
 
     /// Says something in the terminal.
-    pub fn say(&self, text: &str) {
+    pub fn say(&self, text: Text) {
         // Nobody listens when the program ends.
-        let _ = self.notices.send(text.to_owned());
+        let _ = self.notices.send(text);
     }
 
     // --------------------------------------------------------------- its files
@@ -340,15 +340,11 @@ impl Current {
     /// Says that a file is not open, and why. A new reason takes the place of the old
     /// one.
     pub fn is_missing(&self, file: &SavedFile, why: Failure, is_held: bool) {
-        let row = MissingFile {
+        let row = MissingRow {
             path: shown_path(&self.path_of(&file.place)),
             name: self.name_of(&file.place),
-            why: if is_held {
-                MissingWhy::Held(Held::Held)
-            } else {
-                MissingWhy::Failed(why.code)
-            },
-            message: why.message,
+            why,
+            is_held,
         };
         let mut missing = lock(&self.missing);
         match missing.iter_mut().find(|(key, _)| *key == file.key) {
@@ -359,12 +355,12 @@ impl Current {
     }
 
     /// The files that are not open, and why.
-    pub fn rows(&self) -> Vec<(FileKey, MissingFile)> {
+    pub fn rows(&self) -> Vec<(FileKey, MissingRow)> {
         lock(&self.missing).clone()
     }
 
     /// A file that was missing in the session before is missing in this one, too.
-    pub fn is_missing_as(&self, key: FileKey, row: MissingFile) {
+    pub fn is_missing_as(&self, key: FileKey, row: MissingRow) {
         lock(&self.missing).push((key, row));
     }
 
@@ -376,10 +372,8 @@ impl Current {
     /// The reasons, but for the files that somebody else named: they were not opened.
     pub fn why_missing(&self) -> Vec<Failure> {
         let missing = lock(&self.missing);
-        let failed = missing.iter().filter_map(|(_, row)| match row.why {
-            MissingWhy::Failed(code) => Some(Failure::repeated(code, row.message.clone())),
-            MissingWhy::Held(_) => None,
-        });
+        let failed = missing.iter().filter(|(_, row)| !row.is_held);
+        let failed = failed.map(|(_, row)| row.why.clone());
         failed.collect()
     }
 
@@ -554,7 +548,7 @@ impl Current {
             name: state.name.clone(),
             folder: self.given.as_deref().map(shown_path),
             view,
-            missing: missing.into_iter().map(|(_, row)| row).collect(),
+            missing: missing.into_iter().map(|(_, row)| row.into()).collect(),
             changed,
         }
     }
@@ -881,7 +875,7 @@ impl Current {
         self.has_started();
         self.tell_refused(files);
         if !self.locked.has_lock() {
-            self.say(no_locks(&self.locked.state().name).as_str());
+            self.say(no_locks(&self.locked.state().name));
         }
         // That it was used, and what has moved in its files.
         self.is_due_in(SESSION_WRITE_DELAY);
@@ -895,7 +889,7 @@ impl Current {
     /// Tells the user what came up later, on the page and in the terminal.
     pub fn tell(&self, files: &Files, failures: &[Failure]) {
         for failure in failures {
-            self.say(&failure.message);
+            self.say(failure.text().clone());
         }
         for failure in in_short(failures, false) {
             files.report(failure);
@@ -1035,16 +1029,27 @@ pub(crate) fn name_beside(copy: &Path) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-impl Failure {
-    /// For a sentence that was said before and is told again: that of a missing file of a
-    /// session, or a warning about the folders. Its words are those of the catalogue
-    /// already. Never for other words.
-    pub(crate) fn repeated(code: ErrorCode, message: String) -> Self {
+/// A file of the session that is not open.
+#[derive(Clone)]
+pub struct MissingRow {
+    pub path: String,
+    pub name: String,
+    pub why: Failure,
+    /// Somebody else wrote the session, and the user has not said yet that it may be opened.
+    pub is_held: bool,
+}
+
+impl From<MissingRow> for MissingFile {
+    fn from(row: MissingRow) -> Self {
         Self {
-            code,
-            message,
-            span: None,
-            link: None,
+            path: row.path,
+            name: row.name,
+            message: row.why.message().to_owned(),
+            why: if row.is_held {
+                MissingWhy::Held(Held::Held)
+            } else {
+                MissingWhy::Failed(row.why.code())
+            },
         }
     }
 }

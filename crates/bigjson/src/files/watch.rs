@@ -414,7 +414,7 @@ impl Files {
         match self.shared.access.resolve(&file.path) {
             Ok(real) if real == file.path => {}
             Ok(_) => return Ok(DiskState::Changed),
-            Err(failure) => match failure.code {
+            Err(failure) => match failure.code() {
                 ErrorCode::NotFound => return Ok(DiskState::Gone),
                 ErrorCode::OutsideRoot => return Ok(DiskState::Changed),
                 _ => return Err(failure),

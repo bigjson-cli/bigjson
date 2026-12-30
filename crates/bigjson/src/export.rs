@@ -616,7 +616,7 @@ pub(crate) async fn beside_index<T>(
     let was_stopped = cancel.is_cancelled();
     cancel.cancel();
     match export.await {
-        Err(error) if error.code == ErrorCode::Cancelled && !was_stopped => Err(failure),
+        Err(error) if error.code() == ErrorCode::Cancelled && !was_stopped => Err(failure),
         done => done,
     }
 }
@@ -861,7 +861,7 @@ mod tests {
                     async { tokio::join!(beside_index(&files, &track, &cancel, export), fails) };
                 let both = tokio::time::timeout(Duration::from_secs(20), both).await;
                 let (told, ()) = both.expect("in time");
-                assert_eq!(told.expect_err("it has failed").code, code);
+                assert_eq!(told.expect_err("it has failed").code(), code);
             }
             files.stop();
         });

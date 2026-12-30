@@ -825,12 +825,12 @@ fn text_of<T: Serialize>(message: &T) -> Utf8Bytes {
 fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
     text_of(&ServerEvent::Error(ErrorReport {
         re,
-        code: failure.code,
-        message: failure.message.clone(),
+        code: failure.code(),
+        message: failure.message().to_owned(),
         view: None,
         file: None,
-        span: failure.span,
-        link: failure.link,
+        span: failure.span(),
+        link: failure.link(),
     }))
 }
 
@@ -853,6 +853,8 @@ fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> 
 #[cfg(test)]
 mod tests {
     use futures_util::FutureExt;
+
+    use bigjson_text::Text;
 
     use super::*;
     use crate::protocol::{
@@ -1312,9 +1314,9 @@ mod tests {
     #[test]
     fn a_failure_is_sent_with_its_span() {
         let tab = Tab::new(1);
-        let mut failure = Failure::new(ErrorCode::Filter, "Expected a value");
+        let failure = Failure::said(ErrorCode::Filter, Text::data("Expected a value"));
         tab.push_failure(Some(7), &failure);
-        failure.span = Some(TextRange { start: 3, end: 7 });
+        let failure = failure.with_span(Some(TextRange { start: 3, end: 7 }));
         tab.push_failure(Some(8), &failure);
         let lines = in_line(&tab);
         assert_eq!(lines[0].get("span"), None);
@@ -1333,9 +1335,9 @@ mod tests {
         let around = serde_json::json!({ "re": 7, "text": "" }).to_string();
         let bytes = MESSAGE_MAX_BYTES + around.len() as u64;
         let failure = written(&call, &answer).expect_err("it is too large");
-        assert_eq!(failure.code, ErrorCode::TooLarge);
+        assert_eq!(failure.code(), ErrorCode::TooLarge);
         assert_eq!(
-            failure.message,
+            failure.message(),
             format!(
                 "This needs a message of {} B. The limit is 41,943,040 B.",
                 format::number(bytes)

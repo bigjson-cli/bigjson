@@ -79,7 +79,7 @@ fn one_bad_file_does_not_stop_the_others() {
     // What `run` prints.
     let failures = server.running().failures();
     assert_eq!(failures.len(), 1);
-    assert!(failures[0].message.contains("none.json"));
+    assert!(failures[0].message().contains("none.json"));
 
     let (mut first, hello) = server.greeted_tab();
     let files = hello["files"].as_array().expect("a list");
@@ -87,7 +87,7 @@ fn one_bad_file_does_not_stop_the_others() {
     let error = first.event("error");
     assert_eq!(
         (&error["code"], &error["message"]),
-        (&json!("not_found"), &json!(failures[0].message))
+        (&json!("not_found"), &json!(failures[0].message()))
     );
     for field in ["re", "view", "file"] {
         assert_eq!(error.get(field), None);
@@ -537,7 +537,7 @@ fn the_last_of_several_with_one_name_is_opened() {
     }
     let server = place.start(&["--session", "a"]);
     assert_eq!(server.greeted_tab().1["session"]["id"], "a-22222222");
-    let said = &server.running().failures()[0].message;
+    let said = &server.running().failures()[0].message();
     assert!(said.starts_with("3 sessions have the name a."), "{said}");
 }
 

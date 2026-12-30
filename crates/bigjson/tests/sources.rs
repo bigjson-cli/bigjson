@@ -42,7 +42,7 @@ fn failures(place: Place, args: &[&str]) -> Vec<String> {
     match refusal(place, args) {
         StartError::NoFileOpened(failures) => failures
             .into_iter()
-            .map(|failure| failure.message)
+            .map(|failure| failure.message().to_owned())
             .collect(),
         other => panic!("{other}"),
     }
@@ -249,8 +249,8 @@ fn faults_of_a_source_do_not_stop_the_others() {
         assert_eq!(hello.get("openDialog"), None, "{args:?}");
         let failures = server.running().failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(failures[0].message.contains(&message), "{failures:?}");
-        assert_eq!(tab.event("error")["message"], failures[0].message);
+        assert!(failures[0].message().contains(&message), "{failures:?}");
+        assert_eq!(tab.event("error")["message"], failures[0].message());
     }
 }
 
@@ -303,7 +303,7 @@ fn a_subfolder_that_cannot_be_read_is_told() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(
         failures[0]
-            .message
+            .message()
             .starts_with("You are not allowed to read")
     );
 }
@@ -476,7 +476,7 @@ fn nothing_outside_the_roots_is_opened() {
         .running()
         .failures()
         .iter()
-        .map(|failure| json!(failure.code))
+        .map(|failure| json!(failure.code()))
         .collect();
     // The second one is not there, which is not told.
     assert_eq!(codes, ["outside_root", "outside_root"]);

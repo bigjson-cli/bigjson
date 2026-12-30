@@ -141,7 +141,7 @@ impl Browser {
             .filter_map(|path| {
                 let facts = match self.access.resolve(path) {
                     Ok(real) => file_facts(&real),
-                    Err(failure) if failure.code == ErrorCode::OutsideRoot => return None,
+                    Err(failure) if failure.code() == ErrorCode::OutsideRoot => return None,
                     Err(_) => None,
                 };
                 Some(RecentFile {
@@ -182,7 +182,7 @@ impl Browser {
         let is_folder = if is_link {
             match self.access.resolve(&path) {
                 Ok(real) => real.is_dir(),
-                Err(failure) if failure.code == ErrorCode::OutsideRoot => return None,
+                Err(failure) if failure.code() == ErrorCode::OutsideRoot => return None,
                 Err(_) => false,
             }
         } else {

@@ -95,7 +95,7 @@ pub struct Options {
 }
 
 fn session_name(name: &str) -> Result<String, String> {
-    checked_name(name).map_err(|failure| failure.message)
+    checked_name(name).map_err(|failure| failure.message().to_owned())
 }
 
 // Section 11a of the design spec. The texts of `--help` are in the catalogue, area
