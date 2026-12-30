@@ -163,3 +163,9 @@ export const CHANGE_TEXT_CHARS = 400;
 
 /** Records that the preview of a bulk change shows: BULK_PREVIEW_RECORDS. */
 export const BULK_PREVIEW = 3;
+
+/** Most files that one tally names: TALLY_FILES_MAX. */
+export const TALLY_FILES = 500;
+
+/** Files of a tally that are counted at once: TALLY_FILES_AT_ONCE. */
+export const TALLY_FILES_AT_ONCE = 8;
