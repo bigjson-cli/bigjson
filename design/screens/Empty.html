@@ -58,15 +58,18 @@
 
 <div class="main" id="main" data-hover="1">
   <aside class="sidebar" aria-label="Files and fields" data-hover="1">
-    <div class="side-head">
+    <div id="files" class="file-list one">
+<div class="file-head">
+<div class="head-row">
+<div>
 <h2>Files</h2>
-<span class="count" id="file-count">0</span>
-<span class="grow"></span>
-<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
+<div class="listed all-files" hidden></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
 <svg class="i"><use href="#i-plus"></use></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
-    <ul class="files" id="files"></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files">
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
     <div class="drop-hint" data-hover="1">Drop files anywhere to open</div>
     <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head"></div>

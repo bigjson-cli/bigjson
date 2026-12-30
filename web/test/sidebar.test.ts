@@ -967,6 +967,19 @@ describe('the files in view', () => {
     expect(session.chosen.before).toEqual([1, 2, 3]);
   });
 
+  it('the news of the counts come with the others: the empty screen is there first', async () => {
+    const { session } = await openPage({ samples: [events] });
+    await session.setFilter('level == "error"');
+    const wasEmpty: boolean[] = [];
+    session.on('counts', () => {
+      if (session.files.length === 0) wasEmpty.push(!$('empty').hidden);
+    });
+    button(sidebarTexts.closeNamed(events.name), $('files')).focus();
+    await session.closeAll(session.files);
+    expect(wasEmpty).toEqual([true]);
+    expect(document.activeElement).toBe($('empty-open'));
+  });
+
   it('one file always stays: it is said', async () => {
     const { session } = await openPage({ samples: three() });
     boxes()[1]?.click();

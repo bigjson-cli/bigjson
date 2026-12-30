@@ -158,10 +158,6 @@ export async function applyFilter(page: Page, text: string): Promise<void> {
   await field.press('ControlOrMeta+Enter');
 }
 
-/** For the tests of the stages, which go with them. */
-export const query = code;
-export const filterBy = applyFilter;
-
 /** Looks for a text in the records. An empty one ends that. The focus goes to the records. */
 export async function search(page: Page, text: string): Promise<void> {
   await page.locator('#search').fill(text);

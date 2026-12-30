@@ -150,7 +150,7 @@ class Demo {
   }
 
   async openDocument(): Promise<void> {
-    await this.click('#files li:has-text("JSON ·"):not(:has-text("JSONL")) .open', 1500);
+    await this.click('#files li:has-text("orders.json") .open', 1500);
   }
 
   /** A part that is designed and not built yet takes the place of the elements at `selector`. */
@@ -304,15 +304,6 @@ const STEPS: Record<string, Steps> = {
       await demo.click('#filter-button');
       await demo.click('.filter-popup [role=tab]:has-text("Recent")');
       await demo.leave();
-    },
-  ],
-  Stages: [
-    COUNTING,
-    async (demo) => {
-      await demo.filter(SLOW_ERRORS, 1500);
-      await demo.page.focus('#viewport');
-      await demo.press('n', 800);
-      await demo.filter('path icontains "orders"', 1500);
     },
   ],
   NoMatch: [COUNTED, (demo) => demo.filter('level == "nothing"', COUNTED_IN)],

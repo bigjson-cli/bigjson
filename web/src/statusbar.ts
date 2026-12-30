@@ -7,7 +7,6 @@ import { closePopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
-import { chainOf, conditionsOf } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as statusBar from './texts/status_bar.ts';
@@ -150,7 +149,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     if (!helped) return;
     // What is built of an index answers, also of one that is not ready.
     const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
-    const text = session.place ? conditionsOf(session.place) : '';
+    const text = session.place?.filter?.text ?? '';
     const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
     const answered = named.length === 1 ? statusBar.fromIndexOn : statusBar.fromIndexesOn;
     sayAs(fromIndex, 'title', named.length === 0 ? statusBar.fromIndexes : answered(named.join(', ')));
@@ -175,12 +174,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     const { active, place } = session;
     if (fields.length > 0 && facts && active && place?.filter) {
       // A filter belongs to a container of a file.
-      const filter = JSON.stringify([
-        active.info.path,
-        place.path,
-        chainOf(place.stages, place.stage),
-        place.filter.text,
-      ]);
+      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
       if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
       else offered.set(filter, facts.view);
     }

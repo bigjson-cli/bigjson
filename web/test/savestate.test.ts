@@ -1,7 +1,7 @@
 // What a session remembers of the places of a tab.
 import { describe, expect, it } from 'vitest';
 import { TabFile } from '../src/files.ts';
-import type { OpenFile, SessionView, Stage } from '../src/protocol/index.ts';
+import type { OpenFile, SessionView } from '../src/protocol/index.ts';
 import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf, wantedOf } from '../src/savestate.ts';
 
 const file = (id: number, name: string): TabFile => {
@@ -178,10 +178,6 @@ it('the filter of the file is never dropped, or an older bigjson has changed it'
   const whole = (view: SessionView) => view.places.filter(({ container }) => container.length === 0);
   expect(viewOf([tab], tab).places).toHaveLength(20);
   expect(whole(viewOf([tab], tab))).toMatchObject([{ filter: 'a == 1' }]);
-  // Also with more trees than there is room for.
-  for (const place of tab.places) if (place.path.length > 0) place.stages = [{ id: 1, text: 'b == 1' }];
-  expect(viewOf([tab], tab).places).toHaveLength(20);
-  expect(whole(viewOf([tab], tab))).toMatchObject([{ filter: 'a == 1' }]);
 });
 
 it('what a session wants of the files in view', () => {
@@ -202,79 +198,34 @@ it('what a session wants of the files in view', () => {
   expect(wantedOf({ ...before, wanted }, '/one.json')).toEqual({ wanted, others: [] });
 });
 
-it('what is saved has the tree', () => {
-  const tab = file(1, 'one.json');
-  look(tab, ['0'], '70');
-  const { place } = tab;
-  place.stages = [
-    { id: 1, text: 'a == 1', name: 'ones' },
-    { id: 4, parent: 1, text: 'b == 2', rest: true },
-    { id: 5, text: 'never shown' },
+it('a tree is not named, and its stage only until it is joined', () => {
+  const at = { id: '7', line: 1, px: 2.5 };
+  const stages = [
+    { id: 1, text: '', anchor: at, fraction: 0.25 },
+    { id: 4, text: '', fraction: 0.5 },
   ];
-  place.stage = 4;
-  place.filter = { text: '', highlights: [], unindexed: [] };
-  place.query = '$.length';
-  place.left.set(1, { anchor: { id: '20', line: 2, px: 1 }, fraction: 0.5 });
-  // Where it was before it was shown again.
-  place.left.set(4, { anchor: { id: '30', line: 0, px: 0 }, fraction: 0.75 });
-  place.left.set(null, { anchor: { id: '10', line: 0, px: 0 }, fraction: 0.1 });
-  const anchor = { id: '70', line: 1, px: 2.5 };
-  const [saved] = viewOf([tab], tab).places;
-  expect(saved).toEqual({
-    ...{ file: '/one.json', container: ['0'], query: '$.length', anchor, fraction: 0.25, stage: 4 },
-    stages: [
-      { id: 1, text: 'a == 1', name: 'ones', anchor: { id: '20', line: 2, px: 1 }, fraction: 0.5 },
-      { id: 4, parent: 1, text: 'b == 2', rest: true, anchor, fraction: 0.25 },
-      { id: 5, text: 'never shown', fraction: 0 },
-    ],
-  });
-
-  const after = file(9, 'one.json');
-  after.restore(placesFor(viewOf([tab], tab), '/one.json'), 2);
-  expect(after.place).toMatchObject({ stages: place.stages, stage: null, joins: 4, filter: null, draft: '' });
-  expect(after.place.query).toBe('$.length');
-  expect(after.place.stages[0]).not.toHaveProperty('fraction');
-  expect(viewOf([after], after)).toEqual(viewOf([tab], tab));
-
-  // A tree alone is worth a place, also at the top and where nobody has moved.
-  const other = file(2, 'two.json');
-  other.placeAt(['1'], 2).stages = [{ id: 1, text: 'a == 1' }];
-  expect(viewOf([other], other).places).toEqual([
-    { file: '/two.json', container: [], fraction: 0 },
-    {
-      ...{ file: '/two.json', container: ['1'], fraction: 0 },
-      stages: [{ id: 1, text: 'a == 1', fraction: 0 }],
-    },
-  ]);
-});
-
-it('a tree is not dropped for a place', () => {
-  const TREE: Stage[] = [{ id: 1, text: 'a == 1' }];
-  const shownFirst = (withTree: (n: number) => boolean) => {
-    const tab = file(1, 'one.json');
-    // The last one is shown, so the newest comes first: 0, 1, 2 …
-    for (let n = 24; n >= 0; n--) {
-      look(tab, ['0', n], String(n));
-      if (withTree(n)) tab.place.stages = TREE;
-    }
-    return viewOf([tab], tab).places.map(({ container }) => container[1]);
-  };
-  const numbers = (from: number, to: number) => Array.from({ length: to - from }, (_, at) => from + at);
-  expect(shownFirst((n) => n >= 22)).toEqual([...numbers(0, 17), 22, 23, 24]);
-  // What the file shows stays, with more trees than there is room for.
-  expect(shownFirst((n) => n > 0)).toEqual(numbers(0, 20));
-  expect(shownFirst(() => false)).toEqual(numbers(0, 20));
-});
-
-it('nor is a tree whose filters were not told', () => {
-  const places = Array.from({ length: 25 }, (_, n) => ({
-    ...{ file: '/one.json', container: ['0', n], fraction: 0.5 },
-    ...(n >= 22 && { stages: [{ id: 1, text: '', fraction: 0 }] }),
-  }));
+  const shown = { file: '/one.json', container: ['0'], filter: 'a > 1', fraction: 0.5, stage: 4 };
+  // Nothing but the stage speaks for this one.
+  const other = { file: '/one.json', container: ['1'], fraction: 0, stage: 1 };
+  const onlyTree = { file: '/one.json', container: ['2'], fraction: 0 };
   const tab = file(1, 'one.json');
-  tab.restore(places, 2);
+  tab.restore(
+    [shown, other, onlyTree].map((place) => ({ ...place, stages })),
+    2,
+  );
+  expect(tab.place).toMatchObject({ joins: 4, filter: { text: 'a > 1' }, draft: 'a > 1' });
+  expect(viewOf([tab], tab).places).toEqual([shown, other]);
+  tab.place.joins = null;
+  const { stage: _, ...joined } = shown;
+  expect(viewOf([tab], tab).places).toEqual([joined, other]);
+});
+
+it('of many lists the newest are named', () => {
+  const tab = file(1, 'one.json');
+  // The last one is shown, so the newest comes first: 0, 1, 2 …
+  for (let n = 24; n >= 0; n--) look(tab, ['0', n], String(n));
   const numbers = viewOf([tab], tab).places.map(({ container }) => container[1]);
-  expect(numbers).toEqual([...Array.from({ length: 17 }, (_, n) => n), 22, 23, 24]);
+  expect(numbers).toEqual(Array.from({ length: 20 }, (_, n) => n));
 });
 
 it('a stage that is not in the tree is not on the screen', () => {
@@ -294,11 +245,11 @@ describe('a save fits into a message', () => {
   // Each of these blanks takes six bytes in JSON.
   const text = `a ==${'\v'.repeat(1024 * 1024 - 100)}1`;
   /** A file with lists that were looked at, the last one of them last. */
-  const withLists = (id: number, name: string, trees: readonly boolean[]) => {
+  const withLists = (id: number, name: string, large: readonly boolean[]) => {
     const tab = file(id, name);
-    for (const [n, hasTree] of trees.entries()) {
+    for (const [n, isLarge] of large.entries()) {
       look(tab, [String(n)]);
-      if (hasTree) Object.assign(tab.place, { stages: [{ id: 1, text }], stage: 1 });
+      if (isLarge) Object.assign(tab.place, { filter: { text, highlights: [], unindexed: [] } });
     }
     return tab;
   };
@@ -311,7 +262,7 @@ describe('a save fits into a message', () => {
     const three = withLists(3, 'three.json', [false]);
     const view = viewOf([one, two, three], two);
     expect(bytesOf(view)).toBeLessThan(SESSION_VIEW_MAX_BYTES);
-    // The two trees of the first file fit, too.
+    // The two large ones of the first file fit, too.
     expect(named(view).filter((name) => name.startsWith('/one'))).toHaveLength(3);
     // In the first file they do not, and in the last one nothing is large.
     const more = viewOf([withLists(4, 'four.json', [true, true, true]), two, three], two);
@@ -324,44 +275,13 @@ describe('a save fits into a message', () => {
     ]);
   });
 
-  it('of the file on the screen, the list on it comes first, and trees last', () => {
+  it('of the file on the screen, the list on it comes first, and what has no room is left out', () => {
     const lists = [false, ...Array.from({ length: 7 }, () => true), false, true];
     const view = viewOf([withLists(1, 'one.json', lists)], null);
     expect(view.places).toEqual([]); // nothing is on the screen
     const tab = withLists(1, 'one.json', lists);
     expect(named(viewOf([tab], tab))).toEqual([9, 8, 7, 6, 5, 4, 0].map((n) => `/one.json ${n}`));
   });
-
-  it('the list on the screen comes before those without a tree', () => {
-    const tab = withLists(1, 'one.json', [false, false, false, false, false, false, true]);
-    // Together they have no room.
-    for (const place of tab.places.filter(({ stages, path }) => stages.length === 0 && path.length > 0)) {
-      Object.assign(place, { filter: { text, highlights: [], unindexed: [] } });
-    }
-    expect(named(viewOf([tab], tab))).toEqual([6, 5, 4, 3, 2].map((n) => `/one.json ${n}`));
-  });
-});
-
-it('stages whose filters were not told go back as they came', () => {
-  const at = { id: '7', line: 1, px: 2.5 };
-  const stages = [
-    { id: 1, text: '', anchor: at, fraction: 0.25 },
-    { id: 4, text: '', fraction: 0.5 },
-  ];
-  const shown = { file: '/one.json', container: ['0'], filter: 'a > 1', fraction: 0.5, stages, stage: 4 };
-  // Nothing but the stages speaks for this one.
-  const other = {
-    file: '/one.json',
-    container: ['1'],
-    fraction: 0,
-    stages: [{ id: 1, text: '', fraction: 0 }],
-  };
-  const tab = file(1, 'one.json');
-  tab.restore([shown, other], 2);
-  // Nobody sees a stage without a filter.
-  expect(tab.places.map((place) => place.stages.length)).toEqual([0, 0, 0]);
-  expect(tab.place).toMatchObject({ stage: null, joins: 4, filter: { text: 'a > 1' } });
-  expect(viewOf([tab], tab).places).toEqual([shown, other]);
 });
 
 it('the file on the screen comes first also when it stands last', () => {
@@ -370,7 +290,7 @@ it('the file on the screen comes first also when it stands last', () => {
     const tab = file(at + 1, name);
     for (let n = 0; n < 4; n++) {
       look(tab, [String(n)]);
-      Object.assign(tab.place, { stages: [{ id: 1, text }] });
+      Object.assign(tab.place, { filter: { text, highlights: [], unindexed: [] } });
     }
     return tab;
   }) as [TabFile, TabFile];

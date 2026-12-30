@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import { joinedText } from '../src/demo/stages.ts';
-import type { FileTab, TabPlace } from '../src/files.ts';
+import type { FileTab } from '../src/files.ts';
 import type { ContainerPath, SessionStage, SessionView } from '../src/protocol/index.ts';
 import { placesFor, viewOf } from '../src/savestate.ts';
 import { Session } from '../src/session.ts';
@@ -152,15 +152,8 @@ describe.each([
     expect(backend.requests('view.open').map(({ spec }) => spec)).toEqual([{ mode: 'filter', text }]);
     expect(numbers()[0]).toBe('402');
     expect(session.place).toMatchObject({
-      ...{ stage: null, draft: text, isDraft: false, filter: { text }, count: { matched: 250 } },
-      stages: [{ id: 1, name: 'odd ones', text: 'odd == true' }, { id: 3 }, { id: 4 }],
+      ...{ joins: null, draft: text, isDraft: false, filter: { text }, count: { matched: 250 } },
     });
-    const { left } = session.place as TabPlace;
-    expect([1, 3, 4].map((id) => left.get(id))).toEqual([
-      { anchor: at(301), fraction: 0.3 },
-      { anchor: at(401), fraction: 0.4 },
-      { anchor: null, fraction: 0 },
-    ]);
   });
 
   it('other files come back when they are activated', async () => {
@@ -478,52 +471,6 @@ describe.each([
     await pass(20_000);
     expect(sent).toHaveLength(2);
     expect((sent[1]?.at ?? 0) - (sent[0]?.at ?? 0)).toBeGreaterThanOrEqual(5_000);
-  });
-
-  it('new stages are sent at once', async () => {
-    const shown = await show();
-    const { session } = shown;
-    await until(() => session.place?.count?.done === true, 'the count');
-    const { sent, pass } = await clock(shown.backend);
-    const texts = () =>
-      sent
-        .at(-1)
-        ?.view.places.find(({ stages }) => stages)
-        ?.stages?.map(({ text }) => text);
-    const next = session.stages.next();
-    await pass(20);
-    await next;
-    expect(sent).toHaveLength(1);
-    expect(texts()).toEqual(['n >= 100']);
-    // So soon after it the next one waits, but not as long as a place.
-    const rest = session.stages.showRest(1);
-    await pass(500);
-    await rest;
-    expect(sent).toHaveLength(1);
-    await pass(600);
-    expect(sent).toHaveLength(2);
-    expect(texts()).toHaveLength(2);
-    // And then a place is a place again.
-    shown.wheel(20);
-    await pass(4_500);
-    expect(sent.length).toBeLessThanOrEqual(2);
-  });
-
-  it('to go to a list with other stages is no new stage', async () => {
-    const shown = await show();
-    const { session, backend } = shown;
-    const { sent, pass } = await clock(backend);
-    const made = session.stages.next();
-    await pass(1_500);
-    await made;
-    expect(sent.at(-1)?.view.places.flatMap(({ stages = [] }) => stages)).toHaveLength(1);
-    const before = sent.length;
-    session.up();
-    await pass(3_000);
-    expect(session.place?.path).toEqual([]);
-    expect(sent).toHaveLength(before);
-    await pass(5_000);
-    expect(sent).toHaveLength(before + 1);
   });
 
   it('without a session nothing is sent', async () => {

@@ -141,6 +141,21 @@ function broughtTogether(view: SessionView): SessionView {
   return { ...view, active, places: view.places.with(at, { ...rest, ...said }) };
 }
 
+/** As `keep_anchors` in the program: a page does not say where a stage was left, and then that stays. */
+function keepLeft(places: readonly SessionPlace[], before: readonly SessionPlace[]): SessionPlace[] {
+  const known = new Map(before.map((place) => [listOf(place), place.stages]));
+  return places.map((place) => {
+    const old = known.get(listOf(place));
+    if (!place.stages || !old) return place;
+    const stages = place.stages.map((stage) => {
+      const left = old.find(({ id }) => id === stage.id);
+      if (!left || stage.anchor || stage.fraction > 0) return stage;
+      return { ...stage, ...(left.anchor && { anchor: left.anchor }), fraction: left.fraction };
+    });
+    return { ...place, stages };
+  });
+}
+
 /** Says which list of which file it is. */
 const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -309,7 +324,7 @@ export class DemoSessions {
     const isMissing = (path: string) => files.some((file) => file.path === path && file.missing);
     // The trees in the same three steps as in the program.
     const { stages } = this.#server;
-    const places = stages.fill(view).places.filter(({ file }) => isKnown(file));
+    const places = keepLeft(stages.fill(view).places, old.places).filter(({ file }) => isKnown(file));
     const named = new Set(places.map(({ file }) => file));
     const lists = new Set(places.map(listOf));
     // A tab never names a file that is missing, and it can have missed that one was

@@ -63,59 +63,87 @@
 
 <div class="main" id="main">
   <aside class="sidebar" aria-label="Files and fields">
-    <div class="side-head">
-<h2>Files</h2>
-<span class="count" id="file-count">4</span>
-<span class="grow"></span>
-<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
-<svg class="i"><use href="#i-plus"></use></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
-    <ul class="files" id="files">
-<li class="file active">
-<button class="open" type="button" aria-current="true" title="/var/log/shop/events-2026-12.jsonl">
+    <div id="files" class="file-list">
+<div class="file-head">
+<div class="head-row">
+<div>
+<h2 hidden></h2>
+<div class="listed all-files">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="View all files" aria-label="All files in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View all files">
 <span class="name">
-<span>events-2026-12.jsonl</span>
+<span class="of-file">All files</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 1,000,000 records · 560 MB</span></button>
+<small class="matches">…</small>
+<small class="info">1.2 billion records · 413 GB</small></button>
+<i class="progress" style="width: 0px;"></i></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
+<svg class="i"><use href="#i-plus"></use></svg></button></div>
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files">
+<li class="listed file on">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="One file always stays in view" aria-label="events-2026-12.jsonl in view">
+<i class="tick">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="In view" aria-current="true">
+<span class="name">
+<span class="of-file" title="/var/log/shop/events-2026-12.jsonl">events-2026-12.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="matches">…</small>
+<small class="info">1,000,000 records · 560 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close events-2026-12.jsonl">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/data/exports/orders.json">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="one object, so it is viewed on its own" aria-label="orders.json in view" aria-disabled="true">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>orders.json</span>
+<span class="of-file" title="/data/exports/orders.json">orders.json</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSON · 3 records · 312 MB</span></button>
+<small class="info">3 records · 312 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close orders.json">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/data/exports/users.jsonl">
+<li class="listed file nil">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="users.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>users.jsonl</span>
+<span class="of-file" title="/data/exports/users.jsonl">users.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 48,210 records · 19.0 MB</span></button>
+<small class="matches">0 match</small>
+<small class="info">48,210 records · 19.0 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close users.jsonl">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/mnt/archive/clickstream-2026.jsonl">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="clickstream-2026.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>clickstream-2026.jsonl</span>
+<span class="of-file" title="/mnt/archive/clickstream-2026.jsonl">clickstream-2026.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 1.2 billion records · 412 GB</span></button>
+<small class="matches">…</small>
+<small class="info">1.2 billion records · 412 GB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close clickstream-2026.jsonl">
-<svg class="i"><use href="#i-close"></use></svg></button></li></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
     <div class="drop-hint">Drop files anywhere to open</div>
     <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head">
@@ -455,7 +483,7 @@
 <div class="thumb" style="height: 28px; transform: translateY(0px);"></div>
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div></div>
-    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
   </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" hidden></aside>
@@ -499,7 +527,7 @@
 </span><span class="t-keyword">and</span><span class> </span><span class="t-punct">(</span><span class>
   </span><span class="t-field">service</span><span class> </span><span class="t-op">==</span><span class> </span><span class="t-string">"api"</span><span class>
   </span><span class="t-keyword">or</span><span class> </span><span class="t-field">path</span><span class> </span><span class="t-keyword">startswith</span><span class> </span><span class="t-string">"/v1/orders"</span><span class>
-</span><span class="t-punct">)</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" role="combobox" aria-controls="filter-completion" aria-autocomplete="list" aria-expanded="false" data-focus="visible">level == "error"
+</span><span class="t-punct">)</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" aria-haspopup="listbox" aria-controls="filter-completion" aria-autocomplete="list" data-focus="visible">level == "error"
 and latency_ms &gt; timeout_ms
 and (
   service == "api"
@@ -508,147 +536,147 @@ and (
 <div class="popup-side">
 <div class="lists">
 <div class="tabs" role="tablist" aria-label="Add to the filter">
-<button type="button" role="tab" aria-selected="true" tabindex="0">Suggested</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Recent</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Syntax</button></div>
+<button type="button" role="tab" id="filter-tab-2-suggested" aria-selected="true" tabindex="0">Suggested</button>
+<button type="button" role="tab" id="filter-tab-2-recent" aria-selected="false" tabindex="-1">Recent</button>
+<button type="button" role="tab" id="filter-tab-2-syntax" aria-selected="false" tabindex="-1">Syntax</button></div>
 <div class="lists-body">
-<p class="lists-note" hidden></p>
-<div class="list" role="tabpanel">
+<p class="lists-note" hidden role="status"></p>
+<div class="list" role="tabpanel" tabindex="0" aria-labelledby="filter-tab-2-suggested">
 <section>
-<h3>Values</h3>
-<button class="use" type="button">
+<h2>Values</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>level == "debug"</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>level == "error"</code>
 <span>≈3.8%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>level == "warn"</code>
 <span>≈5.1%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>level == "info"</code>
 <span>≈91%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>service == "worker"</code>
 <span>≈9%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>service == "billing"</code>
 <span>≈12.2%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>service == "search"</code>
 <span>≈14.9%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>service == "auth"</code>
 <span>≈15.8%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>method == "DELETE"</code>
 <span>≈3.9%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>method == "PUT"</code>
 <span>≈6.4%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>method == "POST"</code>
 <span>≈24.1%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>method == "GET"</code>
 <span>≈65.6%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>status == 403</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>status == 401</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>status == 400</code>
 <span>≈0.8%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>status == 503</code>
 <span>≈0.8%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>user.plan == "team"</code>
 <span>≈11%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>user.plan == "pro"</code>
 <span>≈26.3%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>user.plan == "free"</code>
 <span>≈54.3%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.code == "PAYMENT_DECLINED"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.code == "EPOOL"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.code == "ETIMEDOUT"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.code == "ECONNRESET"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.message == "payment provider returned 502"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.message == "connection pool exhausted"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.message == "upstream timed out"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>error.message == "connection reset by peer"</code>
 <span>≈0.7%</span></button></section>
 <section>
-<h3>Missing fields</h3>
-<button class="use" type="button">
+<h2>Missing fields</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>missing(user.id)</code>
 <span>≈1.4%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>missing(trace_id)</code>
 <span>≈17.2%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>missing(items)</code>
 <span>≈89.7%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>missing(error)</code>
 <span>≈96.3%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>missing(error.code)</code>
 <span>≈96.3%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>missing(error.message)</code>
 <span>≈96.3%</span></button></section>
 <section>
-<h3>Type outliers</h3>
-<button class="use" type="button">
+<h2>Type outliers</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>latency_ms is string</code>
 <span>≈0.3%</span></button></section>
 <section>
-<h3>Format outliers</h3>
-<button class="use" type="button">
+<h2>Format outliers</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>not (user.email is email)</code>
 <span>≈0.4%</span></button></section>
 <section>
-<h3>Numbers</h3>
-<button class="use" type="button">
+<h2>Numbers</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>latency_ms &gt; 897</code>
 <span>≈5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>bytes &gt; 8361</code>
 <span>≈5%</span></button></section>
 <section>
-<h3>Nulls and empties</h3>
-<button class="use" type="button">
+<h2>Nulls and empties</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>user.email == ""</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>user.plan == null</code>
 <span>≈8.5%</span></button>
-<button class="use" type="button">
+<button class="use" type="button" aria-disabled="false">
 <code>len(tags) == 0</code>
 <span>≈21.9%</span></button></section>
 <section>
-<h3>Large records</h3>
-<button class="use" type="button">
+<h2>Large records</h2>
+<button class="use" type="button" aria-disabled="false">
 <code>$bytes &gt; 748</code>
 <span>≈0.9%</span></button></section></div>
 <div class="help" hidden></div></div></div></div></div>

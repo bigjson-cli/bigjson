@@ -58,21 +58,24 @@
 
 <div class="main" id="main" data-hover="1">
   <aside class="sidebar" aria-label="Files and fields" data-hover="1">
-    <div class="side-head">
+    <div id="files" class="file-list one" data-hover="1">
+<div class="file-head">
+<div class="head-row">
+<div>
 <h2>Files</h2>
-<span class="count" id="file-count">1</span>
-<span class="grow"></span>
-<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
+<div class="listed all-files" hidden></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
 <svg class="i"><use href="#i-plus"></use></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
-    <ul class="files" id="files" data-hover="1">
-<li class="file missing" data-hover="1">
-<button class="missing-open" type="button" aria-haspopup="menu" title="/data/audit.json">
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files" data-hover="1">
+<li class="listed file missing" data-hover="1">
+<button class="pick missing-open" type="button" aria-haspopup="menu" title="/data/audit.json">
 <span class="name">audit.json</span>
-<span class="reason">Not found</span></button>
+<small class="reason">Not found</small></button>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" data-hover="1">
-<svg class="i" data-hover="1"><use href="#i-more" data-hover="1"></use></svg></button></li></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+<svg class="i" data-hover="1"><use href="#i-more" data-hover="1"></use></svg></button></li>
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
     <div class="drop-hint">Drop files anywhere to open</div>
     <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head"></div>
@@ -100,7 +103,7 @@
 </footer>
 
 <div class="drop-overlay" id="drop-overlay" hidden></div>
-<div class="banner connection" role="alert" hidden></div><div class="popover has-menu" role="dialog" aria-label="audit.json" tabindex="-1" style="left: 193px; top: 112px;">
+<div class="banner connection" role="alert" hidden></div><div class="popover has-menu" role="dialog" aria-label="audit.json" tabindex="-1" style="left: 219px; top: 110.797px;">
 <div class="menu" role="menu">
 <button class="item" type="button" role="menuitem" data-focus="plain">
 <span class="text">Try again</span></button>

@@ -38,7 +38,7 @@ Both themes have the same names, so a part is styled once. Never write a colour 
 - **`syn-…`** colours belong to JSON and to the filter field, which speaks about the same things.
 - **Borders:** `border` and `border-strong` are decoration. A field needs `border-field`, which can be seen by everybody.
 
-A colour is never the only sign: `null` is in italics, a deleted record is struck through, a match has a line, a chosen stage is bold, an error has words.
+A colour is never the only sign: `null` is in italics, a deleted record is struck through, a match has a line, an error has words.
 
 ## Type
 

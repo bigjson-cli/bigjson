@@ -76,20 +76,11 @@ it('what is below a stage', () => {
 });
 
 it('a stage has a label', () => {
-  const label = (id: StageId, isInTree?: boolean, stages = TREE) => labelOf(stages, at(stages, id), isInTree);
-  expect([label(1), label(1, true)]).toEqual(['errors', 'errors']);
-  expect([label(2), label(2, true)]).toEqual(['service == "pay"', 'service == "pay"']);
-  // A rest: in the chain, and in the tree below its counterpart.
-  expect([label(5), label(5, true)]).toEqual([stageTexts.restOf('timeouts'), stageTexts.theRest]);
-  expect([label(7), label(7, true)]).toEqual(['small', 'small']);
+  const label = (id: StageId, stages = TREE) => labelOf(stages, at(stages, id));
+  expect([label(1), label(2), label(7)]).toEqual(['errors', 'service == "pay"', 'small']);
+  expect(label(5)).toBe(stageTexts.restOf('timeouts'));
   // Its counterpart has no name, or is gone.
   const unnamed = [stage(1, null, 'a'), stage(2, null, 'a', rest), stage(3, null, 'b', rest)];
-  expect([label(2, false, unnamed), label(2, true, unnamed)]).toEqual([
-    stageTexts.restOf('a'),
-    stageTexts.theRest,
-  ]);
-  expect([label(3, false, unnamed), label(3, true, unnamed)]).toEqual([
-    stageTexts.restOf('b'),
-    stageTexts.restOf('b'),
-  ]);
+  expect(label(2, unnamed)).toBe(stageTexts.restOf('a'));
+  expect(label(3, unnamed)).toBe(stageTexts.restOf('b'));
 });

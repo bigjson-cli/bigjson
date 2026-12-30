@@ -18,9 +18,6 @@ export const allSessions: Text = /* @__PURE__ */ made(`All sessions`);
 /** label: Alt click */
 export const altClick: Text = /* @__PURE__ */ made(`Alt click`);
 
-/** help: Apply and make it a stage */
-export const applyAndStage: Text = /* @__PURE__ */ made(`Apply and make it a stage`);
-
 /** help: Apply the filter */
 export const applyFilter: Text = /* @__PURE__ */ made(`Apply the filter`);
 
@@ -90,9 +87,6 @@ export const leaveRecord: Text = /* @__PURE__ */ made(`Leave the record as it is
 /** help: Leave the value as it is */
 export const leaveValue: Text = /* @__PURE__ */ made(`Leave the value as it is`);
 
-/** help: Make the filter a stage */
-export const makeStage: Text = /* @__PURE__ */ made(`Make the filter a stage`);
-
 /** help: Move in the completion list, accept */
 export const moveInCompletions: Text = /* @__PURE__ */ made(`Move in the completion list, accept`);
 
@@ -146,9 +140,6 @@ export const thisList: Text = /* @__PURE__ */ made(`This list`);
 
 /** title: Keyboard shortcuts */
 export const title: Text = /* @__PURE__ */ made(`Keyboard shortcuts`);
-
-/** help: All stages */
-export const treeOfStages: Text = /* @__PURE__ */ made(`All stages`);
 
 /** help: Expand, collapse */
 export const unfoldFold: Text = /* @__PURE__ */ made(`Expand, collapse`);
