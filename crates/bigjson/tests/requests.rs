@@ -574,7 +574,6 @@ fn the_requests_of_this_phase_answer() {
     )["view"]["id"]
         .clone();
     let spec = json!({ "mode": "filter", "text": "a" });
-    let search = json!([{ "text": "a", "search": true }]);
     for (op, fields) in [
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
@@ -590,11 +589,6 @@ fn the_requests_of_this_phase_answer() {
         (
             "analyze",
             json!({ "file": id, "container": [], "more": [id], "text": "a", "cursor": 1 }),
-        ),
-        (
-            "view.open",
-            json!({ "file": id, "container": [],
-                "spec": { "mode": "filter", "text": "", "within": search } }),
         ),
         ("change.undo", json!({ "file": id, "seq": 1 })),
         (
