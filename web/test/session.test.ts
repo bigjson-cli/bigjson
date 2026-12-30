@@ -1075,6 +1075,7 @@ describe('settings are stored', () => {
       colours: false,
       depth: null,
       stripFolded: false,
+      filterView: 'tree',
       history: [],
       queries: [],
     };

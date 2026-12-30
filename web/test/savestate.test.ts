@@ -6,7 +6,7 @@ import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
 
 const file = (id: number, name: string): TabFile => {
   const info: OpenFile = {
-    ...{ id, path: `/${name}`, name, kind: 'json', size: 1_000, pending: 0, records: 10 },
+    ...{ id, path: `/${name}`, name, kind: 'json', holds: 'list', size: 1_000, pending: 0, records: 10 },
   };
   return new TabFile(info, 2);
 };
