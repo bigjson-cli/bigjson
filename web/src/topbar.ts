@@ -152,6 +152,7 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
   $('files').addEventListener('click', (event) => {
     // A file was chosen alone. Who adds one goes on in the list.
     const isMore = event.shiftKey || event.ctrlKey || event.metaKey;
+    // not a text: a selector
     const isFile = (event.target as Element).closest('.file .open') !== null;
     if (isFile && !isMore && matchMedia(NARROW).matches) setSidebar(false);
   });

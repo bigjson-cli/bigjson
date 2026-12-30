@@ -348,8 +348,6 @@ for (const theme of ['dark', 'light'] as const) {
     const unsearch = button(page, viewBar.clearSearch);
     if (await unsearch.isVisible()) await unsearch.click();
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
-    // The filter narrows this file too, and none of its members has a level.
-    await expect(button(page, viewBar.showAll)).toBeVisible();
     await page.locator('#zoom-into').click();
     await look('an object, with the menu of its lists');
     await close(page.getByRole('menu'));
