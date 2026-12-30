@@ -358,7 +358,8 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByRole('combobox', { name: indexPanel.fieldToIndex })).toBeFocused();
     await page.keyboard.type('level');
     await press('Enter');
-    await expect(drawer(page).locator('.idx-row .idx-state')).toHaveText(/^ready · /);
+    // The file was written just now, and the index waits until the disk has it.
+    await expect(drawer(page).locator('.idx-row .idx-state')).toHaveText(/^ready · /, { timeout: 90_000 });
     await look('Indexes');
   });
 }
