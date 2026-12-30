@@ -1074,6 +1074,17 @@ describe('the files in view', () => {
     expect([session.chosen.files, session.place?.path, session.active?.info.id]).toEqual([[1], [], 1]);
   });
 
+  it('`Indexes…` of another file leaves the list that it has shown', async () => {
+    const { session } = await openPage({ samples: three() });
+    session.activate(session.files[1] as FileTab);
+    session.zoomTo(['0', 'n']);
+    session.activate(session.files[0] as FileTab);
+    expect(session.files[1]?.place.path).toEqual(['0', 'n']);
+    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
+    inMenu(sidebarTexts.indexes)?.click();
+    expect([session.chosen.files, session.place?.path]).toEqual([[2], []]);
+  });
+
   it('one file always stays: it is said', async () => {
     const { session } = await openPage({ samples: three() });
     boxes()[1]?.click();

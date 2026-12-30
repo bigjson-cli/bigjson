@@ -811,7 +811,11 @@ export class Session {
         const isIn = (id: FileId | null | undefined): id is FileId => id != null && files.includes(id);
         const active = this.#active?.info.id;
         this.#active = this.#fileOf((isIn(last) ? last : isIn(active) ? active : files[0]) ?? null);
-        if (files !== before.files) this.emit('files');
+        if (files !== before.files) {
+          // From now on it is the choice of the user, also when they come back to these files.
+          this.#given = NOT_GIVEN;
+          this.emit('files');
+        }
         if (this.#place === shown) return;
         this.stopGoing();
         this.#show();
