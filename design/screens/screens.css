@@ -957,7 +957,10 @@ mark {
   height: 24px;
 }
 .row-actions [aria-disabled="true"] {
-  opacity: 0.45;
+  color: var(--text-faint);
+}
+.row-actions [aria-disabled="true"] .i {
+  stroke: var(--border-field);
 }
 .conditions {
   max-width: min(420px, calc(100vw - 16px));
