@@ -19,6 +19,7 @@ import * as filterBar from '../src/texts/filter_bar.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
 import * as saving from '../src/texts/saving.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
 import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
@@ -621,6 +622,15 @@ it('every list can be exported', async () => {
   expect([isOff(), ...top(some.dialog())]).toEqual([
     false,
     exportTexts.titleMatching,
+    `${exportTexts.whereFilter}n >= 0`,
+  ]);
+  await some.click(common.cancel);
+  await some.session.setSearch('1', { isNow: true });
+  await until(() => some.session.place?.count?.done === true, 'the count of the search');
+  menuEntry('Export').click();
+  expect(top(some.dialog())).toEqual([
+    exportTexts.titleMatching,
+    viewBar.wasSearched('1'),
     `${exportTexts.whereFilter}n >= 0`,
   ]);
   await some.click(common.cancel);
