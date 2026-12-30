@@ -11,8 +11,10 @@ added
 adding
 addr
 address
+adds
 affected
 after
+against
 ago
 all
 allow
@@ -22,6 +24,7 @@ alone
 already
 also
 alt
+always
 an
 and
 another
@@ -92,6 +95,7 @@ clearing
 clears
 click
 closing
+code
 collapsed
 colors
 columns
@@ -101,6 +105,8 @@ coming
 command
 commas
 compare
+compares
+comparison
 comparisons
 complete
 completion
@@ -169,6 +175,7 @@ ends
 endswith
 enough
 enter
+equal
 equals
 error
 esc
@@ -186,6 +193,7 @@ exported
 exporting
 exports
 expressions
+f
 failed
 false
 far
@@ -199,6 +207,7 @@ filtered
 filtering
 filters
 find
+finds
 first
 fixed
 flag
@@ -266,6 +275,7 @@ it
 items
 its
 itself
+join
 joined
 jsonl
 just
@@ -283,6 +293,7 @@ language
 large
 larger
 last
+lay
 leads
 least
 leaves
@@ -326,6 +337,7 @@ maximum
 may
 mb
 mean
+means
 meanwhile
 median
 memory
@@ -476,6 +488,7 @@ schemas
 screen
 search
 searching
+second
 secret
 see
 seen
@@ -498,6 +511,7 @@ single
 size
 slower
 small
+smaller
 so
 some
 somebody
@@ -563,6 +577,7 @@ this
 those
 three
 through
+tidy
 time
 to
 today
@@ -575,6 +590,7 @@ treat
 tried
 ts
 tsv
+turn
 twice
 two
 typeof
@@ -590,12 +606,15 @@ url
 urls
 use
 used
+utc
 uuid
+v
 val
 valid
 values
 version
 very
+viewed
 wait
 waiting
 want
@@ -638,3 +657,4 @@ you
 your
 yours
 zero
+zone
