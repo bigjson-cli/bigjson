@@ -1593,6 +1593,75 @@ describe('a search', () => {
     expect(session.place).toMatchObject({ search: 'red', draft: '', filter: { text: '', search: 'red' } });
   });
 
+  it('whatever comes together, the records are those of the fields', async () => {
+    const words = ['', 'red', 'green', 'blue', ' '];
+    const filters = ['', 'n > 9', 'n > 20', 'level =='];
+    for (let seed = 1; seed <= 20; seed++) {
+      let state = seed * 7_919;
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      const pick = (from: readonly string[]) => from[random(from.length)] ?? '';
+      const { session, backend, client, file } = await open({}, [numbered(20, 'other.jsonl')]);
+      const hold = () => {
+        backend.reply = ({ op }) => (op === 'view.open' && random(2) === 0 ? 'hold' : undefined);
+      };
+      hold();
+      const ends: Promise<unknown>[] = [];
+      /** What the bar has to end with. `null`: that hangs on what was there already. */
+      let filter: string | null = '';
+      // It comes back only after a second, so not each run has one.
+      const lost = seed % 5 === 0 ? random(8) : null;
+      for (let step = 0; step < 8; step++) {
+        const what = random(8);
+        if (step === lost) {
+          backend.lose();
+          filter = null;
+        }
+        if (what <= 1) {
+          ends.push(session.setSearch(pick(words), { isNow: what === 0 }));
+        } else if (what <= 3) {
+          filter = pick(filters);
+          ends.push(session.setFilter(filter));
+          if (filter === 'level ==' || client.state !== 'open') filter = null;
+        } else if (what === 4) {
+          session.callBackFilter();
+          filter = null;
+        } else if (what === 5) {
+          session.activate(file(1));
+          if (random(2) === 0) await settle();
+          session.activate(file(0));
+        } else if (what === 6) {
+          // A filter that is entered before its end goes with the old view, and the user is told.
+          await session.reload(file(0));
+          filter = null;
+        } else {
+          backend.release();
+          hold();
+          await settle();
+        }
+      }
+      backend.release();
+      await Promise.all(ends);
+      await until(() => client.state === 'open', `the connection, seed ${seed}`);
+      await settle();
+      const place = session.place as TabPlace;
+      await until(() => !place.opening && !place.pause && place.windows !== null, `rest, seed ${seed}`);
+      const { search = '', text = '' } = place.filter ?? {};
+      expect(search, `seed ${seed}`).toBe(place.search.trim() ? place.search : '');
+      if (filter !== null) expect(text, `seed ${seed}`).toBe(filter);
+      const above = Number(text.slice(4) || -1);
+      const rest = ['red', 'green', 'blue'].indexOf(search);
+      const found = Array.from({ length: 300 }, (_, n) => n).filter(
+        (n) => n > above && (!search || n % 3 === rest),
+      );
+      if (place.filter) await until(() => place.count?.done === true, `the count, seed ${seed}`);
+      expect(place.count?.matched ?? 300, `seed ${seed}`).toBe(found.length);
+      client.close();
+    }
+  }, 60_000);
+
   it('nor what is typed into the bar before that', async () => {
     const shown = await open();
     const { session, backend, line } = shown;
@@ -1652,6 +1721,62 @@ describe('a search', () => {
       await until(() => session.place?.windows !== null, 'the view');
       expect(opened(shown).at(-1)).toEqual(['blue', 'n > 9']);
       expect(session.place?.filter).toMatchObject({ text: 'n > 9', search: 'blue' });
+    });
+
+    /** The connection goes, and the next one stays on its way until the returned function is called. */
+    const loseForLong = (backend: TestBackend) => {
+      const connect = backend.connect.bind(backend);
+      const listeners: ((state: 'closed') => void)[] = [];
+      const transport = { state: 'connecting' as 'connecting' | 'closed', send: () => {}, close: () => {} };
+      backend.connect = () =>
+        Object.assign(transport, {
+          onMessage: () => () => {},
+          onState: (listener: (state: 'closed') => void) => {
+            listeners.push(listener);
+            return () => {};
+          },
+        });
+      backend.lose();
+      return () => {
+        backend.connect = connect;
+        transport.state = 'closed';
+        for (const listener of listeners) listener('closed');
+      };
+    };
+
+    it('a connection that is not back when the pause ends', async () => {
+      const shown = await open();
+      const { session, client, backend } = shown;
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const filter = session.setFilter('n > 9');
+      const search = session.setSearch('red');
+      const connectAgain = loseForLong(backend);
+      expect(await Promise.all([filter, search])).toEqual([false, false]);
+      expect(session.place).toMatchObject({ search: 'red', opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
+    });
+
+    it('a connection that goes while show in context looks for the line', async () => {
+      const shown = await open();
+      const { session, client, backend, line } = shown;
+      await session.setSearch('green', { isNow });
+      await drawn(shown);
+      backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      const context = session.showInContext(line(4));
+      await until(() => backend.requests('view.open').at(-1)?.spec === null, 'the new view');
+      await settle();
+      const connectAgain = loseForLong(backend);
+      await context;
+      expect(session.place).toMatchObject({ search: 'green', opening: null });
+      expect(await session.setSearch('red')).toBe(false);
+      expect(session.place).toMatchObject({ opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
     });
 
     it('a reload of the file', async () => {

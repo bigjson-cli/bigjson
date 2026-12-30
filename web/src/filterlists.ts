@@ -6,6 +6,7 @@ import { icon } from './dom.ts';
 import { h, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
 import { filterHelp, type Host, isWrong, type Part } from './filterhelp.ts';
+import { stagesBefore } from './filterstages.ts';
 import { formatCount, formatPercent } from './format.ts';
 import type { HistoryEntry, ProfileGetAnswer, Suggestion, SuggestionGroup } from './protocol/index.ts';
 import type { Session } from './session.ts';
@@ -103,6 +104,9 @@ const TABS: [Tab, Text][] = [
 export function filterLists(popup: Host): Part {
   const { session } = popup;
   const help = filterHelp(popup);
+  const before = stagesBefore(popup, () => {
+    if (tab === 'recent') showRecent();
+  });
   const tabs = new Map(
     TABS.map(([tab, title]) => [
       tab,
@@ -280,6 +284,8 @@ export function filterLists(popup: Host): Part {
         ),
       );
     }
+    const stages = before.section();
+    if (stages) parts.push(stages);
     list.replaceChildren(...parts);
     if (!held) return;
     // A list that is made again keeps the focus where it was.
@@ -312,6 +318,7 @@ export function filterLists(popup: Host): Part {
       // It is asked again when the popup is opened again.
       history = null;
       drawn = null;
+      before.close();
       list.replaceChildren();
       help.close();
     },

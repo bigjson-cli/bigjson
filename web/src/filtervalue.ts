@@ -49,21 +49,21 @@ export function rightOf(
     const isOne = PATTERN.test(text) || before.some((value) => value.is === 'pattern' && value.text === text);
     return [{ is: 'pattern', text: isOne ? text : inSlashes(text) }];
   }
-  // What nobody touched keeps its value.
-  const known = new Map(
-    before.filter(isLiteral).map((value) => [shownRight({ op, right: [value] }, seen), value]),
-  );
-  if (!isOfList(op)) return [known.get(text) ?? oneValue(text, seen)];
-  const items = typed.match(ITEM)?.filter((item) => item.trim() !== '') ?? [];
-  return items.map((item) => known.get(item.trim()) ?? oneValue(item, seen));
+  // What nobody touched keeps its value. One that is not shown as it is written reads the same again.
+  const known = new Map(before.filter(isLiteral).map((value) => [value.text, value]));
+  const items = isOfList(op) ? (typed.match(ITEM) ?? []).map((item) => item.trim()).filter(Boolean) : [text];
+  return items.map((item) => known.get(item) ?? oneValue(item, seen));
 }
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */
 export function shownRight({ op, right }: Pick<Row, 'op' | 'right'>, seen: readonly ValueType[]): string {
+  const written = new Set(right.map(({ text }) => text));
   const shown = right.map(({ is, text, plain }) => {
     if (is !== 'text' || plain === undefined) return text;
     // In a list `"a` and `b"` beside each other would be one text.
     if (/^["']/.test(plain)) return text;
+    // Two values of a list never look the same: `"1", 1`.
+    if (written.has(plain)) return text;
     const again = rightOf({ op, rightIs: 'value' }, plain, seen);
     return again.length === 1 && again[0]?.text === text ? plain : text;
   });

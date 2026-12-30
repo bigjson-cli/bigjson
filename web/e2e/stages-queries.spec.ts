@@ -164,7 +164,7 @@ async function copyAsFilter(page: Page, copies: () => Promise<string[]>): Promis
 }
 
 const dialog = (page: Page): Locator => page.getByRole('dialog', { name: exportTexts.titleMatching });
-const field = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Query' });
+const field = (page: Page): Locator => dialog(page).getByRole('textbox', { name: 'Query' });
 const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: exportTexts.formatLabel });
 const below = (page: Page): Locator => dialog(page).locator('.preview-status');
 

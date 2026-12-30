@@ -4,10 +4,11 @@ import { codeField } from './codefield.ts';
 import { cut } from './completion.ts';
 import { icon, keyLabel } from './dom.ts';
 import { h, openPopover, type Popover, say } from './doors.ts';
-import type { Place } from './files.ts';
+import type { TabPlace } from './files.ts';
 import type { DraftState, FilterDraft } from './filterdraft.ts';
-import { onOneLine, wordsOf } from './filtertext.ts';
-import type { TextRange, Token } from './protocol/index.ts';
+import { filterLists } from './filterlists.ts';
+import { wordsOf } from './filtertext.ts';
+import { filterTree } from './filtertree.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -26,7 +27,7 @@ const WIDTH = 920;
 const MARGIN = 8;
 /** To the bottom of the records. */
 const BOTTOM = 10;
-/** The button that v8 puts into the bar. */
+/** The button of the bar. The bar says on it that the popup is open. */
 const BUTTON = 'filter-button';
 
 type View = 'code' | 'tree';
@@ -47,13 +48,6 @@ export interface PopupPart {
   focus(): void;
   close(): void;
 }
-
-/** Until part v4c gives this to the session. */
-export type PopupSession = Session & {
-  draftOf(place: Place): FilterDraft;
-  readonly filterView: View;
-  setFilterView(view: View): void;
-};
 
 export interface PopupHost {
   readonly session: Session;
@@ -83,16 +77,22 @@ interface Refusal {
   readonly at: number | null;
 }
 
-export function mountFilterPopup(session: PopupSession, parts: PopupParts): FilterPopup {
+const PARTS: PopupParts = { tree: filterTree, lists: filterLists };
+
+export function mountFilterPopup(session: Session, parts = PARTS): FilterPopup {
   let opened: { popover: Popover; close(): void; show(options: { field?: string }): void } | null = null;
 
   function open(options: { field?: string } = {}): void {
     if (!session.place) return;
-    if (opened) opened.show(options);
-    else
-      opened = openFrame(session, parts, options, () => {
-        opened = null;
-      });
+    if (opened) {
+      opened.show(options);
+      return;
+    }
+    opened = openFrame(session, parts, options, () => {
+      opened = null;
+      session.emit('filter');
+    });
+    session.emit('filter'); // the bar shows whether it is open
   }
 
   return {
@@ -105,12 +105,12 @@ export function mountFilterPopup(session: PopupSession, parts: PopupParts): Filt
 }
 
 function openFrame(
-  session: PopupSession,
+  session: Session,
   parts: PopupParts,
   options: { field?: string },
   gone: () => void,
 ): { popover: Popover; close(): void; show(options: { field?: string }): void } {
-  const place = session.place as NonNullable<Session['place']>;
+  const place = session.place as TabPlace;
   const draft = session.draftOf(place);
   const button = document.getElementById(BUTTON);
 
@@ -121,9 +121,9 @@ function openFrame(
   let refusal: Refusal | null = null;
   let isApplying = false;
   let isClosed = false;
-  /** The words of the applied filter, by which the draft is compared with it. */
-  let applied: { text: string; words: string } | null = null;
-  let isAskingApplied = false;
+  /** The words of the applied filter, when the session does not know them. */
+  let asked: { filter: string; words: string } | null = null;
+  let isAsking = false;
   /** Who waits until something is known of the draft. */
   let waiting: (() => void)[] = [];
 
@@ -242,25 +242,23 @@ function openFrame(
 
   /** `null`: not known yet. */
   function isApplied(): boolean | null {
-    const text = place.filter?.text ?? '';
-    if (draft.text.trim() === text) {
-      if (draft.answer) applied = { text, words: wordsOf(draft.text, draft.answer.tokens) };
-      return true;
-    }
+    const text = place.applied.filter;
+    if (draft.text.trim() === text) return true;
     if (!text || !draft.text.trim()) return false;
-    if (applied?.text === text) return draft.isApplied(applied.words);
-    void askApplied(text);
+    if (place.known?.filter === text) return draft.isApplied(place.known.words);
+    if (asked?.filter === text) return draft.isApplied(asked.words);
+    void askWords(text);
     return null;
   }
 
-  async function askApplied(text: string): Promise<void> {
-    if (isAskingApplied) return;
-    isAskingApplied = true;
-    const fields = { file: place.file.info.id, container: place.path, text, cursor: 0 };
+  async function askWords(filter: string): Promise<void> {
+    if (isAsking) return;
+    isAsking = true;
+    const fields = { file: place.file.info.id, container: place.path, text: filter, cursor: 0 };
     const answer = await session.client.request('analyze', fields).catch(() => null);
-    isAskingApplied = false;
+    isAsking = false;
     if (!answer || isClosed) return;
-    applied = { text, words: wordsOf(text, answer.tokens) };
+    asked = { filter, words: wordsOf(filter, answer.tokens) };
     showState();
   }
 
@@ -308,6 +306,10 @@ function openFrame(
     shown = sentence;
   }
 
+  /** A field with several lines has no `aria-expanded`: the list itself tells it for every box. */
+  const isListOpen = (box: Element | null): boolean =>
+    document.getElementById(box?.getAttribute('aria-controls') ?? '')?.hidden === false;
+
   const boxInUse = (): Element | null => {
     const active = document.activeElement;
     return active?.matches('input, textarea') && el.contains(active) ? active : null; // not a text: a selector
@@ -341,14 +343,15 @@ function openFrame(
     held = about;
     timer = setTimeout(function wait() {
       // An open list says already what may come next.
-      if (sentence && boxInUse()?.getAttribute('aria-expanded') === 'true') {
+      if (sentence && isListOpen(boxInUse())) {
         timer = setTimeout(wait, PATIENCE);
         return;
       }
       if (sentence) tell(sentence);
       else {
         tell({ text: filterPopup.reading, tone: '' });
-        askAgain(); // once: somebody else may have ended the question
+        // Once more: another question of this page may have ended this one.
+        if (draft.state.is === 'asking') void draft.setText(draft.text);
       }
     }, PATIENCE);
   }
@@ -379,21 +382,21 @@ function openFrame(
       isImpatient = true;
       const now = stateNow().is;
       if (now === 'wrong' || now === 'unfinished') showState();
-      else await send(text, draft.answer?.tokens ?? null);
+      else await send(text);
     } finally {
       isApplying = false;
     }
   }
 
-  async function send(text: string, tokens: readonly Token[] | null): Promise<void> {
-    const line = tokens ? onOneLine(text, tokens) : text.trim();
-    if (tokens) applied = { text: line, words: wordsOf(text, tokens) };
+  async function send(text: string): Promise<void> {
+    // The same words in another layout are the same filter: no other view, and no second entry in Recent.
+    const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
     let notice: string | null = null;
     const stop = session.on('notice', () => {
       notice = session.notice;
     });
-    const isDone = await session.setFilter(line);
+    const isDone = await session.setFilter(wanted);
     stop();
     // Who has written on, or gone elsewhere, is not disturbed.
     if (isClosed || draft.text !== text) return;
@@ -406,8 +409,7 @@ function openFrame(
     const message = refused?.message ?? notice;
     // Without a reason another filter has taken its place.
     if (message !== null) {
-      const at = refused?.start === undefined ? null : placeIn(text, tokens, refused);
-      refusal = { text, message, at };
+      refusal = { text, message, at: refused?.start ?? null };
     }
     showState();
   }
@@ -476,12 +478,7 @@ function openFrame(
     waiting = [];
   }
 
-  /** An answer that was lost with the connection. */
-  function askAgain(): void {
-    if (session.client.state === 'open' && draft.text.trim() && !draft.answer) void draft.setText(draft.text);
-  }
-
-  const stops = [session.on('filter place', changed), session.on('connection', askAgain)];
+  const stop = session.on('filter place', changed);
   window.addEventListener('resize', position);
 
   function close(): void {
@@ -494,19 +491,16 @@ function openFrame(
     isClosed = true;
     clearTimeout(timer);
     window.removeEventListener('resize', position);
-    for (const stop of stops) stop();
+    stop();
     part?.close();
     side.close();
-    button?.setAttribute('aria-expanded', 'false');
     gone();
   }
 
-  button?.setAttribute('aria-expanded', 'true');
   position();
   const show = ({ field }: { field?: string }) =>
     field === undefined ? part?.focus() : showView('tree', { field });
   showView(options.field === undefined ? session.filterView : 'tree', options);
-  askAgain();
   return { popover, close, show };
 }
 
@@ -523,16 +517,3 @@ function missing(field: string, wants: 'field' | 'value' | 'other'): Text {
  */
 const shownOf = (message: string): string =>
   cut(message, SHOWN).replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
-
-/** The place in the text of the draft of a place in the same filter on one line. */
-function placeIn(text: string, tokens: readonly Token[] | null, { start = 0 }: Partial<TextRange>): number {
-  if (!tokens) return text.length - text.trimStart().length + start;
-  let at = 0;
-  for (const [index, token] of tokens.entries()) {
-    const end = onOneLine(text, tokens.slice(0, index + 1)).length;
-    const from = end - (token.end - token.start);
-    if (start < end) return token.start + Math.max(0, start - from);
-    at = token.end;
-  }
-  return at;
-}

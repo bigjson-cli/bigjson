@@ -109,6 +109,9 @@ export const newRecordAfter = (number: number): Text => made(`New record after $
 /** label: New record at the start */
 export const newRecordFirst: Text = /* @__PURE__ */ made(`New record at the start`);
 
+/** reader: {step:text}, nothing is pending */
+export const noneLeft = (step: Text): Text => made(`${step}, nothing is pending`);
+
 /** title: {file:apart} was not saved */
 export const notSaved = (file: string): Text => made(`${`\u2068${file}\u2069`} was not saved`);
 
@@ -141,6 +144,9 @@ export const recordSomewhere: Text = /* @__PURE__ */ made(`Record`);
 
 /** action: Redo */
 export const redo: Text = /* @__PURE__ */ made(`Redo`);
+
+/** reader: Redo is done */
+export const redoDone: Text = /* @__PURE__ */ made(`Redo is done`);
 
 /** action: Replace */
 export const replace: Text = /* @__PURE__ */ made(`Replace`);
@@ -207,6 +213,9 @@ export const switchWithChanges: Text = /* @__PURE__ */ made(`Discard the changes
 
 /** action: Undo */
 export const undo: Text = /* @__PURE__ */ made(`Undo`);
+
+/** reader: Undo is done */
+export const undoDone: Text = /* @__PURE__ */ made(`Undo is done`);
 
 /** label: {record:text} · {what:text} */
 export const whatChanged = (record: Text, what: Text): Text => made(`${record} · ${what}`);
