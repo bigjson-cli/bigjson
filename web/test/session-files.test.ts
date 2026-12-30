@@ -792,7 +792,7 @@ describe.each([
     expect(row.querySelector('.info')?.textContent).toBe('indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     // What stands between the count and the size.
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' records · ');
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' keys · ');
   });
 
   it('the field card offers the index', async () => {
