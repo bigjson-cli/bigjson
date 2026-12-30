@@ -108,6 +108,14 @@ fn every_error_has_its_code_and_its_sentence() {
             "Saving needs about 10.7 GB, and 1.5 MB are free",
         ),
         (
+            Error::TooLittleSpace {
+                needed: 3_000_001,
+                free: 3_000_000,
+            },
+            "no_space",
+            "Saving needs about 3,000,001 B, and 3,000,000 B are free",
+        ),
+        (
             Error::CannotReplace {
                 reason: Text::data("This file has more than one name. Use Save as."),
             },

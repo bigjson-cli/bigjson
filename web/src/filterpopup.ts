@@ -58,7 +58,8 @@ export interface PopupHost {
 
 /** Who makes what stands in the popup. */
 export interface PopupParts {
-  tree(popup: PopupHost, options: { field?: string }): PopupPart;
+  /** `field`: a new row for it, with the focus in its value. `onRow` is called when it is there. */
+  tree(popup: PopupHost, options: { field?: string; onRow?: () => void }): PopupPart;
   /** The right side: its tabs and the list of the chosen one. */
   lists(popup: PopupHost): PopupPart;
 }
@@ -129,6 +130,8 @@ function openFrame(
 
   let view: View = 'tree';
   let part: PopupPart | null = null;
+  /** A field that was clicked and has no row yet: the text has an error, and is mended in Code first. */
+  let wanted: string | undefined;
   /** The text that Code lays out when it is known, unless somebody types before. */
   let toLayOut: string | null = null;
   let refusal: Refusal | null = null;
@@ -136,6 +139,8 @@ function openFrame(
   let applying: { readonly text: string } | null = null;
   /** How many filters wait for their view. */
   let sending = 0;
+  /** What was told meanwhile, in its order: nobody else shows it. */
+  let kept: string[] = [];
   let isClosed = false;
   /** The words of the applied filter, when the session does not know them. */
   let asked: { filter: string; words: string } | null = null;
@@ -207,7 +212,14 @@ function openFrame(
     view = next;
     if (session.filterView !== view) session.setFilterView(view);
     part?.close();
-    part = view === 'code' ? codeField(popup) : parts.tree(popup, field === undefined ? {} : { field });
+    if (field !== undefined) wanted = field;
+    const onRow = () => {
+      wanted = undefined;
+    };
+    part =
+      view === 'code'
+        ? codeField(popup)
+        : parts.tree(popup, wanted === undefined ? {} : { field: wanted, onRow });
     edit.replaceChildren(part.host);
     edit.setAttribute('aria-labelledby', tabs[view].id);
     for (const of of ['code', 'tree'] as const) {
@@ -427,18 +439,17 @@ function openFrame(
     // The same words in another layout are the same filter: no other view, and no second entry in Recent.
     const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
-    let notice: string | null = null;
-    const stop = session.on('notice', () => {
-      if (!isClosed) notice = session.notice;
-    });
     sending += 1;
     telling.add(session);
     const isDone = await session.setFilter(wanted);
     sending -= 1;
     if (sending === 0 && !isClosed) telling.delete(session);
-    stop();
-    // What the foot does not say is told as always.
-    if (notice !== null && (isDone || !isWanted() || place.refused)) toast(told(notice));
+    const notices = kept;
+    kept = [];
+    // Why this filter was not applied was told last, and stands in the foot. The rest is told as always.
+    const isOwn = !isDone && isWanted() && !place.refused;
+    const notice = (isOwn && notices.pop()) || null;
+    for (const one of notices) toast(told(one));
     if (!isWanted()) return;
     if (isDone) {
       popover.close(false);
@@ -470,6 +481,20 @@ function openFrame(
     return true;
   }
 
+  /** `Tab` stays in the popup: what comes behind it lies below it, where nobody sees the focus. */
+  function goRound(event: KeyboardEvent): void {
+    // not a text: a selector of elements
+    const all = [...el.querySelectorAll<HTMLElement>('button, input, textarea, [tabindex]')];
+    const stops = all.filter(
+      (one) => one.tabIndex >= 0 && !one.matches(':disabled') && (one.checkVisibility?.() ?? true),
+    );
+    const [from, to] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
+    const active = document.activeElement;
+    if (active !== from && !(event.shiftKey && active === el)) return;
+    event.preventDefault();
+    to?.focus();
+  }
+
   /** What nobody in the popup has taken. */
   function take(event: KeyboardEvent): void {
     event.stopPropagation(); // the keys of the page rest
@@ -480,6 +505,8 @@ function openFrame(
     } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) void apply();
+    } else if (event.key === 'Tab' && !isCommand(event) && !event.altKey) {
+      goRound(event);
     } else if (event.key.toLowerCase() === 's' && isCommand(event)) {
       event.preventDefault(); // the browser would save the page
     }
@@ -539,7 +566,12 @@ function openFrame(
     waiting = [];
   }
 
-  const stop = session.on('filter place', changed);
+  const stops = [
+    session.on('filter place', changed),
+    session.on('notice', () => {
+      if (sending > 0 && session.notice !== null) kept.push(session.notice);
+    }),
+  ];
   window.addEventListener('resize', position);
 
   function closed(): void {
@@ -548,7 +580,7 @@ function openFrame(
     clearTimeout(timer);
     window.removeEventListener('resize', position);
     window.removeEventListener('keydown', takeLost, { capture: true });
-    stop();
+    for (const stop of stops) stop();
     part?.close();
     side.close();
     gone();

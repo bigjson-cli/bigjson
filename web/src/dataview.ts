@@ -2,6 +2,7 @@
 // handles the keys and clicks of the rows.
 
 import type { Editor } from './changes.ts';
+import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './doors.ts';
 import { inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
@@ -18,6 +19,8 @@ import type { DataView, GoTarget, Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as files from './texts/files.ts';
+import { fileFailed } from './texts/files_in_view.ts';
+import * as reader from './texts/reader.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
@@ -223,7 +226,11 @@ class Rows implements Source {
   }
 
   failure(dir: Direction): Text | null {
-    return this.windows.failure(dir)?.message ?? null;
+    const message = this.windows.failure(dir)?.message;
+    if (message === undefined) return null;
+    const { name } = this.#place.file.info;
+    // Between the rows of two other files nobody knows whose records are missing.
+    return this.#name(NO_RECORD) === NO_RECORD ? message : fileFailed(name, message);
   }
 
   retry(): void {
@@ -414,7 +421,23 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return number ? records.scrollTip(number, share) : data(share); // not a text: a percentage
     },
     isOff: () => isOff(),
+    told: (line, said) => (list ? toldInList(list, line, said) : said),
   });
+
+  /** The file of the line that a reader has heard last. */
+  let heard: string | null = null;
+  /** The number of a record says nothing when that of the line before is one of another file. */
+  function toldInList(of: OneList<Rows>, line: Line, said: Text): Text {
+    const part = of.partOf(line.id);
+    if (!part) return said;
+    const isAlready = heard === part.key;
+    heard = part.key;
+    // The reason why something is missing names the file.
+    if (!of.joined.record(line.id)) return said;
+    const above = line.path.length === 0 ? of.joined.next(line.id, -1) : line.id;
+    const isFirst = above === 'end' || (above !== 'pending' && of.partOf(above) !== part);
+    return isAlready && !isFirst ? said : reader.inFile(part.file.info.name, said);
+  }
 
   const topRecord = () => (scroller.anchor && source()?.record(scroller.anchor.id)) ?? null;
 
@@ -469,11 +492,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
+  const listed = () => session.files.map(({ info: { id, holds } }) => ({ id, isList: holds === 'list' }));
   /** Other files have matches. It is in the message only then. */
   const elsewhere = h('button.btn', {
     type: 'button',
-    onclick: () =>
-      session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null }),
+    onclick: () => {
+      // As `All files` at the side: one that is an object is in no list.
+      session.choose(viewAll(session.chosen, listed()));
+      host.focus(); // the button goes
+    },
   });
   const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
 
@@ -571,7 +598,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
       // Those of a list inside of a file are not in the count of the files.
       const all = place.path.length === 0 ? session.tallies.all : null;
-      const hasOthers = all !== null && all.is !== 'failed' && inView.length < session.files.length;
+      const isAll = allInView(session.chosen, listed()) === true;
+      const isList = place.file.info.holds === 'list';
+      const hasOthers = all !== null && all.is !== 'failed' && isList && !isAll;
       const showAll = () => {
         void session.setSearch('', { isNow: true });
         void session.setFilter('');
@@ -592,8 +621,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   /** @param others  so many matches are in files that are not in view */
   function tellInstead(text: Text | '', action: Text, run: () => void, others = 0): void {
     say(said, text);
-    if (others === 0) elsewhere.remove();
-    else {
+    if (others === 0) {
+      if (elsewhere === document.activeElement) host.focus();
+      elsewhere.remove();
+    } else {
       say(elsewhere, viewBar.lookInAll(others));
       if (elsewhere.nextElementSibling !== remedy) remedy.before(elsewhere);
     }
@@ -646,6 +677,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     list?.stop();
     list = null;
     put = null;
+    heard = null;
   }
 
   /** The first record on the screen, or where it was, in the files that are in view now. */
@@ -657,6 +689,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       (place, windows, name) => new Rows(session, place, windows, name),
       {
         changed: (hold) => changedList(made, hold),
+        failed: (why) => session.tell(why),
         draw: (line) => renderLine(line, null, session.look.wrap, null),
       },
       before,
@@ -834,7 +867,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     if (list) {
-      goInList(rows, place.file.info.id, target);
+      goInList(list, target);
       return;
     }
     if (typeof target === 'object' && 'number' in target) {
@@ -856,11 +889,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   /** A number is one of the file of the first row. All else is about the whole list. */
-  function goInList({ windows }: Rows, file: FileId, target: GoTarget): void {
+  /** A number is one of the file of the first row, the rest are places in the whole list. */
+  function goInList(of: OneList<Rows>, target: GoTarget): void {
     if (typeof target === 'object' && 'number' in target) {
-      windows.seek({ number: target.number }, 1, (record) => {
-        if (record && list) scroller.jump({ id: list.keyOf({ file, id: record.id }, null) }, 1, 'select');
-      });
+      const part = of.parts.find((one) => one.place === place);
+      if (!part) return;
+      of.joined.countIn(part);
+      scroller.jump({ number: target.number }, 1, 'select');
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;

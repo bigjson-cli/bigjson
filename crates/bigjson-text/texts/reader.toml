@@ -21,6 +21,11 @@ kind = "reader"
 where = "the same, for a record that is a key of an object"
 text = "{record:text}, {key}"
 
+[in_file]
+kind = "reader"
+where = "with several files in view: the first line of a file, and the first one after a line of another file"
+text = "{file:data}, {line:text}"
+
 [value]
 kind = "reader"
 where = "a value with its key, its path or its record"
