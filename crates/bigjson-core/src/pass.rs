@@ -594,6 +594,7 @@ impl Filtered {
                 share,
                 done,
                 too_large: tally.too_large + of_new(|new| new.too_large),
+                large: tally.large + of_new(|new| new.large),
                 broken: tally.broken + of_new(|new| new.broken),
                 elapsed: pass.worked(),
                 density: draw(
@@ -793,6 +794,8 @@ pub struct Count {
     /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) with an
     /// unknown result.
     pub too_large: u64,
+    /// Of those that match, the records above that size.
+    pub large: u64,
     /// Matches that are broken records. One above that size is not read, so it
     /// does not count here. An export does read it, so this is no upper bound for
     /// what [`export`](crate::save::export) leaves out of a JSON array.

@@ -2,6 +2,7 @@
 //! it looks now. Offsets count from the start of the text.
 
 use crate::cancel::Cancel;
+use crate::container::room_for;
 use crate::error::Error;
 use crate::limits::{
     CHANGE_TEXT_MAX_BYTES, CHANGED_PATHS_MAX, CURRENT_SPLICES_MAX, KIB, MIB,
@@ -25,7 +26,9 @@ const LINE_LOOK_BYTES: u64 = 64 * KIB;
 /// All bytes of a span that is small enough for memory. The signal is asked for each
 /// megabyte.
 pub(super) fn read(text: &dyn ReadAt, span: Span, cancel: &Cancel) -> Result<Vec<u8>, Error> {
-    let mut bytes = vec![0; span.range().len()];
+    let size = span.range().len();
+    let mut bytes = vec![0; room_for(size)];
+    bytes.truncate(size);
     let mut filled = 0;
     while filled < bytes.len() {
         if cancel.is_cancelled() {
@@ -255,6 +258,21 @@ pub(super) fn find(text: &dyn ReadAt, path: &[PathStep], cancel: &Cancel) -> Res
             if let Some(Some(found)) = known {
                 return Ok(found.map_or(Search::Nothing, Search::Found));
             }
+        }
+    }
+}
+
+/// How many items the array has that starts at `start`. Behind a fault it has none.
+pub(super) fn count_items(text: &dyn ReadAt, start: u64, cancel: &Cancel) -> Result<u64, Error> {
+    let mut tokens = Tokens::new(text, start, cancel);
+    let mut items = 0;
+    loop {
+        match tokens.next()? {
+            Step::Start { depth: 1, .. } => items += 1,
+            Step::End { depth: 0, .. } | Step::Fault(_) | Step::Done | Step::More => {
+                return Ok(items);
+            }
+            _ => {}
         }
     }
 }

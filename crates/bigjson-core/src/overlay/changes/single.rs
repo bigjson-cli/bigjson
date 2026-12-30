@@ -414,7 +414,7 @@ fn cut(text: &str) -> Box<str> {
     }
 }
 
-fn cut_bytes(text: &[u8]) -> Box<str> {
+pub(super) fn cut_bytes(text: &[u8]) -> Box<str> {
     // No character is longer than 4 bytes.
     let most = 4 * (CHANGE_TEXT_MAX_CHARS + 1);
     cut(&String::from_utf8_lossy(&text[..text.len().min(most)]))

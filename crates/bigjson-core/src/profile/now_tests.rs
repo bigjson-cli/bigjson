@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{SeenType, profile_over, profile_over_within};
+use super::{Beside, SeenType, profile_over, profile_over_within, taken};
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, LongRecords, Record, Use, Walk};
+use crate::container::{Chunk, Container, Direction, LongRecords, Place, Query, Record, Use, Walk};
 use crate::doc::Containers;
 use crate::error::Error;
 use crate::jsonl::Lines;
-use crate::limits::{LISTED_MEMBERS_MAX, LONG_RECORDS_AT_ONCE, MIB};
+use crate::limits::{LISTED_MEMBERS_MAX, LONG_RECORDS_AT_ONCE, MIB, TESTED_RECORD_MAX_BYTES};
 use crate::overlay::{Current, Inserted, Laid, Look, Mark, Marks, Now, Splice};
 use crate::record::RecordId;
 
@@ -305,4 +305,121 @@ fn a_text_above_the_limit_is_only_counted() {
     // Nobody has looked into them, and they are not said to be broken.
     assert_eq!(profile.fields, []);
     assert_eq!(profile.suggestions, []);
+}
+
+// ------------------------------------------------------------- the columns of a table
+
+/// These records were changed on their own, and look as they do in the file.
+struct Alone {
+    changed: Vec<Record>,
+    new: Vec<Inserted>,
+}
+
+impl Laid for Alone {
+    fn is_empty(&self) -> bool {
+        false
+    }
+
+    fn marks(&self, _: &Chunk, _: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+        Err(Error::Fault)
+    }
+
+    fn now(&self, _: &Record, _: Look, _: &Cancel) -> Result<Option<Now>, Error> {
+        Ok(None)
+    }
+
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&self.new)
+    }
+
+    fn deleted(&self) -> u64 {
+        0
+    }
+
+    fn changed_alone(&self, most: usize, _: &Cancel) -> Result<Vec<Record>, Error> {
+        Ok(self.changed.iter().take(most).copied().collect())
+    }
+}
+
+/// 30,000 records of 12 bytes. Of each 150 the first 100 are sampled, and the records 140, 141
+/// and 142 have the fields `a`, `b` and `c`.
+fn sparse() -> Lines {
+    let line = |n: u32| {
+        let name = match n {
+            140 => 'a',
+            141 => 'b',
+            142 => 'c',
+            _ => 'n',
+        };
+        format!("{{\"{name}\":{}}}\n", 10_000 + n)
+    };
+    let text: String = (0..30_000).map(line).collect();
+    let file = Lines::new(Arc::new(text.into_bytes()), 0, None);
+    file.index(&Cancel::new()).expect("it reads");
+    file
+}
+
+fn names(file: &dyn Container, laid: &dyn Laid, most: Beside) -> Vec<String> {
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &Mutex::new(()),
+        long: &LongRecords::default(),
+    };
+    let profile = taken(file, laid, Some(most), how).expect("it reads");
+    let names = profile.fields.iter().map(|field| field.path.to_string());
+    names.collect()
+}
+
+#[test]
+fn so_much_is_read_beside_a_sample() {
+    let most = Beside {
+        records: 20_000,
+        bytes: 200 * MIB,
+    };
+    assert_eq!(Beside::MOST, most);
+    let file = sparse();
+    let query = Query {
+        from: Place::Offset(140 * 12),
+        direction: Direction::Forward,
+        count: 3,
+        inclusive: true,
+    };
+    let changed = file.records(&query, &Cancel::new()).expect("it reads");
+    let laid = Alone {
+        changed: changed.records,
+        new: Vec::new(),
+    };
+    for (records, bytes, expected) in [
+        (3, 1_000, &["n", "a", "b", "c"][..]),
+        (2, 1_000, &["n", "a", "b"]),
+        // Each has 11 bytes.
+        (3, 23, &["n", "a", "b", "c"]),
+        (3, 22, &["n", "a", "b"]),
+    ] {
+        let found = names(&file, &laid, Beside { records, bytes });
+        assert_eq!(found, expected, "{records} records, {bytes} bytes");
+    }
+}
+
+#[test]
+fn a_new_record_above_the_limit_has_no_columns() {
+    let file = sparse();
+    let new = [("fits", 0), ("above", 1)].map(|(name, more)| {
+        let (start, end) = (format!("{{\"{name}\":\""), "\"}");
+        let bytes = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("small") + more;
+        let blank = "x".repeat(bytes - start.len() - end.len());
+        Inserted {
+            id: RecordId::Inserted {
+                after: None,
+                sequence: 1,
+            },
+            after: None,
+            text: (start + &blank + end).into_bytes().into(),
+        }
+    });
+    let laid = Alone {
+        changed: Vec::new(),
+        new: new.to_vec(),
+    };
+    assert_eq!(names(&file, &laid, Beside::MOST), ["n", "fits"]);
 }

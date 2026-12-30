@@ -21,6 +21,8 @@ pub(super) struct New {
     records: Vec<(Inserted, Said)>,
     pub(super) matched: u64,
     pub(super) too_large: u64,
+    /// Those that match and are above the size up to which a record is read.
+    pub(super) large: u64,
     pub(super) broken: u64,
     /// At the places of the records before them.
     pub(super) density: Density,
@@ -132,8 +134,12 @@ impl Job {
             match said {
                 Said::No => {}
                 Said::TooLarge => new.too_large += 1,
-                Said::Match { is_broken } => {
+                Said::Match {
+                    is_broken,
+                    is_large,
+                } => {
                     new.matched += 1;
+                    new.large += u64::from(is_large);
                     new.broken += u64::from(is_broken);
                     new.density.add(one.after.unwrap_or(0));
                 }

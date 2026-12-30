@@ -17,6 +17,7 @@ mod suggest;
 #[cfg(test)]
 mod usual_tests;
 
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use crate::cancel::Cancel;
@@ -25,8 +26,8 @@ use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ContainerKind;
 use crate::limits::{
-    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, SAMPLE_MAX_RECORDS, TESTED_ALONE_ABOVE_BYTES,
-    TESTED_RECORD_MAX_BYTES,
+    CHUNK_BYTES, LONG_RECORD_ABOVE_BYTES, SAMPLE_MAX_RECORDS, SAMPLE_PLACE_MAX_BYTES,
+    SAMPLE_PLACES, TESTED_ALONE_ABOVE_BYTES, TESTED_RECORD_MAX_BYTES,
 };
 use crate::overlay::{Laid, Look, Mark, Now, Untouched};
 use crate::path::FieldPath;
@@ -315,7 +316,7 @@ pub fn profile(container: &dyn Container, cancel: &Cancel) -> Result<Profile, Er
 /// As [`profile`]. [`Error::Cancelled`] also soon after the signal of `how` is set while
 /// it waits.
 pub fn profile_within(container: &dyn Container, how: Walk<'_>) -> Result<Profile, Error> {
-    taken(container, &Untouched, how)
+    taken(container, &Untouched, None, how)
 }
 
 /// [`profile`] of the records as they look now. The places of the sample are those of the
@@ -338,7 +339,7 @@ pub fn profile_over(
         alone: &alone,
         long: &long,
     };
-    taken(container, laid, how)
+    taken(container, laid, None, how)
 }
 
 /// [`profile_over`] in the room that `how` gives: as [`profile_within`].
@@ -351,10 +352,48 @@ pub fn profile_over_within(
     laid: &dyn Laid,
     how: Walk<'_>,
 ) -> Result<Profile, Error> {
-    taken(container, laid, how)
+    taken(container, laid, None, how)
 }
 
-fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Profile, Error> {
+/// [`profile_over_within`] for the columns of a table. When the sample does not hold every
+/// record, it also has the fields of the new records and of those that were changed on their
+/// own, of as many as a sample has, and those that a bulk change makes: whoever has made a
+/// field looks for it in the file. They come behind the fields of the sample. The shares and
+/// the values of the fields are not right then.
+///
+/// # Errors
+///
+/// As [`profile_within`].
+pub fn profile_of_table(
+    container: &dyn Container,
+    laid: &dyn Laid,
+    how: Walk<'_>,
+) -> Result<Profile, Error> {
+    taken(container, laid, Some(Beside::MOST), how)
+}
+
+/// How much is read of the records that were changed on their own, beside a sample. The one
+/// that comes to the end of the bytes is the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Beside {
+    records: u64,
+    bytes: u64,
+}
+
+impl Beside {
+    /// As much as of a sample.
+    const MOST: Self = Self {
+        records: SAMPLE_MAX_RECORDS,
+        bytes: SAMPLE_PLACES * SAMPLE_PLACE_MAX_BYTES,
+    };
+}
+
+fn taken(
+    container: &dyn Container,
+    laid: &dyn Laid,
+    beside: Option<Beside>,
+    how: Walk<'_>,
+) -> Result<Profile, Error> {
     let cancel = how.cancel;
     let is_untouched = laid.is_empty();
     let mut tree = fields::Tree::new();
@@ -362,8 +401,9 @@ fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Pr
     // For the records that are not long.
     let mut own = Vec::new();
     let mut awake = None;
-    let mut deleted = 0;
-    let sample = sample::sample(container, cancel, &mut |record| {
+    let deleted = Cell::new(0);
+    let read = Cell::new(0);
+    let mut take = |record: &Record| {
         let in_file = record.text();
         // A bulk change reads all of a record to tell how it looks, into memory of its own.
         // So its place is there before.
@@ -386,7 +426,7 @@ fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Pr
             look(laid, record, cancel)?
         };
         if now.as_ref().is_some_and(|now| now.mark == Mark::Deleted) {
-            deleted += 1;
+            deleted.set(deleted.get() + 1);
             return Ok(());
         }
         let bytes = container.bytes();
@@ -410,12 +450,24 @@ fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Pr
         };
         let memory = held.memory(&mut own, text.range().len());
         read_text(source, text, memory, cancel)?;
+        read.set(read.get() + text.len());
         tree.add(memory, cancel)
-    })?;
+    };
+    let sample = sample::sample(container, cancel, &mut take)?;
+    let mut sampled = sample.sampled - deleted.get();
+    if let Some(most) = beside.filter(|_| !sample.whole) {
+        let before = read.get();
+        let records = usize::try_from(most.records).unwrap_or(usize::MAX);
+        for record in laid.changed_alone(records, cancel)? {
+            take(&record)?;
+            if read.get() - before >= most.bytes {
+                break;
+            }
+        }
+    }
     // What follows takes time and reads no records.
     drop((own, awake));
     let new = laid.inserted(cancel)?;
-    let mut sampled = sample.sampled - deleted;
     let has_room = sampled + new.len() as u64 <= SAMPLE_MAX_RECORDS;
     let is_whole = sample.whole && (new.is_empty() || has_room);
     if is_whole {
@@ -424,6 +476,18 @@ fn taken(container: &dyn Container, laid: &dyn Laid, how: Walk<'_>) -> Result<Pr
             sizes.push(new.text.len() as u64);
             if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
                 tree.add(&new.text, cancel)?;
+            }
+        }
+    } else if beside.is_some() {
+        // They are in memory, so all of them can be looked at.
+        for new in new {
+            if new.text.len() as u64 <= TESTED_RECORD_MAX_BYTES {
+                tree.add(&new.text, cancel)?;
+            }
+        }
+        if !sample.whole {
+            for made in laid.made_by_bulks(cancel)? {
+                tree.add(&made, cancel)?;
             }
         }
     }

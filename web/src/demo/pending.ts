@@ -706,7 +706,9 @@ export class DemoPending {
         const number = cursor.id === null ? this.#numberOf(file, path, rows, row.key) : null;
         return [{ id: row.id, number, ...sampleOf(row.record.text, action, fields) }];
       });
-    return { count: set.size, complete: count.freeze() !== null, samples };
+    const complete = count.freeze() !== null;
+    const isLimited = complete && action.op !== 'delete';
+    return { count: set.size, complete, ...(isLimited && { tooLarge: count.large }), samples };
   }
 }
 
