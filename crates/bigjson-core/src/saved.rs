@@ -11,6 +11,7 @@
 //! The 16 hex digits are the first 8 bytes of the SHA-256 of the container path,
 //! written as in the protocol (`[]` for the file itself).
 
+use std::cell::Cell;
 use std::fs::{self, DirBuilder, DirEntry, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
@@ -776,6 +777,14 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// How long [`patiently`] tries again.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+thread_local! {
+    /// What is left of the time that all calls in [`with_one_patience`] have together.
+    static PATIENCE_LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
 /// Renames or deletes a file. On Windows another program that has it open for a moment is a
 /// reason to try again for a second: a virus scanner looks into each new file.
 ///
@@ -783,16 +792,45 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 ///
 /// Those of `action`, the last time.
 pub fn patiently<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
-    const PATIENCE: Duration = Duration::from_secs(1);
+    patiently_while(is_held, action)
+}
+
+fn patiently_while<T>(
+    is_held: impl Fn(&io::Error) -> bool,
+    action: impl Fn() -> io::Result<T>,
+) -> io::Result<T> {
+    let shared = PATIENCE_LEFT.get();
+    let most = shared.unwrap_or(PATIENCE);
     let begun = Instant::now();
-    loop {
+    let mut has_waited = false;
+    let done = loop {
         match action() {
-            Err(error) if is_held(&error) && begun.elapsed() < PATIENCE => {
+            Err(error) if is_held(&error) && begun.elapsed() < most => {
+                has_waited = true;
                 std::thread::sleep(Duration::from_millis(20));
             }
-            done => return done,
+            done => break done,
+        }
+    };
+    if has_waited && shared.is_some() {
+        PATIENCE_LEFT.set(Some(most.saturating_sub(begun.elapsed())));
+    }
+    done
+}
+
+/// Runs `work`, in which all calls of [`patiently`] on this thread wait for a second
+/// together, and not each of them. For many files, one after another, while somebody waits.
+pub fn with_one_patience<T>(work: impl FnOnce() -> T) -> T {
+    /// Puts back what was there, also after a panic: the thread goes on to other work.
+    struct Before(Option<Duration>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            PATIENCE_LEFT.set(self.0);
         }
     }
+    let before = Before(PATIENCE_LEFT.get());
+    PATIENCE_LEFT.set(Some(before.0.unwrap_or(PATIENCE)));
+    work()
 }
 
 /// Access denied, a sharing violation or a lock violation. The first can have other reasons.
@@ -946,6 +984,45 @@ mod tests {
         save(b"new").expect("it waits, and writes");
         reader.join().expect("it ends");
         assert!(fs::read(&path).expect("it is there").starts_with(b"new"));
+    }
+
+    /// Each of these files stays open in another program.
+    #[test]
+    fn many_files_wait_for_one_time_together() {
+        let held = || {
+            let tries = Cell::new(0);
+            let done: io::Result<()> = patiently_while(
+                |_| true,
+                || {
+                    tries.set(tries.get() + 1);
+                    Err(io::ErrorKind::PermissionDenied.into())
+                },
+            );
+            done.expect_err("it is held");
+            tries.get()
+        };
+        let tries: Vec<u32> = with_one_patience(|| (0..12).map(|_| held()).collect());
+        // The first one takes all of the time, and the others are still tried.
+        assert!(tries[0] > 1, "{tries:?}");
+        assert_eq!(tries[1..], [1; 11]);
+        // After it each has its own again, also when it has ended with a panic.
+        let panic = std::panic::catch_unwind(|| with_one_patience(|| panic!("on purpose")));
+        assert!(panic.is_err());
+        assert_eq!(PATIENCE_LEFT.get(), None);
+        assert!(held() > 1);
+    }
+
+    /// Only waiting counts, however long the work itself takes.
+    #[test]
+    fn what_is_not_held_takes_nothing_of_the_time() {
+        with_one_patience(|| {
+            let slow = || {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(())
+            };
+            patiently(slow).expect("it is done");
+            assert_eq!(PATIENCE_LEFT.get(), Some(PATIENCE));
+        });
     }
 
     #[test]
