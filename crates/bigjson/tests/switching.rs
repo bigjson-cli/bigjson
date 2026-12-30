@@ -2367,7 +2367,8 @@ fn a_new_session_gets_a_copy_of_what_lies_in_the_cache() {
     let place = place.stop();
     let one = folder_of(&place, "one");
     let state = fs::read_to_string(one.join("session.jsonl")).expect("a state");
-    let text = |path: &str| json!(path).to_string();
+    // Without the quotes: on Windows the whole path has something in front.
+    let text = |path: &str| json!(path).to_string().trim_matches('"').to_owned();
     let sent = shown_path(&sent);
     assert!(state.contains(&text(&given)), "{state}");
     let state = state.replace(&text(&given), &text(&sent));

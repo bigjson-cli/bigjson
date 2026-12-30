@@ -272,6 +272,11 @@ fn a_link_in_the_cache_is_named_once_in_the_terminal() {
 
 // ------------------------------------------------------------------ sessions
 
+/// A path of a state as the user sees it.
+fn shown(path: &Value) -> Value {
+    json!(shown_path(Path::new(path.as_str().expect("a path"))))
+}
+
 #[test]
 fn a_session_is_made_and_found_again() {
     let place = Place::new();
@@ -307,7 +312,8 @@ fn a_session_is_made_and_found_again() {
     assert_eq!(hello["session"]["folder"], shown_path(&folder));
     assert_eq!(all_in(&folder).len(), 1);
     // The project around it can be moved.
-    assert_eq!(state_in(&all_in(&folder)[0])["files"][0]["path"], path);
+    let kept = state_in(&all_in(&folder)[0])["files"][0]["path"].clone();
+    assert_eq!(shown(&kept), path);
     // Without a name it only says where they are.
     let server = server.stop().start(&["--session-dir", "new"]);
     assert!(server.path("new").is_dir());
@@ -360,7 +366,13 @@ fn sources_go_into_the_session() {
         place = server.stop();
         let state = state(&place);
         let origins: Vec<_> = (0..4)
-            .map(|at| state["files"][at]["origin"].clone())
+            .map(|at| {
+                let mut origin = state["files"][at]["origin"].clone();
+                if let Some(path) = origin.get_mut("path") {
+                    *path = shown(path);
+                }
+                origin
+            })
             .collect();
         let named = json!({ "from": "manifest", "path": manifest });
         let wanted = [

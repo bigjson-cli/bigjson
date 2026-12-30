@@ -728,6 +728,7 @@ pub(super) mod tests {
         let gate = Gate::new();
         let hooks = Hooks {
             save_watch: Some(Arc::new(Hangs(step, gate.clone()))),
+            save_is_tried: Some(true),
             ..Hooks::default()
         };
         let arguments = ["bigjson", "--port", "0", "a.jsonl"];

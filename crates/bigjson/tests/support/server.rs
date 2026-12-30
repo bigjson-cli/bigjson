@@ -93,7 +93,12 @@ impl Place {
         self.try_start_as_given(&[port, args].concat(), hooks)
     }
 
+    /// Save is on, also where the program has it switched off.
     pub fn try_start_as_given(self, args: &[&str], hooks: Hooks) -> Result<Server, StartError> {
+        let hooks = Hooks {
+            save_is_tried: hooks.save_is_tried.or(Some(true)),
+            ..hooks
+        };
         let all = [&["bigjson"], args].concat();
         let options = Options::try_parse_from(all).expect("the options are right");
         let runtime = runtime().expect("a runtime");

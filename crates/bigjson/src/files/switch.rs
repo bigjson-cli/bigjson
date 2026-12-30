@@ -785,6 +785,7 @@ mod tests {
             let hooks = Hooks {
                 no_watcher: true,
                 save_watch: Some(Arc::clone(&disk) as Arc<dyn SaveWatch>),
+                save_is_tried: Some(true),
                 ..Hooks::default()
             };
             let path = folder.path().join("a.jsonl");

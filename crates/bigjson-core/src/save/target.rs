@@ -990,7 +990,9 @@ mod tests {
         assert_eq!(mode(&link), mode(&plain));
     }
 
-    /// Its folder was moved away. Nobody has put another file there.
+    /// Its folder was moved away. Nobody has put another file there. On Windows a file that is
+    /// open stays.
+    #[cfg(not(windows))]
     #[test]
     fn a_new_file_that_is_gone() {
         let folder = tempfile::tempdir().expect("a temporary folder");

@@ -1410,7 +1410,10 @@ fn a_list_that_is_too_small_gives_its_turn_back() {
             assert_eq!(answer["code"], "container_gone", "{answer}");
         }
     }
-    tab.indexed(&file);
+    // It can have come to the end before there was a tab.
+    if file["records"].is_null() {
+        tab.indexed(&file);
+    }
     ready(&mut tab, &file, &lists[3]);
     for container in &lists[..3] {
         let list = indexes_that(&mut tab, &file, container, "its size", |list| {

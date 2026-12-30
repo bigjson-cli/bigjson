@@ -156,7 +156,8 @@ fn the_bytes_on_the_disk_stay_the_same() {
 
     let list = List {
         size: 636,
-        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 4)),
+        // Windows counts in steps of 100 ns.
+        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 400)),
         pieces: vec![piece],
     };
     let bytes = list.to_bytes(&seal);
@@ -165,7 +166,7 @@ fn the_bytes_on_the_disk_stay_the_same() {
         [hex(&head), hex(&bytes)],
         [
             "c200c284dd06e8374da09392b5ab9eb65bc9cde3a0b62c860c52ed9bc5c2a0a0".to_owned(),
-            "2a9d080bfdf4ea245a153e15d66a6f29bffde12f55d6127b736bc2f780809546".to_owned(),
+            "3edea95ee568ab907909ed5335afa0bc0760f80a8edc369105dea45068ffed9a".to_owned(),
         ]
     );
 
