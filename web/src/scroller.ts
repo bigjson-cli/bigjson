@@ -24,6 +24,7 @@ import { Scrollbar } from './scrollbar.ts';
 import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as reader from './texts/reader.ts';
+import { Touch } from './touch.ts';
 
 /** The height of a line that is not wrapped, as `--line` in tokens.css. */
 export const LINE = 22;
@@ -236,6 +237,7 @@ export class Scroller {
   /** The one way in which the records speak to a screen reader. */
   readonly #saidEl = h('div.said', { role: 'status' });
   readonly #bar: Scrollbar;
+  readonly #touch: Touch;
 
   #source: Source | null = null;
   #anchor: Anchor | null = null;
@@ -299,6 +301,12 @@ export class Scroller {
       tip: (fraction) => on.tip(fraction),
     });
     host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });
+    this.#touch = new Touch(host, {
+      moveBy: (pixels) => this.moveBy(pixels),
+      stop: () => {
+        this.#wheel = 0;
+      },
+    });
     // What was about to be said would come into the filter or a dialog.
     host.addEventListener('focusout', () => this.#hush());
     // Anywhere on the page: "Go to" has a field of its own.
@@ -379,6 +387,7 @@ export class Scroller {
     keepRows: boolean,
   ): void {
     this.#hush();
+    this.#touch.stop();
     this.#source = source;
     this.#search = null;
     this.#again = null;
