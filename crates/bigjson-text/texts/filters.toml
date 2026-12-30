@@ -46,7 +46,7 @@ text = "This filter has more than {max:plain} regular expressions"
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = '"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract'
+text = '"{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract.'
 
 [hyphen_in_name]
 kind = "error"
@@ -70,7 +70,7 @@ text = 'Missing "{sign}"'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = "This condition is nested too deeply"
+text = "This filter has too many levels"
 
 [unmatched_parenthesis]
 kind = "error"
@@ -82,7 +82,7 @@ text = 'This ")" has no matching "("'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = 'Unknown operator "{source}".'
+text = 'Unknown operator "{source}"'
 
 [unknown_operator_meant]
 kind = "error"
@@ -106,13 +106,13 @@ text = 'Expected "and" or "or" before "{source}"'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = '"{name}" needs text, use "matches" for a pattern'
+text = '"{name}" needs a text. Use "matches" for a regular expression.'
 
 [matches_needs_pattern]
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = '"matches" needs a pattern such as /time ?out/i'
+text = '"matches" needs a regular expression such as /time ?out/i'
 
 [expected_kind_after]
 kind = "error"
@@ -124,7 +124,7 @@ text = 'Expected a type or format after "{after}"'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = 'Unknown type "{name}".'
+text = 'Unknown type "{name}"'
 
 [unknown_type_meant]
 kind = "error"
@@ -154,7 +154,7 @@ text = '"{source}" is not a real date'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = 'Unknown field "{source}". Use {known}'
+text = 'Unknown field "{source}". Use {known}.'
 
 [only_in_items]
 kind = "error"
@@ -172,7 +172,7 @@ text = 'Expected a value after "{before}"'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = 'Unknown function "{source}".'
+text = 'Unknown function "{source}"'
 
 [unknown_function_meant]
 kind = "error"
@@ -244,7 +244,7 @@ text = "This regular expression is not valid"
 kind = "error"
 code = "regex"
 where = "under the filter field"
-text = 'The flag "{flag}" is not supported. Use i, m, s or x'
+text = 'The flag "{flag}" is not supported. Use i, m, s or x.'
 
 [look_around]
 kind = "error"
@@ -366,17 +366,17 @@ text = "text in upper case"
 [some_element]
 kind = "part"
 where = "beside an offer of the completion"
-text = "some element passes"
+text = "some item passes"
 
 [every_element]
 kind = "part"
 where = "beside an offer of the completion"
-text = "every element passes"
+text = "every item passes"
 
 [how_many_elements]
 kind = "part"
 where = "beside an offer of the completion"
-text = "how many elements pass"
+text = "how many items pass"
 
 [adds_up]
 kind = "part"
@@ -401,12 +401,12 @@ text = "the JSON inside a text"
 [false_for_broken]
 kind = "part"
 where = "beside an offer of the completion"
-text = "false for broken lines"
+text = "false for broken records"
 
 [member_name]
 kind = "part"
 where = "beside an offer of the completion"
-text = "name of the member"
+text = "the key, in an object"
 
 [whole_record]
 kind = "part"

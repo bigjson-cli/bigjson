@@ -106,7 +106,7 @@ test('follows a growing file', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [path] }));
   await expect(page.locator('#st-records')).toHaveText('2,000 records');
   appendFileSync(path, [1, 2, 3, 4, 5].map((n) => `{"appended":${n}}\n`).join(''));
-  await expect(page.locator('.toast')).toHaveText('5 records were added.');
+  await expect(page.locator('.toast')).toHaveText('5 records were added');
   await expect(page.locator('#st-records')).toHaveText('2,005 records');
   await page.locator('#viewport').focus();
   await page.keyboard.press('End');
@@ -121,7 +121,7 @@ test('reloads a replaced file', async ({ page, run }, testInfo) => {
   appendFileSync(other, '{"replaced":"yes"}\n{"replaced":"also"}\n');
   renameSync(other, path);
   const banner = page.locator('.banner.disk');
-  await expect(banner).toContainText('This file changed on disk.');
+  await expect(banner).toContainText('This file changed on the disk. Reload it to see the new content.');
   await banner.getByRole('button', { name: 'Reload' }).click();
   await expect(record(page, '1')).toContainText('"replaced":"yes"');
   await expect(page.locator('#st-records')).toHaveText('2 records');

@@ -92,6 +92,7 @@ clearing
 clears
 click
 closing
+collapsed
 colors
 columns
 combine
@@ -114,7 +115,6 @@ control
 copied
 copies
 copying
-could
 count
 counted
 counting
@@ -180,6 +180,7 @@ excel
 existence
 exists
 exit
+expanded
 expected
 exported
 exporting
@@ -204,7 +205,6 @@ flag
 flatmap
 fn
 focus
-folded
 folders
 followed
 follows
@@ -581,7 +581,6 @@ typeof
 types
 unchanged
 unexpected
-unfolded
 unknown
 unless
 until

@@ -84,13 +84,13 @@ fn a_wrong_query_is_refused_before_a_file_is_made() {
         (
             "jsonl",
             "$.filter(a)\n .map(r => x)",
-            "Unknown name \"x\".",
+            "Unknown name \"x\"",
             Some((23, 24)),
         ),
         (
             "csv",
             "$.map(r => r.n)",
-            "A table needs a query that ends in {…} with fixed names.",
+            "A table needs a query that ends in {…} with fixed names",
             Some((2, 5)),
         ),
         (
@@ -780,7 +780,7 @@ fn a_query_is_analysed() {
     );
     assert_eq!(
         answer["error"]["message"],
-        "A table needs a query that ends in {…} with fixed names."
+        "A table needs a query that ends in {…} with fixed names"
     );
     assert_eq!(
         (&answer["error"]["start"], &answer["error"]["end"]),

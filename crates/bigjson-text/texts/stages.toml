@@ -3,7 +3,7 @@
 [chain_too_deep]
 kind = "error"
 code = "stage_refused"
-text = "A chain has at most {max:plain} stages"
+text = "Stages can be at most {max:plain} deep"
 
 [too_many_stages]
 kind = "error"
@@ -58,15 +58,15 @@ text = "The filters of these stages are too long together"
 [too_long_for_one_filter]
 kind = "error"
 code = "filter"
-text = "This chain is too long for one filter"
+text = "These stages are too long for one filter"
 
 [the_rest]
-kind = "label"
+kind = "part"
 where = "in the tree, the rest below its counterpart"
 text = "the rest"
 
 [rest_of]
-kind = "label"
+kind = "part"
 where = "a stage with no name that is the rest of another"
 text = "the rest of {other}"
 
@@ -80,7 +80,7 @@ text = "The filter of this stage was changed in another tab"
 
 [file_changed]
 kind = "notification"
-text = "The stages of this list are gone: the file has changed."
+text = "The stages of this list are gone: the file has changed"
 
 [deleted_elsewhere]
 kind = "notification"
@@ -109,17 +109,17 @@ text = "Without a name it is shown by its filter"
 [below_one]
 kind = "warning"
 where = "a delete of a stage with one below"
-text = "The stage below it is deleted too."
+text = "The stage below it is deleted too"
 
 [below_many]
 kind = "warning"
 where = "the same with more below"
-text = "The {count:number} stages below it are deleted too."
+text = "The {count:number} stages below it are deleted too"
 
 [gone_then_file_stays]
 kind = "warning"
 where = "the same, after what is deleted with it"
-text = "{gone:text} The file stays as it is."
+text = "{gone:text}. The file stays as it is."
 
 [delete_title]
 kind = "question"
@@ -127,7 +127,7 @@ where = "the name of the dialog that deletes a stage"
 text = "Delete {label}?"
 
 [delete_before]
-kind = "question"
+kind = "title"
 where = "before the name in the heading of that dialog"
 text = "Delete "
 

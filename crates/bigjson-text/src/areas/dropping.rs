@@ -8,14 +8,14 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// error: The connection to bigjson was lost during the copy.
-pub static CONNECTION_LOST: Text = Text::fixed("The connection to bigjson was lost during the copy.");
+/// error: The connection to bigjson was lost during the copy
+pub static CONNECTION_LOST: Text = Text::fixed("The connection to bigjson was lost during the copy");
 
-/// hint: Changes go to the copy, not to your file.
-pub static COPY_NOTE: Text = Text::fixed("Changes go to the copy, not to your file.");
+/// hint: Changes go to the copy, not to your file
+pub static COPY_NOTE: Text = Text::fixed("Changes go to the copy, not to your file");
 
-/// error: The copy was stopped.
-pub static COPY_STOPPED: Text = Text::fixed("The copy was stopped.");
+/// error: The copy was stopped
+pub static COPY_STOPPED: Text = Text::fixed("The copy was stopped");
 
 /// status: Copying…
 pub static COPYING: Text = Text::fixed("Copying…");
@@ -29,14 +29,14 @@ pub static FOUND: Text = Text::fixed("Found: ");
 /// reader: Full path
 pub static FULL_PATH: Text = Text::fixed("Full path");
 
-/// status: Locating {name} on disk…
-pub fn locating(name: impl Display) -> Text { Text::made(format!("Locating {name} on disk…")) }
+/// status: Locating {name} on the disk…
+pub fn locating(name: impl Display) -> Text { Text::made(format!("Locating {name} on the disk…")) }
 
 /// action: None of these
 pub static NONE_OF_THESE: Text = Text::fixed("None of these");
 
-/// error: Could not find this file. Browsers do not reveal where a dropped file lives.
-pub static NOT_FOUND: Text = Text::fixed("Could not find this file. Browsers do not reveal where a dropped file lives.");
+/// error: This file cannot be found. Browsers do not reveal where a dropped file lives.
+pub static NOT_FOUND: Text = Text::fixed("This file cannot be found. Browsers do not reveal where a dropped file lives.");
 
 /// action: Not this file
 pub static NOT_THIS_FILE: Text = Text::fixed("Not this file");
@@ -59,8 +59,8 @@ pub fn opening_path(path: impl Display) -> Text { Text::made(format!("Opening {p
 /// placeholder: Paste its full path
 pub static PATH_PLACEHOLDER: Text = Text::fixed("Paste its full path");
 
-/// error: bigjson refused the copy (status {status:plain}).
-pub fn refused(status: u64) -> Text { Text::made(format!("bigjson refused the copy (status {status}).")) }
+/// error: bigjson refused the copy (status {status:plain})
+pub fn refused(status: u64) -> Text { Text::made(format!("bigjson refused the copy (status {status})")) }
 
-/// question: Several files fit. Choose one:
-pub static SEVERAL_FIT: Text = Text::fixed("Several files fit. Choose one:");
+/// question: Several files fit. Which one is it?
+pub static SEVERAL_FIT: Text = Text::fixed("Several files fit. Which one is it?");

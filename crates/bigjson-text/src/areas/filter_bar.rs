@@ -26,14 +26,14 @@ pub static ALSO_IPV4: Text = Text::fixed("also ipv4, json, int");
 /// help: also uuid, date-time, url
 pub static ALSO_UUID: Text = Text::fixed("also uuid, date-time, url");
 
-/// help: any element
-pub static ANY_ELEMENT: Text = Text::fixed("any element");
+/// help: any item
+pub static ANY_ELEMENT: Text = Text::fixed("any item");
 
 /// help: anywhere in the record
 pub static ANYWHERE: Text = Text::fixed("anywhere in the record");
 
-/// status: applying…
-pub static APPLYING: Text = Text::fixed("applying…");
+/// status: Applying…
+pub static APPLYING: Text = Text::fixed("Applying…");
 
 /// help: Arrays
 pub static ARRAYS: Text = Text::fixed("Arrays");
@@ -44,8 +44,8 @@ pub fn at_column(column: u64, message: impl Display) -> Text { Text::made(format
 /// error: {message} (line {line:plain}, column {column:plain})
 pub fn at_line_column(column: u64, line: u64, message: impl Display) -> Text { Text::made(format!("{message} (line {line}, column {column})")) }
 
-/// help: broken lines
-pub static BROKEN_LINES: Text = Text::fixed("broken lines");
+/// help: broken records
+pub static BROKEN_LINES: Text = Text::fixed("broken records");
 
 /// help: Calculate and names
 pub static CALCULATE_AND_NAMES: Text = Text::fixed("Calculate and names");
@@ -53,8 +53,8 @@ pub static CALCULATE_AND_NAMES: Text = Text::fixed("Calculate and names");
 /// action: Clear history
 pub static CLEAR_HISTORY: Text = Text::fixed("Clear history");
 
-/// hint: Click to use, Shift-click to add with "and"
-pub static CLICK_TO_USE: Text = Text::fixed("Click to use, Shift-click to add with \"and\"");
+/// hint: Click to use it. Shift click to add it with "and".
+pub static CLICK_TO_USE: Text = Text::fixed("Click to use it. Shift click to add it with \"and\".");
 
 /// help: Combine
 pub static COMBINE: Text = Text::fixed("Combine");
@@ -92,14 +92,14 @@ pub static FORMATS: Text = Text::fixed("Formats");
 /// help: group
 pub static GROUPED: Text = Text::fixed("group");
 
-/// empty: Filters you use appear here.
-pub static HISTORY_EMPTY: Text = Text::fixed("Filters you use appear here.");
+/// empty: Filters you use appear here
+pub static HISTORY_EMPTY: Text = Text::fixed("Filters you use appear here");
 
 /// help: holds this value
 pub static HOLDS_THIS_VALUE: Text = Text::fixed("holds this value");
 
-/// help: how many elements
-pub static HOW_MANY_ELEMENTS: Text = Text::fixed("how many elements");
+/// help: how many items
+pub static HOW_MANY_ELEMENTS: Text = Text::fixed("how many items");
 
 /// help: icontains ignores case
 pub static ICONTAINS_IGNORES_CASE: Text = Text::fixed("icontains ignores case");
@@ -113,8 +113,8 @@ pub static KEEP_AT_TOP: Text = Text::fixed("Keep at the top");
 /// hint: Make this filter a stage (N)
 pub static MAKE_STAGE: Text = Text::fixed("Make this filter a stage (N)");
 
-/// status: {count:number} match · {share:percent2}
-pub fn matches(count: u64, share: f64) -> Text { let count = format::number(count); let share = format::percent2(share); Text::made(format!("{count} match · {share}")) }
+/// status: {count:match} · {share:percent2}
+pub fn matches(count: u64, share: f64) -> Text { let count = format::counted(count, "match", "matches"); let share = format::percent2(share); Text::made(format!("{count} · {share}")) }
 
 /// action: …
 pub static MIDDLE_STAGES: Text = Text::fixed("…");
@@ -122,20 +122,20 @@ pub static MIDDLE_STAGES: Text = Text::fixed("…");
 /// reader: {count:number} more stages
 pub fn more_stages(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} more stages")) }
 
-/// help: the name, in an object
-pub static NAME_IN_OBJECT: Text = Text::fixed("the name, in an object");
+/// help: the key, in an object
+pub static NAME_IN_OBJECT: Text = Text::fixed("the key, in an object");
 
 /// help: none of these
 pub static NONE_OF_THESE: Text = Text::fixed("none of these");
 
-/// error: The filter was not applied: the connection to bigjson was lost.
-pub static NOT_APPLIED_LOST: Text = Text::fixed("The filter was not applied: the connection to bigjson was lost.");
+/// error: The filter was not applied: the connection to bigjson was lost
+pub static NOT_APPLIED_LOST: Text = Text::fixed("The filter was not applied: the connection to bigjson was lost");
 
 /// error: The filter was not applied, because the records were opened again. Press Enter to apply it.
 pub static NOT_APPLIED_REOPENED: Text = Text::fixed("The filter was not applied, because the records were opened again. Press Enter to apply it.");
 
-/// error: The filter was not removed: the connection to bigjson was lost.
-pub static NOT_REMOVED_LOST: Text = Text::fixed("The filter was not removed: the connection to bigjson was lost.");
+/// error: The filter was not removed: the connection to bigjson was lost
+pub static NOT_REMOVED_LOST: Text = Text::fixed("The filter was not removed: the connection to bigjson was lost");
 
 /// error: The filter was not removed, because the records were opened again. Press Enter to remove it.
 pub static NOT_REMOVED_REOPENED: Text = Text::fixed("The filter was not removed, because the records were opened again. Press Enter to remove it.");
@@ -143,8 +143,8 @@ pub static NOT_REMOVED_REOPENED: Text = Text::fixed("The filter was not removed,
 /// help: numbers, with spaces around the minus
 pub static NUMBERS_WITH_MINUS: Text = Text::fixed("numbers, with spaces around the minus");
 
-/// help: one element, both
-pub static ONE_ELEMENT_BOTH: Text = Text::fixed("one element, both");
+/// help: one item, both
+pub static ONE_ELEMENT_BOTH: Text = Text::fixed("one item, both");
 
 /// help: one of these
 pub static ONE_OF_THESE: Text = Text::fixed("one of these");
@@ -152,8 +152,8 @@ pub static ONE_OF_THESE: Text = Text::fixed("one of these");
 /// help: opposite
 pub static OPPOSITE: Text = Text::fixed("opposite");
 
-/// placeholder: Filter records, e.g. level == "error" and latency_ms > 500
-pub static PLACEHOLDER: Text = Text::fixed("Filter records, e.g. level == \"error\" and latency_ms > 500");
+/// placeholder: Filter records, such as level == "error" and latency_ms > 500
+pub static PLACEHOLDER: Text = Text::fixed("Filter records, such as level == \"error\" and latency_ms > 500");
 
 /// help: present, but null
 pub static PRESENT_BUT_NULL: Text = Text::fixed("present, but null");
@@ -197,8 +197,8 @@ pub fn so_far(count: u64) -> Text { let count = format::number(count); Text::mad
 /// reader: Stages between
 pub static STAGES_BETWEEN: Text = Text::fixed("Stages between");
 
-/// reader: Star
-pub static STAR: Text = Text::fixed("Star");
+/// reader: Add star
+pub static STAR: Text = Text::fixed("Add star");
 
 /// reader: Filter syntax
 pub static SYNTAX: Text = Text::fixed("Filter syntax");

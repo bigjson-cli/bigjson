@@ -26,8 +26,8 @@ pub fn bulk_rename(count: u64, name: impl Display, path: impl Display) -> Text {
 /// label: Set {path:apart} to {value:apart} in {count:record} where
 pub fn bulk_set(count: u64, path: impl Display, value: impl Display) -> Text { let count = format::counted(count, "record", "records"); let path = format!("\u{2068}{path}\u{2069}"); let value = format!("\u{2068}{value}\u{2069}"); Text::made(format!("Set {path} to {value} in {count} where")) }
 
-/// warning: This file changed on disk. Its pending changes cannot be applied to it.
-pub static CANNOT_BE_APPLIED: Text = Text::fixed("This file changed on disk. Its pending changes cannot be applied to it.");
+/// warning: This file changed on the disk. Its pending changes cannot be applied to it.
+pub static CANNOT_BE_APPLIED: Text = Text::fixed("This file changed on the disk. Its pending changes cannot be applied to it.");
 
 /// action: Changes
 pub static CHANGES: Text = Text::fixed("Changes");
@@ -59,8 +59,8 @@ pub static DISCARD_AND_RELOAD: Text = Text::fixed("Discard changes and reload");
 /// action: Discard changes and switch
 pub static DISCARD_AND_SWITCH: Text = Text::fixed("Discard changes and switch");
 
-/// warning: This discards {count:change} to {file:apart}. The file on disk stays as it is.
-pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format::counted(count, "pending change", "pending changes"); let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("This discards {count} to {file}. The file on disk stays as it is.")) }
+/// warning: This discards {count:change} to {file:apart}. The file on the disk stays as it is.
+pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format::counted(count, "pending change", "pending changes"); let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("This discards {count} to {file}. The file on the disk stays as it is.")) }
 
 /// question: Discard all changes?
 pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
@@ -77,8 +77,8 @@ pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");
 /// notification: The export was stopped. Start it again.
 pub static EXPORT_STOPPED: Text = Text::fixed("The export was stopped. Start it again.");
 
-/// hint: The files on disk stay as they are
-pub static FILES_STAY: Text = Text::fixed("The files on disk stay as they are");
+/// hint: The files on the disk stay as they are
+pub static FILES_STAY: Text = Text::fixed("The files on the disk stay as they are");
 
 /// hint: Go to this record
 pub static GO_TO_RECORD: Text = Text::fixed("Go to this record");
@@ -92,8 +92,8 @@ pub fn key_renamed(path: impl Display) -> Text { let path = format!("\u{2068}{pa
 /// warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file.
 pub fn late_changes(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Another program still writes to the old {file}. What it writes is not in the saved file.")) }
 
-/// warning: It has {count:change}. It will be lost. The file on disk stays as it is. | It has {count:change}. They will be lost. The file on disk stays as it is.
-pub fn lost_but_not_the_file(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "pending change", "pending changes"); if is_one { Text::made(format!("It has {count}. It will be lost. The file on disk stays as it is.")) } else { Text::made(format!("It has {count}. They will be lost. The file on disk stays as it is.")) } }
+/// warning: It has {count:change}. It will be lost. The file on the disk stays as it is. | It has {count:change}. They will be lost. The file on the disk stays as it is.
+pub fn lost_but_not_the_file(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "pending change", "pending changes"); if is_one { Text::made(format!("It has {count}. It will be lost. The file on the disk stays as it is.")) } else { Text::made(format!("It has {count}. They will be lost. The file on the disk stays as it is.")) } }
 
 /// warning: {count:change} in {files:file} will be lost
 pub fn lost_in_files(count: u64, files: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); let files = format::counted(files, "file", "files"); Text::made(format!("{count} in {files} will be lost")) }
@@ -200,11 +200,11 @@ pub static SWITCH_ANYWAY: Text = Text::fixed("Switch anyway");
 /// question: Switch anyway?
 pub static SWITCH_ANYWAY_TITLE: Text = Text::fixed("Switch anyway?");
 
-/// title: A file is being saved
-pub static SWITCH_WHILE_SAVING: Text = Text::fixed("A file is being saved");
+/// question: Stop the save and switch?
+pub static SWITCH_WHILE_SAVING: Text = Text::fixed("Stop the save and switch?");
 
-/// title: There are pending changes
-pub static SWITCH_WITH_CHANGES: Text = Text::fixed("There are pending changes");
+/// question: Discard the changes and switch?
+pub static SWITCH_WITH_CHANGES: Text = Text::fixed("Discard the changes and switch?");
 
 /// action: Undo
 pub static UNDO: Text = Text::fixed("Undo");

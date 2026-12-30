@@ -104,7 +104,7 @@ text = "Expand all"
 [depth]
 kind = "reader"
 where = "name of the buttons 1, 2, 3 and All"
-text = "How deep records open"
+text = "Expand levels"
 
 [all_levels]
 kind = "action"
@@ -113,7 +113,7 @@ text = "All"
 
 [colours]
 kind = "action"
-text = "Colours"
+text = "Colors"
 
 [wrap]
 kind = "action"
@@ -140,7 +140,7 @@ text = "Open files…"
 [or_run]
 kind = "empty"
 where = "before the command that opens a file"
-text = "or run:"
+text = "Or run:"
 
 [go_to_record]
 kind = "hint"

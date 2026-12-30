@@ -28,7 +28,7 @@ code = "internal"
 text = "The download cannot be offered: {reason:system}"
 
 [file_name]
-kind = "label"
+kind = "part"
 text = "download"
 
 [no_space_for_download]
@@ -72,12 +72,12 @@ text = "{sentence}. Add --overwrite to replace it."
 
 [stopped_complete]
 kind = "status"
-text = "Stopped, but the new file is complete."
+text = "Stopped, but the new file is complete"
 
 [stopped_unsaid]
 kind = "status"
 where = "bigjson export after a signal"
-text = "Stopped."
+text = "Stopped"
 
 [stopped_nothing]
 kind = "status"
@@ -93,31 +93,31 @@ text = "The document is broken at offset {offset:number}: {reason:text}. What fo
 
 [wrote]
 kind = "notification"
-text = "Wrote {count:record}."
+text = "Exported {count:record}"
 
 [wrote_left_out]
 kind = "notification"
-text = "Wrote {count:record}. Left out {left:text}."
+text = "Exported {count:record}. Left out {left:text}."
 
 [wrote_left_out_both]
 kind = "notification"
-text = "Wrote {count:record}. Left out {broken:text} and {large:text}."
+text = "Exported {count:record}. Left out {broken:text} and {large:text}."
 
 [left_broken]
 kind = "part"
-one = "{count:number} broken one"
-other = "{count:number} broken ones"
+one = "{count:number} broken record"
+other = "{count:number} broken records"
 
 [left_large]
 kind = "part"
-one = "{count:number} that is too large or took too much work"
-other = "{count:number} that are too large or took too much work"
+one = "{count:record} that is too large or took too much work"
+other = "{count:record} that are too large or took too much work"
 
 [left_large_from]
 kind = "part"
 by = "count"
-one = "{count:number} that is too large or took too much work: it is record {first:number}"
-other = "{count:number} that are too large or took too much work: the first is record {first:number}"
+one = "{count:record} that is too large or took too much work: it is record {first:number}"
+other = "{count:record} that are too large or took too much work: the first is record {first:number}"
 
 [progress]
 kind = "status"
@@ -125,7 +125,7 @@ text = "Exporting {percent:plain}%"
 
 [out_dash]
 kind = "error"
-text = "--out: the export goes to standard output without --out. A file of this name is given as ./-"
+text = "--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -."
 
 [in_name]
 kind = "error"
@@ -164,7 +164,7 @@ text = "{name} is the file that is read. Choose another name."
 
 [out_nameless]
 kind = "error"
-text = "{name} leads to a file that has no name any more, so it cannot be replaced."
+text = "{name} leads to a file that has no name any more, so it cannot be replaced"
 
 [out_nameless_stdout]
 kind = "error"
@@ -172,7 +172,7 @@ text = "{name} leads to a file that has no name any more, so it cannot be replac
 
 [out_not_regular]
 kind = "error"
-text = "{name} is not a regular file, so it cannot be replaced."
+text = "{name} is not a regular file, so it cannot be replaced"
 
 [out_not_regular_stdout]
 kind = "error"

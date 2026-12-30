@@ -919,7 +919,7 @@ describe('the offers of the program', () => {
     const messageOf = (text: string) => analyzeQuery(text, 0, 'list', false, null).error?.message ?? '';
     const long = messageOf(`$.map(r => ${'n'.repeat(200_000)})`);
     expect(Array.from(long)).toHaveLength(299);
-    expect(long).toMatch(/^Unknown name "nnn[^…]*…n*"\.$/);
+    expect(long).toMatch(/^Unknown name "nnn[^…]*…n*"$/);
     expect(messageOf('$.map(r => \u0001)')).toBe(queries.unexpected('␁'));
     expect(messageOf('$.map(r => \x7f)')).toBe(queries.unexpected('␡'));
     expect(messageOf('$.map(r => \x85)')).toBe(queries.unexpected('\ufffd'));

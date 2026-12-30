@@ -22,8 +22,8 @@ export const bulkRename = (count: number, name: string, path: string): Text => m
 /** label: Set {path:apart} to {value:apart} in {count:record} where */
 export const bulkSet = (count: number, path: string, value: string): Text => made(`Set ${`\u2068${path}\u2069`} to ${`\u2068${value}\u2069`} in ${plural(count, 'record', 'records')} where`);
 
-/** warning: This file changed on disk. Its pending changes cannot be applied to it. */
-export const cannotBeApplied: Text = /* @__PURE__ */ made(`This file changed on disk. Its pending changes cannot be applied to it.`);
+/** warning: This file changed on the disk. Its pending changes cannot be applied to it. */
+export const cannotBeApplied: Text = /* @__PURE__ */ made(`This file changed on the disk. Its pending changes cannot be applied to it.`);
 
 /** action: Changes */
 export const changes: Text = /* @__PURE__ */ made(`Changes`);
@@ -55,8 +55,8 @@ export const discardAndReload: Text = /* @__PURE__ */ made(`Discard changes and 
 /** action: Discard changes and switch */
 export const discardAndSwitch: Text = /* @__PURE__ */ made(`Discard changes and switch`);
 
-/** warning: This discards {count:change} to {file:apart}. The file on disk stays as it is. */
-export const discardText = (count: number, file: string): Text => made(`This discards ${plural(count, 'pending change', 'pending changes')} to ${`\u2068${file}\u2069`}. The file on disk stays as it is.`);
+/** warning: This discards {count:change} to {file:apart}. The file on the disk stays as it is. */
+export const discardText = (count: number, file: string): Text => made(`This discards ${plural(count, 'pending change', 'pending changes')} to ${`\u2068${file}\u2069`}. The file on the disk stays as it is.`);
 
 /** question: Discard all changes? */
 export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
@@ -73,8 +73,8 @@ export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`
 /** notification: The export was stopped. Start it again. */
 export const exportStopped: Text = /* @__PURE__ */ made(`The export was stopped. Start it again.`);
 
-/** hint: The files on disk stay as they are */
-export const filesStay: Text = /* @__PURE__ */ made(`The files on disk stay as they are`);
+/** hint: The files on the disk stay as they are */
+export const filesStay: Text = /* @__PURE__ */ made(`The files on the disk stay as they are`);
 
 /** hint: Go to this record */
 export const goToRecord: Text = /* @__PURE__ */ made(`Go to this record`);
@@ -88,8 +88,8 @@ export const keyRenamed = (path: string): Text => made(`${`\u2068${path}\u2069`}
 /** warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file. */
 export const lateChanges = (file: string): Text => made(`Another program still writes to the old ${`\u2068${file}\u2069`}. What it writes is not in the saved file.`);
 
-/** warning: It has {count:change}. It will be lost. The file on disk stays as it is. | It has {count:change}. They will be lost. The file on disk stays as it is. */
-export const lostButNotTheFile = (count: number): Text => count === 1 ? made(`It has ${plural(count, 'pending change', 'pending changes')}. It will be lost. The file on disk stays as it is.`) : made(`It has ${plural(count, 'pending change', 'pending changes')}. They will be lost. The file on disk stays as it is.`);
+/** warning: It has {count:change}. It will be lost. The file on the disk stays as it is. | It has {count:change}. They will be lost. The file on the disk stays as it is. */
+export const lostButNotTheFile = (count: number): Text => count === 1 ? made(`It has ${plural(count, 'pending change', 'pending changes')}. It will be lost. The file on the disk stays as it is.`) : made(`It has ${plural(count, 'pending change', 'pending changes')}. They will be lost. The file on the disk stays as it is.`);
 
 /** warning: {count:change} in {files:file} will be lost */
 export const lostInFiles = (count: number, files: number): Text => made(`${plural(count, 'pending change', 'pending changes')} in ${plural(files, 'file', 'files')} will be lost`);
@@ -196,11 +196,11 @@ export const switchAnyway: Text = /* @__PURE__ */ made(`Switch anyway`);
 /** question: Switch anyway? */
 export const switchAnywayTitle: Text = /* @__PURE__ */ made(`Switch anyway?`);
 
-/** title: A file is being saved */
-export const switchWhileSaving: Text = /* @__PURE__ */ made(`A file is being saved`);
+/** question: Stop the save and switch? */
+export const switchWhileSaving: Text = /* @__PURE__ */ made(`Stop the save and switch?`);
 
-/** title: There are pending changes */
-export const switchWithChanges: Text = /* @__PURE__ */ made(`There are pending changes`);
+/** question: Discard the changes and switch? */
+export const switchWithChanges: Text = /* @__PURE__ */ made(`Discard the changes and switch?`);
 
 /** action: Undo */
 export const undo: Text = /* @__PURE__ */ made(`Undo`);
