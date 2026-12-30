@@ -47,9 +47,9 @@
 <svg class="i"><use href="#i-down"></use></svg></button>
   <i class="vr"></i>
   <span class="top-file">
-    <span class="top-path" title="/var/log/shop/events-2026-12.jsonl">
-<span class="dir" id="file-dir">/var/log/shop/</span>
-<strong id="file-name">events-2026-12.jsonl</strong></span>
+    <span class="top-path" title="/data/exports/users.jsonl">
+<span class="dir" id="file-dir">/data/exports/</span>
+<strong id="file-name">users.jsonl</strong></span>
     <span class="badge" id="file-format">JSONL</span>
   </span>
   <span class="grow"></span>
@@ -83,15 +83,15 @@
 <svg class="i"><use href="#i-plus"></use></svg></button></div>
 <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
 <ul aria-label="Files">
-<li class="listed file on nil">
-<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="One file always stays in view" aria-label="events-2026-12.jsonl in view">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="events-2026-12.jsonl in view">
 <i class="tick">
-<svg class="i"><use href="#i-check"></use></svg></i></button>
-<button class="pick open" type="button" title="In view" aria-current="true">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
 <span class="of-file" title="/var/log/shop/events-2026-12.jsonl">events-2026-12.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<small class="matches">0 match</small>
+<small class="matches">…</small>
 <small class="info">1,000,000 records · 560 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
 <button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
@@ -112,11 +112,11 @@
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close orders.json">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="listed file nil">
-<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="users.jsonl in view">
+<li class="listed file on nil">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="One file always stays in view" aria-label="users.jsonl in view">
 <i class="tick">
-<svg class="i"></svg></i></button>
-<button class="pick open" type="button" title="View only this file">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="Back to the 1 file before" aria-current="true">
 <span class="name">
 <span class="of-file" title="/data/exports/users.jsonl">users.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
@@ -147,124 +147,64 @@
     <div class="drop-hint">Drop files anywhere to open</div>
     <div class="side-head fields-head">
 <h2>Fields</h2>
-<span class="count" id="field-count">23</span></div>
+<span class="count" id="field-count">11</span></div>
     <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false" value="">
     <ul class="fields" id="fields">
 <li>
 <button class="field" type="button">
-<span class="path">ts</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">level</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">service</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">method</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">path</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">status</span>
+<span class="path">id</span>
 <span class="type">int</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">latency_ms</span>
-<span class="type mix">mix</span>
+<span class="path">name</span>
+<span class="type">str</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">bytes</span>
+<span class="path">email</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">country</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">created_at</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">last_seen</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">logins</span>
 <span class="type">int</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">user</span>
+<span class="path">flags</span>
 <span class="type">obj</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">user.id</span>
-<span class="type">str</span>
-<span class="share">≈98.7%</span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">user.email</span>
-<span class="type">str</span>
+<span class="path">flags.beta</span>
+<span class="type">bool</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">user.plan</span>
-<span class="type">str</span>
+<span class="path">flags.newsletter</span>
+<span class="type">bool</span>
 <span class="share"></span></button></li>
 <li>
 <button class="field" type="button">
-<span class="path">tags</span>
-<span class="type">arr</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">tags[]</span>
+<span class="path">referrer</span>
 <span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">msg</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">trace_id</span>
-<span class="type">str</span>
-<span class="share">≈82.8%</span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">items</span>
-<span class="type">arr</span>
-<span class="share">≈10.3%</span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">items[].sku</span>
-<span class="type">str</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">items[].qty</span>
-<span class="type">int</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">items[].price</span>
-<span class="type">num</span>
-<span class="share"></span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">error</span>
-<span class="type">obj</span>
-<span class="share">≈3.8%</span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">error.code</span>
-<span class="type">str</span>
-<span class="share">≈3.8%</span></button></li>
-<li>
-<button class="field" type="button">
-<span class="path">error.message</span>
-<span class="type">str</span>
-<span class="share">≈3.8%</span></button></li></ul>
+<span class="share">≈39.6%</span></button></li></ul>
   </aside>
 
   <main class="content" id="content" data-hover="1">
@@ -287,11 +227,11 @@
 <div class="place-line" id="place-line" hidden></div>
 <div class="filter-line" id="filter-line" data-hover="1">
 <span class="muted">Filter</span>
-<button class="filter-text" id="filter-applied" type="button" title="Edit the filter" data-hover="1"><span class="t-field">level</span><span> </span><span class="t-op">==</span><span> </span><span class="t-string" data-hover="1">"nothing"</span></button>
+<button class="filter-text" id="filter-applied" type="button" title="Edit the filter" data-hover="1"><span class="t-field">plan</span><span> </span><span class="t-op">==</span><span> </span><span class="t-string" data-hover="1">"nothing"</span></button>
 <button class="btn" id="filter-differs" type="button" hidden></button>
 <button class="icon-btn" id="filter-remove" type="button" aria-label="Remove the filter" title="Remove the filter">
 <svg class="i"><use href="#i-close"></use></svg></button></div></div>
-    <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 9;">
+    <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 6;">
 <div class="flow" style="transform: translateY(0px);">
 <div class="rows" role="list"></div>
 <div class="edge-note" hidden></div></div>
@@ -302,7 +242,7 @@
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div>
 <div class="nothing" role="status">
-<span>No record matches in events-2026-12.jsonl</span>
+<span>No record matches in users.jsonl</span>
 <button class="btn" type="button">Show all records</button></div></div>
     <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
   </main>
@@ -314,18 +254,18 @@
   <span class="st-group">
 <span id="st-format">JSONL</span>
 <i class="vr"></i>
-<span id="st-records">1,000,000 records</span>
+<span id="st-records">48,210 records</span>
 <i class="vr"></i>
-<span id="st-size">560 MB</span>
+<span id="st-size">19.0 MB</span>
 <i class="vr"></i>
 <span id="st-index">indexed</span></span>
   <span class="st-group st-filter" id="st-filter">
 <i class="vr"></i>
-<span id="st-count">0 matches · 0% · counted in 13.0 s</span>
+<span id="st-count">0 matches · 0% · counted in 1.3 s</span>
 <button id="st-cancel" hidden></button>
 <span hidden></span>
 <span id="st-from-index" hidden></span>
-<button id="st-index-hint" type="button">Index level</button></span>
+<button id="st-index-hint" type="button" hidden></button></span>
   <span class="st-group going" hidden role="status"></span><span class="grow"></span>
   <span class="st-group">
 <button id="st-position" title="Go to a record"></button></span>
