@@ -22,6 +22,9 @@ core::jsonl::cache::load af07c997cd85ae48
 core::jsonl::cache::read d729e3cbaf93ce5c
 core::jsonl::cache::save_in_cache 6da674a45e2fbf50
 core::pass::chunk::Job::whole 09d95321729e40fd
+core::saved::is_held ffe9202d86a9b1be
+core::saved::patiently_while 2dedbd4a4316898b
+core::saved::with_one_patience cfd580b057d6494f
 files::File::track 3996590300c71867
 files::Files::put_back bbda6c2362107606
 files::Files::read 2747895011ec2a64
@@ -37,7 +40,7 @@ files::indexes::File::want_indexes 661f1eb62d9b7f0d
 files::indexes::Files::are_proven 443012a8977997c2
 files::indexes::Files::begin_to_build aef778f1a02add30
 files::indexes::Files::build_has_failed b08b5d8970df6451
-files::indexes::Files::build_is_done ed7066573d74f38d
+files::indexes::Files::build_is_done 4e4e8fa0108c6fe5
 files::indexes::Files::delete_indexes b5d92674c486b51d
 files::indexes::Files::follow_indexes 42e6199f00ddfe67
 files::indexes::Files::give_up c69e23fdb02f9c8a
@@ -74,7 +77,7 @@ files::restore::can_be_rebuilt b8180d55d11a1350
 files::restore::match_with_folder 2dcea27d252fd92d
 files::restore::move_places 087f91470f52a22c
 files::restore::not_cleared b81a67bb707b490c
-files::switch::Files::leave bde18e6d738b863c
+files::switch::Files::leave 29485bded14ddf36
 files::switch::Making::plan 4cc8fd1e995bfe76
 files::track::Files::save_when_due f5257eee8b2dda7c
 files::track::Job::cancel 8730b68250350555
