@@ -21,7 +21,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 |---|---|
 | Records above 64 MiB are not read by filters. Only `$line`, `$bytes` and `$key` work on them, and the number left out is shown | Filter on those, or export without a filter |
 | Regular expressions have no look-around and no back-references | Write the test in another way |
-| At most 100 regular expressions and 1 MiB of text in one filter; a query has 256 KiB and 16 regular expressions | |
+| At most 100 regular expressions and 1 MiB of text in one filter; a query has 256 KiB and 16 regular expressions. One expression has at most 8 KiB, or 256 KiB in a filter when it is plain words with `\|` between them | |
 | The list of fields and suggested filters come from a sample of at most 20,000 records, marked `≈` | A rare field can be missing: type it |
 | A query has no sorting, grouping or totals over all records | |
 | The work of a query on one record is limited | The export says how many records it left out |
@@ -32,7 +32,8 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 |---|---|
 | Pending changes live in memory only, and are lost if bigjson is killed or crashes | Save often |
 | Save writes a whole new file beside the old one | Keep that much disk space free |
-| Owner, group, access-control lists and extended attributes are not kept by Save | |
+| Access-control lists and extended attributes are not kept by Save. The owner of a file that belongs to somebody else is kept only for root | |
+| At most 100,000 pending changes and 1,000 bulk changes in a file, and 512 MiB of memory for those of all files | Save, or discard some |
 | A file with several hard links, in a folder that accepts no new file, or a copy of bigjson cannot be saved in place | **Save as…** |
 | On Windows bigjson cannot save in place yet | **Save as…** |
 | Save as is not possible after the file was changed in place by another program | Export the pending changes, then **Reload** |
