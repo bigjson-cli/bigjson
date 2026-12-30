@@ -5,7 +5,7 @@
 - [x] 1. `codefield.ts`: colours, errors, the list of completions, `Enter` with its indentation, a text that somebody else has changed
 - [x] 2. The frame, `filterpopup.ts` and `popup.css`: place, views, foot, keys, `Apply`, closing, the focus
 - [x] 3. The real draft and the session of `v4a` and `v4c`
-- [ ] 4. The real tree and lists of `v6` and `v7`: a test opens the whole popup in the demo page
+- [x] 4. The real tree and lists of `v6` and `v7`: a test opens the whole popup in the demo page
 - [ ] 5. Merge, all checks, pictures at 1280, 700 and 390px, report
 
 ## Decisions

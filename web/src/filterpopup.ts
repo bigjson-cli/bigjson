@@ -6,7 +6,9 @@ import { icon, keyLabel } from './dom.ts';
 import { h, openPopover, type Popover, say } from './doors.ts';
 import type { TabPlace } from './files.ts';
 import type { DraftState, FilterDraft } from './filterdraft.ts';
+import { filterLists } from './filterlists.ts';
 import { wordsOf } from './filtertext.ts';
+import { filterTree } from './filtertree.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -75,7 +77,9 @@ interface Refusal {
   readonly at: number | null;
 }
 
-export function mountFilterPopup(session: Session, parts: PopupParts): FilterPopup {
+const PARTS: PopupParts = { tree: filterTree, lists: filterLists };
+
+export function mountFilterPopup(session: Session, parts = PARTS): FilterPopup {
   let opened: { popover: Popover; close(): void; show(options: { field?: string }): void } | null = null;
 
   function open(options: { field?: string } = {}): void {
