@@ -33,6 +33,16 @@ async function drawn(): Promise<void> {
       });
       observer.observe(document.body);
     });
+    // Out of what the browser does for its observers: one that is made there is told of as an error.
+    // The timers are those of the clock, which stands still.
+    await new Promise<void>((resolve) => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    });
   }
 }
 
