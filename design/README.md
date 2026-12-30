@@ -7,7 +7,7 @@
 | [`index.html`](index.html) | Every screen, in both looks. Open it in a browser; it needs no server |
 | [`system/`](system/index.html) | The design system: principles, colours, fonts, sizes, and every part with its rules |
 | [`screens/`](screens/) | One file for each screen. Those under "Not built yet" are approved and wait to be built |
-| [`parts/`](parts/) | What is designed and not built yet, and the working preview of the filter popup |
+| [`parts/`](parts/) | What is designed and not built yet, and the working preview of the simple view with the filter popup |
 | [`mockup/`](mockup/) | The first approved preview, from before there was a page. It stays as it is |
 
 `?theme=light` at the end of an address shows the light look.

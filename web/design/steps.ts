@@ -7,6 +7,9 @@ const ERRORS = 'level == "error"';
 const SLOW_ERRORS = 'level == "error" and latency_ms > 500';
 /** The records are counted while the screen is taken … */
 const COUNTING = '?filtering=60000,500';
+/** The filter that the popup shows. */
+const FILTER =
+  'level == "error" and latency_ms > timeout_ms and (service == "api" or path startswith "/v1/orders")';
 /** … or have been counted, in thirteen seconds: so long that an index is offered. */
 const COUNTED = '?filtering=100000,1300';
 const COUNTED_IN = 14_500;
@@ -154,12 +157,27 @@ class Demo {
     await this.put('SchemaRows', '#viewport .rows:not(.measure)', 'inside');
   }
 
-  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
-    await this.page.goto(new URL('FilterPopup.html', PARTS).href);
+  /** The working preview of the simple view, with nothing on. */
+  async simpleView(): Promise<void> {
+    await this.page.goto(new URL('SimpleView.html', PARTS).href);
     await this.page.evaluate(() => {
       document.documentElement.dataset.theme = 'dark';
     });
     await this.wait(500);
+  }
+
+  async simpleSearch(text: string): Promise<void> {
+    await this.page.fill('#search', text);
+    await this.wait(400);
+  }
+
+  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
+    await this.simpleView();
+    await this.click('#open');
+    await this.click('#t-code');
+    await this.page.fill('#area', FILTER);
+    await this.click('#apply');
+    await this.click('#open');
     await this.click(`[data-tab=${tab}]`);
     await this.click(`#t-${view}`);
     await this.leave();
@@ -475,6 +493,38 @@ const STEPS: Record<string, Steps> = {
     },
   ],
 
+  SimpleView: ['', (demo) => demo.simpleView()],
+  SimpleSearch: [
+    '',
+    async (demo) => {
+      await demo.simpleView();
+      await demo.simpleSearch('timed out');
+      await demo.click('#open');
+      await demo.click('#t-code');
+      await demo.page.fill('#area', 'service == "api"');
+      await demo.click('#apply');
+      await demo.leave();
+    },
+  ],
+  SimpleSchema: [
+    '',
+    async (demo) => {
+      await demo.simpleView();
+      await demo.click('#schema');
+      await demo.click('[data-do=rules]');
+      await demo.leave();
+    },
+  ],
+  SimpleMenu: [
+    '',
+    async (demo) => {
+      await demo.simpleView();
+      await demo.simpleSearch('deadlock');
+      await demo.click('#dots');
+      await demo.click('[data-m=bulk]');
+      await demo.leave();
+    },
+  ],
   FilterTree: ['', (demo) => demo.filterPopup('tree')],
   FilterCode: ['', (demo) => demo.filterPopup('code')],
   FilterHelp: ['', (demo) => demo.filterPopup('tree', 'syn')],

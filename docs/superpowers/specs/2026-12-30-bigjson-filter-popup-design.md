@@ -1,6 +1,6 @@
 # The filter as a popup: design
 
-Date: 2026-12-30. **Approved by the owner on that day**, from a working preview: `design/parts/FilterPopup.html`. **Not built.** It is built after the first release. The points marked **[filled in]** settle what the preview left open.
+Date: 2026-12-30. **Approved by the owner on that day**, from a working preview: `design/parts/SimpleView.html`. **Not built.** It is built after the first release. The points marked **[filled in]** settle what the preview left open.
 
 When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjson-ui-reference.md): "Filter bar" and "Suggestion strip" in section 3, most of section 5, and the row `Ctrl Enter` in section 20. The language does not change: it stays that of the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), called "Conditions" here.
 
@@ -11,25 +11,16 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 - Both edit the same draft. Nothing changes in the records before `Apply`.
 - The suggestions move from the strip outside into the popup. The strip goes away, and the records get its 34px.
 
-## 2. The closed bar
+## 2. What opens it
 
-| Part | What it does |
-|---|---|
-| The field | A button that looks like today's input. It shows the applied filter on one line, in colours, cut with `…`. A click, `Enter`, `Space` or `/` opens the popup |
-| Its text without a filter | `Click to filter the records` |
-| Summary | As today: `N so far`, `N match · P%`. When the draft differs and the popup is closed: `Changes not applied` |
-| `×` | Removes the filter and empties the draft, as today |
-| Arrow | Shows that the field opens |
+The button `Filter` of the [simple view](2026-12-30-bigjson-simple-view-design.md), its key `F`, the applied filter in the second line, and a click on a field in the sidebar.
 
 - On one line, every run of white space between two tokens is one space. Text in quotes stays as it is.
-- The buttons `Recent filters` and `Filter syntax` move into the popup.
-- `Next stage`, `Export…` and `Bulk edit` stay where they are.
-- **In an object container [filled in]** there is nothing to filter. The field shows `Zoom into a list to filter its records`, and a click opens a menu of the lists, `name · N items`. A choice zooms in. This menu takes the place of the chips `name N items · Zoom in`.
-- In `Schema check` the field is hidden, as today.
+- The buttons `Recent filters` and `Filter syntax` of today's bar move into the popup.
 
 ## 3. The popup
 
-It stands below the field, at its left edge. It is 920px wide at most, and leaves 8px at each side and 10px at the bottom of the content.
+It stands below the bar, at its right edge. It is 920px wide at most, and leaves 8px at each side and 10px at the bottom of the content.
 
 | Part | Content |
 |---|---|
@@ -40,7 +31,7 @@ It stands below the field, at its left edge. It is 920px wide at most, and leave
 
 - It opens in the view that was used last. This is a setting that is kept between runs. The first time it is Tree.
 - **State of the draft:** `Applied`, `No filter`, `Not applied yet`, or what is wrong. `Apply` is off while something is wrong or missing.
-- `Apply` closes the popup, and the focus goes back to the field. **[filled in]** If the server refuses the filter, the popup stays open and the foot says why.
+- `Apply` closes the popup, and the focus goes back to the button `Filter`. **[filled in]** If the server refuses the filter, the popup stays open and the foot says why.
 - `×`, `Esc` and a press outside close it. The draft stays, also a row that is not finished, as long as the page is open.
 - `Clear` empties the draft. It does not apply that.
 - It is no modal dialog. Like every popover it closes when another one opens.
@@ -146,14 +137,13 @@ It takes the place of today's cheat sheet. The owner asked for better groups, a 
 
 ## 8. Stages
 
-- `Edit the filter` of a stage opens the popup with the filter of the stage. `Apply` changes the stage. Closing the popup in any other way leaves the stage as it was and drops that draft.
-- `Next stage` makes a stage of the draft, as today. Its key stays `N`. The key `Ctrl Enter` "apply, and make it a stage" goes away, because it applies now.
+They go away with the simple view: search, filter and schema check narrow the list together (its section 4). So do the keys `N` and `Ctrl Enter` "apply, and make it a stage".
 
 ## 9. Keyboard
 
 | Key | Where | Action |
 |---|---|---|
-| `/` | global | Open the popup, with the focus in the editor |
+| `F` | global | Open the popup, with the focus in the editor |
 | `Ctrl Enter` / `⌘ Enter` | popup | Apply |
 | `Enter` | Code | New line. With the completion list open: accept |
 | `Enter` | a box in Tree | Apply. With a list open and a row chosen: accept |
@@ -200,7 +190,7 @@ The step of today's `Esc` that brings the applied filter back into the input goe
 1. For every filter in the cases, and for 10,000 random ones: the text that the tree writes gives the same tree again, and matches the same records as the filter before, in the program and in the demo. Records with missing fields, lists and broken lines are among them.
 2. For the same filters: the layout of Code changes white space only.
 3. Each rule of section 5 for a value has a case in both directions, from the box to the text and back.
-4. In a real browser: open with the mouse and with `/`; build the filter of section 4 in Tree with the keyboard alone; change to Code, where it reads as printed there; apply it, and see the count that the same text gives on the command line.
+4. In a real browser: open with the mouse and with `F`; build the filter of section 4 in Tree with the keyboard alone; change to Code, where it reads as printed there; apply it, and see the count that the same text gives on the command line.
 5. Every record in the help matches its filter, or does not, as the help says: in the program and in the demo.
 6. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.
 7. The records on the screen do not move while the popup opens and closes.

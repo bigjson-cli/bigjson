@@ -3,7 +3,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { partsPage, screensPage, sections } from '../design/gallery.ts';
-import { bundle, filterPopup, read, screens, tokenSheet, tokens } from '../design/styles.ts';
+import { bundle, read, screens, simpleView, tokenSheet, tokens } from '../design/styles.ts';
 
 const DESIGN = '../../design';
 
@@ -12,7 +12,7 @@ it.each([
   ['system/components/bundle.css', bundle],
   ['system/index.html', partsPage],
   ['screens/screens.css', screens],
-  ['screens/FilterPopup.css', filterPopup],
+  ['screens/SimpleView.css', simpleView],
   ['index.html', screensPage],
 ])('%s is up to date', async (path, make) => {
   await expect(make()).toMatchFileSnapshot(`${DESIGN}/${path}`);
