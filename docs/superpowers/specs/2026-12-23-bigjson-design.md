@@ -863,7 +863,7 @@ The name in `X-File-Name` is used for display and for the extension only. The se
 
 ### Requests
 
-**Approved on 2026-12-30, not built yet:** the [simple view](2026-12-30-bigjson-simple-view-design.md) and the [filter popup](2026-12-30-bigjson-filter-popup-design.md) add `tally.open` and `tally.close` (counts of many files), `tree` in `analyze`, a search in `within`, and `more` files in `analyze`, `profile.get` and `export`. `stages.change` goes.
+**Approved on 2026-12-30, not built yet:** the [simple view](2026-12-30-bigjson-simple-view-design.md) and the [filter popup](2026-12-30-bigjson-filter-popup-design.md) add `tally.open` and `tally.close` (counts of many files), `tree` in `analyze`, a search in `within`, `more` files in `analyze`, `profile.get` and `export`, and `seq` in `change.undo`. `stages.change` goes.
 
 A field with `?` is optional. The last column is the phase that delivers the message.
 
