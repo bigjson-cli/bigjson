@@ -146,6 +146,23 @@ describe('the groups', () => {
     expect(jumps().map((b) => b.disabled)).toEqual([true, false, true, true, true, true, true, true]);
   });
 
+  it('a group that cannot be brought to the top stays marked', async () => {
+    const { all, jumps, q } = await help();
+    layout(all);
+    const items = q('.items') as HTMLElement;
+    let top = 0;
+    // The list ends at 250: the last groups cannot reach its top.
+    Object.defineProperty(items, 'scrollTop', {
+      get: () => top,
+      set: (value) => {
+        top = Math.min(value, 250);
+      },
+      configurable: true,
+    });
+    click(jumps()[7] as Element);
+    expect(jumps()[7]?.getAttribute('aria-current')).toBe('true');
+  });
+
   it('has the names of the groups', async () => {
     const { jumps, q } = await help();
     expect(jumps().map((b) => b.textContent)).toEqual(SYNTAX.map(({ title }) => title));
@@ -231,6 +248,14 @@ describe('the card', () => {
     click(button, 'touch');
     expect(draft.add).toHaveBeenCalledWith('status != 200');
     expect(card().hidden).toBe(true);
+  });
+
+  it('a tap that gives the focus first keeps the card open', async () => {
+    const { line, card } = await help();
+    pointer('pointerdown', line('!='), 'touch');
+    line('!=').focus();
+    pointer('click', line('!='), 'touch');
+    expect(card().hidden).toBe(false);
   });
 
   it('a press outside hides it', async () => {

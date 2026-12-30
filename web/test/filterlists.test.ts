@@ -85,4 +85,19 @@ describe('the card', () => {
     expect(place.top).toBe(top === 100 ? top + 44 : top - size.height - 4);
     inside(window, place);
   });
+
+  it('does not leave the window when the line is at its edge', () => {
+    const window = { width: 390, height: 800 };
+    const list = { left: 8, right: 382, top: 60, bottom: 790, width: 374 };
+    const place = cardPlace({ ...list, left: 300, top: 100, bottom: 140 }, list, size, window);
+    expect(place.left).toBe(window.width - size.width - 8);
+  });
+
+  it('does not stand left of the list in a window of 700, also when there is room', () => {
+    const window = { width: 700, height: 800 };
+    const list = { left: 380, right: 692, top: 60, bottom: 790, width: 312 };
+    const place = cardPlace({ ...list, top: 100, bottom: 126 }, list, size, window);
+    expect(place.top).toBe(130);
+    inside(window, place);
+  });
 });

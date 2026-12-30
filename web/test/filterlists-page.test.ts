@@ -8,6 +8,7 @@ import * as filterBar from '../src/texts/filter_bar.ts';
 import * as popupTexts from '../src/texts/filter_popup.ts';
 import * as suggestedTexts from '../src/texts/suggestions.ts';
 import { until } from './backend.ts';
+import { settle } from './connect.ts';
 import { closePages, type FakeDraft, openLists } from './lists-page.ts';
 
 afterEach(closePages);
@@ -134,6 +135,25 @@ describe('recent replaces', () => {
     expect(texts()).toEqual(['n == 3', 'n == 1']);
   });
 
+  it('an older answer that comes late is dropped', async () => {
+    const { tab, all, backend, session } = await lists();
+    let isKept = false;
+    backend.keepsBack = (message) => {
+      if (isKept || !('history' in message)) return false;
+      isKept = true;
+      return true;
+    };
+    click(tab(popupTexts.recent));
+    await until(() => isKept, 'the first answer');
+    await session.setFilter('n == 1');
+    await until(() => all('.list .row').length === 1, 'the newer answer');
+    await until(() => all('.list .star').length === 1, 'the star');
+    backend.letIn();
+    await settle();
+    // Without the history the applied filter would still stand there, but without a star.
+    expect(all('.list .star')).toHaveLength(1);
+  });
+
   it('says that filters appear here', async () => {
     const { tab, q } = await lists();
     click(tab(popupTexts.recent));
@@ -202,6 +222,28 @@ describe('the tabs', () => {
     );
     expect(document.activeElement).toBe(tab(popupTexts.recent));
     expect(tab(popupTexts.recent)?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('listens once, however often the popup says that something changed', async () => {
+    const { tab, part, backend, session, all } = await lists();
+    part.changed();
+    part.changed();
+    click(tab(popupTexts.recent));
+    await until(() => all('.list .empty-note').length === 1, 'the history');
+    const asked = () => backend.sent.filter(({ op }) => op === 'prefs.get').length;
+    const before = asked();
+    session.emit('history');
+    await settle();
+    expect(asked()).toBe(before + 1);
+  });
+
+  it('closing hides the card of the help', async () => {
+    const { tab, part, all } = await lists();
+    click(tab(popupTexts.syntax));
+    all<HTMLButtonElement>('.oper')[0]?.focus();
+    expect(part.host.querySelector<HTMLElement>('.usage')?.hidden).toBe(false);
+    part.close();
+    expect(part.host.querySelector<HTMLElement>('.usage')?.hidden).toBe(true);
   });
 
   it('gives the focus to the first of the list', async () => {
