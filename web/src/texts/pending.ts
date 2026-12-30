@@ -37,8 +37,8 @@ export const closeFiles = (files: number): Text => made(`Close ${plural(files, '
 /** action: Close without saving */
 export const closeWithoutSaving: Text = /* @__PURE__ */ made(`Close without saving`);
 
-/** notification: {file:apart} was closed before its save was done */
-export const closedWhileSaving = (file: string): Text => made(`${`\u2068${file}\u2069`} was closed before its save was done`);
+/** notification: {file:apart} is no longer open. Check whether it was saved. */
+export const closedWhileSaving = (file: string): Text => made(`${`\u2068${file}\u2069`} is no longer open. Check whether it was saved.`);
 
 /** warning: After the save, bigjson deletes its copy of the piped data */
 export const deletesCopy: Text = /* @__PURE__ */ made(`After the save, bigjson deletes its copy of the piped data`);

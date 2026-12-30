@@ -9,7 +9,7 @@
 - **3, Open files at 390 px.** The recent files stand above the list, and the date of a file goes. The breadcrumb scrolls to the current folder.
 - **4, the card of a field** stays while its field is there, and its content is drawn again.
 - **5, a change that comes too late.** The page does not do it by itself: nobody knows what became of the record. It says what happened. The code `not_open` stands for a file that is closed as well, so the page asks once whether the file is still open.
-- **6, a save that somebody else stopped.** The program answers `not_open` when another session is opened, the demo `cancelled`, and both come when bigjson ends. The new file can be in its place by then, so the sentence says only that the file was closed before the save was done. Who stopped it here, or has said yes here, hears nothing.
+- **6, a save that somebody else stopped.** The program answers `not_open` when another session is opened, the demo `cancelled`, and both come when bigjson ends. The new file can be in its place by then, so the sentence only asks to check it. Who stopped it here, or has said yes here, hears nothing.
 - **7, a hidden sentence** is empty, so no reader says it. A renamed line keeps its place by its position in the record.
 - **8, waiting changes** look into `#trusts` until nothing is there. The hint of the top record is compared with what the server was told.
 - **9, the warning about late lines** stays over a reload already (`6270172`, `another program still writes` in `banner.test.ts`). No code.

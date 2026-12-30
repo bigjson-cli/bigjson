@@ -679,7 +679,7 @@ describe('Save', () => {
     await other.ask('session.create', { ...switched, force: true });
     await until(() => session.files.length === 0, 'the switch');
     await settle();
-    expect(notices).toContain('\u2068a.jsonl\u2069 was closed before its save was done');
+    expect(notices).toContain('\u2068a.jsonl\u2069 is no longer open. Check whether it was saved.');
   });
 
   it.each(['a new session', 'one that is there'])(

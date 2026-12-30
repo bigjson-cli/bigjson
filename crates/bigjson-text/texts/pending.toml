@@ -54,7 +54,7 @@ text = "Saved"
 [closed_while_saving]
 kind = "notification"
 where = "a save of this tab that ended with a yes in another tab, or with bigjson. It can be done by then: nobody has told."
-text = "{file:apart} was closed before its save was done"
+text = "{file:apart} is no longer open. Check whether it was saved."
 
 [saved_without_draft]
 kind = "notification"
