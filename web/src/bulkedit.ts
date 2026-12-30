@@ -138,7 +138,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     input ? h('label', {}, h('span', {}, text), input) : null;
 
   const problem = h('p.dialog-error', { id: 'bulk-problem', role: 'alert', hidden: true });
-  const amount = h('p.affected.count-line');
+  const amount = h('p.affected.count-line', { role: 'status' });
   const broken = h('p.form-note.broken-stay', { hidden: true });
   const large = h('p.form-note.large-stay', { hidden: true });
   const replaced = kind === 'rename' ? h('p.form-note', {}, texts.sameNameGoes) : null;
@@ -263,7 +263,10 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const stopped = isStopped();
     amount.hidden = stopped || !count;
     if (count && !stopped) {
-      say(amount, count.done ? texts.affected(count.matched) : texts.affectedSoFar(count.matched));
+      // It is said once the count is done, and not with each step.
+      amount.setAttribute('aria-busy', String(!count.done));
+      const text = count.done ? texts.affected(count.matched) : texts.affectedSoFar(count.matched);
+      if (amount.textContent !== text) say(amount, text);
     }
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
     broken.hidden = stays === 0;

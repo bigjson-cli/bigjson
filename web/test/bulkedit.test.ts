@@ -529,6 +529,8 @@ it('it waits for the count', async () => {
   await of.open(bulkEdit.deleteMatches);
   await settle();
   expect(of.shown()).toBe('5 records affected, still counting');
+  const line = of.one('.count-line');
+  expect(['role', 'aria-busy'].map((name) => line.getAttribute(name))).toEqual(['status', 'true']);
   expect([of.add().textContent, of.add().disabled]).toEqual([editing.stillCounting, true]);
   of.count({ matched: 7, done: true });
   await ready(of);
@@ -537,6 +539,11 @@ it('it waits for the count', async () => {
     bulkEdit.add,
     null,
   ]);
+  expect(line.getAttribute('aria-busy')).toBe('false');
+  // The same words are not put there again, or a reader would say them with each letter that is typed.
+  const words = line.firstChild;
+  of.session.emit('changes');
+  expect(line.firstChild).toBe(words);
   of.count({ matched: 7, cancelled: true });
   expect(of.problem()).toBe(bulkEdit.countStopped);
   expect([of.add().disabled, of.add().textContent]).toEqual([true, bulkEdit.add]);
