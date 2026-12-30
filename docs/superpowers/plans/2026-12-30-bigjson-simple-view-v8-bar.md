@@ -17,6 +17,7 @@ The package has two halves. The first has files of its own and changes nothing t
 - [ ] 6. `layout.ts`: the hosts of the new parts and the symbols `i-search`, `i-schema` and `i-dots`; the markup of `.filterbar`, `.suggest` and `.toolbar` goes. The chain and the button of the stages get a place until `v10`
 - [ ] 7. `panels.ts`: the popup, the bar and the menu are mounted; `sidebar.ts`, `help.ts`, `bulk.ts`, `bulkedit.ts`, `statusbar.ts` and `rowactions.ts` follow the tables below
 - [ ] 8. `filterbar.ts`, `suggestbar.ts`, `viewbar.ts` and their tests go; what is only theirs in `filter.css`, `layout.css` and `panels.css` goes with them
+- [ ] 8a. `stripFolded` goes from `Prefs` and `PrefsSet`, the session and the demo, with a line in `crates/bigjson/src/prefs.rs` that leaves it out of the settings file at the next write
 - [ ] 9. `web/e2e/` by `applyFilter` and `search` of `page.ts`; `every old control has a new place` tries each row of the first table
 - [ ] 10. `web/design/steps.ts` and `design/`
 
@@ -90,7 +91,7 @@ The package has two halves. The first has files of its own and changes nothing t
 - **No level is pressed while everything is collapsed.** The old bar had `2` pressed at the start, although nothing was open.
 - **The menu to zoom into a list has the objects too**, as the chips of today.
 
-- **The fourth entry of `Bulk edit` says `Delete matching records…`**, the words of today. The design has `Delete these records…`, which the section "Words" does not name.
+- **The fourth entry of `Bulk edit` says `Delete matching records…`**, the words of today. They stay (coordinator); the design follows when it is drawn from the page.
 - **The accent of `Filter` lies on the ground of the page.** On that of the bar the word has 4.33 to 1 in the light look, and 4.5 is needed.
 
 ## Open
