@@ -10,7 +10,7 @@ In development. Nothing is published yet: there is nothing to install from npm.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/view-dark.png">
-  <img alt="bigjson with one file open and a filter applied" src="docs/images/view-light.png" width="1000">
+  <img alt="The page of bigjson: the open file and its fields at the left, and beside them the search, the button Filter, and the 399 records that match the filter for slow errors" src="docs/images/view-light.png" width="1000">
 </picture>
 
 ## Install and start
@@ -22,8 +22,8 @@ Build it from the source. You need [rustup](https://rustup.rs) and Node 22.12 or
 cargo build --release -p bigjson
 ```
 
-The program is `target/release/bigjson`, written `bigjson` below. It prints a link and opens
-it in the browser, and runs until Ctrl+C.
+The program is `target/release/bigjson`, written `bigjson` below: put that folder on your path,
+or write the whole path. It prints a link and opens it in the browser, and runs until Ctrl+C.
 
 <!-- after r: how to install: npm install -g @bigjson/cli, and the command is bigjson -->
 
@@ -31,6 +31,7 @@ The examples use files made by the repository:
 
 ```sh
 cargo xtask gen --records 1000 --out events.jsonl
+cargo xtask gen --records 50 --out monday.jsonl
 cargo xtask gen --dataset orders --records 200 --out orders.json
 ```
 
@@ -39,14 +40,16 @@ cargo xtask gen --dataset orders --records 200 --out orders.json
 **1. Open files**, by name, by folder, or what another program writes ([more](docs/guide/files.md)):
 
 ```sh
-bigjson events.jsonl orders.json
+bigjson events.jsonl monday.jsonl orders.json
 ```
 
-With several files, tick the boxes of the files in the sidebar to see their records in one list.
+One file is shown first. **All files** in the sidebar shows the records of all in one list, and
+the boxes choose some. `orders.json` is one object, not a list, so it is viewed on its own.
 
 **2. Search** all records for a text: type it in `Search the records`, or press `/`.
 
-**3. Filter**: press `F`, write the filter and press `Ctrl Enter` ([all of them](docs/guide/filter.md)):
+**3. Filter**: press `F`, choose `Code`, write the filter and press `Ctrl Enter`
+([all of them](docs/guide/filter.md)):
 
 ```filters
 level == "error" and latency_ms > 500
@@ -77,8 +80,8 @@ bigjson export events.jsonl --query '$.map(r => ({time: r.ts, who: r.user.id}))'
 bigjson --session api-errors events.jsonl
 ```
 
-**9. Make a filter on a large file fast** with an index on a field: in a session, take
-`Index this field` in the card of the field ([more](docs/guide/sessions.md#indexes)).
+**9. Make a filter on a large file fast** with an index on a field, from 256 MiB on: in a
+session, take `Index this field` in the card of the field ([more](docs/guide/sessions.md#indexes)).
 
 **10. Look at a file on a server** through SSH, so that nothing is open to the network
 ([more](docs/guide/remote.md)):
@@ -100,7 +103,7 @@ network can read the key and the records.
 | A JSON document is read from its start on one core | A JSONL file has no such limit |
 | Pending changes live in memory only | Save often |
 | Save needs free disk space for a second copy of the file | Keep that much free |
-| On Windows bigjson cannot save in place yet, and nothing of saving was run there or on macOS | `Save as…` |
+| On Windows bigjson cannot save in place yet. There and on macOS only automated tests have saved files, and nobody by hand | `Save as…` |
 | With several files in view there is no editing and no export | Show one file |
 | English only, one user | |
 

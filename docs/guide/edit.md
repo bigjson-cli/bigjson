@@ -85,7 +85,7 @@ What Save needs:
 
 A file that another program has changed in any other way than by adding lines at its end is never written over. The same holds for a file that only grew, when you have changed its last record and that had no line end yet.
 
-Save is off on Windows until somebody has run its tests there. Nothing of saving was run on macOS or Windows yet, also not **Save as…**.
+On macOS and Windows only automated tests have saved files, also with **Save as…**. Nobody has tried it there by hand yet.
 
 While a save runs, you can read and scroll, but not change. **Stop** ends it, and your changes stay pending.
 

@@ -36,7 +36,7 @@ status in [500, 502, 503]
 missing(trace_id)
 ```
 
-The popup shows one filter in two ways. A change in one shows in the other, and bigjson remembers which one you used last.
+The popup shows one filter in two ways. A change in one shows in the other. The first time it opens as `Tree`, and then as the one that you used last. To type a whole filter, choose `Code`.
 
 - `Code` is a text field. Enter makes a new line, **Tidy up** lays the text out again, and it offers the completions of fields, operators and values as you type.
 - `Tree` has one line for each test: a field, a comparison and a value. It begins with one empty line: type or choose the field, choose the comparison, type the value. The switch at the left of the value, which says **value** or **field**, says whether the right side is a value or another field; click it to change. **and** and **or** at the head of a level say how its lines join; click the one you want. **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. `Tree` can show a filter only when its text has no error.
@@ -53,7 +53,7 @@ Beside the text stand three lists:
 
 Ctrl Z and Ctrl Shift Z undo and redo what you did in the popup. They do not touch the pending changes of your file.
 
-**Filter by this**, the button beside a value, and the filters in the card of a field apply at once. Shift click there adds to the applied filter.
+**Filter by this**, the button beside a value, lists filters for that value, such as `level == "info"`. A click on one applies it at once, and so does a click on a filter in the card of a field. Shift click adds it to the applied filter.
 
 The examples below run on these files:
 

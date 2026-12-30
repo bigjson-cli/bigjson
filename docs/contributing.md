@@ -85,3 +85,12 @@ cargo xtask gen --dataset events --size 1GiB
 
 It prints where it wrote the file and what is in it. `cargo xtask gen --help`
 lists the options.
+
+## The pictures of the README
+
+`docs/images/view-light.png` and `view-dark.png` are taken by hand; no script makes them. Take
+them again when the page changes: open `events.jsonl` of
+`cargo xtask gen --records 20000 --out events.jsonl` in Chromium, in a window of 1000 by 560 at
+twice the size (`deviceScaleFactor: 2`), once for each color scheme, with the filter
+`level == "error" and latency_ms > 500` applied. When you make the files smaller, compare the
+colors with those of the page.

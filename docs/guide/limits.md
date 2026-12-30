@@ -62,6 +62,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 |---|---|
 | A session is open in one bigjson at a time, has at most 500 files and 20 places for each file | |
 | Indexes on fields: lists of 256 MiB or more, at most 16 fields in a list, 50 GB for all in one folder of sessions | |
+| While the lists have a search or a filter, a session does not keep the filter of a file that is one object | Apply it again: it is in **Recent** |
 | A session is not encrypted | It holds paths, filters and values of the files |
 | The copy of piped data is deleted when bigjson ends | Use a session, or **Save as…** |
 | Piped data that never ends fills the disk, and the reading then stops with a message | |

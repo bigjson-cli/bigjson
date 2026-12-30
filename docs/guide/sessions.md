@@ -70,6 +70,8 @@ There, files below the folder around it are saved with relative paths, so the pr
 
 A session that somebody else made, for example in a project that you got from others, is not trusted. bigjson does not open its files on sight, except those of the project when you use `--session-dir`. The page asks for each of them, and bigjson builds all indexes anew.
 
+In a session of a project, a file whose link now leads out of the project is not opened on sight either, also when the session is yours. The list says `Not opened: a link leads out of the project now`, and **Open them all** above the records opens such files.
+
 ## Indexes
 
 An index keeps what bigjson would else read again from the file.
