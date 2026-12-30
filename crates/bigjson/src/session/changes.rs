@@ -4,6 +4,7 @@
 //! the state of the file that its page has seen: see [`has_seen`].
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bigjson_core::cancel::Cancel;
@@ -220,12 +221,16 @@ async fn reached(
     };
     let (files, work) = (&context.app.files, &context.app.work);
     let mut waiter = Waiter::new(&track);
+    let mut waits = files.hooks().index_waits.as_ref();
     loop {
         waiter.mark();
         let (container, cancel) = (Arc::clone(&track), context.call.cancel.clone());
         let ask = move || is_behind(&*container, from, &cancel);
         if !work.run(&work.records, ask).await? {
             return Ok(track);
+        }
+        if let Some(count) = waits.take() {
+            count.fetch_add(1, Ordering::Relaxed);
         }
         let mut wait = std::pin::pin!(waiter.wait(files));
         loop {
