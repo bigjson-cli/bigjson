@@ -301,6 +301,25 @@ test('the files of a stranger come into view as they were', async ({ page, conte
     await expect(one.locator('#file-name')).toHaveText(inView.filesTitle(2));
     await expect(applied(one)).toHaveText('n >= 30');
   }
+  await program.stop();
+
+  // Who has put another filter in its place and closes the file does not get the old one back.
+  const again = testInfo.outputPath('again');
+  cpSync(join(theirs.data, 'sessions'), join(again, 'data', 'sessions'), { recursive: true });
+  await page.goto((await run({ args: IN_SESSION, data: again })).url);
+  const open = async (name: string) => {
+    await missing(page).filter({ hasText: name }).locator('.missing-open').click();
+    await page.getByRole('menuitem', { name: sidebar.openMissing }).click();
+    await expect(file(page, name)).toBeVisible();
+  };
+  await open('a.jsonl');
+  await expect(applied(page)).toHaveText('n >= 30');
+  await applyFilter(page, 'n >= 7');
+  await page.getByRole('button', { name: sidebar.closeNamed('a.jsonl') }).click();
+  await expect(file(page, 'a.jsonl')).toHaveCount(0);
+  await open('b.jsonl');
+  await expect(record(page, '1')).toContainText('"n":1}');
+  await expect(applied(page)).toBeHidden();
 });
 
 test('files that have moved come into view as they were', async ({ page, run }, testInfo) => {
