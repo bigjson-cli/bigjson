@@ -446,6 +446,27 @@ describe.each([
     expect(sent.at(-1)?.view.places).toContainEqual(VIEW.places[0]);
   });
 
+  it('the place is told again after a save, also when no id has changed', async () => {
+    const shown = await show();
+    const { sent, pass } = await clock(shown.backend);
+    shown.wheel(25);
+    await pass(20_000);
+    expect(sent).toHaveLength(1);
+    const { active } = shown.session;
+    const anchors = (active?.places ?? []).flatMap(({ path: container, windows, anchor }) => {
+      if (!windows || !anchor) return [];
+      return [{ view: windows.view.id, container, anchor: anchor.id, ids: { [anchor.id]: anchor.id } }];
+    });
+    expect(anchors).not.toEqual([]);
+    shown.backend.push({
+      ...{ ev: 'save.progress', file: active?.info.id, written: 1, total: 1, done: true, anchors },
+    });
+    await pass(20_000);
+    expect(sent).toHaveLength(2);
+    const anchorOf = (at: number) => sent[at]?.view.places.map(({ anchor }) => anchor);
+    expect(anchorOf(1)).toEqual(anchorOf(0));
+  });
+
   it('a single change is sent after two seconds', async () => {
     const shown = await show();
     const { sent, pass } = await clock(shown.backend);

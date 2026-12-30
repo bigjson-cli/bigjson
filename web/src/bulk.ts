@@ -216,6 +216,19 @@ const SEPARATOR = ' › ';
 const LABEL_SHOWN = 200;
 
 /**
+ * Why a dialog about the records of a place goes: they are shown in another view now. To be called
+ * when the dialog opens. `null`: something else is on the screen, and that says enough.
+ */
+export function whyClosed(session: Session, place: Place): () => Text | null {
+  const { file } = place;
+  const { readings } = file;
+  return () => {
+    if (session.place !== place) return null;
+    return file.readings === readings ? pending.dialogOutdated : pending.dialogClosed;
+  };
+}
+
+/**
  * The lines at the top of a dialog that say which records it is about: the stage, the filter of
  * the bar, or all records.
  */
@@ -264,6 +277,7 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const { windows } = place;
+  const why = whyClosed(session, place);
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
     value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
@@ -734,10 +748,22 @@ function openExport(session: Session, place: Place): void {
         close();
         return;
       }
-      showState();
-      refresh();
       const refused =
         error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
+      // Its file or the connection has gone: that alone would not say what became of the export.
+      if (refused.code === 'not_open' || refused.code === 'disconnected') {
+        close();
+        session.tell(pending.exportStopped);
+        return;
+      }
+      if (!isCurrent()) {
+        close();
+        const reason = reasonOf(refused, to === null);
+        if (reason) session.tell(reason);
+        return;
+      }
+      showState();
+      refresh();
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();
@@ -807,9 +833,13 @@ function openExport(session: Session, place: Place): void {
       showState();
       if (isTable() && !hasQuery() && place.profile !== asked.profile) refresh(true);
     }),
-    // What the dialog speaks of is not on screen any more.
+    // What the dialog speaks of is not on screen any more. An export that runs needs no view: it
+    // goes on, also when the file is saved. Only the server knows when something ends it.
     session.on('filter place files', () => {
-      if (!isCurrent()) close();
+      if (isCurrent() || running) return;
+      close();
+      const reason = why();
+      if (reason) session.tell(reason);
     }),
   ];
   showControls();

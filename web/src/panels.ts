@@ -53,7 +53,7 @@ export function mountPanels(session: Session): void {
   const exports = mountExport(session);
   mountBulkEdit(session, () => exports.open());
   const drawers = makeDrawers();
-  const saveAs = mountSaveAs(session);
+  const saveAs = mountSaveAs(session, (file) => editor.hasDraft(file));
   const openSaveAs = (reason?: string, file?: FileTab) => saveAs.open(file, reason);
   const editor = mountRecordEditor(session);
   const editing = mountEditing(session, editor);

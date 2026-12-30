@@ -1422,7 +1422,7 @@ The button `Bulk edit` stands beside `Export…`, with a filter alone: without o
 | | Toast |
 |---|---|
 | Saved | `Saved`; for another file than that on the screen its name stands before it |
-| Saved while the JSON editor has a text that was not applied | `Saved, but not the record that you are editing. Apply it and save again.` |
+| Saved, or saved under another name, while the JSON editor has a text that was not applied | `Saved, but not the record that you are editing. Apply it and save again.` |
 | The same, and nothing else was pending | `Nothing was saved. First apply the record that you are editing.` |
 | Nothing was pending | none |
 
@@ -1437,6 +1437,12 @@ The button `Bulk edit` stands beside `Export…`, with a filter alone: without o
 
 **`Save as`** has the field `Path`, `Cancel` and `Save`. While it writes, `Writing a new copy… N%` and `Stop`. An empty path: `Type a path`. A file that is there: `FILE exists. Replace it?`, and the button says `Replace`. Closing the dialog lets the save go on. Afterwards `Saved as FILE`.
 
+For piped data it also says what becomes of it. While data arrives: `What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.` After that: `After the save, bigjson deletes its copy of the piped data`.
+
+**A warning above the records** when another program has written to the old file after a save: `Another program still writes to the old FILE. What it writes is not in the saved file.`, with `Close`. It names the file as it was called when it was saved, and stays until the user closes it, also after another save and when the file is closed.
+
+**The dialogs of a bulk change and of an export** close when another tab saves the file or reads it again: `The file was saved or read again. Open the dialog again.` When the records were opened again for another reason, such as a lost connection: `The records were opened again. Open the dialog again.` An export that runs goes on. When its file is closed or read again, or the connection is lost: `The export was stopped. Start it again.`
+
 ### Questions before changes are lost
 
 Each has `Cancel` first. The number of the changes is that of the moment; when another tab makes one meanwhile, the question comes again.
@@ -1444,7 +1450,7 @@ Each has `Cancel` first. The number of the changes is that of the moment; when a
 | When | Title | Text | Button |
 |---|---|---|---|
 | `Discard all` | `Discard all changes?` | `This discards N pending changes to FILE. The file on disk stays as it is.` | `Discard all`. It can be undone |
-| Closing a file | `Close FILE?` | `It has N pending changes. They will be lost.` `The file on disk stays as it is` | `Close without saving` |
+| Closing a file | `Close FILE?` | `It has N pending changes. They will be lost. The file on disk stays as it is.` The last sentence, here and below, only when no file was deleted on the disk | `Close without saving` |
 | Closing several | `Close N files?` | `N pending changes in N files will be lost`, the names of the first three, `and N more`, `The files on disk stay as they are` | `Close without saving` |
 | `Reload`, `Reopen as …`, building an index again | `Read FILE again?` | `It has N pending changes. They will be lost.` | `Discard changes and reload` |
 | Opening, making or leaving a session | `There are pending changes` | the sentence of the server, such as `FILE has pending changes. Discard them and switch?` | `Discard changes and switch` |

@@ -117,10 +117,7 @@ impl Files {
         // A folder on the way, or the file itself, can have become a link meanwhile.
         let real = self.shared.access.resolve_new(path)?;
         for path in [path, &real] {
-            if self.is_in_own_folder(path) {
-                let text = texts::TARGET_IN_OWN_FOLDER.clone();
-                return Err(Failure::said(ErrorCode::WriteFailed, text));
-            }
+            self.is_for_the_user(path)?;
         }
         let facts = fs::metadata(path).ok();
         let is_file = facts.as_ref().is_some_and(fs::Metadata::is_file);
@@ -154,6 +151,16 @@ impl Files {
             ticket,
             path: path.to_owned(),
         })
+    }
+
+    /// Why nothing is written there for the user: bigjson keeps files of its own there. The path
+    /// is canonical.
+    pub(crate) fn is_for_the_user(&self, path: &Path) -> Result<(), Failure> {
+        if self.is_in_own_folder(path) {
+            let text = texts::TARGET_IN_OWN_FOLDER.clone();
+            return Err(Failure::said(ErrorCode::WriteFailed, text));
+        }
+        Ok(())
     }
 
     /// Whether bigjson keeps files of its own there. It deletes them by its own rules.
@@ -282,13 +289,16 @@ impl Files {
 
     /// The new file was closed before it came into the session. One that the session misses at
     /// this path was replaced all the same, and the next start would open the new one for it.
-    fn forget_replaced(&self, current: &Current, new: &SavedFile) {
+    pub(super) fn forget_replaced(&self, current: &Current, new: &SavedFile) {
         // Whoever opens the path comes into the hub first and then into the session. So one that
         // is not here now puts itself there after this.
         let hub = self.hub();
         if hub.file_at(&current.path_of(&new.place)).is_none() {
+            // At the end of bigjson no file is here any more. One that was open is not missing.
+            let missing = current.rows();
+            let is_missing = |file: &SavedFile| missing.iter().any(|(key, _)| *key == file.key);
             let files = current.locked().state().files.into_iter();
-            let replaced = files.filter(|file| file.place == new.place);
+            let replaced = files.filter(|file| file.place == new.place && is_missing(file));
             current.take_out(&replaced.map(|file| file.key).collect::<Vec<_>>());
         }
     }

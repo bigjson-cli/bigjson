@@ -123,7 +123,11 @@ export function saveFailed(session: Session, file: FileTab, thrown: unknown, to:
 /** A copy lies in a folder of the program, so for that it is only a name. */
 const suggestedPath = ({ path, name }: OpenFile): string => (nameOf(path) === name ? path : name);
 
-export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: string): void } {
+/** `hasDraft`: `RecordEditor.hasDraft`. That text is not in the new file either, and it is said. */
+export function mountSaveAs(
+  session: Session,
+  hasDraft: (file: FileTab) => boolean,
+): { open(file?: FileTab, reason?: string): void } {
   function open(file: FileTab | null = session.active, reason?: string): void {
     if (!file) return;
     let isRunning = false;
@@ -139,6 +143,8 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
     });
     const state = h('p.form-note', { role: 'status', hidden: true });
     const problem = h('p.dialog-error', { role: 'alert', hidden: true });
+    /** What becomes of piped data. */
+    const piped = h('p', { hidden: true });
 
     const dialog = openDialog({
       title: pending.saveAsTitle,
@@ -146,6 +152,7 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
         'div.form',
         {},
         reason === undefined ? null : h('p', {}, sentence(reason)),
+        piped,
         h('label', {}, h('span', {}, pending.path), input),
         ...[state, problem],
       ),
@@ -194,6 +201,13 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
       say(saveButton, replacing === null ? pending.save : pending.replace);
     }
 
+    function showPiped(): void {
+      const { input: state } = (file as FileTab).info;
+      piped.hidden = state === undefined;
+      const text = state === 'arriving' ? pending.endsReading : pending.deletesCopy;
+      if (piped.textContent !== text) say(piped, text);
+    }
+
     async function write(): Promise<void> {
       if (isRunning || !file) return;
       const path = input.value.trim();
@@ -212,7 +226,8 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
         const isWritten = await runSave(session, file, () => session.changes.saveAs(file, path, overwrite));
         isRunning = false;
         dialog.close();
-        if (isWritten) tellOf(session, file, pending.savedAs(shownName(nameOf(path))));
+        const word = hasDraft(file) ? pending.savedWithoutDraft : pending.savedAs(shownName(nameOf(path)));
+        if (isWritten) tellOf(session, file, word);
       } catch (error) {
         isRunning = false;
         failed(asError(error), path);
@@ -248,8 +263,10 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
       session.on('changes', showState),
       session.on('files', () => {
         if (!session.files.includes(file)) dialog.close();
+        else showPiped();
       }),
     ];
+    showPiped();
     input.focus();
     // The name without its ending: what is typed takes its place.
     const { value } = input;
@@ -272,8 +289,8 @@ export type Loss = 'close' | 'reload' | 'rebuild';
 export interface Lost {
   title: Text;
   texts: HTMLElement[];
-  /** What is not lost, for a dialog in which nothing else says it. */
-  stays: Text | null;
+  /** The same for a dialog in which nothing else says what is not lost. */
+  whole: HTMLElement[];
   /** On the button. */
   label: Text;
 }
@@ -286,13 +303,16 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
   const [first, ...others] = files.filter(hasChanges);
   if (!first) return null;
   const isClose = loss === 'close';
+  // What was deleted on the disk is only here.
+  const stays = isClose && !files.some(({ disk }) => disk?.what === 'gone');
   const label = isClose ? pending.closeWithoutSaving : pending.discardAndReload;
   if (files.length === 1) {
     const name = shownName(first.info.name);
+    const texts = [h('p', {}, pending.willBeLost(first.pending.count))];
     return {
       title: isClose ? pending.closeFile(name) : pending.readAgain(name),
-      texts: [h('p', {}, pending.willBeLost(first.pending.count))],
-      stays: isClose ? pending.fileStays : null,
+      texts,
+      whole: stays ? [h('p', {}, pending.lostButNotTheFile(first.pending.count))] : texts,
       label,
     };
   }
@@ -302,13 +322,14 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
     .slice(0, NAMED_FILES)
     .map(({ info }) => h('li', {}, h('bdi', {}, shownName(info.name))));
   const more = unsaved.length - named.length;
+  const texts = [
+    h('p', {}, pending.lostInFiles(count, unsaved.length)),
+    h('ul.lost-names', {}, ...named, more > 0 ? h('li', {}, pending.moreFiles(more)) : null),
+  ];
   return {
     title: pending.closeFiles(files.length),
-    texts: [
-      h('p', {}, pending.lostInFiles(count, unsaved.length)),
-      h('ul.lost-names', {}, ...named, more > 0 ? h('li', {}, pending.moreFiles(more)) : null),
-    ],
-    stays: pending.filesStay,
+    texts,
+    whole: stays ? [...texts, h('p', {}, pending.filesStay)] : texts,
     label,
   };
 }
@@ -369,10 +390,10 @@ export function askToDrop(lost: Lost | null, yes: () => void): Dialog | null {
     yes();
     return null;
   }
-  const { title, texts, stays, label } = lost;
+  const { title, whole, label } = lost;
   return openDialog({
     title,
-    body: h('div.form', {}, ...texts, stays && h('p', {}, stays)),
+    body: h('div.form', {}, ...whole),
     actions: [{ label: common.cancel }, { label, primary: true, run: yes }],
   });
 }

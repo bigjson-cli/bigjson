@@ -169,12 +169,51 @@ it('another program still writes', async () => {
   await session.reload(first);
   tell(1);
   expect(late()).not.toBeNull();
-  // It is gone after a reload, and after a save.
+  // Neither a reload nor a save takes it away: only the user does.
   await session.reload(first);
+  expect(late()).not.toBeNull();
+  const save = { ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] };
+  backend.push(save);
+  expect(late()).not.toBeNull();
+  button('Close', late() as HTMLElement).click();
   expect(late()).toBeNull();
-  tell(1);
-  backend.push({ ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] });
+  backend.push(save);
   expect(late()).toBeNull();
+});
+
+it('what is written too late is said of the old file, also when that is not open any more', async () => {
+  const { backend, session, view } = await openPage({ samples: [events, { ...users, name: 'b.jsonl' }] });
+  const [first, second] = session.files as [FileTab, FileTab];
+  const late = () => document.querySelector('.banner.late:not([hidden])') as HTMLElement | null;
+  const said = () => late()?.querySelector('span')?.textContent;
+  // Save as of another tab: the new name comes after the end, and the late lines after that.
+  const old = first.info.name;
+  const step = { ev: 'save.progress', file: 1, written: 0, total: 1, done: false };
+  backend.push(step);
+  backend.push({ ...step, written: 1, done: true, anchors: [] });
+  backend.push({
+    ev: 'files.updated',
+    files: [{ ...first.info, name: 'new.jsonl', path: '/new.jsonl' }, second.info],
+  });
+  expect(first.info.name).toBe('new.jsonl');
+  backend.push({ ev: 'save.late', file: 1 });
+  expect(said()).toBe(pending.lateChanges(old));
+  // The next save is one of the new file, and what comes late then is about that.
+  backend.push(step);
+  backend.push({ ...step, written: 1, done: true, anchors: [] });
+  expect(said()).toBe(pending.lateChanges(old));
+  backend.push({ ev: 'save.late', file: 1 });
+  expect(said()).toBe(pending.lateChanges('new.jsonl'));
+
+  // The file goes right after it, here or in another tab: the user still has to hear of it.
+  backend.push({ ev: 'files.updated', files: [second.info] });
+  expect([session.active, said()]).toEqual([second, pending.lateChanges('new.jsonl')]);
+  backend.push({ ev: 'files.updated', files: [] });
+  expect(said()).toBe(pending.lateChanges('new.jsonl'));
+  expect(late()?.closest('[hidden]')).toBeNull();
+  const focus = vi.spyOn(view, 'focus');
+  button('Close', late() as HTMLElement).click();
+  expect([late(), focus.mock.calls.length]).toEqual([null, 1]);
 });
 
 // UI reference 15, "Restoring". What the server says of it is in `saved.changed`.

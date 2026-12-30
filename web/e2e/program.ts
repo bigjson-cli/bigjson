@@ -23,6 +23,8 @@ const LINK_TIME_MAX = 30_000;
 const EXPORT_TIME_MAX = 30_000;
 /** How long it may take to end after it was asked to. */
 const END_TIME_MAX = 5_000;
+/** After its question it takes a second interrupt for a yes only when half a second has gone by. */
+const YES_AFTER = 600;
 
 export interface Generated {
   dataset?: 'events' | 'orders' | 'users';
@@ -97,7 +99,13 @@ export interface Program {
   readonly input: Writable | null;
   /** The folder in which it keeps everything. */
   readonly data: string;
-  /** Asks it to end, and waits until it has. A second call does nothing. */
+  /** All that it has printed. */
+  said(): string;
+  /** `Ctrl+C`, once. */
+  interrupt(): void;
+  /** It has ended by itself. */
+  readonly ended: Promise<void>;
+  /** Asks it to end, with a yes to its question, and waits until it has. A second call does nothing. */
   stop(): Promise<void>;
   /** Ends it at once, as a crash does: it can write nothing more. */
   kill(): Promise<void>;
@@ -172,7 +180,13 @@ export async function startProgram(options: StartOptions): Promise<Program> {
   child.stdin?.on('error', () => {});
   if (options.text !== undefined) child.stdin?.end(options.text);
   const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
-  const stop = () => end(child, ended);
+  let said = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on('data', (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+  }
+  const stop = () => end(child, ended, () => said);
   // A test run that is stopped leaves no program behind.
   const killAtOnce = () => child.kill('SIGKILL');
   process.once('exit', killAtOnce);
@@ -182,7 +196,14 @@ export async function startProgram(options: StartOptions): Promise<Program> {
     await ended;
   };
   try {
-    return { url: await linkOf(child), input: child.stdin, data: join(data, 'data'), stop, kill };
+    return {
+      url: await linkOf(child),
+      input: child.stdin,
+      data: join(data, 'data'),
+      said: () => said,
+      interrupt: () => void child.kill('SIGINT'),
+      ...{ ended, stop, kill },
+    };
   } catch (error) {
     await stop();
     throw error;
@@ -208,11 +229,15 @@ function linkOf(child: ChildProcess): Promise<string> {
   });
 }
 
-async function end(child: ChildProcess, ended: Promise<void>): Promise<void> {
+async function end(child: ChildProcess, ended: Promise<void>, said: () => string): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   // On Windows the process is ended at once: there is no interrupt to send.
   child.kill('SIGINT');
+  const yes = setTimeout(() => {
+    if (said().includes('Press Ctrl+C again')) child.kill('SIGINT');
+  }, YES_AFTER);
   const timer = setTimeout(() => child.kill('SIGKILL'), END_TIME_MAX);
   await ended;
+  clearTimeout(yes);
   clearTimeout(timer);
 }

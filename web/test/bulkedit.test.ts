@@ -12,6 +12,7 @@ import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filters from '../src/texts/filters.ts';
+import * as pending from '../src/texts/pending.ts';
 import { failure, until } from './backend.ts';
 import { putOnStage } from './chains.ts';
 import { connect, settle } from './connect.ts';
@@ -828,6 +829,7 @@ it('a view that is gone closes the dialog', async () => {
   void of.session.reload(place?.file as never);
   await pass(1_000);
   expect(of.dialog()).toBeNull();
+  expect(of.toast()).toBe(pending.dialogClosed);
   of.backend.sent.length = 0;
   await pass(10_000);
   expect(of.previews()).toEqual([]);
@@ -838,6 +840,7 @@ it('a change of the filter closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.setFilter('n > 3');
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBe(pending.dialogOutdated);
 });
 
 it('a count that moves asks for the preview again, not too often', async () => {
@@ -989,6 +992,7 @@ it('another file closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.openFiles(['/data/logs/other.jsonl']);
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBeNull();
 });
 
 it('a quoted name with a dot or brackets is one name', async () => {

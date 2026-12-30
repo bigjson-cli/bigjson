@@ -41,6 +41,15 @@ pub fn close_files(files: u64) -> Text { let files = format::counted(files, "fil
 /// action: Close without saving
 pub static CLOSE_WITHOUT_SAVING: Text = Text::fixed("Close without saving");
 
+/// warning: After the save, bigjson deletes its copy of the piped data
+pub static DELETES_COPY: Text = Text::fixed("After the save, bigjson deletes its copy of the piped data");
+
+/// notification: The file was saved or read again. Open the dialog again.
+pub static DIALOG_CLOSED: Text = Text::fixed("The file was saved or read again. Open the dialog again.");
+
+/// notification: The records were opened again. Open the dialog again.
+pub static DIALOG_OUTDATED: Text = Text::fixed("The records were opened again. Open the dialog again.");
+
 /// action: Discard all
 pub static DISCARD_ALL: Text = Text::fixed("Discard all");
 
@@ -59,11 +68,14 @@ pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
 /// notification: Nothing was saved. First apply the record that you are editing.
 pub static DRAFT_NOT_SAVED: Text = Text::fixed("Nothing was saved. First apply the record that you are editing.");
 
+/// warning: What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.
+pub static ENDS_READING: Text = Text::fixed("What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.");
+
 /// action: Export pending changes
 pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");
 
-/// hint: The file on disk stays as it is
-pub static FILE_STAYS: Text = Text::fixed("The file on disk stays as it is");
+/// notification: The export was stopped. Start it again.
+pub static EXPORT_STOPPED: Text = Text::fixed("The export was stopped. Start it again.");
 
 /// hint: The files on disk stay as they are
 pub static FILES_STAY: Text = Text::fixed("The files on disk stay as they are");
@@ -79,6 +91,9 @@ pub fn key_renamed(path: impl Display) -> Text { let path = format!("\u{2068}{pa
 
 /// warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file.
 pub fn late_changes(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Another program still writes to the old {file}. What it writes is not in the saved file.")) }
+
+/// warning: It has {count:change}. It will be lost. The file on disk stays as it is. | It has {count:change}. They will be lost. The file on disk stays as it is.
+pub fn lost_but_not_the_file(count: u64) -> Text { let is_one = count == 1; let count = format::counted(count, "pending change", "pending changes"); if is_one { Text::made(format!("It has {count}. It will be lost. The file on disk stays as it is.")) } else { Text::made(format!("It has {count}. They will be lost. The file on disk stays as it is.")) } }
 
 /// warning: {count:change} in {files:file} will be lost
 pub fn lost_in_files(count: u64, files: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); let files = format::counted(files, "file", "files"); Text::made(format!("{count} in {files} will be lost")) }

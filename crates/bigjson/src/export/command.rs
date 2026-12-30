@@ -752,6 +752,7 @@ async fn target_of(
         };
         // Asked first: with `--overwrite` it would be replaced.
         let target = access.resolve_new(&out)?;
+        files.is_for_the_user(&target)?;
         if files.is_open_at(&target) || (is_piped && is_same(&target, Handle::stdin())) {
             return Err(Refused::file(exporting::out_is_input(name_of(&out))));
         }
