@@ -126,9 +126,9 @@ export function screens(): string {
   ].join('\n');
 }
 
-/** `screens/FilterPopup.css`: the styles of the working preview, for the two screens that show it. */
-export function filterPopup(): string {
-  const css = /<style>\n(.*?)<\/style>/s.exec(read('parts/FilterPopup.html'))?.[1] ?? '';
+/** `screens/SimpleView.css`: the styles of the working preview, for the screens that show it. */
+export function simpleView(): string {
+  const css = /<style>\n(.*?)<\/style>/s.exec(read('parts/SimpleView.html'))?.[1] ?? '';
   const own = change(
     css,
     /html,body\{height:100%;margin:0\}\nbody\{/,
@@ -136,7 +136,7 @@ export function filterPopup(): string {
   )
     .replaceAll(':root[data-theme', '[data-theme')
     .replace(/:hover\b/g, ':is(:hover,[data-hover])');
-  return `/* Made from \`parts/FilterPopup.html\` by \`web/design/styles.ts\`. */\n${own}`;
+  return `/* Made from \`parts/SimpleView.html\` by \`web/design/styles.ts\`. */\n${own}`;
 }
 
 /** `system/tokens.css`: every token as a variable, and the styles of text as classes. */
