@@ -307,7 +307,10 @@ pub(super) struct Maker<'a> {
 /// made.
 #[derive(Clone, Copy)]
 enum Input<'t> {
+    /// All of a record, or a value with a line end.
     Typed(&'t str),
+    /// A value on one line keeps its spacing.
+    OneLine(&'t str),
     Spaced(&'t Arc<[u8]>),
 }
 
@@ -829,7 +832,12 @@ impl<'a> Maker<'a> {
     ) -> Result<Option<Edited>, Refused> {
         let now = self.text_of(at, target)?;
         let found = self.find(&now, path)?;
-        self.put_value(at, target, &now, found.value, Input::Typed(text))
+        let input = if text.contains(['\n', '\r']) {
+            Input::Typed(text)
+        } else {
+            Input::OneLine(text)
+        };
+        self.put_value(at, target, &now, found.value, input)
     }
 
     /// Where a value is now that a change has found when it was made.
@@ -896,6 +904,10 @@ impl<'a> Maker<'a> {
     ) -> Result<Option<Edited>, Refused> {
         let new = match input {
             Input::Spaced(new) => Arc::clone(new),
+            Input::OneLine(typed) => {
+                validate(typed.as_bytes()).map_err(Refused::NotJson)?;
+                typed.trim().as_bytes().into()
+            }
             Input::Typed(typed) => {
                 let style = self.style(at, target, text, value.start)?;
                 respaced(typed, &style).map_err(Refused::NotJson)?.into()
@@ -910,7 +922,8 @@ impl<'a> Maker<'a> {
         // so is one that is not read, because it is too large.
         let valid = old.as_ref().and_then(|old| validate(old).ok());
         let value_now = valid.map_or(value, |valid| valid.span.moved(value.start));
-        if let (Some(old), Some(_), Input::Typed(_)) = (&old, valid, input) {
+        let is_new = !matches!(input, Input::Spaced(_));
+        if let (Some(old), Some(_), true) = (&old, valid, is_new) {
             let splices = act(old, &FieldPath::default(), Act::Set(&new), self.cancel)?;
             if splices.is_empty() {
                 return Ok(None);

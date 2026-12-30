@@ -2555,5 +2555,6 @@ fn an_entry_has_its_whole_text() {
         .list()
         .map(|entry| str::from_utf8(entry.text).expect("UTF-8"))
         .collect();
-    assert_eq!(texts, [&spaced, &long, &spaced, &spaced, "", ""]);
+    // A new value on one line stays as typed.
+    assert_eq!(texts, [&text, &long, &spaced, &spaced, "", ""]);
 }
