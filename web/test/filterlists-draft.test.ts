@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // The lists on the real draft of the popup, with the demo server behind it.
 import { afterEach, describe, expect, it } from 'vitest';
-import { formOf } from '../src/demo/form.ts';
 import { FilterDraft } from '../src/filterdraft.ts';
 import { filterLists } from '../src/filterlists.ts';
 import type { ProfileGetAnswer } from '../src/protocol/index.ts';
@@ -29,9 +28,7 @@ async function popup() {
       const fields = { file: place.file.info.id, container: place.path, text, cursor, tree: true };
       const answer = await session.client.request('analyze', fields).catch(() => null);
       if (!answer) return null;
-      // The demo's handler does not send the tree yet (part v3a): its own function gives it here.
-      const tree = formOf(text);
-      return tree ? { ...answer, tree } : answer;
+      return answer;
     },
     changed: () => part.changed(),
   });
