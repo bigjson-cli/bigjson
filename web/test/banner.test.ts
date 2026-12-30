@@ -258,6 +258,26 @@ it('a file that changed since the session was used', async () => {
   expect(banner('since')).toBeNull();
 });
 
+it('the note about a changed file with several in view names the file', async () => {
+  const names = ['a.jsonl', 'b.jsonl'];
+  const samples = names.map((name) => ({ ...events, dir: '/', name }));
+  const { session } = await openPage({
+    samples,
+    sessions: [used({ files: ['/a.jsonl', '/b.jsonl'], changed: ['/b.jsonl'] })],
+  });
+  const [first, other] = session.files as [FileTab, FileTab];
+  const said = () => banner('since')?.querySelector('span')?.textContent;
+  expect(banner('since')).toBeNull();
+  session.choose({ files: [first.info.id, other.info.id], before: null, last: first.info.id });
+  expect(said()).toBe(`b.jsonl · ${SINCE}`);
+  session.standAt(other);
+  expect(said()).toBe(`b.jsonl · ${SINCE}`);
+  button('Close', banner('since') as HTMLElement).click();
+  expect(banner('since')).toBeNull();
+  session.standAt(first);
+  expect(banner('since')).toBeNull();
+});
+
 it('the note about a changed file goes', async () => {
   const both = [pathOf(events), pathOf(users)];
   const { backend, session } = await openPage({

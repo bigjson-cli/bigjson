@@ -228,8 +228,10 @@ function mountFiles(session: Session, to: SidebarActions): void {
       {
         label: texts.indexes,
         run: () => {
+          // Out of a list first: that brings back the files that were in view before it.
+          session.zoomTo([]);
           session.activate(file);
-          if (session.place && session.place.path.length > 0) session.zoomTo([]);
+          session.zoomTo([]);
           // The panel closes when its key is pressed again, but never for a choice of a
           // menu: it knows one by the focus on the button of that menu.
           button.focus();
