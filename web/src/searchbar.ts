@@ -1,4 +1,4 @@
-// The bar above the records: the search with its count, `Filter` and `Schema`. Below it, only
+// The bar above the records: the search with its count, and `Filter`. Below it, only
 // while there is something to say, the line of the breadcrumb and the line with the filter.
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
@@ -11,6 +11,7 @@ import { togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
+import * as filesInView from './texts/files_in_view.ts';
 import * as layout from './texts/layout.ts';
 import * as suggestions from './texts/suggestions.ts';
 import * as viewBar from './texts/view_bar.ts';
@@ -45,7 +46,8 @@ function countOf(session: Session): Text | '' {
   if (place && isOneOfSeveral) {
     const sum = place.applying !== null || isSearchWaiting(place) ? null : session.countInView;
     if (!sum) return '';
-    const { matched, checked, isWhole } = sum;
+    const { matched, checked, isWhole, hasFailed } = sum;
+    if (isWhole && hasFailed) return filesInView.matched(matched);
     return isWhole ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
   }
   if (!place?.count || place.isBroken || place.applying !== null) return '';
@@ -108,20 +110,8 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     icon('filter'),
     h('span', {}, viewBar.filterButton),
   );
-  // The check comes in a later release: until then the button only says what it is for.
-  const schema = h(
-    'button.btn',
-    { id: 'schema-button', type: 'button', title: viewBar.schemaHint, disabled: true },
-    icon('schema'),
-    h('span', {}, viewBar.schemaButton),
-  );
   const progress = h('i.count-progress', { id: 'count-progress', hidden: true });
-  $('search-bar').append(
-    h('div.search-field', {}, icon('search'), input, count, clear),
-    filter,
-    schema,
-    progress,
-  );
+  $('search-bar').append(h('div.search-field', {}, icon('search'), input, count, clear), filter, progress);
 
   const crumbs = h('nav.crumbs', { id: 'crumbs', 'aria-label': layout.placeInFile });
   const lists = h(

@@ -43,7 +43,8 @@
 
 - **An open view of a whole file shows what is applied.** When one file applies another search or filter, the others let go of their views. The file on the screen, and one with an open editor, are opened again: only a view is told where the record of an editor is after a save. So nothing has to compare the view of a file with the filter.
 - **What is on its way goes along** when another file is shown, or when its file is closed: a filter, a search that waits for the next key, and `Show in context`.
-- **A file that is one object has the search and the filter, too,** as the design says that they stay. A filter for records then often hides all that is in the object. See the questions of the report.
+- **A file that is one object has a search and a filter of its own** (coordinator), like a list inside of a file. Those of the lists stay for the lists, and `Show all records` there is about the object alone. A state has room for one filter of the file on the screen, and the program takes the one of `wanted` for it. So the object's own filter is kept while another file is on the screen, or while the lists have no search and no filter; else the lists keep theirs.
+- **When the file on the screen is missing** and the state is of an older bigjson, the file that is shown instead has its own filter and its stage. That of the missing one goes into the history.
 - **A new file that is opened when nothing is open** begins without a search and a filter.
 - **Only the file on the screen joins its stage** with the filter after an older session. The stages of the others stay in the tree, and `Recent` has them.
 - **Zooming into a list** leaves its file alone in view, and the way back brings the files back. A choice made meanwhile is the newer one. As soon as several files are in view, each of them is whole.

@@ -42,6 +42,8 @@ export interface Sum {
   readonly checked: number;
   /** All of them are counted, but for those that cannot be. */
   readonly isWhole: boolean;
+  /** One cannot be counted: its row says why, and nobody knows a share. */
+  readonly hasFailed: boolean;
   /** More comes. */
   readonly isCounting: boolean;
 }
@@ -245,19 +247,35 @@ export class Tallies {
     };
   }
 
-  /** Some files together. `null`: nothing narrows the list, or none of them can be counted. */
-  sum(files: readonly FileId[]): Sum | null {
-    let [matched, checked, isWhole, isCounting] = [0, 0, true, false];
-    const counted = files.flatMap((id) => {
+  /**
+   * Some files together. `null`: nothing narrows the list, or none of them can be counted. `own`: what
+   * the view of a file has counted to its end. It stands in for a tally that does not come.
+   */
+  sum(
+    files: readonly FileId[],
+    own: (id: FileId) => Pick<Sum, 'matched' | 'checked'> | null = () => null,
+  ): Sum | null {
+    const sum = { matched: 0, checked: 0, isWhole: true, hasFailed: false, isCounting: false };
+    let isAny = false;
+    for (const id of files) {
       const says = this.of(id);
-      return says && says.is !== 'failed' ? [{ id, says }] : [];
-    });
-    for (const { id, says } of counted) {
-      matched += says.matched;
-      checked += this.#count(id)?.checked ?? 0;
-      if (says.is !== 'known') isWhole = false;
-      if (says.is === 'counting') isCounting = true;
+      if (!says) continue;
+      const isLost = says.is === 'failed' || says.is === 'unknown';
+      const counted = isLost ? own(id) : null;
+      if (counted) {
+        sum.matched += counted.matched;
+        sum.checked += counted.checked;
+      } else if (says.is === 'failed') {
+        sum.hasFailed = true;
+        continue;
+      } else {
+        sum.matched += says.matched;
+        sum.checked += this.#count(id)?.checked ?? 0;
+        if (says.is !== 'known') sum.isWhole = false;
+        if (says.is === 'counting') sum.isCounting = true;
+      }
+      isAny = true;
     }
-    return counted.length > 0 ? { matched, checked, isWhole, isCounting } : null;
+    return isAny ? sum : null;
   }
 }

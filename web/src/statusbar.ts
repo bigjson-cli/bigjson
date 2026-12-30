@@ -188,20 +188,22 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   /** Several files in view: what is counted of all of them. */
   function showSum(): void {
     const sum = session.countInView;
-    filter.hidden = !sum;
     // The files are counted for the list at the side, too, and go on. A search for records can be stopped.
     stop.hidden = !session.inView.some(({ place }) => place.windows?.searching);
     progress.hidden = !sum?.isCounting;
     let text: Text | '' = '';
     if (sum?.isWhole) {
-      const part = data(formatPercent(sum.matched / Math.max(1, sum.checked), 2));
-      text = data([statusBar.matches(sum.matched), part].join(' · '));
+      const matches = statusBar.matches(sum.matched);
+      const share = formatPercent(sum.matched / Math.max(1, sum.checked), 2);
+      // The numbers are whole texts; the dot only parts them.
+      text = sum.hasFailed ? matches : data(`${matches} · ${share}`);
     } else if (sum?.isCounting) {
       const all = session.inView.reduce((sum, { found }) => sum + found, 0);
       const percent = Math.min(99, Math.floor((100 * sum.checked) / Math.max(1, all)));
       progress.style.width = `${percent}%`;
       text = statusBar.counting(percent);
     }
+    filter.hidden = !text && stop.hidden;
     say(count, text);
   }
 

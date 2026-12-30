@@ -10,6 +10,7 @@ import { buildLayout } from '../src/layout.ts';
 import { isGivenUp, Marks } from '../src/marks.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
+import type { Says } from '../src/tallies.ts';
 import type { ServerMessage } from '../src/transport.ts';
 import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
@@ -204,4 +205,26 @@ it('matches that are not marked are told for each file in view', async () => {
   vi.mocked(isGivenUp).mockImplementation((filter) => filter === file(1).place.filter);
   session.emit('frame');
   expect(told()).toBe(true);
+});
+
+it('when a file cannot be counted it is the sum of the others, without a share', async () => {
+  await show(0, 1);
+  const { tallies } = session;
+  await session.setFilter('n >= 2');
+  await settle();
+  const of = tallies.of.bind(tallies);
+  let says: Says = { is: 'failed' };
+  vi.spyOn(tallies, 'of').mockImplementation((id) => (id === file(1).info.id ? says : of(id)));
+  const count = vi.spyOn(file(1).place, 'count', 'get').mockReturnValue(null);
+  const bars = () => {
+    session.emit('counts');
+    return [said('search-count'), said('st-count')];
+  };
+  expect(bars()).toEqual(['1 match', '1 match']);
+  // Nobody counts it for the list at the side, and its own view is not done.
+  says = { is: 'unknown', matched: 0 };
+  expect(bars()).toEqual(['1 so far', null]);
+  // Its own view has counted it.
+  count.mockRestore();
+  expect(bars()).toEqual(['3 match · 42.9%', '3 matches · 42.86%']);
 });
