@@ -283,6 +283,8 @@ fn a_saved_value_is_in_the_file() {
     let _open = OpenAtEnd(gate.clone());
     let server = server(Hooks {
         save_watch: held_at(SaveStep::Create, &gate),
+        // It stands still: a slow machine tells no step between.
+        clock: Some(Clock::new()),
         ..Hooks::default()
     });
     let mut page = Page::new(&server, "a.jsonl", "{\"n\":1}\n{\"n\":2}\n");
