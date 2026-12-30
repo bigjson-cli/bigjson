@@ -1,14 +1,22 @@
 // The same changes, steps and refusals to the demo server and to the real program (design
 // spec, sections 10 to 12). The program reads the files of the demo, byte for byte, so ids,
 // places and sizes are equal, too.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { layOut, wholeText } from '../src/demo/containers.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
-import type { BulkAction, Change, FileId, StageFilter, ViewRecord } from '../src/protocol/index.ts';
+import type {
+  Anchor,
+  BulkAction,
+  Change,
+  FileId,
+  ServerEvent,
+  StageFilter,
+  ViewRecord,
+} from '../src/protocol/index.ts';
 import type { Fields, Op } from '../src/transport.ts';
 import { demo, program, Refused, type Server, type Tab } from './servers.ts';
 
@@ -678,17 +686,133 @@ describe('the demo server and the program', () => {
   /** More with `BIGJSON_RANDOM`: that many times as many seeds. */
   const TIMES = Number(process.env.BIGJSON_RANDOM ?? 1);
   it('200 random steps', { timeout: 180_000 * TIMES }, async () => {
-    for (let round = 0; round < TIMES; round++) await randomSteps(20 * round);
+    for (let round = 0; round < TIMES; round++) await randomSteps(SEEDS * round, randomRun);
+  });
+
+  it('a saved file is the same', { timeout: 60_000 * TIMES }, async () => {
+    for (let round = 0; round < TIMES; round++) {
+      await randomSteps(SEEDS * round, async (sides, sample, seed) => {
+        const file = await compare(sides, (side) => side.open(sample.name));
+        const roll = dice(seed + 55_555);
+        // The second save is one of what the first one has made.
+        for (let saves = 0; saves < 3; saves++) {
+          const steps = await randomRound(sides, { ...{ file, sample, seed, roll }, steps: 12 });
+          const about = `seed ${seed}, save ${saves}, after\n${steps.join('\n')}`;
+          const to = saves === 1 ? `new-${seed}` : null;
+          await savedAlike(sides, { file, sample, roll, to }, about);
+        }
+      });
+    }
   });
 });
+
+// ---------------------------------------------------------------------- a save
+
+/** An event of a server. */
+const isEvent = <E extends ServerEvent['ev']>(message: object, ev: E): message is ServerEvent & { ev: E } =>
+  'ev' in message && message.ev === ev;
+
+/** The bytes of a file: those that the program has written, and in the demo its records at their places. */
+async function textOf(side: Side, { file, sample }: { file: FileId; sample: SampleFile }, path: string) {
+  if (!side.isDemo) return readFile(path, 'utf8');
+  const { files } = await side.tab.ask('hello', {});
+  const bytes = Buffer.alloc(files.find(({ id }) => id === file)?.size ?? 0, ' ');
+  const rows = (await side.look(file)) as ViewRecord[];
+  const isLines = sample.kind === 'jsonl';
+  if (!isLines) {
+    bytes.write(rows.length > 0 ? '{\n' : '{}\n');
+    if (rows.length > 0) bytes.write('\n}\n', bytes.length - 3);
+  }
+  for (const [index, { id, at, key }] of rows.entries()) {
+    const { text } = await side.ask('record.get', { file, container: [], record: id, full: true });
+    const end = index < rows.length - 1 ? ',\n' : '';
+    bytes.write(isLines ? `${text}\n` : `${JSON.stringify(key)}: ${text}${end}`, at);
+  }
+  return bytes.toString();
+}
+
+/** Saves on both, with some views open, and compares what is said, what is told and what is written. */
+async function savedAlike(
+  sides: readonly [Side, Side],
+  { file, sample, roll, to }: { file: FileId; sample: SampleFile; roll: Roll; to: string | null },
+  about: string,
+): Promise<void> {
+  const paths = await compare(sides, async (side) => {
+    const rows = (await side.look(file)) as ViewRecord[];
+    const lists = await inTurn(rows, async ({ id }) => {
+      const inside = await side.look(file, [id]);
+      return Array.isArray(inside) ? [[id]] : [];
+    });
+    return [[], ...lists.flat()] as Path[];
+  });
+  const [some, other] = [roll(1_000), roll(1_000)];
+  const { text } = await compare(
+    sides,
+    async (side) => {
+      const { tab } = side;
+      const views = await inTurn([...paths, ...paths], async (path) => {
+        const ids = await idsIn(side, file, path);
+        const { view } = await tab.ask('view.open', { file, container: [...path], spec: null });
+        const [anchor = null, keep] = [ids[some % Math.max(1, ids.length)], [...ids.slice(other % 7), 'no']];
+        await tab.ask('view.hint', { view: view.id, anchor, keep });
+        return view.id;
+      });
+      const { changes } = await tab.ask('change.list', { file });
+      const mark = tab.mark();
+      const path = to === null ? undefined : side.pathOf(to);
+      const answer = path
+        ? await tab.ask('save.as', { file, path, overwrite: false })
+        : await tab.ask('save', { file });
+      const first = await tab.after(mark, 'a save', (one) => isEvent(one, 'save.progress'));
+      const last = await tab.after(
+        mark,
+        'the end of a save',
+        (one) => isEvent(one, 'save.progress') && one.done,
+      );
+      if (path || changes.length > 0) {
+        await tab.after(mark, 'the files', (one) => isEvent(one, 'files.updated'));
+      }
+      const { records } = answer.file;
+      if (records === null) {
+        const isIndexed = (one: object) =>
+          isEvent(one, 'index.progress') && one.file === file && one.done && one.container.length === 0;
+        await tab.after(mark, 'the index', isIndexed);
+      }
+      // The numbers of the views are those of each server.
+      const inOrder = (anchors: readonly Anchor[] = []) =>
+        anchors.map((one) => ({ ...one, view: views.indexOf(one.view) }));
+      return side.plain({
+        // A document of the program is indexed again after a save.
+        file: { ...answer.file, records: null },
+        size: 'identity' in answer && answer.identity.size,
+        anchors: 'anchors' in answer && inOrder(answer.anchors),
+        // The program joins events that a slow tab has not heard yet, so the first can be the last.
+        begins: isEvent(first, 'save.progress') && (first.done || first.written === 0),
+        told: { ...last, ...('anchors' in last && { anchors: inOrder(last.anchors) }) },
+        order: tab.order(mark, ['files.updated']).slice(0, 2),
+        looks: await inTurn([[], ...paths], (path) => side.look(file, path)),
+        list: await side.ask('change.list', { file }),
+        text: await textOf(side, { file, sample }, answer.file.path),
+      });
+    },
+    about,
+  );
+  // And it is what it is said to be.
+  for (const one of sample.kind === 'json' ? [`${text}`] : `${text}`.split('\n').slice(0, -1))
+    JSON.parse(one);
+}
 
 // ---------------------------------------------------------------- random steps
 
 const SEEDS = 20;
 const STEPS = 200;
 
+type Run = (sides: readonly [Side, Side], sample: SampleFile, seed: number) => Promise<void>;
+/** Whole numbers below a limit. */
+type Roll = (limit: number) => number;
+
 /** Whole numbers below a limit, from a seed. */
-function dice(seed: number): (limit: number) => number {
+function dice(seed: number): Roll {
   let state = Math.imul(seed + 1, 0x9e3779b1);
   return (limit) => {
     state = Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x6d2b79f5;
@@ -707,7 +831,7 @@ function waysInto(value: unknown, path: (string | number)[] = []): (string | num
 }
 
 /** A list of lines, a document with a long list, and an object. */
-function randomFile(seed: number, roll: (limit: number) => number): SampleFile {
+function randomFile(seed: number, roll: Roll): SampleFile {
   const text = (n: number) =>
     [
       `{"n": ${n}, "tag": "${'abc'[n % 3]}", "items": [{"p": 1}, {"p": 2,"q": 0}, 3], "o": {"x": ${n}}}`,
@@ -729,18 +853,18 @@ function randomFile(seed: number, roll: (limit: number) => number): SampleFile {
 }
 
 /** Some at once, and each server for a few alone: a tab looks through all that it has heard. */
-async function randomSteps(from: number): Promise<void> {
+async function randomSteps(from: number, run: Run): Promise<void> {
   const groups = Array.from({ length: SEEDS / 2 }, (_, at) => [from + 2 * at, from + 2 * at + 1]);
   const runners = Array.from({ length: 4 }, async () => {
-    for (let seeds = groups.shift(); seeds; seeds = groups.shift()) await randomGroup(seeds);
+    for (let seeds = groups.shift(); seeds; seeds = groups.shift()) await randomGroup(seeds, run);
   });
   await Promise.all(runners);
 }
 
-async function randomGroup(seeds: readonly number[]): Promise<void> {
+async function randomGroup(seeds: readonly number[], run: Run): Promise<void> {
   const samples = seeds.map((seed) => randomFile(seed, dice(seed)));
   await onBoth(samples, async (sides) => {
-    for (const [at, seed] of seeds.entries()) await randomRun(sides, samples[at] as SampleFile, seed);
+    for (const [at, seed] of seeds.entries()) await run(sides, samples[at] as SampleFile, seed);
   });
 }
 
@@ -752,14 +876,19 @@ async function randomGroup(seeds: readonly number[]): Promise<void> {
 const withoutWays = <T>(value: T): T =>
   JSON.parse(JSON.stringify(value), (key, one) => (key === 'changed' ? undefined : one)) as T;
 
-async function randomRun(
+const randomRun: Run = async (sides, sample, seed) => {
+  const file = await compare(sides, (side) => side.open(sample.name));
+  await randomRound(sides, { ...{ file, sample, seed }, roll: dice(seed + 77_777), steps: STEPS });
+};
+
+/** So many steps in a file as it is now. Gives them, to be told when something differs. */
+async function randomRound(
   sides: readonly [Side, Side],
-  { name, kind }: SampleFile,
-  seed: number,
-): Promise<void> {
-  const roll = dice(seed + 77_777);
+  about: { file: FileId; sample: SampleFile; seed: number; roll: Roll; steps: number },
+): Promise<string[]> {
+  const { file, seed, roll, steps } = about;
+  const { kind } = about.sample;
   const pick = <T>(all: readonly T[]): T => all[roll(all.length)] as T;
-  const file = await compare(sides, (side) => side.open(name));
   const top = await compare(sides, (side) => idsIn(side, file));
   const isList = seed % 3 === 1;
   /** The containers in which the steps are made, by their paths in the file. */
@@ -772,10 +901,12 @@ async function randomRun(
     const found = await compare(sides, (side) => side.look(file, path));
     if (Array.isArray(found)) there.push(path);
   }
-  const main = isList ? (containers[1] as Path) : [];
+  const main = isList && there.includes(containers[1] as Path) ? (containers[1] as Path) : [];
   const views = async (side: Side) => [
-    await watch(side, file, main, isList ? 'v.n < 5 or len(v) == 3' : 'n < 5 or len(.) == 3'),
-    await watch(side, file, main, '', [{ text: isList ? 'v.tag == "a"' : 'tag == "a"', rest: true }]),
+    await watch(side, file, main, main.length > 0 ? 'v.n < 5 or len(v) == 3' : 'n < 5 or len(.) == 3'),
+    await watch(side, file, main, '', [
+      { text: main.length > 0 ? 'v.tag == "a"' : 'tag == "a"', rest: true },
+    ]),
   ];
   // Each server has numbers of its own for them.
   const [ofDemo, ofProgram] = await Promise.all(sides.map(views));
@@ -849,7 +980,7 @@ async function randomRun(
   };
   const looks = sides.map(() => [[], main].map((): unknown => null));
   const done: string[] = [];
-  for (let count = 0; count < STEPS; count++) {
+  for (let count = 0; count < steps; count++) {
     const [op, fields] = await next();
     done.push(`${op} ${JSON.stringify(fields)}`);
     const about = `seed ${seed}, step ${count}:\n${done.slice(-6).join('\n')}`;
@@ -881,4 +1012,5 @@ async function randomRun(
     });
     if (typeof answer.seq === 'number' && answer.seq > 0) seqs.push(answer.seq);
   }
+  return done;
 }
