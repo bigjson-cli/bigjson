@@ -361,6 +361,7 @@ fn entry(current: &Current, key: &FileKey, path: &Path, kind: Option<FileKind>) 
         kind,
         origin: Origin::Named,
         is_held: false,
+        is_link: false,
         indexed: Vec::new(),
     }
 }

@@ -56,13 +56,13 @@ files::hub::Hub::remove_file 603562206b926114
 files::pending::File::may_be_dropped 5c8490d142c070f3
 files::restore::Files::forget 224c87738ef24747
 files::restore::Files::moves_to 73459379884cb5cd
-files::restore::Files::open_one 69d5913c075d3640
+files::restore::Files::open_one 9bd2879d86e95a78
 files::restore::Files::place_at 56bb6cfac6940869
 files::save_as::Files::leave_old_path 07e5386633a5ce5c
 files::save_as::Files::no_place_to_save 9a129d9150733e97
 files::switch::Files::switch_to 6745baf4d33f4324
 files::switch::Making::copy fe46e221a32baf84
-files::switch::Making::plan 4cc8fd1e995bfe76
+files::switch::Making::plan cac2428cbfafbd42
 folders::Folders::clear_cache 28e4646ac01e467b
 folders::Folders::hold_copy 2c19781c45eb6b44
 folders::Folders::left_alone 583f59210666fd01

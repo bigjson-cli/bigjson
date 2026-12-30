@@ -53,7 +53,8 @@ damaged "cannot be read" open
 is_own - | the seal in the state is right for the secret of this user and the id of the session
 is_given - | the folder of sessions was given with --session-dir
 is_project - | is_given, and the folder around it is not the root of a drive, not the home folder or one around it, and neither holds the data folder of bigjson nor lies in it
-is_held - | of a file: somebody else named it, and the user has not allowed it yet
+is_held - | of a file: somebody else named it, or its link leads out of the project now, and the user has not allowed it yet
+is_link - | of a held file: its link is the only reason, in a session of the user
 
 ## terms
 "No session" | OpenSession | no session is open in this bigjson
@@ -63,6 +64,7 @@ is_held - | of a file: somebody else named it, and the user has not allowed it y
 "cannot be read" | SessionState::Damaged | the state cannot be read
 "cannot be read" | SessionState::Damaged | the same, in the list of --sessions
 "Not opened: somebody else made this session" | Held::Held | a file that is held
+"Not opened: a link leads out of the project now" | Held::Link | a file that is_link
 "Indexes not used for 30 days" | StorageKind::Unused | indexes of sessions not used for 30 days, and of files that are not in their session any more
 
 ## codes
@@ -538,10 +540,10 @@ when: a session is opened: each of its files is opened, those on the screen firs
 fn: files::restore::Files::open_files_of; files::restore::Files::open_wanted; files::restore::Files::open_one; files::restore::Files::take_in
 read: session.open [missing]
 look: the grey rows below the open files
-g1 * outside_root | the file is not held | is_held | text files.made_by_another page sidebar.not_opened | fn files::restore::Files::open_one
+g1 * outside_root | the file is not held; the reason is the one that is stored | is_held; is_link | text files.made_by_another; files.link_leads_out page sidebar.not_opened; files.link_leads_out | fn files::restore::Files::open_one
 g2 * not_found | its path is a full one on this system | MissingFile.path | text files.not_found page sidebar.not_found | fn files::restore::Files::open_one
 g3 * not_found | a copy is no link | copies | text files.not_found page sidebar.not_found | fn files::restore::Files::open_one
-g4 is_project outside_root | no link leads out of the project | MissingFile.path | text files.link_leads_out page sidebar.not_opened | fn files::restore::leads_out
+g4 is_project outside_root | no link leads out of the project | MissingFile.path | text files.link_leads_out; files.made_by_another page files.link_leads_out; sidebar.not_opened | fn files::restore::leads_out
 g5 * not_found | the path is not too long | MissingFile.path | text paths.too_long page sidebar.not_found | fn browse::access::check_length
 g6 * outside_root | the file lies in a folder of --root, when there is one | --root | text paths.outside_root page sidebar.outside_root | fn browse::access::Access::resolve
 g7 * not_found | the file is there | MissingFile.path | text files.not_found page sidebar.not_found | fn browse::access::Access::resolve
@@ -551,7 +553,7 @@ g10 * read_failed | it is a regular file | MissingFile.path | text files.cannot_
 g11 * no_permission | the user may read it | MissingFile.path | text files.no_permission page sidebar.no_permission | fn core::source::SourceFile::open
 g12 * encoding | its first 4 bytes have no mark of UTF-16 or UTF-32 and no zero byte; other bytes that are not UTF-8 are no reason | the first bytes of the file | text files.encoding | fn core::source::first_record_offset
 g13 * saving | no save is just giving the path a new file | the paths of saves | text editing.wait_for_save | fn files::restore::Files::take_in
-w: state.files.held=<true for a file whose link leads out of the project>; copies=<those that the state does not name are deleted>
+w: state.files.held=<true for a file whose link leads out of the project>; state.files.link=<true for it in a session of the user>; copies=<those that the state does not name are deleted>
 fx: a file that is another one than before loses its indexes, and its lists are looked for by their names for at most 10 seconds (indexes)
 
 ### A-8 open "Try again"
@@ -567,7 +569,7 @@ g1 * page | no request of this tab for this file is out | MissingFile.path | tex
 g2 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
 g3 * bad_request | the message has no path | SessionMend.path | text sessions.path_only_with_move | fn session::saved::mend
 g4 * not_found | each file is one that the session misses | MissingFile.path | text sessions.not_missing | fn session::saved::Current::missing_at
-w: state.files.held=<false, also when the file cannot be opened>
+w: state.files.held=<false, also when the file cannot be opened>; state.files.link=<false>
 ev: files.updated; session.updated
 fx: the files that can be opened are open (files)
 
@@ -702,7 +704,7 @@ R-39 | the dialog of sessions shows no files, size and last use of a damaged ses
 R-40 | the empty screen shows 0 files and the last use of a damaged session | fn topbar#mountGoOn | at A-1
 R-41 | the list of --sessions shows 0 files, the size and the last use of a damaged session | fn server::line_of | at A-2
 R-42 | the dialog of the storage shows the sizes of the indexes and of the copies of a damaged session, as those of the others | fn storagepanel#showStorage | at A-13
-R-43 | a file that is held, or whose link leads out of the project, reaches the page with `held` as MissingFile.why, and not with the error code | fn session::saved::Current::is_missing | at A-7
+R-43 | a file that is held, or whose link leads out of the project, reaches the page with `held` or `link` as MissingFile.why, and not with the error code | fn session::saved::Current::is_held | at A-7
 R-44 | the question names every reason that holds, in this order: files being saved, other files with pending changes, a change on its way, an export, piped data that still arrives, piped data in no session; the session that cannot be written comes last | fn files::switch::loss::Loss::reasons; files::switch::loss::Loss::text | at T-1; T-5; T-7
 R-45 | a yes is for what was asked: a further change of a file, a new save, another reason or another open session brings a new question after it, which names all reasons again; nothing has changed then | fn files::switch::loss::Loss::covers; files::switch::Files::switch_to | at T-1; T-5; T-7
 R-46 | at the first question, unless the session cannot be written: while a file is being saved, the title is "Stop the save and switch?", with the button "Stop the save and switch"; without --read-only, when a file has pending changes, it is "Discard the changes and switch?", with "Discard changes and switch"; both also when other reasons are named below | fn sessionspanel#askBusy; sessionspanel#hasPendingChanges | at T-1; T-5; T-7
@@ -712,7 +714,7 @@ R-49 | the session stays open when a tab, also the last one, is closed or loses 
 R-50 | at the start with --session, the terminal says how many files are held, and for each other file that is missing why it is not open | fn server::restore | at T-3; T-6; A-7
 R-51 | when the lists of a changed document are not found in time, the terminal says "The list {name} in {file} was not found in time, so its place is not restored" | fn files::restore::Files::keep_later | at A-7
 R-52 | when it is not known whether the lists of a document have moved, the terminal says "The lists in {file} were not all checked in time. Their places stay as they are, and the next start looks again." | fn files::restore::Files::keep_later | at A-7
-R-53 | a file whose link leads out of the project is shown as "not opened: somebody else made this session" and counts in the banner, also in a session of the user | fn sidebar#reasonOf; banner#mountHeldBanner | at A-7; A-8
+R-53 | a file whose link leads out of the project is said to have such a link in a session of the user, also after the next start; in a session that is not is_own, or with a path that is not written as one in the project, it is one of the files that somebody else named, whatever its state says about the link | fn files::restore::Files::open_one; saved_sessions::SavedSessions::load; sidebar#reasonOf | at A-7; A-8
 R-54 | with eight sessions or more, the dialog of sessions has a search in their names and in the names of their first three files | fn sessionspanel#openList | at A-1
 R-55 | with no session in the folder, --sessions says "There are no sessions in {folder}" | fn server::list_sessions | at A-2
 R-56 | the refusal of a damaged session has its name when that can still be read, else the name of its folder | fn saved_sessions::SavedSessions::load | at T-4; T-5; T-6; A-3
@@ -746,7 +748,7 @@ E-2 | a session is opened, left or made in one tab | all other tabs show the sam
 E-3 | a session is open, and a filter or a query is used or gets a star | the history of the session changes, and that of the user does not (filters) | fn session::saved::Current::change_history | at T-5; T-6; T-7
 E-4 | a session is made | it starts with the filters and queries that have a star in the history of the session that is open; without one, and on the command line, in that of the user (filters) | fn session::switch::starred | at T-1; T-2; T-3
 E-5 | a file is another one than the session knew | the banner "This file changed since the session was used. The place can differ." stands above its records until it is closed or the file is read again (files) | fn banner#mountSinceBanner; session::saved::Current::has_changed | at A-7
-E-6 | a session with held files is opened | the banner "This session was made by somebody else. {count:file} were not opened." stands above the records or on the empty screen, with `Show them` for their paths and `Open them all` (files) | fn banner#mountHeldBanner | at T-5; T-6; A-7; A-8
+E-6 | a session with held files is opened | the banner "This session was made by somebody else. {count:file} were not opened." for all of them, or "{count:file} were not opened: each has a link that leads out of the project now" when links are the only reason, stands above the records or on the empty screen, with `Show them` for their paths and `Open them all` (files) | fn banner#mountHeldBanner | at T-5; T-6; A-7; A-8
 E-7 | no file of the open session is open | the empty screen says "None of the files of this session can be opened" when some are missing, else "{name} has no files yet" (files) | fn topbar#mountGoOn | at T-1; T-3; T-5; T-6; A-7; A-10; A-12
 E-8 | a session is left with "Leave the session", after a yes to a question | the page says "You left {name}"; else "You left {name}. Everything in it is saved." (sessions) | fn sessionspanel#switchTo | at T-7
 E-9 | the program ends while a session is open | the page offers the command with --session, and with --session-dir when that was given; when a name in it cannot be written safely, it says "Start it again with this session" (sessions) | fn banner#startCommand | at T-9; T-10
@@ -791,7 +793,7 @@ OpenSession.missing | list of MissingFile | its files that are not open
 OpenSession.changed | list of strings | open files that were another file than the session knew
 MissingFile.path | string | the path in the session
 MissingFile.name | string | the name for the user
-MissingFile.why | error code or held | why it is not open
+MissingFile.why | error code, held or link | why it is not open
 MissingFile.message | string | the sentence
 SessionView.active | string or null | the file on the screen
 SessionView.places | list of SessionPlace | the lists that were looked at, the newest first
@@ -799,7 +801,7 @@ SessionPlace.query | string | the query of the last export of the list
 state.format | number | 1
 state.name | string | the name
 state.usedAt | number | when it was used last
-state.files | list | key, path or copy, kind, origin, held, indexed
+state.files | list | key, path or copy, kind, origin, held, link, indexed
 state.view | object | active, places
 state.named | list | the names that lead to lists in documents
 state.history | list | filters with their stars

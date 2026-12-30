@@ -1,6 +1,6 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
-import { mendOnce } from './banner.ts';
+import { isHeld, mendOnce } from './banner.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
 import { $, icon } from './dom.ts';
@@ -18,6 +18,7 @@ import { isCopy } from './sessionspanel.ts';
 import { shareWriter, totalOf } from './suggestbar.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
+import * as fileTexts from './texts/files.ts';
 import * as filters from './texts/filters.ts';
 import { hasChanges } from './texts/pending.ts';
 import * as texts from './texts/sidebar.ts';
@@ -190,6 +191,7 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
 /** Why a file of the session is not open, as the second line of its row says it. */
 function reasonOf({ why, message }: MissingFile): Text {
   if (why === 'held') return texts.notOpened;
+  if (why === 'link') return fileTexts.linkLeadsOut;
   if (why === 'not_found') return texts.notFound;
   if (why === 'no_permission') return texts.noPermission;
   if (why === 'outside_root') return texts.outsideRoot;
@@ -226,11 +228,11 @@ function mountFiles(session: Session, to: SidebarActions): void {
   }
 
   function showMenu(row: MissingRow, anchor: HTMLElement): void {
-    const { path, why } = row.file;
+    const { path } = row.file;
     openMenu(
       anchor,
       [
-        { label: why === 'held' ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
+        { label: isHeld(row.file) ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
         { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
         '-',
         { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },

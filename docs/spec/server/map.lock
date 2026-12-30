@@ -39,7 +39,7 @@ files::hub::Hub::stop fc52a710c086fd36
 files::hub::Hub::tell_all 5b1810642242eb25
 files::hub::Hub::tell_viewers adda984c4918eeba
 files::restore::Files::let_go c061a0b3e9068f15
-files::restore::Files::open_one 69d5913c075d3640
+files::restore::Files::open_one 9bd2879d86e95a78
 files::save::Files::stop_saves 58b9f2e250fc3e23
 files::save_as::Files::path_of_target 09cda31cc0673ee8
 files::save_as::Files::save_file_as c2d4c2882fff8756
@@ -113,6 +113,6 @@ session::tab::Tab::begin 5aed1762aaba6b70
 session::tab::Tab::has_room 5ad9b18151454b7d
 session::tab::Tab::new 190aa89f5de945d8
 session::tab::Tab::turn e4fb131edcfdb156
-sidebar#reasonOf 86d1844be0ca7942
+sidebar#reasonOf 3b1aa9409cc434f0
 sources::manifest f1d2efeea33d7720
 sources::steps e176f44f3eee8433

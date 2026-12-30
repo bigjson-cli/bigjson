@@ -2,6 +2,7 @@
 // paths, the view that a tab has saved, histories of filters and queries, and indexes on fields.
 import type {
   ContainerPath,
+  Held,
   HistoryEntry,
   MendHow,
   MissingFile,
@@ -28,6 +29,8 @@ export interface DemoSession {
   files: readonly string[];
   /** These files wait for a word of the user: "somebody else made this session". */
   held?: readonly string[];
+  /** These too, in a session of the user's own: "a link leads out of the project now". */
+  links?: readonly string[];
   /** `open`: the server starts with it, and not with all samples. `free`, if absent. */
   state?: SessionInfo['state'];
   view?: SessionView;
@@ -67,7 +70,8 @@ export interface StoredFile {
   path: string;
   /** Why it is not open. `null`: it is, or nobody has tried yet. */
   missing: MissingFile | null;
-  isHeld: boolean;
+  /** It waits for a word of the user, and why. */
+  held: Held | null;
   indexed: IndexedContainer[];
   /** It is another file now than when the session was used. */
   isChanged: boolean;
@@ -97,7 +101,7 @@ const folded = (name: string) =>
   [...name].flatMap((letter) => [...letter.toUpperCase()].map((one) => one.toLowerCase())).join('');
 const isSameName = (one: string, other: string) => folded(one) === folded(other);
 const storedFile = (path: string): StoredFile => ({
-  ...{ path, missing: null, isHeld: false, indexed: [] },
+  ...{ path, missing: null, held: null, indexed: [] },
   isChanged: false,
 });
 
@@ -131,6 +135,7 @@ export class DemoSessions {
       name,
       files,
       held = [],
+      links = [],
       changed = [],
       state = 'free',
       view = NO_VIEW,
@@ -142,7 +147,10 @@ export class DemoSessions {
         state: state === 'open' ? 'free' : state,
         files: files.map((path) => ({
           ...storedFile(path),
-          ...{ isHeld: held.includes(path), isChanged: changed.includes(path) },
+          ...{
+            held: held.includes(path) ? 'held' : links.includes(path) ? 'link' : null,
+            isChanged: changed.includes(path),
+          },
         })),
         copies: sizes.copies ?? 0,
         leftover: sizes.leftover ?? 0,
@@ -188,7 +196,7 @@ export class DemoSessions {
     const known = this.fileAt(path);
     if (!known) this.#current?.files.push(storedFile(path));
     const wasMissing = Boolean(known?.missing);
-    if (known) Object.assign(known, { missing: null, isHeld: false });
+    if (known) Object.assign(known, { missing: null, held: null });
     return wasMissing;
   }
 
@@ -330,9 +338,9 @@ export class DemoSessions {
   /** Opens a file of the session, or notes why that cannot be done. */
   #openFile(file: StoredFile, path: string): boolean {
     file.missing = null;
-    if (file.isHeld) {
-      const message = files.madeByAnother;
-      file.missing = { path: file.path, name: nameOf(file.path), why: 'held', message };
+    if (file.held) {
+      const message = file.held === 'link' ? files.linkLeadsOut : files.madeByAnother;
+      file.missing = { path: file.path, name: nameOf(file.path), why: file.held, message };
       return false;
     }
     try {
@@ -363,7 +371,7 @@ export class DemoSessions {
         this.removed(file.path);
         continue;
       }
-      file.isHeld = false;
+      file.held = null;
       const path = how === 'move' && to !== undefined ? to : file.path;
       if (isOpen(path)) {
         this.removed(file.path);
