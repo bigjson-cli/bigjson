@@ -36,7 +36,6 @@ anyway
 anywhere
 appear
 applied
-applying
 are
 around
 arr
@@ -172,7 +171,6 @@ encrypted
 end
 ending
 ends
-endswith
 enough
 enter
 equal
@@ -184,7 +182,6 @@ every
 everything
 example
 excel
-existence
 exists
 exit
 expanded
@@ -213,7 +210,6 @@ fixed
 flag
 flatmap
 fn
-focus
 folders
 followed
 follows
@@ -239,7 +235,6 @@ goes
 gone
 got
 greater
-group
 had
 half
 handler
@@ -247,7 +242,6 @@ has
 have
 here
 hidden
-hide
 higher
 holds
 home
@@ -257,13 +251,10 @@ how
 http
 hyphen
 i
-icontains
 if
-ignores
 indexed
 indexes
 indexing
-info
 input
 inside
 install
@@ -496,7 +487,6 @@ server
 service
 sessions
 set
-sets
 settings
 several
 shift
@@ -545,7 +535,6 @@ strings
 subfolders
 subtract
 such
-suggestions
 supplied
 supported
 sure
@@ -607,7 +596,6 @@ urls
 use
 used
 utc
-uuid
 v
 val
 valid

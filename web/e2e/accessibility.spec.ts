@@ -347,7 +347,6 @@ for (const theme of ['dark', 'light'] as const) {
     await look('an object, with the menu of its lists');
     await close(page.getByRole('menu'));
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
-    await applyFilter(page, 'level == "error"');
     await expect(applied(page)).toBeVisible();
     await page.setViewportSize({ width: 380, height: 720 });
     await expect(page.locator('#main')).toHaveClass(/no-side/);

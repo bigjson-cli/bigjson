@@ -158,7 +158,7 @@ class Row {
 
 function wordsOf(says: Says): Text {
   if (says.is === 'failed') return texts.notCounted;
-  if (says.is === 'counting') return countUnknown;
+  if (says.is !== 'known') return countUnknown;
   return says.matched === 0 ? texts.matched(0) : texts.matchesWithSize(says.matched, says.bytes);
 }
 

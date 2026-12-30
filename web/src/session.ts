@@ -144,6 +144,11 @@ export interface DataView {
    * again when the view is open or has failed.
    */
   show(place: Place): void;
+  /**
+   * With several files in view: the view of one of them that is not `Session.place` is there, has
+   * gone, or could not be opened.
+   */
+  part?(place: Place): void;
   /** Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. */
   update(change: () => void, pin?: LineRef, lower?: number): void;
   goTo(target: GoTarget): void;
@@ -155,6 +160,8 @@ export interface DataView {
   readonly waiting: boolean;
   /** Why no rows are shown: the container is empty, or it cannot be opened. */
   readonly nothing: 'empty' | 'failed' | null;
+  /** The current line, when it is not only that of `Session.place`: with several files in view. */
+  readonly current?: LineRef | null;
   /** The line that a row element, or an element in it, shows. */
   lineAt(element: Element): LineRef | null;
   /** `null` when the line is not on screen. */
@@ -192,8 +199,8 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
  */
 const EVENT_PATIENCE = 5_000;
 
-/** Whether the view of a place has the search of its field. Blanks alone are none. */
-const isSearchApplied = ({ search, applied }: TabPlace): boolean =>
+/** Whether the view of a place has the search that it can have: see `nextSearch`. Blanks alone are none. */
+const isSearchApplied = ({ nextSearch: search, applied }: TabPlace): boolean =>
   search === applied.search || (!search.trim() && !applied.search);
 
 /** The files of a session that are not open, for comparing. */
@@ -264,6 +271,8 @@ export class Session {
   readonly #refused = new WeakSet<Windows>();
   /** The change state of the file when a view was opened. */
   readonly #openedAt = new WeakMap<Windows, number>();
+  /** What narrows the records of a view: `keyOfWanted`. Its place can have another filter by now. */
+  readonly #narrowedBy = new WeakMap<Windows, string>();
   /** `TabFile.rewrites` when a view was asked for. */
   readonly #askedAt = new WeakMap<Windows, number>();
   /** The lines that keep their places when the records of a new change state are there. */
@@ -423,6 +432,7 @@ export class Session {
       get files() {
         return session.#files;
       },
+      placeOf: (line) => this.#placeOfLine(line?.file),
       fileOf: (id) => this.#fileOf(id),
       refresh: (file, rev, touched, pin) => this.#refresh(file, rev, touched, pin),
       moveTo: (file, anchors) =>
@@ -471,14 +481,14 @@ export class Session {
     for (const place of file.places) {
       const { windows } = place;
       if (!windows) continue;
-      if (place !== this.#place) {
+      if (!this.isShown(place)) {
         windows.refresh(rev, touched);
       } else {
         if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
         else windows.refresh(rev, touched);
         if (pin && windows.isOutdated) this.#pins.set(windows, pin);
         // Without a record nobody looks at it. There can be one now.
-        if (isTouched && windows.isEmpty) this.#view.show(place);
+        if (isTouched && windows.isEmpty && place === this.#place) this.#view.show(place);
       }
     }
   }
@@ -519,6 +529,13 @@ export class Session {
   get place(): Place | null {
     return this.#place;
   }
+  /** The place of a line: with several files in view it need not be `place`. */
+  placeOf({ file }: LineRef): Place | null {
+    return this.#placeOfLine(file);
+  }
+  #placeOfLine(file: FileId | undefined): TabPlace | null {
+    return file === undefined ? this.#place : (this.#fileOf(file)?.place ?? null);
+  }
   /** The named session that is open. `null`: bigjson runs without one. */
   get saved(): OpenSession | null {
     return this.#saved;
@@ -545,6 +562,18 @@ export class Session {
    */
   get canEdit(): boolean {
     return this.client.hello !== null && !this.readOnly;
+  }
+  /** Whether the place is on the screen: `place`, or that of another file of the list. */
+  isShown(place: Place): boolean {
+    return place === this.#place || (this.#isPart(place) && this.#placeOfLine(place.file.info.id) === place);
+  }
+  /** For a line of a place: its file, when there are several in the list. */
+  fileIn(place: Place): Pick<LineRef, 'file'> {
+    return this.#isPart(place) ? { file: place.file.info.id } : {};
+  }
+  /** Whether all matches can be changed at once. Not in several files: that is still to come. */
+  get canEditBulk(): boolean {
+    return this.canEdit && !(this.#place && this.#isPart(this.#place));
   }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {
@@ -751,6 +780,42 @@ export class Session {
     }
     this.#chosen = this.#active;
     this.#moved();
+  }
+
+  /**
+   * Another file of those in view has the first row on the screen: `place` is there from now on. The
+   * rows stay as they are.
+   */
+  standAt(file: FileTab): void {
+    const next = this.#fileOf(file.info.id);
+    if (!next || next === this.#active || !this.#choice.files.includes(next.info.id)) return;
+    // "Show in context" is about a line of this file, and its view comes with the answer.
+    if (this.#place?.opening?.held) return;
+    this.#act(() => {
+      this.stopGoing();
+      this.#active = next;
+      for (const topic of ['place', 'filter', 'count', 'indexes', 'profile'] as const) this.emit(topic);
+      this.#loadFacts(next.place);
+    });
+  }
+
+  /** Opens the view of a file in view, unless it is there or on its way. */
+  openPart(place: Place): void {
+    const own = this.#placeOfLine(place.file.info.id);
+    if (!own || own !== place || own.windows || own.opening) return;
+    void this.#open(own, this.#nextOf(own));
+  }
+
+  /** Lets go of the view of a file in view. It is opened again when somebody comes near. */
+  closePart(place: Place): void {
+    const own = this.#placeOfLine(place.file.info.id);
+    if (own && own === place && own !== this.#place) this.#drop(own);
+  }
+
+  /** Whether the place is one of several files that are shown as one list. */
+  #isPart(place: Place): boolean {
+    const { files } = this.#choice;
+    return files.length > 1 && place.path.length === 0 && files.includes(place.file.info.id);
   }
 
   #activate(file: FileTab): void {
@@ -1298,7 +1363,7 @@ export class Session {
     // enough, only the whole file can tell: this comes many times in a second.
     const isReached = !place.wasReached && Number(place.path[0]) < bytes;
     if (indexed < 1 && !isReached) return;
-    const wanted = { ...place.waiting.wanted, search: place.search };
+    const wanted = { ...place.waiting.wanted, search: place.nextSearch };
     place.waiting = null;
     place.wasReached = true;
     void this.#open(place, wanted);
@@ -1339,8 +1404,8 @@ export class Session {
 
   /** Zooms into the value of a line. Tells the user when it cannot. */
   zoomIn(line: LineRef): void {
-    const { place } = this;
-    const file = this.#active;
+    const place = this.placeOf(line);
+    const file = this.#fileOf(place?.file.info.id ?? null);
     const record = place?.windows?.record(line.id);
     if (!file || !place?.windows || !record) return;
     const isContainer =
@@ -1365,13 +1430,16 @@ export class Session {
       return;
     }
     file.setLabel(ofRecord, labelOf(record), record.key === undefined);
+    if (file !== this.#active) this.standAt(file);
     this.zoomTo(path);
   }
 
   /** The path that the page sees is not the one in the file. */
   async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, line: LineRef): Promise<void> {
-    const path = await this.changes.find(record.id, line.path, line.rev);
-    if (!path || this.#place !== place) return;
+    const inList = this.#isPart(place) ? [place] : [];
+    const path = await this.changes.find(record.id, line.path, line.rev, ...inList);
+    if (!path || !this.isShown(place)) return;
+    if (file !== this.#active) this.standAt(file);
     file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
     this.zoomTo(path);
   }
@@ -1434,7 +1502,9 @@ export class Session {
     }
     // A place that waits for a view stays: the filter of the user may be on its way there. So
     // does one with an editor: only a view is told where its record is after a save.
-    const idle = this.#recent.filter((other) => other !== place && !other.opening && !other.editor);
+    const idle = this.#recent.filter(
+      (other) => other !== place && !other.opening && !other.editor && !this.#isPart(other),
+    );
     for (const oldest of idle.slice(0, Math.max(0, this.#recent.length - OPEN_VIEWS))) this.#drop(oldest);
     this.#view.show(place);
     this.emit('place');
@@ -1443,7 +1513,7 @@ export class Session {
     this.#askForDraft(place);
     if (this.#takeOver(place)) {
       // It has the search and the filter that were on their way in another file.
-    } else if (place.windows) {
+    } else if (place.windows && !(this.#hasOldView(place) && !place.opening)) {
       this.#tellGone();
       // Another tab can have read the file again while it was hidden, and nothing tells that.
       this.#hint();
@@ -1453,6 +1523,11 @@ export class Session {
       void this.#open(place, this.#nextOf(place));
     }
     this.emit('indexes');
+    this.#loadFacts(place);
+  }
+
+  /** What the panels tell of the place on the screen. */
+  #loadFacts(place: TabPlace): void {
     void this.changes.load(place.file);
     this.#loadProfile(place);
     this.#loadName(place);
@@ -1465,11 +1540,12 @@ export class Session {
    */
   #nextOf(place: TabPlace): Wanted {
     const asked = place.opening ?? place.waiting;
-    return { ...(asked?.wanted ?? place.applied), search: place.search };
+    return { ...(asked?.wanted ?? place.applied), search: place.nextSearch };
   }
 
   #drop(place: TabPlace): void {
     place.dropView();
+    if (this.#isPart(place)) this.#view.part?.(place);
     // Without a view, nothing more is told about them.
     place.indexes = null;
     place.indexesRequest = null;
@@ -1503,6 +1579,12 @@ export class Session {
     this.#scope.clear();
   }
 
+  /** The view is one for another search or filter than the files have now. */
+  #hasOldView(place: TabPlace): boolean {
+    const by = place.windows && this.#narrowedBy.get(place.windows);
+    return by != null && by !== keyOfWanted(place.applied);
+  }
+
   /** The view that is on its way, when it has another search or filter than is applied. */
   #newsOf(place: TabPlace): Opening | null {
     const { opening } = place;
@@ -1528,10 +1610,14 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
+    const wanted = { ...(before?.wanted ?? place.applied), search: place.nextSearch };
     // Whatever is on its way in another file would bring back what was before.
     const old = new Set([before, ...[place, ...others].map(({ opening }) => opening)]);
-    for (const other of others) other.opening = null;
+    for (const other of others) {
+      other.opening = null;
+      // What was to come in the place of its view does not come any more.
+      if (this.#hasOldView(other)) this.#drop(other);
+    }
     const isShown = this.#isShown(place, wanted);
     let isOpen = Promise.resolve(true);
     if (isShown) {
@@ -1643,6 +1729,7 @@ export class Session {
     place.takeView(windows, stopCount);
     this.#openedAt.set(windows, place.file.pending.rev);
     this.#askedAt.set(windows, rewrites);
+    this.#narrowedBy.set(windows, keyOfWanted(wanted));
     // Of a change that came while it was being opened, it has not heard.
     windows.refresh(place.file.pending.rev, null);
     // Another tab can save before anybody looks here, or when the user has left the list.
@@ -1689,7 +1776,10 @@ export class Session {
     }
     this.#act(() => {
       if (!isSeen) follow();
-      if (place !== this.#place) return;
+      if (place !== this.#place) {
+        if (this.#isPart(place)) this.#view.part?.(place);
+        return;
+      }
       if (isHeld) {
         const change = () => {
           place.anchor = { id: held.id, line: 0, px: 0 };
@@ -1784,13 +1874,14 @@ export class Session {
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {
-      if (place !== this.#place || place.windows !== windows) return;
+      if (!this.isShown(place) || place.windows !== windows) return;
       const pin = this.#pins.get(windows);
       if (pin && !windows.isOutdated) {
         this.#pins.delete(windows);
         // Before the data view draws them: it knows still where the line was.
         this.#view.update(nothing, pin);
       }
+      if (place !== this.#place) return;
       if (records !== windows.view.records || end !== windows.view.end) {
         ({ records, end } = windows.view);
         this.emit('index');
@@ -1815,8 +1906,14 @@ export class Session {
     if (place.file.indexed === 1) this.#openReached(place.file, 0);
   }
 
-  #openFailed(place: TabPlace, { filter: text }: Wanted, error: RequestError): void {
+  #openFailed(place: TabPlace, wanted: Wanted, error: RequestError): void {
     const { code, message, span, link } = error;
+    const { filter: text, search } = wanted;
+    // The search is the first link: see `specOf`.
+    if (search.trim() && link === 0 && (code === 'filter' || code === 'regex')) {
+      this.#searchRefused(place, wanted);
+      return;
+    }
     if (code === 'not_open' && place.scope === this.#scope && this.#newsOf(place)) {
       // The next file has it, and the user nothing to hear of.
       this.#orphan = place.opening;
@@ -1860,12 +1957,36 @@ export class Session {
           this.#view.show(place);
           this.emit('place');
           this.#tellGone();
-        }
+        } else if (this.#isPart(place)) this.#view.part?.(place);
       } else if (isOnScreen) {
         this.#tellError(error);
       }
       if (isOnScreen) this.emit('filter');
     });
+  }
+
+  /** The server has no search with this text. What came with it is applied with the one of before. */
+  #searchRefused(place: TabPlace, wanted: Wanted): void {
+    const { opening, filter } = place;
+    place.scope.refusedSearch = wanted.search;
+    place.opening = null;
+    this.#act(() => {
+      if (place.search === wanted.search) this.#tellSearch(place);
+      // It was applied, but cannot be opened again.
+      if (filter?.search === wanted.search) {
+        const { search: _, ...rest } = filter;
+        place.filter = filter.text ? rest : null;
+      }
+      const next = { ...wanted, search: place.nextSearch };
+      const isOpen = this.#isShown(place, next) ? Promise.resolve(true) : this.#open(place, next);
+      if (opening) opening.next = isOpen;
+      if (place === this.#place) this.emit('filter');
+    });
+  }
+
+  /** Says why the search in the field is not applied. */
+  #tellSearch(place: TabPlace): void {
+    if (place === this.#place && !place.canSearch(place.search)) this.tell(viewBar.searchTooLong);
   }
 
   /** A window or a search of a place has failed. */
@@ -1967,7 +2088,7 @@ export class Session {
   /** Whether the view of a place shows just this, whole and as the records are now. */
   #isShown(place: TabPlace, wanted: Wanted): boolean {
     const { windows, filter, file } = place;
-    if (!windows || place.isBroken || place.count?.cancelled) return false;
+    if (!windows || this.#hasOldView(place) || place.isBroken || place.count?.cancelled) return false;
     // What was counted before is about bytes that may be gone. The server knows.
     if (filter !== null && file.rewrites !== this.#askedAt.get(windows)) return false;
     // Records that were changed since stay listed until the filter is applied again: now.
@@ -1994,7 +2115,7 @@ export class Session {
     while (place.search === text) {
       const isOpen = place.pause?.isOpen ?? place.opening?.isOpen;
       // The same one again has ended already: to wait for it once more would never end.
-      if (!isOpen || isOpen === awaited) return isSearchApplied(place);
+      if (!isOpen || isOpen === awaited) return place.canSearch(text) && isSearchApplied(place);
       awaited = isOpen;
       await isOpen;
     }
@@ -2019,6 +2140,7 @@ export class Session {
   /** Applies the search of a place, with the filter that is there or on its way. */
   #search(place: TabPlace): void {
     const { pause, opening: before } = place;
+    this.#tellSearch(place);
     const wanted = this.#nextOf(place);
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
@@ -2088,6 +2210,8 @@ export class Session {
    */
   async showInContext(line: LineRef): Promise<void> {
     this.#moved();
+    const file = this.#placeOfLine(line.file)?.file;
+    if (file && file !== this.#active) this.standAt(file);
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place.scope);
@@ -2559,7 +2683,7 @@ export class Session {
 
   toggleFold(line: LineRef, fully = false): void {
     this.#moved();
-    const { place } = this;
+    const place = this.placeOf(line);
     if (!place) return;
     if (line.kind === 'lazy') {
       this.zoomIn(line);
@@ -2585,7 +2709,7 @@ export class Session {
   }
 
   showInFull(line: LineRef): void {
-    this.#view.update(() => this.place?.folds.showInFull(line.id, line.path), line);
+    this.#view.update(() => this.placeOf(line)?.folds.showInFull(line.id, line.path), line);
   }
 
   toggleLook(name: 'wrap' | 'colours'): void {
@@ -2676,8 +2800,8 @@ export class Session {
    * `json`: always as it is in the file. A broken record is copied as its text.
    * Tells the server's message when it refuses. Never rejects.
    */
-  async copyValue(id: RecordId, path: ValuePath, as: 'value' | 'json'): Promise<void> {
-    const { place } = this;
+  async copyValue(id: RecordId, path: ValuePath, as: 'value' | 'json', file?: FileId): Promise<void> {
+    const place = this.#placeOfLine(file);
     if (!place) return;
     const fields = {
       file: place.file.info.id,

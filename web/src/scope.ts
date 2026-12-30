@@ -10,9 +10,14 @@ import type { ContainerPath, SessionWanted } from './protocol/index.ts';
 /** A filter as it holds for every file: what has no index is another thing in each. */
 type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
 
+/** A longer search is not sent: the server makes one expression of it, which has a limit too. */
+export const SEARCH_MAX = 50_000;
+
 export class Scope {
   /** What stands in the search field. */
   search = '';
+  /** The search that the server has refused. It is not asked again. */
+  refusedSearch: string | null = null;
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
   /** `null`: all records are shown. */
@@ -42,7 +47,8 @@ export class Scope {
   clear(): void {
     const { pause } = this;
     clearTimeout(pause?.timer);
-    Object.assign(this, { search: '', pause: null, filter: null, filterDraft: null });
+    Object.assign(this, { search: '', refusedSearch: null, pause: null });
+    Object.assign(this, { filter: null, filterDraft: null });
     Object.assign(this, { unread: null, known: null, draft: '', refused: null });
     pause?.end(false);
   }
@@ -68,6 +74,15 @@ export class InScope {
   }
   set search(text: string) {
     this.scope.search = text;
+  }
+
+  /** The search of the next view. While one stands in the field that cannot be, it is the one of before. */
+  get nextSearch(): string {
+    const before = this.scope.filter?.search ?? '';
+    return [this.search, before].find((text) => this.canSearch(text)) ?? '';
+  }
+  canSearch(text: string): boolean {
+    return text.length <= SEARCH_MAX && text !== this.scope.refusedSearch;
   }
 
   get pause(): Pause | null {

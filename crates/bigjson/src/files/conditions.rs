@@ -111,8 +111,8 @@ impl List {
 
 impl Use {
     /// Whether only the tally of this tab still has it: the view has gone on, more than once
-    /// perhaps, and the tally follows. That must not stand in the way of the user, so for that
-    /// moment there can be one more than [`Conditions::room`] says.
+    /// perhaps, and the tally follows. That must not stand in the way of the user: see
+    /// [`Conditions::room`].
     fn is_left_to_tally(&self, tab: u64) -> bool {
         let tally = List::of_tally(tab);
         !self.rooms.is_empty() && self.rooms.iter().all(|room| room.list == tally)
@@ -169,8 +169,13 @@ impl Conditions {
     /// What the new view will replace does not count: the newest open view of the
     /// same list, and the newest one that is still being compiled, because the user
     /// goes on typing. When that one is compiled then, it is [refused](Room::place) if it
-    /// does not fit beside both others. So whatever the page closes, what is open takes at
-    /// most twice the limit.
+    /// does not fit beside both others. Nor does the filter count that only the tally of the
+    /// tab still has, because the tally follows the views.
+    ///
+    /// So the limit is one for new filters, and no bound for what is there: each tab can have
+    /// its old filters on top as long as the page has not closed them and its tally has not
+    /// followed. In a random run all together took up to 3.4 times the limit while filters
+    /// changed, 3.9 times with those that were being compiled, and 2.6 times at rest.
     ///
     /// # Errors
     ///
@@ -587,6 +592,16 @@ mod tests {
         let follows = open(&all, "c", 60, List::of_tally(1));
         assert!(follows.is_ok());
         drop((tally, last, follows));
+
+        // One that a view of another file still has counts, whatever the tally has.
+        let elsewhere = List {
+            file: FileId(7),
+            ..list(1)
+        };
+        let view = open(&all, "a", 60, elsewhere).expect("the first");
+        let tally = open(&all, "a", 60, List::of_tally(1)).expect("the same");
+        assert!(is_full(open(&all, "b", 60, list(1))));
+        drop((view, tally));
     }
 
     #[test]

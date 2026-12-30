@@ -56,46 +56,10 @@ kind = "reader"
 where = "name of the field of the filter"
 text = "Filter"
 
-[clear_filter]
-kind = "action"
-where = "name of the button in the filter bar, and the button where nothing matches"
-text = "Clear the filter"
-
-[clear]
-kind = "hint"
-where = "tooltip of the button that clears the filter"
-text = "Clear"
-
-[export_button]
-kind = "action"
-text = "Export…"
-
-[suggested]
-kind = "label"
-where = "before the suggested filters"
-text = "Suggested"
-
-[toggle_suggestions]
-kind = "reader"
-text = "Show or hide suggestions"
-
 [place_in_file]
 kind = "reader"
 where = "name of the breadcrumb"
 text = "Place in the file"
-
-[collapse_all]
-kind = "action"
-text = "Collapse all"
-
-[expand_all]
-kind = "action"
-text = "Expand all"
-
-[depth]
-kind = "reader"
-where = "name of the buttons 1, 2, 3 and All"
-text = "Expand levels"
 
 [all_levels]
 kind = "action"
@@ -105,10 +69,6 @@ text = "All"
 [colours]
 kind = "action"
 text = "Colors"
-
-[wrap]
-kind = "action"
-text = "Wrap"
 
 [records]
 kind = "reader"

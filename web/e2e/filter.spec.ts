@@ -295,6 +295,73 @@ test('a search stays through a lost connection, a file read again, and another f
   await expect(field).toHaveValue('');
 });
 
+test('a search that is too long is not sent, and the one before stays', async ({ page, run }) => {
+  const sent: string[] = [];
+  page.on('websocket', (socket) => {
+    socket.on('framesent', ({ payload }) => {
+      if (String(payload).includes('view.open')) sent.push(String(payload));
+    });
+  });
+  await openPage(page, await run({ files: [twoThousand()] }));
+  await search(page, 'checkout');
+  const found = await matches(page);
+  const before = sent.length;
+  const long = 'x'.repeat(150_000);
+  await search(page, long);
+  await expect(page.locator('.toast').getByText(viewBar.searchTooLong, { exact: true })).toBeVisible();
+  await expect(page.locator('#search')).toHaveValue(long);
+  expect(sent).toHaveLength(before);
+  await applyFilter(page, 'status >= 0');
+  expect(await matches(page)).toBe(found);
+  await expect(page.locator('.filter-popup')).toHaveCount(0);
+  // The longest that is sent can be read by the program.
+  await search(page, 'x'.repeat(50_000));
+  await expect(page.locator('#search-count')).toHaveText(/^0 match/);
+});
+
+test('undo brings back a search that was emptied', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand()] }));
+  const field = page.locator('#search');
+  await field.click();
+  await page.keyboard.type('checkout');
+  const found = await matches(page);
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveValue('');
+  await expect(field).toBeFocused();
+  await expect(count(page)).toBeHidden();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(field).toHaveValue('checkout');
+  expect(await matches(page)).toBe(found);
+  // The same after the cross.
+  await page.locator('#search-clear').click();
+  await expect(field).toHaveValue('');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(field).toHaveValue('checkout');
+});
+
+test('a long name, and one that turns the text around, stay in their places', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('names.json');
+  writeFileSync(path, JSON.stringify({ ['long name '.repeat(40)]: [1, 2], short: [3] }));
+  await openPage(page, await run({ files: [path] }));
+  await page.locator('#zoom-into').click();
+  const menu = page.locator('.zoom-lists .menu');
+  expect((await menu.boundingBox())?.width).toBeLessThanOrEqual(362);
+  const name = menu.locator('.text').first();
+  expect(await name.evaluate((it) => it.scrollWidth > it.clientWidth)).toBe(true);
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await page.keyboard.press('Escape');
+
+  await applyFilter(page, '$key == "a\u202eb" or $key == "short"');
+  await expect(applied(page)).toBeVisible();
+  const words = applied(page).locator('span[class^="t-"]');
+  await expect(words.last()).toHaveText('"short"');
+  const places = await words.evaluateAll((all) => all.map((it) => it.getBoundingClientRect().left));
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+});
+
 test('an object has no search, and says why', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand(), orders()] }));
   const field = page.locator('#search');

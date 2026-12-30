@@ -3165,6 +3165,12 @@ code.after {
 .filter-text:is(:hover, [data-hover]):not(:disabled) {
   border-color: var(--border-strong);
 }
+.filter-text span {
+  unicode-bidi: isolate;
+}
+.zoom-lists .menu {
+  max-width: min(360px, calc(100vw - 24px));
+}
 .view-menu .item {
   min-height: 28px;
 }
