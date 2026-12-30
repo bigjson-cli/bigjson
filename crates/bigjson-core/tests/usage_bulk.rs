@@ -1345,6 +1345,10 @@ fn an_edit_of_a_value_with_many_texts_never_goes_to_another_one() {
         look(&open, &expected, &rests[usize::from(!is_single)..]);
         open.revert(*last);
         look(&open, "{\"cost\":1,\"price\":0}", &[edit]);
+        // Also when the first value is edited itself.
+        open.change_new(&root, new, set(&way("cost"), "7"));
+        look(&open, "{\"cost\":7,\"price\":0}", &[edit]);
+        assert!(open.undo());
         // Without that text the first value is the only one that is left.
         open.revert(first);
         look(&open, "{\"cost\":5}", &[]);
