@@ -73,4 +73,21 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(box('b.jsonl')).toBeChecked();
   await expect(box('c.jsonl')).not.toBeChecked();
   await expect(all.locator('.matches')).toHaveText(/^300 match · /);
+
+  // One object is shown whole, also after the next start, and the lists keep their filter.
+  await row('one.json').locator('.open').click();
+  const isWhole = async () => {
+    await expect(page.locator('#file-name')).toHaveText('one.json');
+    await expect(page.locator('#viewport')).toContainText('950');
+    await expect(applied(page)).toBeHidden();
+  };
+  await isWhole();
+  await expect
+    .poll(() => savedSessions(next).get('work')?.view)
+    .toMatchObject({ chosen: [one], wanted: { filter: 'n >= 900' } });
+  await next.stop();
+  await page.goto((await run({ args })).url);
+  await isWhole();
+  await row('b.jsonl').locator('.open').click();
+  await expect(applied(page)).toHaveText('n >= 900');
 });
