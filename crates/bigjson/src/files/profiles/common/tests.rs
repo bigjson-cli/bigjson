@@ -322,6 +322,8 @@ fn it_gets_old_with_its_files() {
         until("growth", || job.container().progress().records == 2).await;
         assert!(is_old() && !first.answer_now().whole);
         assert_eq!(place.names(&ids).await, ["a", "b", "c"]);
+        // The old one is gone.
+        assert_eq!(lock(&place.files.shared.common.state).kept.len(), 1);
 
         let second = place.ask(&ids).await.expect("a profile");
         let (files, id) = (place.files.clone(), ids[1]);

@@ -1327,15 +1327,18 @@ fn profile_ready() {
     let first = tab.ask("profile.get", fields.clone());
     assert_eq!(first["sampled"], 1);
     gate.open();
-    while tab.ask("profile.get", fields.clone())["sampled"] == 1 {
+    // Each file has two profiles of its own, and each old answer can bring news.
+    let is_better = (0..10).any(|_| {
         tab.event("profile.ready");
-    }
+        tab.ask("profile.get", fields.clone())["sampled"] == 2
+    });
+    assert!(is_better, "it stays as it was");
 }
 
 /// The index can come to its end, and the news of it to the tab, while the answer is on its way.
 #[test]
 fn news_follow_an_answer_that_is_old() {
-    let is_old = Arc::new(AtomicBool::new(true));
+    let is_old = Arc::new(AtomicBool::new(false));
     let provisional = Arc::clone(&is_old);
     let hooks = Hooks {
         profile: Some(Arc::new(move |_, _| {
@@ -1347,11 +1350,12 @@ fn news_follow_an_answer_that_is_old() {
     let server = Place::new().start_with(&[], hooks);
     let mut tab = server.tab();
     let files = ["a.jsonl", "b.jsonl"].map(|name| tab.open(&server.write(name, "1\n")));
-    // Each file has a profile of its own, and then another one.
-    for _ in 0..4 {
+    // Each file has a profile of its own.
+    for _ in &files {
         tab.event("profile.ready");
     }
     // The hook says that the index was not there, and it is.
+    is_old.store(true, Ordering::SeqCst);
     let fields = of_several(&files);
     assert_eq!(tab.ask("profile.get", fields.clone())["sampled"], 1);
     let news = tab.event("profile.ready");

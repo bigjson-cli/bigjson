@@ -2,9 +2,9 @@
 
 **Package:** "Package n4: The fields of several files" in [the plan](2026-12-30-bigjson-simple-view.md). Branch `claude/n4-fields`.
 
-- [ ] 1. The core: `profile_of_lists`, a sample with a number of records, `tests/usage_profile_lists.rs`
-- [ ] 2. The program: common profiles in `files/profiles.rs`, with tests
-- [ ] 3. `profile.get` and `analyze` with `more`, when the messages are there
+- [x] 1. The core: `profile_of_lists`, a sample with a number of records, `tests/usage_profile_lists.rs`
+- [x] 2. The program: common profiles in `files/profiles.rs`, with tests
+- [x] 3. `profile.get` and `analyze` with `more`, when the messages are there
 - [ ] 4. The page and the demo, after a word of the coordinator
 - [ ] 5. `claude/simple` merged, all checks
 
