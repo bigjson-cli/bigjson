@@ -1014,7 +1014,7 @@ fn path_bytes(path: &ContainerPath) -> u64 {
 }
 
 fn names_bytes(names: &Names) -> u64 {
-    allocated(size_of_val(&**names))
+    allocated(size_of_val::<[_]>(names))
 }
 
 fn change_bytes(change: &Change) -> u64 {
@@ -1074,10 +1074,11 @@ fn difference_bytes(difference: &Difference, shared: &HashSet<*const u8>) -> u64
         let brought = own.filter_map(|part| part.brought.as_ref());
         let brought = brought.filter(|one| known.borrow_mut().insert(Arc::as_ptr(one).cast()));
         let brought = brought.map(|one| {
-            let names = one.replaced.as_ref();
+            let names = [&one.replaced, &one.around].into_iter().flatten();
+            let names = names.filter(|names| known.borrow_mut().insert(names.as_ptr().cast()));
             allocated(size_of::<Brought>())
                 + allocated(size_of_val(&*one.anchors))
-                + names.map_or(0, names_bytes)
+                + names.map(names_bytes).sum::<u64>()
         });
         allocated(size_of_val(parts)) + brought.sum::<u64>()
     };
@@ -1248,8 +1249,11 @@ mod tests {
         assert_eq!(of_new(1_000) - of_new(1), more);
         // The names of a value count, too, and once for all parts of its text.
         let of_names = |count: usize, pieces: usize| {
-            let names: Names = vec![Which::File(0); count].into();
-            let part = Part::of_bulk(1, &names, Some(Arc::clone(&names)));
+            let names = match count {
+                1 => Names::from([Which::File(0)]),
+                _ => Names::from([Which::File(0); 10]),
+            };
+            let part = Part::of_bulk(1, &names, Some(names.clone()));
             let put = Put {
                 span: Span::new(0, 1),
                 text: Arc::clone(&text),
@@ -1267,6 +1271,26 @@ mod tests {
         let more = 9 * (size_of::<Which>() + size_of::<u64>()) as u64;
         assert_eq!(of_names(10, 1) - of_names(1, 1), more);
         assert_eq!(of_names(10, 5) - of_names(1, 5), more);
+        // So do those of the object around a new member.
+        let of_member = |around: &Names| {
+            let put = Put {
+                span: Span::new(0, 1),
+                text: Arc::clone(&text),
+                parts: [Part::of_bulk(1, around, None)].into(),
+                seq: 1,
+                seen: None,
+                tail: None,
+            };
+            let mut difference = Difference::default();
+            if let Difference::Parts { puts, .. } = &mut difference {
+                puts.put = [Arc::new(put)].into();
+            }
+            difference_bytes(&difference, &HashSet::new())
+        };
+        let around = Names::from([Which::File(0); 10]);
+        let anchors = 9 * size_of::<u64>() as u64;
+        let more = of_member(&around) - of_member(&[Which::File(0)].into());
+        assert_eq!(more, anchors + names_bytes(&around));
         // One text in many places counts once.
         let put = |at: u64| {
             Arc::new(Put {

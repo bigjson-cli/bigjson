@@ -1074,6 +1074,22 @@ fn an_edit_stays_with_a_value_that_was_new() {
     assert_eq!(saved, "{\"price\":6}");
 }
 
+/// The same when two bulk changes have set the new member, and the first of them goes as well.
+#[test]
+fn an_edit_stays_with_a_member_that_was_new_twice() {
+    let mut open = lines("{\"price\":1}\n");
+    let root = open.root();
+    let removed = open.bulk(&root, &[0], remove_all("price"));
+    let first = open.bulk(&root, &[0], set_all("price", "0"));
+    open.bulk(&root, &[0], set_all("price", "2"));
+    open.change(&root, 0, set(&[key("price")], "5"));
+    for seq in [removed, first] {
+        open.revert(seq);
+        assert_eq!(open.saved(), "{\"price\":5}\n");
+        assert_eq!(resting(&open), []);
+    }
+}
+
 /// The value whose place it took is there again, under another name.
 #[test]
 fn an_edit_stays_when_the_old_value_is_back() {
@@ -1137,6 +1153,266 @@ fn an_edit_stays_inside_when_the_old_object_is_back() {
         first
     });
     assert_eq!(saved, "{\"b\":{\"w\":1},\"a\":{\"v\":{\"x\":5}}}");
+}
+
+/// Two members of one object had the same name, one after the other, and a bulk change has set each
+/// of them when it was its turn. An edit belongs to the one that was edited, and never goes to the
+/// other one.
+#[test]
+fn an_edit_never_goes_to_another_member() {
+    let edited = |bulks: &[Action], edit: NewChange| {
+        let text = "{\"n\":1,\"o\":{}}\n";
+        let mut open = lines(text);
+        let (root, object) = (open.root(), open.inside(0, &[]));
+        let gone = open.change(&object, find(text, "\"n\""), NewChange::Delete);
+        open.change(&object, find(text, "\"o\""), rename(&[], "n"));
+        for bulk in bulks {
+            open.bulk(&root, &[0], bulk.clone());
+        }
+        let edit = open.change(&root, 0, edit);
+        open.revert(gone);
+        let rests = resting(&open).contains(&edit);
+        let saved = open.saved();
+        assert!(open.undo() && open.redo());
+        assert_eq!(open.saved(), saved);
+        (saved.trim_end().to_owned(), rests)
+    };
+    let null = || set_all("n", "null");
+    let object = || set_all("n", "{\"x\":1}");
+    let is = |saved: &str, rests| (saved.to_owned(), rests);
+    // The member is there, by its name of before.
+    let nine = || set_one("n", "9");
+    assert_eq!(edited(&[null()], nine()), is("{\"n\":null,\"o\":9}", false));
+    let two = [set_all("n", "2"), null()];
+    assert_eq!(edited(&two, nine()), is("{\"n\":null,\"o\":9}", false));
+    let renamed = rename(&[key("n")], "p");
+    assert_eq!(
+        edited(&[null()], renamed),
+        is("{\"n\":null,\"p\":{}}", false)
+    );
+    // What was edited in the new text is in it no more, however deep it was.
+    let inside = |path: &[&str]| {
+        let path: Vec<PathStep> = path.iter().map(|name| key(name)).collect();
+        set(&path, "9")
+    };
+    let saved = is("{\"n\":{\"x\":1},\"o\":{}}", true);
+    assert_eq!(edited(&[object()], inside(&["n", "x"])), saved);
+    let added = [object(), set_all("n.y", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":1,\"y\":{\"z\":2}},\"o\":{}}", true);
+    assert_eq!(edited(&added, inside(&["n", "y", "z"])), saved);
+    assert_eq!(edited(&added, inside(&["n", "y"])), saved);
+    let deeper = [set_all("n", "{\"x\":{}}"), set_all("n.x.y", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":{\"y\":{\"z\":2}}},\"o\":{}}", true);
+    assert_eq!(edited(&deeper, inside(&["n", "x", "y", "z"])), saved);
+    let replaced = [object(), set_all("n.x", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":{\"z\":2}},\"o\":{}}", true);
+    assert_eq!(edited(&replaced, inside(&["n", "x", "z"])), saved);
+    assert_eq!(edited(&replaced, inside(&["n", "x"])), saved);
+}
+
+/// The other member can also be one that an earlier bulk change has added.
+#[test]
+fn an_edit_never_goes_to_a_member_that_was_added() {
+    for (new, path, expected, is_there) in [
+        ("null", &["n"][..], "{\"o\":9,\"n\":null}", true),
+        (
+            "{\"x\":1}",
+            &["n", "x"],
+            "{\"o\":{},\"n\":{\"x\":1}}",
+            false,
+        ),
+    ] {
+        let text = "{\"o\":{}}\n";
+        let mut open = lines(text);
+        let (root, object) = (open.root(), open.inside(0, &[]));
+        open.bulk(&root, &[0], set_all("n", "0"));
+        let gone = open.bulk(&root, &[0], remove_all("n"));
+        open.change(&object, find(text, "\"o\""), rename(&[], "n"));
+        open.bulk(&root, &[0], set_all("n", new));
+        let path: Vec<PathStep> = path.iter().map(|name| key(name)).collect();
+        let edit = open.change(&root, 0, set(&path, "9"));
+        open.revert(gone);
+        assert_eq!(open.saved().trim_end(), expected);
+        assert_eq!(resting(&open).contains(&edit), !is_there);
+    }
+}
+
+/// Each bulk change sets a value in the text of the one before. A step that looks at all of them
+/// looks at each once, and not at all the ways that lead to it: these would be more than anybody
+/// can wait for.
+#[test]
+fn many_bulk_changes_inside_of_each_other_are_compared_once() {
+    let (told, hears) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for levels in [60, 900] {
+            let mut open = lines("{\"n\":{\"x\":0},\"z\":1}\n");
+            let root = open.root();
+            let first = open.change(&root, 0, set_one("z", "2"));
+            let mut path = String::from("n");
+            for _ in 0..levels {
+                open.bulk(&root, &[0], set_all(&path, "{\"x\":0}"));
+                path += ".x";
+            }
+            let way: Vec<PathStep> = path.split('.').map(key).collect();
+            let edit = open.change(&root, 0, set(&way, "5"));
+            open.revert(first);
+            let (before, behind) = ("{\"x\":".repeat(levels), "}".repeat(levels));
+            let expected = format!("{{\"n\":{before}5{behind},\"z\":1}}\n");
+            let is_right = open.saved() == expected && !resting(&open).contains(&edit);
+            told.send((levels, is_right)).expect("somebody waits");
+        }
+    });
+    for levels in [60, 900] {
+        let said = hears.recv_timeout(std::time::Duration::from_secs(60));
+        assert_eq!(said, Ok((levels, true)));
+    }
+}
+
+/// A value keeps not all of its names. When the text that was edited stands somewhere else, and its
+/// name is among those that are lost, the edit rests, and does not go to the first value.
+#[test]
+fn an_edit_of_a_value_with_many_texts_never_goes_to_another_one() {
+    // A record of the file, a new one, and a new item that is changed from the record around it.
+    for (kind, is_single) in [
+        (0, false),
+        (0, true),
+        (1, false),
+        (1, true),
+        (2, false),
+        (2, true),
+    ] {
+        let mut open = lines(["{\"cost\":1}\n", "0\n", "{\"l\":[]}\n"][kind]);
+        let root = open.root();
+        let new = match kind {
+            0 => RecordId::File(0),
+            1 => open.new_record(&root, Some(RecordId::File(0)), insert("{\"cost\":1}")),
+            _ => {
+                let list = open.inside(0, &[key("l")]);
+                open.new_record(&list, None, insert("{\"cost\":1}"));
+                RecordId::File(0)
+            }
+        };
+        let way = |name: &str| match kind {
+            2 => vec![key("l"), item(0), key(name)],
+            _ => vec![key(name)],
+        };
+        let set_of_all = match new {
+            RecordId::File(_) => set_of(&root, &[0], &[]),
+            new @ RecordId::Inserted { .. } => set_of(&root, &[], &[new]),
+        };
+        let bulk = |open: &mut Opened, text: &str| {
+            let action = set_all(if kind == 2 { "l[].price" } else { "price" }, text);
+            let made = open.try_bulk(&root, set_of_all.clone(), action);
+            made.expect("made").seq.expect("a number")
+        };
+        let look = |open: &Opened, expected: &str, rests: &[u64]| {
+            let text = match new {
+                RecordId::File(_) => open.seen(&root)[0].1.clone(),
+                RecordId::Inserted { .. } => open.new_ones(&root)[0].1.clone(),
+            };
+            let expected = if kind == 2 {
+                format!("{{\"l\":[{expected}]}}")
+            } else {
+                expected.to_owned()
+            };
+            assert_eq!(text, expected, "{kind} {is_single}");
+            assert_eq!(resting(open), rests, "{kind} {is_single}");
+        };
+        let renamed = open.change_new(&root, new, rename(&way("cost"), "price"));
+        let mut earlier = vec![renamed];
+        let first = bulk(&mut open, "0");
+        for text in 100..132 {
+            let text = text.to_string();
+            earlier.push(if is_single {
+                open.change_new(&root, new, set(&way("price"), &text))
+            } else {
+                bulk(&mut open, &text)
+            });
+        }
+        let edit = open.change_new(&root, new, set(&way("price"), "5"));
+        let (last, others) = earlier.split_last().expect("some");
+        let (last_one, others) = others.split_last().expect("some");
+        for seq in others {
+            open.revert(*seq);
+            look(&open, "{\"cost\":1,\"price\":5}", &[]);
+        }
+        // The last text stands on that of the first bulk change alone, whose name it does not
+        // know. A single change rests then, too, and a bulk change is made in any case.
+        open.revert(*last_one);
+        let price = if is_single { "0" } else { "131" };
+        let rests = [*last, edit];
+        let expected = format!("{{\"cost\":1,\"price\":{price}}}");
+        look(&open, &expected, &rests[usize::from(!is_single)..]);
+        open.revert(*last);
+        look(&open, "{\"cost\":1,\"price\":0}", &[edit]);
+        // Also when the first value is edited itself.
+        open.change_new(&root, new, set(&way("cost"), "7"));
+        look(&open, "{\"cost\":7,\"price\":0}", &[edit]);
+        assert!(open.undo());
+        // Without that text the first value is the only one that is left.
+        open.revert(first);
+        look(&open, "{\"cost\":5}", &[]);
+    }
+}
+
+/// A member that came later is no text that the value had, however often it was set.
+#[test]
+fn an_edit_of_a_value_with_many_texts_does_not_rest_for_a_later_member() {
+    for times in [1, 2] {
+        let mut open = lines("{\"a\":1}\n");
+        let root = open.root();
+        let texts: Vec<u64> = (100..133)
+            .map(|text| open.bulk(&root, &[0], set_all("a", &text.to_string())))
+            .collect();
+        for text in 0..times {
+            open.bulk(&root, &[0], set_all("late", &text.to_string()));
+        }
+        open.change(&root, 0, set_one("a", "5"));
+        for seq in texts {
+            open.revert(seq);
+        }
+        assert_eq!(
+            open.saved(),
+            format!("{{\"a\":5,\"late\":{}}}\n", times - 1)
+        );
+        assert_eq!(resting(&open), []);
+    }
+}
+
+/// The member that comes back began in an older text than the one that was edited.
+#[test]
+fn an_edit_stays_with_a_member_that_an_older_text_had() {
+    let mut open = lines("{\"p\":0}\n");
+    let root = open.root();
+    open.change(&root, 0, set_one("p", "{\"o\":0}"));
+    open.bulk(&root, &[0], set_all("p.o", "{\"x\":0}"));
+    let removed = open.bulk(&root, &[0], remove_all("p.o.x"));
+    open.bulk(&root, &[0], set_all("p.o.x", "1"));
+    open.bulk(&root, &[0], set_all("p.o.x", "2"));
+    open.change(&root, 0, set(&[key("p"), key("o"), key("x")], "5"));
+    open.revert(removed);
+    assert_eq!(open.saved(), "{\"p\":{\"o\":{\"x\":5}}}\n");
+    assert_eq!(resting(&open), []);
+}
+
+/// Which changes rest is found out for each at its own place, also when a value has so many names
+/// that some are lost.
+#[test]
+fn many_edits_of_values_with_many_texts_are_looked_up() {
+    let count = 3_000;
+    let items = vec!["0"; count].join(",");
+    let mut open = lines(&format!("[{items}]\n"));
+    let root = open.root();
+    for text in 100..133 {
+        open.bulk(&root, &[0], set_all("[]", &text.to_string()));
+    }
+    for at in 0..count {
+        open.change(&root, 0, set(&[item(at as u64)], "5"));
+    }
+    let started = std::time::Instant::now();
+    assert_eq!(resting(&open), []);
+    let taken = started.elapsed();
+    assert!(taken < std::time::Duration::from_secs(1), "{taken:?}");
 }
 
 /// A single change on top of a bulk change makes that what the bulk change has made is there for

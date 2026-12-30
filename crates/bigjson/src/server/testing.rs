@@ -75,6 +75,8 @@ pub struct Hooks {
     pub preview_gate: Option<PassGate>,
     /// Counts the records that previews have begun to work on.
     pub previewed: Option<Arc<AtomicUsize>>,
+    /// Counts the requests about a record that have begun to wait for the index of its list.
+    pub index_waits: Option<Arc<AtomicUsize>>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
     /// A panic in it is a panic in the work of the request.
