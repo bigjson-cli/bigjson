@@ -39,7 +39,7 @@ use crate::protocol::{
 };
 use crate::saved_sessions::{
     FileKey, FilePlace, Locked, NamedContainer, SavedFile, State, check_with_room, hold_view,
-    length_of,
+    length_of, search_with_room, wanted_with_room,
 };
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
@@ -436,6 +436,7 @@ impl Current {
             let view = &mut state.view;
             view.places.retain(|place| !gone(&place.file));
             view.active = view.active.take().filter(|active| !gone(active));
+            view.chosen.retain(|file| !gone(file));
             state.named.retain(|named| !keys.contains(&named.file));
         });
         let doomed = taken.into_iter().map(|file| Doomed {
@@ -664,6 +665,10 @@ impl Current {
             let old = state.view.active.take();
             let new = view.active.filter(|active| is_known(active));
             state.view.active = new.or(old.filter(|active| is_missing(active)));
+            let mut seen = HashSet::new();
+            (view.chosen).retain(|file| is_known(file) && seen.insert(file.clone()));
+            state.view.chosen = view.chosen;
+            state.view.wanted = view.wanted;
             for name in names {
                 let is_there = |other: &NamedContainer| {
                     other.file == name.file && other.container == name.container
@@ -986,7 +991,8 @@ fn keep_anchors(places: &mut [SessionPlace], before: &[SessionPlace]) {
 /// Gives the files in a view the names that stand for theirs.
 fn rename(view: &mut SessionView, names: &HashMap<String, String>) {
     let places = view.places.iter_mut().map(|place| &mut place.file);
-    for path in view.active.iter_mut().chain(places) {
+    let named = view.active.iter_mut().chain(&mut view.chosen);
+    for path in named.chain(places) {
         if let Some(name) = names.get(path) {
             path.clone_from(name);
         }
@@ -1100,7 +1106,9 @@ pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<
         let query = place.query.take();
         place.query = query.filter(|query| prefs::check_query_length(query).is_ok());
         place.check = check_with_room(place.check.take());
+        place.search = search_with_room(place.search.take());
     }
+    view.wanted = wanted_with_room(view.wanted.take());
     let open: HashMap<String, Arc<File>> = {
         let hub = files.hub();
         let open = hub.files().iter();

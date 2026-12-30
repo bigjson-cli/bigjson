@@ -22,6 +22,12 @@
 .file-list.one .file-head {
   border-bottom: 0;
 }
+.head-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 6px;
+}
 .file-head h2 {
   margin: 0;
   padding: 10px 12px 6px;
@@ -41,6 +47,9 @@
 .file-list li.listed {
   /* What a jump to a row leaves free for `All files` and the search. */
   scroll-margin-top: 96px;
+  /* With hundreds of files only the rows on the screen are laid out. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 58px;
 }
 .listed.missing,
 .file-list.one .listed {

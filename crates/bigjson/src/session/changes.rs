@@ -16,7 +16,7 @@ use bigjson_core::record;
 use serde::Serialize;
 
 use super::filter::bulk_step;
-use super::requests::{Context, not_yet};
+use super::requests::Context;
 use super::tab::{Call, Kind, Tab};
 use super::windows::{bad_id, is_ahead};
 use crate::failure::Failure;
@@ -82,10 +82,16 @@ pub(super) async fn add(context: &Context, request: ChangeAdd) -> Result<(), Fai
 
 /// `change.undo`.
 pub(super) async fn undo(context: &Context, request: ChangeUndo) -> Result<(), Failure> {
-    if request.seq.is_some() {
-        return Err(not_yet());
-    }
-    plain_step(context, request.file, Step::Undo).await
+    let _turn = context.tab.turn(Kind::Step).await;
+    let make = move |file: &Arc<File>| {
+        // One of an older state becomes 0, which no change has.
+        let first = file.pending_now().first_rev;
+        Ok(match request.seq {
+            Some(seq) => Step::UndoOf(seq.saturating_sub(first)),
+            None => Step::Undo,
+        })
+    };
+    step(context, request.file, make, |_| Empty {}).await
 }
 
 /// `change.redo`.

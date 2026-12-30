@@ -56,8 +56,6 @@ fn full(folder: &Path) -> State {
             copy(4, &COPY[..32], Origin::Dropped),
         ],
         view: SessionView {
-            chosen: Vec::new(),
-            wanted: None,
             active: Some(shown_path(&odd)),
             places: vec![
                 SessionPlace {
@@ -77,6 +75,8 @@ fn full(folder: &Path) -> State {
                 },
                 place_in(&folder.join("b.json")),
             ],
+            chosen: Vec::new(),
+            wanted: None,
         },
         history: vec![filter("level == \"error\"", true), filter("𝄞\n", false)],
         queries: vec![filter("$.map(r =>\n  r.id)", false), filter("$", true)],
@@ -151,10 +151,10 @@ fn a_state_is_written_as_in_the_plan() {
                 ..named(1, logs.join("events.jsonl"))
             }],
             view: SessionView {
-                chosen: Vec::new(),
-                wanted: None,
                 active: Some(shown_path(&logs.join("events.jsonl"))),
                 places: Vec::new(),
+                chosen: Vec::new(),
+                wanted: None,
             },
             history: vec![filter("level == \"error\"", true)],
             ..State::default()
@@ -211,10 +211,10 @@ fn a_session_keeps_its_queries() {
         name: "a".to_owned(),
         queries: queries.clone(),
         view: SessionView {
-            chosen: Vec::new(),
-            wanted: None,
             active: None,
             places,
+            chosen: Vec::new(),
+            wanted: None,
         },
         ..with_files([named(1, file)])
     };
@@ -1592,10 +1592,10 @@ fn the_state_keeps_a_tree() {
     let state = State {
         name: "a".to_owned(),
         view: SessionView {
-            chosen: Vec::new(),
-            wanted: None,
             active: None,
             places: vec![with_stages.clone(), without.clone()],
+            chosen: Vec::new(),
+            wanted: None,
         },
         ..with_files([named(1, file)])
     };
@@ -1771,10 +1771,10 @@ fn two_files() -> SessionView {
     };
     let active = "/data/b.json";
     SessionView {
-        chosen: Vec::new(),
-        wanted: None,
         active: Some(active.to_owned()),
         places: [of("/data/a.json"), of(active)].concat(),
+        chosen: Vec::new(),
+        wanted: None,
     }
 }
 
@@ -2003,10 +2003,10 @@ fn the_state_keeps_a_check() {
     let state = State {
         name: "a".to_owned(),
         view: SessionView {
-            chosen: Vec::new(),
-            wanted: None,
             active: None,
             places: vec![own, inferred, without.clone()],
+            chosen: Vec::new(),
+            wanted: None,
         },
         ..with_files([named(1, file)])
     };
@@ -2210,4 +2210,326 @@ fn an_older_bigjson_keeps_the_check() {
         stored(&sessions, &made)["view"]["places"],
         json!([{"file": "/data/a.jsonl", "container": [], "fraction": 0.25, "check2": check}])
     );
+}
+
+// ------------------------------------------------- the files in view, and the search
+
+fn wanted(search: &str, filter: &str) -> Option<Box<SessionWanted>> {
+    Some(Box::new(SessionWanted {
+        search: search.to_owned(),
+        filter: filter.to_owned(),
+    }))
+}
+
+/// A state with two files in a project and one outside of it, and a copy at `copied`. Three of
+/// them are in view, and the first one is on the screen.
+fn with_choice(place: &Place, copied: &Path) -> State {
+    let paths = [
+        place.project().join("a.jsonl"),
+        place.project().join("b.jsonl"),
+        place.root.join("outside/c.jsonl"),
+    ];
+    let mut state = with_files((1..).zip(&paths).map(|(at, path)| named(at, path)));
+    state.files.push(copy(4, COPY, Origin::Dropped));
+    let all: Vec<_> = paths.iter().map(|path| shown_path(path)).collect();
+    state.view = SessionView {
+        active: Some(all[0].clone()),
+        places: vec![
+            // The list that it shows comes first, and what narrows the file stands behind it.
+            SessionPlace {
+                container: inside(&["0", "orders"]),
+                filter: Some("id > 1".to_owned()),
+                search: Some(" Zoë\n".to_owned()),
+                ..place_in(&paths[0])
+            },
+            SessionPlace {
+                filter: Some("a == 1".to_owned()),
+                ..place_in(&paths[0])
+            },
+            place_in(&paths[1]),
+        ],
+        chosen: vec![all[0].clone(), all[2].clone(), shown_path(copied)],
+        wanted: wanted(" é ", "a == 1"),
+    };
+    state
+}
+
+#[test]
+fn a_session_keeps_the_new_fields() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = make(&sessions, "a", State::default());
+    let locked = open(&sessions, &made);
+    let copies = locked.copies().expect("a folder");
+    write(&copies.join(COPY), "[1]\n");
+    // Written, read and written again.
+    let state = State {
+        name: "a".to_owned(),
+        ..with_choice(&place, &copies.join(COPY))
+    };
+    let outside = state.view.chosen[1].clone();
+    locked.change(|now| *now = state.clone());
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(locked.refused(), []);
+    drop(locked);
+    let text = stored(&sessions, &made);
+    let view = &text["view"];
+    assert_eq!(
+        view["chosen"],
+        json!(["./a.jsonl", outside, {"copy": COPY}])
+    );
+    assert_eq!(view["wanted"], json!({"search": " é ", "filter": "a == 1"}));
+    assert_eq!(view["places"][0]["search"], " Zoë\n");
+    assert!(view["places"][1].get("search").is_none());
+    let locked = open(&sessions, &made);
+    assert_eq!(locked.state(), state);
+    locked.change(|state| state.view.places[0].fraction = 0.25);
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let mut again = stored(&sessions, &made);
+    again["usedAt"] = text["usedAt"].clone();
+    again["view"]["places"][0]["fraction"] = json!(0.5);
+    assert_eq!(again, text);
+
+    // In a copy of the session the copy in view is its own.
+    let duplicate = sessions.duplicate(&made, "b").expect("a session");
+    let copied = open(&sessions, &duplicate).state().view;
+    let own = sessions
+        .folder()
+        .join(&duplicate.0)
+        .join("copies")
+        .join(COPY);
+    let mut expected = state.view.clone();
+    expected.places[0].fraction = 0.25;
+    expected.chosen[2] = shown_path(&own);
+    assert_eq!(copied, expected);
+
+    // One that is gone from the session is left out, and one that is there twice.
+    let mut gone = text.clone();
+    gone["files"].as_array_mut().expect("a list").remove(2);
+    let twice = json!(["./a.jsonl", outside, "./a.jsonl", {"copy": COPY}, "/none"]);
+    gone["view"]["chosen"] = twice;
+    write_state(&sessions.folder().join(&made.0), &gone);
+    let view = open(&sessions, &made).state().view;
+    let chosen = [&state.view.chosen[0], &state.view.chosen[2]].map(Clone::clone);
+    assert_eq!(
+        (view.chosen, view.wanted),
+        (chosen.into(), state.view.wanted)
+    );
+
+    // The folder of the project has another name.
+    write_state(&sessions.folder().join(&made.0), &text);
+    let moved = place.root.join("moved");
+    fs::rename(place.project(), &moved).expect("it can be moved");
+    let sessions = place.at(&moved.join("sessions"));
+    let view = open(&sessions, &made).state().view;
+    let own = sessions.folder().join(&made.0).join("copies").join(COPY);
+    let chosen = [
+        shown_path(&moved.join("a.jsonl")),
+        outside,
+        shown_path(&own),
+    ];
+    assert_eq!(view.active.as_ref(), Some(&chosen[0]));
+    assert_eq!(view.chosen, chosen);
+    assert_eq!(view.wanted, wanted(" é ", "a == 1"));
+}
+
+/// What `chosen`, `wanted` and `search` are for the version before: fields that nobody knows.
+#[test]
+fn an_older_bigjson_keeps_them() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let mut state = one_file(json!({
+        "key": key(1).0, "path": "./a.jsonl", "origin": {"from": "named"}
+    }));
+    let fields = json!({"search": " a ", "filter": "a == 1"});
+    state["view"] = json!({
+        "active": "./a.jsonl", "chosen2": ["./a.jsonl", {"copy": COPY}], "wanted2": fields,
+        "places": [
+            {"file": "./a.jsonl", "container": [], "filter": "a == 1", "fraction": 0.5,
+             "search2": " a "}],
+    });
+    write_state(&sessions.folder().join(&made.0), &state);
+    let locked = open(&sessions, &made);
+    locked.change(|state| state.view.places[0].fraction = 0.25);
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    state["view"]["places"][0]["fraction"] = json!(0.25);
+    assert_eq!(stored(&sessions, &made)["view"], state["view"]);
+}
+
+/// An older one keeps the files in view and what narrows them as they were, and changes the
+/// rest.
+#[test]
+fn what_an_older_bigjson_changed_wins() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let files = (1..=3).zip(["a", "b", "c"]).map(|(number, name)| {
+        json!({"key": key(number).0, "path": format!("./{name}.jsonl"),
+               "origin": {"from": "named"}})
+    });
+    let mut state = small("a");
+    state["files"] = files.collect();
+    let whole = |name: &str, filter: &str| {
+        let mut place = json!({"file": name, "container": [], "fraction": 0.5});
+        if !filter.is_empty() {
+            place["filter"] = json!(filter);
+        }
+        place
+    };
+    let mut list = whole("./a.jsonl", "a == 2");
+    list["container"] = json!(["0", "orders"]);
+    let view = json!({
+        "active": "./a.jsonl", "chosen": ["./a.jsonl", "./b.jsonl"],
+        "wanted": {"search": "x", "filter": "a == 1"},
+        "places": [list, whole("./a.jsonl", "a == 1"), whole("./b.jsonl", "")],
+    });
+    // What it did to `view`, and whether both are still of the same time as the rest.
+    type Step<'a> = (&'a str, &'a dyn Fn(&mut Value), bool);
+    let steps: [Step; 12] = [
+        ("nothing", &|_| {}, true),
+        (
+            "went to another place",
+            &|view| view["places"][1]["fraction"] = json!(0.75),
+            true,
+        ),
+        (
+            "filtered a list inside",
+            &|view| view["places"][0]["filter"] = json!("b"),
+            true,
+        ),
+        (
+            "showed a file out of view",
+            &|view| view["active"] = json!("./c.jsonl"),
+            false,
+        ),
+        // Its filter is none, and that of the files in view is another one.
+        (
+            "showed another file in view",
+            &|view| view["active"] = json!("./b.jsonl"),
+            false,
+        ),
+        ("shows nothing", &|view| view["active"] = Value::Null, false),
+        (
+            "set another filter",
+            &|view| view["places"][1]["filter"] = json!("a == 2"),
+            false,
+        ),
+        (
+            "took the filter away",
+            &|view| view["places"][1] = whole("./a.jsonl", ""),
+            false,
+        ),
+        (
+            "took the place away",
+            &|view| drop(view["places"].as_array_mut().map(|it| it.remove(1))),
+            false,
+        ),
+        // Both or neither, whoever has written it.
+        (
+            "no wanted",
+            &|view| drop(view.as_object_mut().map(|it| it.remove("wanted"))),
+            false,
+        ),
+        (
+            "no chosen",
+            &|view| drop(view.as_object_mut().map(|it| it.remove("chosen"))),
+            false,
+        ),
+        (
+            "without any filter",
+            &|view| {
+                view["places"][1] = whole("./a.jsonl", "");
+                view["wanted"] = json!({"search": "x"});
+            },
+            true,
+        ),
+    ];
+    for (what, step, stays) in steps {
+        let mut now = view.clone();
+        step(&mut now);
+        state["view"] = now.clone();
+        write_state(&sessions.folder().join(&made.0), &state);
+        let locked = open(&sessions, &made);
+        let read = locked.state().view;
+        assert_eq!(read.wanted.is_some(), stays, "{what}");
+        assert_eq!(read.chosen.len(), if stays { 2 } else { 0 }, "{what}");
+        // The rest is as the older one has left it, and what is dropped does not come back.
+        locked.change(|state| state.history.push(filter("new", false)));
+        assert_eq!(locked.write(), Ok(()));
+        drop(locked);
+        if !stays {
+            let view = now.as_object_mut().expect("an object");
+            view.remove("chosen");
+            view.remove("wanted");
+        }
+        assert_eq!(stored(&sessions, &made)["view"], now, "{what}");
+    }
+}
+
+/// An older bigjson took the file out of the session, and knows nothing of the files in view.
+#[test]
+fn a_file_that_an_older_bigjson_closed_is_not_in_view() {
+    let place = Place::new();
+    let mut state = one_file(json!({
+        "key": key(1).0, "path": "./a.jsonl", "origin": {"from": "named"}
+    }));
+    state["view"] = json!({
+        "active": "./a.jsonl", "chosen": ["./gone.jsonl", "./a.jsonl"], "wanted": {},
+        "places": [],
+    });
+    let view = opened(&place, format!("{state}\n")).expect("a state").view;
+    assert_eq!(view.active.map(|active| vec![active]), Some(view.chosen));
+    assert_eq!(view.wanted, wanted("", ""));
+}
+
+/// No view takes them, and a page would send them back for ever.
+#[test]
+fn a_search_that_is_too_long_is_not_read() {
+    let place = Place::new();
+    let most = crate::prefs::FILTER_MAX_BYTES;
+    for (length, stays) in [(most, true), (most + 1, false)] {
+        for field in ["search", "filter"] {
+            let text = "x".repeat(length);
+            let mut state = one_file(json!({
+                "key": key(1).0, "path": "./a.jsonl", "origin": {"from": "named"}
+            }));
+            let mut place_entry = json!({
+                "file": "./a.jsonl", "container": [], "fraction": 0.5, "search": text});
+            if field == "filter" {
+                place_entry["filter"] = json!(text);
+            }
+            state["view"] = json!({"active": "./a.jsonl", "chosen": ["./a.jsonl"],
+                "wanted": {field: text}, "places": [place_entry]});
+            let view = opened(&place, format!("{state}\n")).expect("a state").view;
+            // Not with the texts in the message.
+            assert!(view.wanted.is_some() == stays, "{field} {length}");
+            assert!(view.places[0].search.is_some() == stays, "{field} {length}");
+        }
+    }
+}
+
+/// The files that were added last go, and with them their names among those in view.
+#[test]
+fn a_file_without_room_is_not_in_view() {
+    let place = Place::new();
+    let count = 100;
+    let mut state = with_files((0..count).map(|at| named(at, format!("/data/{at}.jsonl"))));
+    let paths = (0..count).map(|at| format!("/data/{at}.jsonl"));
+    state.view.chosen = paths.collect();
+    let content = Content::new(state, 0);
+    let sessions = place.of_user();
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let all = content
+        .fitted(context, u64::MAX)
+        .expect("all fit")
+        .line
+        .len();
+    let fitted = content.fitted(context, all as u64 / 2).expect("some fit");
+    let state = fitted.content.state;
+    assert!((1..count).contains(&state.files.len()));
+    assert_eq!(state.view.chosen.len(), state.files.len());
 }
