@@ -22,6 +22,8 @@ use crate::measure::page::{self, Looks, Page, cool, failed, filter, mb, size_of}
 use crate::measure::write_text;
 use crate::table::head;
 
+mod edits;
+
 /// Where the files lie without `--folder`, under the current folder.
 const FOLDER: &str = "target/gen";
 
@@ -55,6 +57,10 @@ const STAGES: usize = 50;
 
 /// Stages one below the other. The limit is 20.
 const DEEP: usize = 17;
+
+/// The most that lies on the disk at one time, as a share of `--size`: the file, a copy that
+/// is edited, the new one that a save writes beside it, and what the sessions keep.
+const DISK_SHARE: f64 = 3.5;
 
 /// Options of `cargo xtask large`.
 #[derive(clap::Args)]
@@ -107,10 +113,13 @@ fn large(args: &Args) -> Result<bool, Failed> {
     // Taken before the work: what changes while it goes on is not what was tried.
     let mut head = head("The large-file job", Some(&program));
     let folder = args.folder.join(OWN_FOLDER);
+    // One that a job has left that was killed.
+    edits::free_small_disk(&folder);
     delete(&folder)?;
     fs::create_dir_all(&folder).map_err(failed("the folder cannot be made"))?;
     // The program and the page name files by their whole path.
     let folder = fs::canonicalize(&folder).map_err(failed("the folder cannot be read"))?;
+    has_room(args.size, page::free_space(&folder))?;
     let _ = writeln!(head, "- Disk: {}", page::disk(&folder));
     let mut job = Job {
         program,
@@ -124,6 +133,7 @@ fn large(args: &Args) -> Result<bool, Failed> {
         looks: Looks::new(args.spoil == Some(Spoil::Looks)),
         events: Tally::default(),
         errors: None,
+        saved_in: None,
         opened: None,
         lines: Vec::new(),
     };
@@ -131,6 +141,7 @@ fn large(args: &Args) -> Result<bool, Failed> {
     job.all();
     let took = begun.elapsed();
     drop(job.opened.take());
+    edits::free_small_disk(&folder);
     if !args.keep {
         delete(&folder)?;
     }
@@ -141,6 +152,20 @@ fn large(args: &Args) -> Result<bool, Failed> {
         write_text(path, &text)?;
     }
     Ok(is_right)
+}
+
+/// Says before the work that there is no room for it. Where the system does not tell, the
+/// work will show it.
+fn has_room(size: u64, free: Option<u64>) -> Result<(), Failed> {
+    let needed = page::part(size, DISK_SHARE);
+    match free {
+        Some(free) if free < needed => Err(Failed(format!(
+            "this needs {:.1} GB of free disk, and there are {:.1}. A smaller --size needs less",
+            mb(needed) / 1e3,
+            mb(free) / 1e3
+        ))),
+        _ => Ok(()),
+    }
 }
 
 fn delete(folder: &Path) -> Result<(), Failed> {
@@ -190,6 +215,8 @@ struct Job {
     events: Tally,
     /// The matches of `ERRORS`, counted before they are exported.
     errors: Option<u64>,
+    /// How long the save of a bulk change took.
+    saved_in: Option<Duration>,
     /// The program that has the large file open.
     opened: Option<(Page, Value)>,
     lines: Vec<Line>,
@@ -245,6 +272,7 @@ impl Job {
             self.step("a session with field indexes", Self::field_indexes);
         }
         self.step("50 stages, killed", Self::stages);
+        self.edits();
         self.step("a document", Self::document);
         self.step("long records", Self::long_records);
     }
@@ -933,7 +961,10 @@ fn text(head: &str, args: &Args, lines: &[Line], took: Duration) -> String {
         "\n\"Peak\" is the highest memory of the program in this step, `VmHWM`, set back \
          before it. The limit is 300 MB. \"Own\" is what it had asked for itself at the end of \
          the step, `RssAnon`. The numbers of records come from the generator, or from a second \
-         way to the same answer.\n",
+         way to the same answer.\n\nFiles that were edited are compared byte by byte with the \
+         one that they are a copy of. A program that is killed while it saves shows that the \
+         rename is the only step that counts. What a power failure leaves on a disk is not \
+         shown by it.\n",
     );
     out
 }
@@ -941,6 +972,15 @@ fn text(head: &str, args: &Args, lines: &[Line], took: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disk_without_room_is_told_before_the_work() {
+        assert!(has_room(10, Some(35)).is_ok());
+        assert!(has_room(10, None).is_ok());
+        let Failed(words) = has_room(10_000_000_000, Some(34_900_000_000)).unwrap_err();
+        assert!(words.contains("needs 35.0 GB"), "{words}");
+        assert!(words.contains("there are 34.9"), "{words}");
+    }
 
     #[test]
     fn the_last_record_is_named_by_what_only_it_has() {

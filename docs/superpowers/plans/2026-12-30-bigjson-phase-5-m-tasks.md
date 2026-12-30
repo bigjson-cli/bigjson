@@ -19,7 +19,7 @@ Files: `xtask/src/measure.rs`, `xtask/src/large.rs`, `xtask/src/drive.rs`, `xtas
 
 ## Decisions
 
-- **The seeds:** 0 for the files, as before. The moments of the kills come from `Places` with a seed of its own, one in each fifth of the time that the save before took.
+- **The seeds:** 0 for the files, as before. The moments of the kills come from `Places` with a seed of its own, one in each fifth of 1.2 times what the save before took: so the last one can come after the rename.
 - **`cp`** is the program of the system, without sharing blocks, and a flush of the copy behind it. The time has both. It and the save read the file from the disk: with 10 GB in 16 GB of memory "in memory" could not be held. They are made in turns, and each share is that of a neighbouring pair.
 - **A save starts from a file that is out of memory.** The program has indexed it before, which is not in the time.
 - **The file that is saved is a copy** below `target/gen/measure`; it goes at the end of its group.
@@ -33,7 +33,7 @@ Files: `xtask/src/measure.rs`, `xtask/src/large.rs`, `xtask/src/drive.rs`, `xtas
 
 - [ ] 1. A command that is killed leaves no program: test with `TERM` and `KILL`, then `drive.rs`
 - [ ] 2. The steps of `large`: `change one value and save`, `save a bulk change`, `save it again, killed five times`, `save on a disk without room`; each look can fail; the readers that compare name the place
-- [ ] 3. The rows of `measure`: `save one value`, `bulk change`, `save a bulk change`; each look can fail
+- [ ] 3. The rows of `measure`: `save one value`, `bulk change`, `save all of it`; each look can fail
 - [ ] 4. Run both with the shipped program, nothing beside it, and check in the tables
 - [ ] 5. What misses a goal: the cause, with a profile
 - [ ] 6. The index that stood still for 6 s after a file of 315 MB was made: the disk or the program

@@ -19,7 +19,7 @@ use support::generate;
 const COMMAND_TIME_MAX: Duration = Duration::from_secs(300);
 
 /// The steps of `large`, in their order.
-const STEPS: [&str; 13] = [
+const STEPS: [&str; 17] = [
     "make the file",
     "open and jump",
     "wait for the index",
@@ -31,9 +31,16 @@ const STEPS: [&str; 13] = [
     "export with a query",
     "a session with field indexes",
     "50 stages, killed",
+    "change one value and save",
+    "save a bulk change",
+    "save it again, killed five times",
+    WITHOUT_ROOM,
     "a document",
     "long records",
 ];
+
+/// Only root can have the small disk that it needs.
+const WITHOUT_ROOM: &str = "save on a disk without room";
 
 struct Ended {
     status: ExitStatus,
@@ -196,7 +203,7 @@ fn every_look_of_the_large_job_can_fail() {
     };
     assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
     let table = table(folder.path());
-    let looks: [(&str, &[&str]); 12] = [
+    let looks: [(&str, &[&str]); 16] = [
         (
             "open and jump",
             &["the first window took", "half took", "the end took"],
@@ -263,6 +270,44 @@ fn every_look_of_the_large_job_can_fail() {
             ],
         ),
         (
+            "change one value and save",
+            &[
+                "records with the new value: ",
+                "records of the saved file: ",
+                "the file with one new value: ",
+                "unfinished files, at most 0 expected",
+            ],
+        ),
+        (
+            "save a bulk change",
+            &[
+                "records with the new level: ",
+                "records with the old level: ",
+                "the file with another level: ",
+                "lines with the new level: ",
+                "unfinished files, at most 0 expected",
+            ],
+        ),
+        (
+            "save it again, killed five times",
+            &[
+                "unfinished files, at most 1 expected",
+                "unfinished files, at most 0 expected",
+                "the file with another level: ",
+            ],
+        ),
+        (
+            WITHOUT_ROOM,
+            &[
+                "the save was not refused for the room: ",
+                "the file has changed without a save",
+                "something was left on the small disk: ",
+                "changes after the refusal: ",
+                "the file that was saved at last: ",
+                "records changed at last: ",
+            ],
+        ),
+        (
             "a document",
             &[
                 "orders: ",
@@ -281,6 +326,9 @@ fn every_look_of_the_large_job_can_fail() {
     ];
     for (step, faults) in looks {
         let line = line(&table, step);
+        if step == WITHOUT_ROOM && line.contains("left out") {
+            continue;
+        }
         for fault in faults {
             // As a whole look, and not as the end of another one.
             let is_there = [format!("**failed**: {fault}"), format!("; {fault}")]
@@ -304,10 +352,59 @@ fn a_passed_limit_of_memory_fails_the_job() {
     let table = table(folder.path());
     let all_that_ran = STEPS
         .into_iter()
-        .filter(|step| !["make the file", "a session with field indexes"].contains(step));
+        .filter(|step| *step != "make the file" && !line(&table, step).contains("left out"));
     assert_eq!(failed(&table), all_that_ran.collect::<Vec<_>>());
     let line = line(&table, "open and jump");
     assert!(line.contains("the limit is 1"), "{line}");
+}
+
+#[test]
+fn a_job_without_room_does_not_begin() {
+    let Some((folder, ended)) = large_of("1000000GB", &[]) else {
+        return;
+    };
+    if cfg!(windows) {
+        return; // it does not tell
+    }
+    assert_eq!(ended.code(), Some(1));
+    let words = "this needs 3500000.0 GB of free disk";
+    assert!(ended.problems.contains(words), "{}", ended.problems);
+    assert_eq!(ended.out, "", "nothing was begun");
+    assert!(!folder.path().join("out").exists());
+}
+
+/// A job that is killed cannot take its small disk away. The next one does.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_small_disk_of_a_killed_job_goes() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let disk = folder.path().join("bigjson-large/small-disk");
+    fs::create_dir_all(&disk).unwrap();
+    let mounted = Command::new("mount")
+        .args(["-t", "tmpfs", "-o", "size=1m", "none"])
+        .arg(&disk)
+        .stderr(Stdio::null())
+        .status();
+    if !mounted.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: this user has no small disk");
+        return;
+    }
+    fs::write(disk.join("events.jsonl"), "{}\n").unwrap();
+    let mut args = vec!["large", "--program", &program, "--size", "5MB"];
+    args.extend(["--folder", ".", "--write", "out/table.md"]);
+    let ended = xtask(folder.path(), &args);
+    let table = fs::read_to_string(folder.path().join("out/table.md"));
+    let is_gone = !folder.path().join("bigjson-large").exists();
+    if !is_gone {
+        // So that the folder of the test can go.
+        let _ = Command::new("umount").arg(&disk).status();
+    }
+    assert!(is_gone, "{}{}", ended.out, ended.problems);
+    let table = table.expect("a table");
+    assert!(line(&table, WITHOUT_ROOM).contains("passed"), "{table}");
 }
 
 #[test]
@@ -366,7 +463,7 @@ fn every_look_of_the_rows_can_fail() {
         return;
     };
     const READS: &str = "the file was where it should be";
-    let looks: [(&str, &[&str]); 11] = [
+    let looks: [(&str, &[&str]); 14] = [
         ("open in memory", &[READS]),
         ("jump in memory", &[READS]),
         ("jump while counting", &[READS]),
@@ -408,6 +505,18 @@ fn every_look_of_the_rows_can_fail() {
                 "records of the export failed",
             ],
         ),
+        ("save one value", &[READS, "records with the saved value: "]),
+        (
+            "bulk change",
+            &[
+                READS,
+                "there is nothing to change",
+                "records of the filter: ",
+                "a record is without the new value",
+                "a record is with the new value",
+            ],
+        ),
+        ("save all of it", &[READS, "records with the saved value: "]),
     ];
     let folder = folder();
     for (group, faults) in looks {

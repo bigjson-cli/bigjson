@@ -20,6 +20,7 @@ use crate::generate::{self, Amount, Dataset, size};
 use crate::large::write_long;
 use crate::table::{Row, table};
 
+mod edits;
 pub mod page;
 
 use page::{
@@ -119,7 +120,7 @@ type Rows = Result<Vec<Row>, NoRows>;
 type Group = fn(&Bench) -> Rows;
 
 /// The groups of rows, in the order of the table.
-const GROUPS: [(&str, Group); 28] = [
+const GROUPS: [(&str, Group); 31] = [
     ("open cold", |b| b.first_window(true)),
     ("open in memory", |b| b.first_window(false)),
     ("jump cold", |b| b.jumps(true)),
@@ -165,6 +166,9 @@ const GROUPS: [(&str, Group); 28] = [
     }),
     ("export of large outputs", |b| b.export()),
     ("builds", |b| b.pattern_in_both_builds()),
+    ("save one value", Bench::save_one_value),
+    ("bulk change", Bench::bulk_change),
+    ("save all of it", Bench::save_bulk_change),
 ];
 
 const JUMP: (&str, f64) = ("under 200 ms", 200.0);
@@ -1076,7 +1080,9 @@ impl Bench {
              - Peak memory is `VmHWM`, set back before each run. It holds the parts of the \
              program file that are in use, not the files that it reads.\n\
              - The shipped Linux program has the allocator mimalloc; the normal build has that \
-             of the system, here the C library.\n"
+             of the system, here the C library.\n\
+             - A save, and the copy with `cp` just before it, read the file from the disk, and \
+             both end when all is on the disk. Each share is that of such a pair.\n"
         )
     }
 }
@@ -1279,6 +1285,7 @@ mod tests {
         };
         assert_eq!(of(None), GROUPS.len());
         assert_eq!(of(Some("jump")), 4);
+        assert_eq!(of(Some("save")), 2);
         assert_eq!(of(Some("nothing")), 0);
     }
 
