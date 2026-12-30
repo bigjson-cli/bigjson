@@ -1535,7 +1535,7 @@ A search and a filter narrow the list together. The applied filter stands on a s
 | `Enter` | a box of `Tree` | Apply |
 | `Ctrl Z`, `Ctrl Shift Z` | popup | Undo, redo the draft; never the pending changes |
 
-At 720px and less the lists of the popup stand below the editor. At 640px and less the rows of `Tree` grow narrower. At 520px and less the bar is narrower too.
+At 720px and less the lists of the popup stand below the editor. At 640px and less the rows of `Tree` grow narrower. At 520px and less `Filter` shows only its icon.
 
 | Element | Roles and attributes |
 |---|---|
