@@ -53,6 +53,7 @@ files::watch::watch_folders 24eaa57ead327cc1
 joined#Joined.moved a6bcd628e98aa617
 joined#Joined.next 93603e1045b90887
 joined#Joined.retry 3fefca773307653e
+onelist#ListPart.failed 32c9bef4e4bb8560
 saveas#dropChanges fe3af75fcf4101b7
 saveas#lostOf 908ad3fcbbd908a9
 saveas#reloadFile 0f04fd4b47a7765a
@@ -66,6 +67,7 @@ session#Session.#isShown 099fa60b4891e4a6
 session#Session.#join 8704e5fca4295213
 session#Session.#loadProfile bf6572a63496c492
 session#Session.#open 81534ddfe2bace07
+session#Session.#openFailed 68a432b174ac4953
 session#Session.#openOthersAgain e82dbc7ed7466280
 session#Session.#opened b70d7cb1152ac5a1
 session#Session.#profileReady 1368394314eefa21

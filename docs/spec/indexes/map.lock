@@ -121,6 +121,7 @@ session::storage::clear_cache 324b2b843349beaf
 session::storage::clear_unused a613a6f0d4c7b772
 session::tally::One::counted 65ef793c904c46d0
 session::tally::One::open 373e25ed2c7c46de
+sidebar#indexLine 2a10713512ff9703
 sidebar#mountFiles 9c9c143bb2562200
 sidebar#questionOf ea2ad34602e03005
 statusbar#mountStatusBar ec8cdd29c6c7e383
