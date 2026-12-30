@@ -251,6 +251,14 @@ const ALL: [&str; 9] = ["11+", "1", "2", "3", "31+", "32+", "4", "5", "51+"];
 
 // ---------------------------------------------------------------- 1. windows
 
+/// What was asked for. The sentence for the user does not name it.
+fn gone_at(error: &Error) -> &str {
+    match error {
+        Error::BadId { place } => place,
+        other => panic!("another error: {other:?}"),
+    }
+}
+
 #[test]
 fn new_records_stand_between_the_others() {
     let (open, _) = with_new_ones();
@@ -318,7 +326,7 @@ fn a_window_starts_at_a_new_record() {
                 let error = view.ask(RowPlace::New(id), (direction, true), count);
                 let error = error.expect_err("it is not there");
                 assert_eq!(error.code(), ErrorCode::BadId);
-                assert!(error.to_string().contains(&id.to_string()), "{error}");
+                assert!(gone_at(&error).contains(&id.to_string()), "{error:?}");
             }
         }
     }
@@ -1590,8 +1598,8 @@ fn a_new_row_has_its_own_text() {
         .expect_err("it is not there");
     assert_eq!(error.code(), ErrorCode::BadId);
     assert!(
-        error.to_string().contains(&rows[2].id().to_string()),
-        "{error}"
+        gone_at(&error).contains(&rows[2].id().to_string()),
+        "{error:?}"
     );
 }
 
@@ -1610,7 +1618,7 @@ fn a_value_is_read_from_the_text_of_now() {
         .read(&rows[0], &[key("b")], false)
         .expect_err("it has another name");
     assert_eq!(error.code(), ErrorCode::BadId);
-    assert!(error.to_string().contains("0 → \"b\""), "{error}");
+    assert!(gone_at(&error).contains("0 → \"b\""), "{error:?}");
 
     // The size is that of now, whatever it is in the file.
     let most = size(COPY_MAX_BYTES);

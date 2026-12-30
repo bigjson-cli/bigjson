@@ -664,7 +664,9 @@ export class Windows {
   #hint(top: RecordId): void {
     if (this.#isOver) return;
     const keep = this.#keep().join(' ');
-    if (top === this.#hinted && keep === this.#hintedKeep) return;
+    // The session can have told another record meanwhile: that to which a jump by id was to lead.
+    const known = this.#hintTimer === undefined ? this.told : this.#hinted;
+    if (top === known && keep === this.#hintedKeep) return;
     this.#hinted = top;
     this.#hintedKeep = keep;
     clearTimeout(this.#hintTimer);
@@ -685,6 +687,7 @@ export class Windows {
 
   #sendHint(): void {
     clearTimeout(this.#hintTimer);
+    this.#hintTimer = undefined;
     const anchor = this.#hinted;
     const keep = [...this.#keep()];
     const isNew = keep.join(' ') !== this.#toldKeep;

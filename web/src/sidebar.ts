@@ -447,9 +447,15 @@ function mountFields(session: Session): void {
   }
 
   function showFields(): void {
-    const before = focusedField();
-    card.close();
     const { place } = session;
+    const before = focusedField();
+    if (place !== shown.place) card.close();
+    // A file that grows has a new profile again and again: the card stays as long as its field.
+    card.renew(() => listFields(place, before));
+  }
+
+  /** `before`: the path of the field that had the focus. */
+  function listFields(place: Place | null, before: string | null): void {
     const profile = place?.profile ?? null;
     shown = { place, profile };
     // Only an object with few members reports them. A larger one is profiled like a list.
@@ -475,7 +481,8 @@ function mountFields(session: Session): void {
     // and no letter for a search. The list stays where the user has scrolled it to.
     const fields = [...list.querySelectorAll<HTMLElement>('.field')]; // not a text: a selector
     const same = fields.find((field) => field.querySelector('.path')?.textContent === before);
-    (same ?? $('viewport')).focus({ preventScroll: true });
+    // The focus in a card that stays is left there.
+    if (!same || card.focused === null) (same ?? $('viewport')).focus({ preventScroll: true });
   }
 
   function row(name: Text, types: ValueType[], share: Text | null, onclick: () => void): HTMLButtonElement {
@@ -517,12 +524,22 @@ function mountFields(session: Session): void {
   });
 }
 
+/** A field that is listed. */
+interface Row {
+  button: HTMLButtonElement;
+  field: Field;
+}
+
 /** The card beside a field. It opens after a rest, and closes after a moment away. */
 function fieldCard(session: Session) {
   let shown: HTMLElement | null = null;
   /** The field of the card that is shown. */
   let of: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The fields that are listed, by their paths. */
+  const rows = new Map<string, Row>();
+  /** The rows are drawn anew: what the browser tells of the focus then is nobody's doing. */
+  let isHeld = false;
 
   const close = () => {
     clearTimeout(timer);
@@ -530,13 +547,23 @@ function fieldCard(session: Session) {
     shown = null;
   };
   const leave = () => {
+    if (isHeld) return;
     clearTimeout(timer);
     timer = setTimeout(close, CARD_LEAVE);
   };
+  const enter = (path: string) => {
+    if (isHeld) return;
+    clearTimeout(timer);
+    // Its row can be a new one, under a pointer that rests.
+    if (shown?.isConnected && of === path) return;
+    timer = setTimeout(() => openNow(path), shown ? CARD_DELAY_AGAIN : CARD_DELAY);
+  };
 
-  function openNow(button: HTMLElement, field: Field): void {
+  function openNow(path: string): void {
     close();
-    if (!button.isConnected) return;
+    const row = rows.get(path);
+    if (!row?.button.isConnected) return;
+    const { button, field } = row;
     const el = h(
       'div.popover.field-card',
       { role: 'dialog', 'aria-label': texts.about(field.path), tabIndex: -1 },
@@ -546,33 +573,59 @@ function fieldCard(session: Session) {
     el.addEventListener('pointerleave', leave);
     el.addEventListener('focusout', (event) => {
       const next = event.relatedTarget as Node | null;
-      if (next !== button && !el.contains(next)) leave();
+      if (next !== rows.get(path)?.button && !el.contains(next)) leave();
     });
     el.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' && event.key !== 'ArrowLeft') return;
       event.preventDefault();
       event.stopPropagation();
-      button.focus();
+      rows.get(path)?.button.focus();
       close();
     });
     arrowKeys(el);
     shown = el;
     of = field.path;
     document.body.append(el);
-    const at = button.getBoundingClientRect();
     // In a narrow window there is no room beside the sidebar: the card lies over the field.
-    el.style.left = `${Math.max(8, Math.min(at.right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
-    el.style.top = `${Math.max(8, Math.min(at.top - 6, window.innerHeight - el.offsetHeight - 8))}px`;
+    const { right } = button.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
+    setTop(el, button);
+  }
+
+  /** Beside its field, and as a whole in the window. */
+  function setTop(card: HTMLElement, button: HTMLElement): void {
+    const { top } = button.getBoundingClientRect();
+    card.style.top = `${Math.max(8, Math.min(top - 6, window.innerHeight - card.offsetHeight - 8))}px`;
+  }
+
+  /** What the card says by the newest profile. The focus stays at its button, if it had one. */
+  function drawAgain(card: HTMLElement, { button, field }: Row): void {
+    const next = content(session, field, close);
+    const textOf = (parts: Iterable<Element>) => [...parts].map((part) => part.outerHTML).join('');
+    if (textOf(next) === textOf(card.children)) return;
+    const buttons = () => [...card.querySelectorAll('button')];
+    const at = buttons().indexOf(document.activeElement as HTMLButtonElement);
+    card.replaceChildren(...next);
+    setTop(card, button); // it can be higher now
+    if (at >= 0) (buttons()[at] ?? card).focus({ preventScroll: true });
+  }
+
+  /** Runs `draw`, which lists the fields anew. The card is that of the new row then, if there is one. */
+  function renew(draw: () => void): void {
+    isHeld = true;
+    rows.clear();
+    draw();
+    const row = of === null ? undefined : rows.get(of);
+    if (shown && row) drawAgain(shown, row);
+    else if (shown) close();
+    isHeld = false;
   }
 
   function follow(button: HTMLButtonElement, field: Field): void {
-    const enter = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => openNow(button, field), shown ? CARD_DELAY_AGAIN : CARD_DELAY);
-    };
-    button.addEventListener('pointerenter', enter);
+    rows.set(field.path, { button, field });
+    button.addEventListener('pointerenter', () => enter(field.path));
     button.addEventListener('pointerleave', leave);
-    button.addEventListener('focus', enter);
+    button.addEventListener('focus', () => enter(field.path));
     button.addEventListener('blur', (event) => {
       // A click puts the path into the input and takes the focus there; a pointer
       // that rests on the field still gets its card.
@@ -608,6 +661,7 @@ function fieldCard(session: Session) {
   return {
     close,
     follow,
+    renew,
     /** The field of the card, when the focus is in it. */
     get focused(): string | null {
       return shown?.contains(document.activeElement) ? of : null;

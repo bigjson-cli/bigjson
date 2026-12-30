@@ -979,7 +979,10 @@ fn a_fault_ends_only_its_pass() {
     });
     let failure = fails_alone(&lines_of(Arc::new(source)), starts_with_x());
     assert_eq!(failure.code(), ErrorCode::Internal);
-    assert_eq!(failure.to_string(), "Something went wrong while filtering");
+    assert_eq!(
+        failure.to_string(),
+        "Something went wrong inside bigjson. Try again."
+    );
 }
 
 #[test]
@@ -1249,7 +1252,7 @@ fn a_panic_in_a_container_ends_one_pass() {
             let what = format!("{at:?} after {left}");
             assert_eq!(
                 failure.to_string(),
-                "Something went wrong while filtering",
+                "Something went wrong inside bigjson. Try again.",
                 "{what}"
             );
             assert_eq!(failure.code(), ErrorCode::Internal, "{what}");

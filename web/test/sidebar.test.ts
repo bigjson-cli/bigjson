@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The files, the fields and the card of a field.
 import { readFile } from 'node:fs/promises';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
@@ -527,20 +527,138 @@ it('the field with the focus keeps it, and its card stays', async () => {
   vi.advanceTimersByTime(1_000);
   expect(rows()[1]).toBe(b);
   expect(document.activeElement).toBe(card());
-  // Other fields: the rows are new, and the card was about the old ones.
+  // A new profile with the same field: its row is a new one, and the card is that of the new row.
   session.emit('profile');
-  expect(card()).toBeNull();
+  vi.advanceTimersByTime(1_000);
   expect(rows()[1]).not.toBe(b);
+  expect(document.activeElement).toBe(card());
+  press('Escape', card() as Element);
+  expect(card()).toBeNull();
   expect(document.activeElement).toBe(rows()[1]);
   session.emit('profile');
   expect(document.activeElement).toBe(rows()[1]);
+  // It was closed by hand, and does not come back with the focus that the new row gets.
+  vi.advanceTimersByTime(1_000);
+  expect(card()).toBeNull();
+  rows()[1]?.blur();
+  rows()[1]?.focus();
+  vi.advanceTimersByTime(350);
+  press('ArrowRight', rows()[1]);
+  expect(document.activeElement).toBe(card());
   // One that is not listed any more.
   ($('field-search') as HTMLInputElement).value = 'a';
   session.emit('profile');
+  expect(card()).toBeNull();
   expect(document.activeElement).toBe($('viewport'));
   // Nobody loses the focus to them.
   session.emit('profile');
   expect(document.activeElement).toBe($('viewport'));
+});
+
+describe('a card over the new profile of a file that grows', () => {
+  /** The card of `b`, and what puts another profile in the place of the one before. */
+  const withCard = async () => {
+    const { session } = await withProfile(profile([field('a'), field('b')]));
+    await until(() => rows().length === 2, 'the fields');
+    vi.useFakeTimers();
+    const point = (type: string, row = rows()[1]) => row?.dispatchEvent(new Event(type));
+    point('pointerenter');
+    vi.advanceTimersByTime(350);
+    const shown = card() as HTMLElement;
+    const take = (b: Partial<Field> | null, topic: 'profile' | 'files' = 'profile') => {
+      const fields = [field('a'), ...(b ? [field('b', b)] : [])];
+      Object.assign(session.place as object, { profile: profile(fields) });
+      session.emit(topic);
+    };
+    return { session, shown, take, point };
+  };
+  const top = (value: string) => ({ top: [{ value, share: 0.5 }] });
+
+  it('says what is new, and stays until the pointer leaves', async () => {
+    const { shown, take, point } = await withCard();
+    take(top('"new"'));
+    vi.advanceTimersByTime(1_000);
+    expect(card()).toBe(shown);
+    expect(shown.textContent).toContain('b == "new"');
+    // The browser tells of the pointer once more: it rests on another row now.
+    point('pointerenter');
+    vi.advanceTimersByTime(1_000);
+    expect(card()).toBe(shown);
+    // One that leaves is not held back.
+    point('pointerleave');
+    take(top('"newer"'));
+    vi.advanceTimersByTime(200);
+    expect(card()).toBeNull();
+  });
+  it('stays in the window when it gets higher', async () => {
+    const { shown, take } = await withCard();
+    const button = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    button.mockReturnValue({ right: 200, top: 700 } as DOMRect);
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get');
+    vi.stubGlobal('innerHeight', 768);
+    height.mockReturnValue(50);
+    take(top('1'));
+    expect(shown.style.top).toBe('694px');
+    height.mockReturnValue(300);
+    take(top('2'));
+    expect(shown.style.top).toBe('460px');
+  });
+  it('keeps the focus at its button', async () => {
+    const { shown, take } = await withCard();
+    take(top('1'));
+    const second = () => shown.querySelectorAll('button')[1] as HTMLButtonElement;
+    const before = second();
+    before.focus();
+    // As a browser does it: the focus leaves what is taken out of the page.
+    const replace = shown.replaceChildren.bind(shown);
+    vi.spyOn(shown, 'replaceChildren').mockImplementation((...parts) => {
+      before.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+      replace(...parts);
+    });
+    take(top('2'));
+    expect(second()).not.toBe(before);
+    expect(document.activeElement).toBe(second());
+    // The same again: nothing is drawn.
+    const now = second();
+    take(top('2'));
+    expect(second()).toBe(now);
+    vi.advanceTimersByTime(1_000);
+    expect(card()).toBe(shown);
+    // With fewer buttons it is the card itself.
+    take({ inArray: true });
+    expect(shown.contains(document.activeElement)).toBe(true);
+  });
+  it('goes with its field, and with its list', async () => {
+    const { session, take, point } = await withCard();
+    take(null);
+    expect(card()).toBeNull();
+    take({});
+    point('pointerenter');
+    vi.advanceTimersByTime(350);
+    expect(card()).not.toBeNull();
+    vi.spyOn(session, 'place', 'get').mockReturnValue({ ...(session.place as object) } as never);
+    session.emit('place');
+    expect(card()).toBeNull();
+    expect(rows()).toHaveLength(2);
+  });
+  it('comes also when the profile came while the pointer rested', async () => {
+    const { take, point } = await withCard();
+    point('pointerleave');
+    vi.advanceTimersByTime(200);
+    expect(card()).toBeNull();
+    point('pointerenter');
+    vi.advanceTimersByTime(100);
+    take(top('3'));
+    vi.advanceTimersByTime(250);
+    expect(card()?.textContent).toContain('b == 3');
+  });
+  it('the list of files tells of another profile, too', async () => {
+    const { take } = await withCard();
+    const before = rows();
+    take(null, 'files');
+    expect(rows()).toHaveLength(1);
+    expect(before).toHaveLength(2);
+  });
 });
 
 it('a field that takes the focus again does not scroll the list', async () => {

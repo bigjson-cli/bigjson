@@ -6,7 +6,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
+use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,10 @@ pub const LONG_WAIT: Duration = Duration::from_secs(1200);
 
 /// Between two looks at something that tells nobody when it changes.
 pub const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// How often the system is asked to forget a file. On a busy machine a page that somebody
+/// has in hand at that moment stays.
+const COOL_TRIES: usize = 20;
 
 /// The most records that a page asks for at once.
 pub const WINDOW: u64 = 200;
@@ -80,12 +84,21 @@ pub fn failed(what: &str) -> impl FnOnce(io::Error) -> Failed + '_ {
 
 /// Takes a file out of memory, or says that this is not possible here.
 pub fn cool(path: &Path) -> Result<(), Failed> {
-    if drop_from_memory(path) {
+    if is_done_at_last(|| drop_from_memory(path)) {
         return Ok(());
     }
     Err(Failed(
         "the system does not take the file out of memory".to_owned(),
     ))
+}
+
+fn is_done_at_last(mut ask: impl FnMut() -> bool) -> bool {
+    (0..COOL_TRIES).any(|round| {
+        if round > 0 {
+            thread::sleep(LOOK_AGAIN);
+        }
+        ask()
+    })
 }
 
 /// Reads a file, so that it is in memory if there is room.
@@ -101,6 +114,52 @@ pub fn warm(path: &Path) -> Result<(), Failed> {
 pub fn size_of(path: &Path) -> Result<u64, Failed> {
     let about = fs::metadata(path).map_err(failed("the file is not there"))?;
     Ok(about.len())
+}
+
+/// The bytes that are free on the disk of a folder. `None` where `df` does not tell.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let told = Command::new("df").arg("-Pk").arg(folder).output().ok()?;
+    free_in(&String::from_utf8_lossy(&told.stdout))
+}
+
+/// The number before the share in the last line of `df -Pk`: both names around the numbers
+/// can have blanks.
+fn free_in(told: &str) -> Option<u64> {
+    let words: Vec<_> = told.lines().last()?.split_whitespace().collect();
+    let share = words.iter().rposition(|word| {
+        word.strip_suffix('%')
+            .is_some_and(|share| share.parse::<u8>().is_ok())
+    })?;
+    let kib: u64 = words.get(share.checked_sub(1)?)?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+/// Copies a file with `cp`, brings the copy to the disk, and gives the time of both. On
+/// Linux it shares no blocks with the first one: that would be no copy.
+pub fn copy_to_disk(from: &Path, to: &Path) -> Result<Duration, Failed> {
+    let begun = Instant::now();
+    let mut copy = Command::new("cp");
+    if cfg!(target_os = "linux") {
+        copy.arg("--reflink=never");
+    }
+    let status = copy.arg(from).arg(to).stdin(Stdio::null()).status();
+    let status = status.map_err(failed("cp cannot start"))?;
+    if !status.success() {
+        return Err(Failed(format!("the file cannot be copied ({status})")));
+    }
+    File::options()
+        .write(true)
+        .open(to)
+        .and_then(|file| file.sync_all())
+        .map_err(failed("the copy cannot be brought to the disk"))?;
+    Ok(begun.elapsed())
+}
+
+/// Whether a file has the name that a save gives to one that it has not finished.
+pub fn is_unfinished(name: &str, target: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|name| name.strip_prefix(target))
+        .is_some_and(|rest| rest.starts_with(".bigjson-") && rest.ends_with(".tmp"))
 }
 
 /// What kind of disk has this folder, as far as Linux tells it.
@@ -312,10 +371,19 @@ impl Page {
 
     /// The last `index.progress` of a container.
     pub fn wait_for_index(&mut self, file: &Value, container: &Value) -> Result<Value, Failed> {
+        self.wait_for_index_within(file, container, LONG_WAIT)
+    }
+
+    fn wait_for_index_within(
+        &mut self,
+        file: &Value,
+        container: &Value,
+        patience: Duration,
+    ) -> Result<Value, Failed> {
         let (file, container) = (file["id"].clone(), container.clone());
         // It can have ended before the answer to `file.open` was read.
         self.driven
-            .after(0, "the end of the index", LONG_WAIT, move |message| {
+            .after(0, "the end of the index", patience, move |message| {
                 message["ev"] == "index.progress"
                     && message["file"] == file
                     && message["container"] == container
@@ -335,6 +403,25 @@ impl Page {
         let fields = json!({ "file": file["id"], "container": container, "spec": null });
         let (answer, _) = self.ask("view.open", fields)?;
         Ok(answer["view"].clone())
+    }
+
+    /// Opens a list in a document, waits until its index is done, and gives the number of its
+    /// records and when that was known. When the index is done before the answer is made, the
+    /// answer says so, and no event follows it.
+    pub fn open_list(
+        &mut self,
+        file: &Value,
+        list: &Value,
+        patience: Duration,
+    ) -> Result<(Value, Duration), Failed> {
+        let fields = json!({ "file": file["id"], "container": list, "spec": null });
+        let (answer, _) = self.ask("view.open", fields)?;
+        let records = &answer["view"]["records"];
+        if records.is_u64() {
+            return Ok((records.clone(), self.driven.came(&answer)));
+        }
+        let done = self.wait_for_index_within(file, list, patience)?;
+        Ok((done["records"].clone(), self.driven.came(&done)))
     }
 
     /// A window of 200 records onwards from `from`, fewer only at the end. One that `from`
@@ -483,6 +570,77 @@ impl Page {
         Ok((answer, took))
     }
 
+    /// Adds a pending change, and gives the time of the answer.
+    pub fn change(&mut self, file: &Value, change: Value) -> Result<Duration, Failed> {
+        let fields = json!({ "file": file["id"], "change": change });
+        Ok(self.ask("change.add", fields)?.1)
+    }
+
+    /// Adds a bulk change to the matches of a view: a new value for the member `path`.
+    pub fn change_all(
+        &mut self,
+        file: &Value,
+        view: &Value,
+        path: &str,
+        text: &str,
+    ) -> Result<Duration, Failed> {
+        let action = json!({ "op": "set", "path": path, "text": text });
+        let change = json!({ "kind": "bulk", "view": view["id"], "action": action });
+        self.change(file, change)
+    }
+
+    /// Changes `latency_ms` in the next record that has it at this share of the file, and gives the place
+    /// and the length of the old value.
+    pub fn change_one(
+        &mut self,
+        file: &Value,
+        share: f64,
+        text: &str,
+    ) -> Result<(u64, u64), Failed> {
+        let view = self.view_all(file, &json!([]))?;
+        let (answer, _) = self.window(&view, json!({ "fraction": share }))?;
+        let mut records = answer["records"].as_array().into_iter().flatten();
+        let found = records.find_map(|record| {
+            let (start, length) = latency_in(record["text"].as_str()?)?;
+            Some((&record["id"], (record["at"].as_u64()? + start, length)))
+        });
+        let (id, place) = found.ok_or_else(|| Failed("no record has latency_ms".to_owned()))?;
+        let change = json!({
+            "kind": "set", "container": [], "id": id, "path": ["latency_ms"],
+            "text": text,
+        });
+        self.change(file, change)?;
+        // Not before: a change is made in a list that is open.
+        self.close(&view)?;
+        Ok(place)
+    }
+
+    /// Takes back or does again the last step.
+    pub fn step(&mut self, op: &str, file: &Value) -> Result<Duration, Failed> {
+        Ok(self.ask(op, json!({ "file": file["id"] }))?.1)
+    }
+
+    /// The next count of a view that has been counted: a change that is made from now on
+    /// begins it.
+    pub fn next_count(&self, counting: &Counting) -> Counting {
+        Counting {
+            view: counting.view.clone(),
+            request: counting.request,
+            text: counting.text.clone(),
+            sent: self.now(),
+            mark: self.driven.mark(),
+        }
+    }
+
+    /// Saves, and gives the time of the answer.
+    pub fn save(&mut self, file: &Value) -> Result<Duration, Failed> {
+        let mark = self.driven.mark();
+        let sent = self.now();
+        let id = self.driven.send("save", json!({ "file": file["id"] }))?;
+        let answer = self.answer(mark, "the save", id)?;
+        Ok(self.driven.came(&answer).saturating_sub(sent))
+    }
+
     /// Waits until the session has the index of where the records of a file are.
     pub fn wait_for_saved_index(&mut self, file: &Value) -> Result<(), Failed> {
         let begun = Instant::now();
@@ -552,6 +710,14 @@ impl Page {
         };
         came_from(now.saturating_sub(before), bytes, cold)
     }
+}
+
+/// Where the value of `latency_ms` begins in an event, and its length.
+fn latency_in(record: &str) -> Option<(u64, u64)> {
+    const NAME: &str = r#""latency_ms":"#;
+    let start = record.find(NAME)? + NAME.len();
+    let length = record[start..].find(',')?;
+    Some((start as u64, length as u64))
 }
 
 /// A last `view.count` as numbers, when it tested every record.
@@ -754,6 +920,21 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_system_is_asked_again() {
+        let after = |refusals: usize| {
+            let mut asked = 0;
+            let is_done = is_done_at_last(|| {
+                asked += 1;
+                asked > refusals
+            });
+            (is_done, asked)
+        };
+        assert_eq!(after(0), (true, 1));
+        assert_eq!(after(3), (true, 4));
+        assert_eq!(after(COOL_TRIES), (false, COOL_TRIES));
+    }
+
+    #[test]
     fn a_window_that_is_cut_short_is_refused() {
         let of = |records: u64, end: Value| {
             let records: Vec<_> = (0..records).collect();
@@ -782,6 +963,52 @@ mod tests {
         let nvme = "/sys/devices/pci0000:00/0000:01:00.0/nvme/nvme0/nvme0n1/nvme0n1p2";
         assert_eq!(disk_of(nvme), "NVMe");
         assert_eq!(disk_of("/sys/devices/virtual/block/dm-0"), "unknown");
+    }
+
+    #[test]
+    fn the_free_space_is_read_from_df() {
+        let head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
+        let of = |line: &str| free_in(&format!("{head}{line}\n"));
+        assert_eq!(of("/dev/vda 300 100 200 34% /"), Some(200 << 10));
+        assert_eq!(of("a disk 9 1 8 12% /my 5% disk"), None);
+        assert_eq!(of("a disk 9 1 8 12% /my disk"), Some(8 << 10));
+        assert_eq!(free_in(head), None);
+        assert_eq!(free_in(""), None);
+        if cfg!(unix) {
+            assert!(free_space(Path::new("/")).is_some());
+        }
+    }
+
+    #[test]
+    fn the_changed_value_is_found_in_its_record() {
+        let record = r#"{"status":200,"latency_ms":"17","bytes":3}"#;
+        assert_eq!(latency_in(record), Some((27, 4)));
+        assert_eq!(&record[27..31], r#""17""#);
+        assert_eq!(latency_in("{}"), None);
+    }
+
+    /// As in the design spec, section 11: `.<name>.bigjson-<random>.tmp`.
+    #[test]
+    fn an_unfinished_file_is_known_by_its_name() {
+        let of = |name| is_unfinished(name, "edited.jsonl");
+        assert!(of(".edited.jsonl.bigjson-0123456789abcdef.tmp"));
+        for other in [
+            "edited.jsonl",
+            ".events.jsonl.bigjson-0123456789abcdef.tmp",
+            ".edited.jsonl.bigjson-0123456789abcdef",
+            ".edited.jsonl.tmp",
+        ] {
+            assert!(!of(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_fails_is_told() {
+        // The old copy is there: only `cp` knows that this is no copy.
+        let folder = tempfile::tempdir().unwrap();
+        let copy = folder.path().join("copy");
+        fs::write(&copy, "old").unwrap();
+        assert!(copy_to_disk(Path::new("no/such/file"), &copy).is_err());
     }
 
     #[test]
