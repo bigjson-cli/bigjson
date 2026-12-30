@@ -241,7 +241,7 @@ async fn matching_records(
                         direction,
                         inclusive,
                         ..
-                    }) => Begun::Rows(held.rows(from, direction, inclusive)?),
+                    }) => Begun::Rows(held.rows(from, direction, inclusive, &cancel)?),
                     Start::Nowhere(part) => Begun::Nowhere(part),
                     Start::Ahead => Begun::Ahead(held),
                 })

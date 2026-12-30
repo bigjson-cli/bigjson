@@ -123,7 +123,7 @@ export interface TableForm {
 export const LINE_ENDS: Record<TableFormat, string> = { csv: '\r\n', tsv: '\n' };
 
 const guarded = (text: string, { isGuarded }: TableForm): string =>
-  isGuarded && /^[=+\-@]/.test(text) ? `'${text}` : text;
+  isGuarded && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
 
 /** The cell of a value, before anything is quoted. */
 export function cellOf(value: Value, form: TableForm, json: JsonWriter): string {

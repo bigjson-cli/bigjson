@@ -5,6 +5,7 @@ mod support;
 
 use std::fs;
 use std::io::{Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -807,6 +808,46 @@ fn a_document_that_breaks_off() {
     assert_eq!(unread.end().done(""), "");
 }
 
+/// The document can hold the list behind the place where it breaks off. So the option is not
+/// wrong: the file cannot be read (design spec, section 11a, "On the command line").
+#[test]
+fn a_list_in_a_document_that_breaks_off() {
+    let place = Place::new();
+    let whole = "{\"o\":[1,2],\"n\":3,\"z\":{\"p\":[4,";
+    // The index of this one comes to the names long after they are looked for.
+    let long = format!("{{\"l\":[{}0],{}", "10,".repeat(4_000_000), &whole[1..]);
+    for content in [whole, &long] {
+        place.write("a.json", content);
+        let broken = exporting::document_broken(content.len() as u64, &json::INCOMPLETE);
+        for path in ["z", "z.p", "n", "nothing"] {
+            let ended = export(&place, &["a.json", "--in", path, "-o", "b.jsonl"]);
+            let said = format!("{}\n{broken}", exporting::in_nothing(path, "a.json"));
+            assert_eq!(ended.refused(), (Some(1), said.as_str()), "{path}");
+            assert_eq!(names(&place.path("")), ["a.json"], "{path}");
+        }
+        // All of this one is there.
+        let ended = export(&place, &["a.json", "--in", "o"]);
+        assert_eq!(ended.done(exporting::wrote(2).as_str()), "1\n2\n");
+    }
+}
+
+/// A document without a value, with and without a query.
+#[test]
+fn a_document_of_blanks_has_no_value() {
+    let place = Place::new();
+    let said = format!(
+        "{}\n{}",
+        exporting::wrote(0),
+        exporting::document_broken(4, &json::EMPTY)
+    );
+    place.write("a.json", " \n \n");
+    for query in ["", "$.map(r => r)"] {
+        let ended = export(&place, &["a.json", "--query", query]);
+        assert_eq!((ended.code, ended.errors.trim_end()), (Some(1), &said[..]));
+        assert_eq!(ended.out(), "");
+    }
+}
+
 #[test]
 fn a_whole_document_ends_well() {
     let place = Place::new();
@@ -1117,6 +1158,8 @@ fn be_a_held_export(args: &[String]) {
     let gate = Gate::new();
     let hooks = Hooks {
         index_gate: Some(gate.clone()),
+        // One alone reads the chunks in their order, and never has to wait for a number.
+        export_threads: NonZeroUsize::new(4),
         ..Hooks::default()
     };
     let is_document = args[0].ends_with(".json");

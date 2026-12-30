@@ -364,6 +364,9 @@ impl Context {
 
     fn hello(&self) -> Result<(), Failure> {
         let app = &self.app;
+        // While a file is read again, the state gets the new places of its lists after the hub.
+        let session = app.files.current();
+        let _turn = session.as_ref().map(|it| it.trees_turn());
         let mut hub = app.files.hub();
         let roots = app.browser.access().roots();
         self.answer(&HelloAnswer {
@@ -754,6 +757,7 @@ mod tests {
     use crate::protocol::{RecordId, RequestMessage, ViewId};
     use crate::server::Running;
     use crate::server::testing::{Gate, Hooks, app, start_with};
+    use crate::session::saved::Gates;
 
     /// After this time a test ends, whatever it waits for.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -894,6 +898,57 @@ mod tests {
 
     fn ids(ids: &[&str]) -> Vec<RecordId> {
         ids.iter().map(|id| RecordId((*id).to_owned())).collect()
+    }
+
+    /// While a file is read again, the hub has it before the state of the session knows where
+    /// its lists are now. A tab that comes in between waits for both.
+    #[test]
+    fn a_tab_that_comes_during_a_reload_gets_the_new_places() {
+        let place = Place::new(&["--session", "s"]);
+        let path = place.folder.path().join("a.json");
+        let (old, new) = (r#"{"orders":[1]}"#, r#"{"before":0,"orders":[1]}"#);
+        std::fs::write(&path, old).expect("it is written");
+        let mut page = place.page();
+        let file = page.open(&path);
+        let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
+        let view = json!({
+            "active": shown_path(&path),
+            "places": [{
+                "file": shown_path(&path),
+                "container": path_of(old),
+                "filter": "",
+                "fraction": 0.0,
+            }],
+        });
+        page.ask("session.save", json!({ "view": view }));
+        let app = Arc::clone(&page.reader.app);
+        let current = app.files.current().expect("a session");
+        let gate = Gate::new();
+        current.hold_at(Gates {
+            reload: Some(gate.clone()),
+            ..Gates::default()
+        });
+        std::fs::write(&path, new).expect("it is written");
+        let until = Instant::now() + PATIENCE;
+        let wait_until = |is_so: &dyn Fn() -> bool| {
+            while !is_so() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let hello = std::thread::scope(|scope| {
+            let reload = scope.spawn(|| {
+                let _entered = place.runtime.enter();
+                app.files.reload(file.id(), None).map(drop)
+            });
+            wait_until(&|| gate.waiting() == 1);
+            let hello = scope.spawn(|| place.page().ask("hello", json!({})));
+            wait_until(&|| current.waits() == 1 || hello.is_finished());
+            gate.open();
+            reload.join().expect("no panic").expect("it is read again");
+            hello.join().expect("no panic")
+        });
+        let places = &hello["session"]["view"]["places"];
+        assert_eq!(places[0]["container"], path_of(new), "{places}");
     }
 
     #[test]

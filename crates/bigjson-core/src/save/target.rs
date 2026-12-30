@@ -482,17 +482,42 @@ pub(super) fn is_forbidden(error: &io::Error) -> bool {
     )
 }
 
-/// Whether another program holds the file.
+/// Whether another program holds the file onto which a rename was refused.
 #[cfg(windows)]
 pub(super) fn is_held(error: &io::Error) -> bool {
-    // Access denied, sharing violation, lock violation. The first is what a rename says onto
-    // a file that somebody has open: that it may be written was looked at before.
-    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    codes::is_held(error.raw_os_error())
+}
+
+/// The same for a file that was to be opened.
+#[cfg(windows)]
+fn is_held_from_opening(error: &io::Error) -> bool {
+    codes::is_held_from_opening(error.raw_os_error())
+}
+
+/// What Windows says of a file that another program has open.
+#[cfg(any(windows, test))]
+mod codes {
+    /// To whoever opens it: sharing violation, lock violation. "Access denied" says there that
+    /// this user may not write to the file, whoever has it open.
+    pub(super) fn is_held_from_opening(code: Option<i32>) -> bool {
+        matches!(code, Some(32 | 33))
+    }
+
+    /// To whoever renames another file onto it: "access denied", too. That the file may be
+    /// written was looked at before.
+    pub(super) fn is_held(code: Option<i32>) -> bool {
+        code == Some(5) || is_held_from_opening(code)
+    }
 }
 
 /// Only Windows says this.
 #[cfg(not(windows))]
 pub(super) fn is_held(_error: &io::Error) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn is_held_from_opening(_error: &io::Error) -> bool {
     false
 }
 
@@ -550,7 +575,7 @@ fn names_of(_path: &Path, _facts: &Metadata) -> (u64, u64) {
 pub(super) fn may_be_written(path: &Path, system: System) -> Result<(), Error> {
     match (system.open_to_append)(path) {
         Ok(_) => Ok(()),
-        Err(error) if is_held(&error) => Err(Error::Locked),
+        Err(error) if is_held_from_opening(&error) => Err(Error::Locked),
         Err(error) if is_forbidden(&error) => Err(cannot_replace(&saving::NOT_WRITABLE)),
         Err(error) => match gone(error) {
             Error::Read(error) => Err(not_written(path, error)),
@@ -912,6 +937,22 @@ mod tests {
 
     fn rename(from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
+    }
+
+    /// The numbers are those of Windows. No other system gives them this meaning.
+    #[test]
+    fn a_file_that_may_not_be_written_is_not_called_held() {
+        let of = |is_held: fn(Option<i32>) -> bool| {
+            let codes = [Some(2), Some(5), Some(32), Some(33), Some(112), None];
+            codes.map(is_held)
+        };
+        let from_opening = [false, false, true, true, false, false];
+        assert_eq!(of(codes::is_held_from_opening), from_opening);
+        assert_eq!(
+            of(codes::is_held),
+            [false, true, true, true, false, false],
+            "a rename says 5"
+        );
     }
 
     #[test]

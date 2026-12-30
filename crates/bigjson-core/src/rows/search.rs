@@ -19,11 +19,12 @@ use crate::rows::{FoundRows, Row, RowPlace};
 pub(super) fn listed_new(
     filtered: &Filtered,
     inserted: &[Inserted],
+    cancel: &Cancel,
 ) -> Result<Vec<(usize, bool)>, Error> {
     if inserted.is_empty() {
         return Ok(Vec::new());
     }
-    let listed = filtered.new_rows(&Cancel::new())?;
+    let listed = filtered.new_rows(cancel)?;
     // Both are in the order on the screen.
     let mut listed = listed.into_iter().peekable();
     let all = inserted.iter().enumerate();
@@ -66,9 +67,10 @@ impl InRows {
         from: RowPlace,
         direction: Direction,
         inclusive: bool,
+        cancel: &Cancel,
     ) -> Result<Self, Error> {
         let (container, laid) = filtered.over();
-        let inserted = laid.inserted(&Cancel::new())?;
+        let inserted = laid.inserted(cancel)?;
         let is_forward = direction == Direction::Forward;
         // The first new one behind the place, where the search starts, and what follows.
         let (border, search, follows) = match from {
@@ -100,7 +102,7 @@ impl InRows {
                 (border, Some((start, inclusive)), follows)
             }
         };
-        let mut news = listed_new(filtered, inserted)?;
+        let mut news = listed_new(filtered, inserted, cancel)?;
         let border = news.partition_point(|(at, _)| *at < border);
         if is_forward {
             news.drain(..border);
