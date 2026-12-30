@@ -20,4 +20,6 @@ pub mod session;
 mod sources;
 mod stages;
 
-pub use export::command::{refuse_words, run_export, run_export_with};
+#[doc(hidden)]
+pub use export::command::run_export_with;
+pub use export::command::{refuse_words, run_export};

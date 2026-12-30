@@ -644,7 +644,7 @@ The text tells them by this rule, and by nothing else:
 
 ### 12.3 Lines
 
-- **Guard.** It is on unless the export says otherwise. When it is on, a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front. It holds for CSV and TSV, and for the names in the first line. Numbers are never changed, so `-5` stays. The text of "Write this value" is never changed either: the user has typed it, and a `"-"` there must not become `'-` in every empty cell.
+- **Guard.** It is on unless the export says otherwise. When it is on, a text cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front. It holds for CSV and TSV, and for the names in the first line. Numbers are never changed, so `-5` stays. The text of "Write this value" is never changed either: the user has typed it, and a `"-"` there must not become `'-` in every empty cell.
 - **CSV.** UTF-8. Cells are separated by `,`, and every line, also the last one, ends with `\r\n`. A cell that holds `,`, `"`, `\r` or `\n` stands in `"…"`, with each `"` doubled. Nothing else is quoted, with one exception: when the table has one column, an empty cell is written `""`, because readers pass over an empty line. That holds for an empty name in the first line too.
 - **TSV.** Cells are separated by a tab, and every line ends with `\n`. In a cell `\` becomes `\\`, a tab `\t`, a line feed `\n`, a carriage return `\r`, as two characters each. Nothing is quoted. In a table with one column an empty cell or an empty name is an empty line, and stays one: this format has no sign for it.
 - **The mark for Excel** is the three bytes `EF BB BF` before the first line, for both.
@@ -844,10 +844,10 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 |---|---|---|---|
 | `expect`, JSONL | 259 | 390 | 649 |
 | `expect`, JSON | 0 | 9 | 9 |
-| `expect`, CSV | 0 | 63 | 63 |
-| `expect`, TSV | 0 | 8 | 8 |
+| `expect`, CSV | 0 | 64 | 64 |
+| `expect`, TSV | 0 | 9 | 9 |
 | `error` | 0 | 350 | 350 |
-| Total | 259 | 820 | 1079 |
+| Total | 259 | 822 | 1081 |
 
 10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, canceling and tables without a query do not fit this form; they need tests of their own.
 

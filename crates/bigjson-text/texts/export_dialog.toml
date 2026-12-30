@@ -35,7 +35,7 @@ text = " They come from a sample. A field that only few records have can be miss
 
 [guard_note]
 kind = "warning"
-text = "Texts that begin with = + - @ can run as formulas in a spreadsheet"
+text = "Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet"
 
 [jsonl]
 kind = "label"

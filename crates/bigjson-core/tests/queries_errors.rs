@@ -107,7 +107,7 @@ fn every_other_case_is_read() {
                 None => counts.1 += 1,
             }
         }
-        assert_eq!(counts.0 + counts.1, 729);
+        assert_eq!(counts.0 + counts.1, 731);
         assert!(counts.1 > 0, "some cases have no query");
     });
 }

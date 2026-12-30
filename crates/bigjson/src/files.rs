@@ -196,6 +196,8 @@ pub struct File {
     is_unkept: AtomicBool,
     indexes: FileIndexes,
     pending: pending::FilePending,
+    /// Of a dropped copy that is open without a session: see [`Folders::hold_copy`].
+    held_copy: Mutex<Option<std::fs::File>>,
     /// Only in a test that counts them.
     _handle: Option<FileHandle>,
     files: Weak<Shared>,
@@ -995,6 +997,9 @@ impl Files {
         let (file, since) = self.read(reading, cancel)?;
         let moved = match session {
             Some(current) if file.seat().is_some() => {
+                // A reload of just before can still be bringing its places to the state, and
+                // from these this one starts.
+                drop(current.trees_turn());
                 self.moved(current, &file, since, Some(cancel))?
             }
             // Only a session keeps a state of the file to compare it with.
@@ -1321,6 +1326,7 @@ impl Files {
             is_unkept: AtomicBool::new(is_unkept),
             indexes: FileIndexes::default(),
             pending: pending::FilePending::new(root, kind, rev),
+            held_copy: Mutex::new(self.shared.folders.hold_copy(real)),
             _handle: handle,
             files: Arc::downgrade(&self.shared),
         });
@@ -1387,13 +1393,41 @@ impl File {
                     CoreCode::BadId => gone(),
                     _ => error.into(),
                 })?;
+        Ok(self.track_of(path, container, grown))
+    }
+
+    /// The list or the object that these names lead to, also one that breaks off with the
+    /// document. Its index need not have come there. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Containers::open_by_names`].
+    pub(crate) fn track_by_names(
+        &self,
+        names: &[String],
+        cancel: &Cancel,
+    ) -> Result<Arc<Track>, Error> {
+        let grown = self.grown.load(Ordering::Acquire);
+        let root = self.root.job().container();
+        let (path, container) = self.containers.open_by_names(root, names, cancel)?;
+        Ok(self.track_of(&restore::shown_container(path), container, grown))
+    }
+
+    /// The one that somebody holds, or a new one.
+    fn track_of(
+        &self,
+        path: &protocol::ContainerPath,
+        container: Arc<dyn Container>,
+        grown: u64,
+    ) -> Arc<Track> {
+        let key = track::key(path);
         let mut inside = lock(&self.inside);
         if let Some(track) = inside.get(&key).and_then(Weak::upgrade)
             && track.is_for(&container)
         {
             // The line that holds it did not go on when the file grew.
             track.set_checked_at(grown);
-            return Ok(track);
+            return track;
         }
         inside.retain(|_, track| track.strong_count() > 0);
         let track = Track::inside(
@@ -1413,7 +1447,7 @@ impl File {
         if let Some(shared) = self.files.upgrade() {
             track.job().start_index(&Files { shared });
         }
-        Ok(track)
+        track
     }
 
     /// All its containers that somebody holds.
@@ -1456,6 +1490,8 @@ impl File {
     /// Ends the work on the file. What reads it at this moment stops soon.
     fn close(&self) {
         self.is_closed.store(true, Ordering::Release);
+        // At once, and not when the last thread lets go of the file.
+        drop(lock(&self.held_copy).take());
         self.root.job().cancel();
         for track in lock(&self.inside).values().filter_map(Weak::upgrade) {
             track.job().cancel();

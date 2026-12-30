@@ -936,7 +936,7 @@ describe('tables', () => {
       expect(cells).toHaveLength(odd.length);
       for (const guard of [false, true]) {
         const withoutGuard = (rows: string[][]) =>
-          guard ? rows.map((row) => row.map((cell) => cell.replace(/^'(?=[=+\-@])/, ''))) : rows;
+          guard ? rows.map((row) => row.map((cell) => cell.replace(/^'(?=[=+\-@\t\r])/, ''))) : rows;
         const csv = await bytes({ format: 'csv', query: text, guard });
         const tsv = await bytes({ format: 'tsv', query: text, guard });
         expect(withoutGuard(readCsv(csv)), `csv, guard ${guard}`).toEqual([head, ...cells]);
@@ -944,7 +944,7 @@ describe('tables', () => {
         // With the guard no text and no name begins like a formula. Numbers may.
         for (const row of [...readCsv(csv), ...readTsv(tsv)]) {
           if (guard)
-            for (const [at, cell] of row.entries()) if (at !== 2) expect(cell).not.toMatch(/^[=+\-@]/);
+            for (const [at, cell] of row.entries()) if (at !== 2) expect(cell).not.toMatch(/^[=+\-@\t\r]/);
         }
       }
     }

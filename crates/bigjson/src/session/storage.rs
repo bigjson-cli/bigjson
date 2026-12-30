@@ -131,7 +131,7 @@ struct Copy {
 }
 
 impl Copies {
-    /// Those that another bigjson still writes are none of ours.
+    /// Those that another bigjson still writes or has open are none of ours.
     fn look(app: &App) -> Self {
         let Some(folder) = app.files.folders().own_copies() else {
             return Self { all: Vec::new() };
@@ -139,6 +139,7 @@ impl Copies {
         let files = files_in(folder);
         let there: HashSet<&PathBuf> = files.iter().map(|(path, _)| path).collect();
         let own = app.files.own_copy();
+        let opened = app.files.paths();
         let mut all = Vec::new();
         for (path, bytes) in &files {
             // The files beside a copy go with it.
@@ -148,7 +149,7 @@ impl Copies {
                 continue;
             }
             let beside = [name_file(path), lock_file(path)];
-            let is_own = own.as_ref() == Some(path);
+            let is_own = own.as_ref() == Some(path) || opened.contains(path);
             if !is_own && (is_locked(&beside[1]) || (is_beside && is_locked(path))) {
                 continue;
             }

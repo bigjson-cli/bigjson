@@ -777,6 +777,56 @@ fn a_list_in_a_value_that_is_gone_closes() {
     }
 }
 
+/// An export of such a list is refused as its preview is, and the file at its path stays.
+#[test]
+fn a_list_that_is_gone_is_not_exported() {
+    let server = server(Hooks::default());
+    let mut page = Page::new(&server, "a.jsonl", "{\"a\":[1,2]}\n{\"a\":[3]}\n");
+    let list = json!(["0", "a"]);
+    let open = json!({
+        "file": page.file["id"],
+        "container": list,
+        "spec": { "mode": "filter", "text": "$line > 0" },
+    });
+    let filtered = page.tab.ask("view.open", open)["view"].clone();
+    let views = [page.view(list), filtered];
+    let target = server.write("in/out.jsonl", "old");
+    let target = target.as_str();
+    let export = |view: &Value, query: Option<&str>, path: Option<&str>| {
+        let mut export = json!({ "view": view["id"], "format": "jsonl" });
+        if let Some(query) = query {
+            export["query"] = query.into();
+        }
+        if let Some(path) = path {
+            export["path"] = path.into();
+            export["overwrite"] = true.into();
+        }
+        export
+    };
+    page.add(json!({ "kind": "delete", "container": [], "id": "0" }));
+    for view in &views {
+        for query in [None, Some("$")] {
+            for path in [None, Some(target)] {
+                let refused = page.tab.refused("export", export(view, query, path));
+                assert_eq!(refused, "container_gone", "{query:?} {path:?}");
+            }
+        }
+        let preview = json!({ "view": view["id"], "format": "jsonl", "query": "$" });
+        assert_eq!(
+            page.tab.refused("export.preview", preview),
+            "container_gone"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(target).expect("it is there"), "old");
+    page.step("change.undo");
+    for view in &views {
+        let answer = page.tab.ask("export", export(view, None, Some(target)));
+        assert_eq!(answer["records"], 2);
+        let written = std::fs::read_to_string(target).expect("it is there");
+        assert_eq!(written, "1\n2\n");
+    }
+}
+
 /// The ways to what was changed count, too: a page can make them very long.
 #[test]
 fn long_ways_fit_into_a_window() {
