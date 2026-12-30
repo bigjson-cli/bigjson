@@ -336,9 +336,12 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       }
       return;
     }
-    dialog.close();
-    // The button that opened it is turned off when no record matches any more.
-    session.view.focus();
+    // Whoever has left the dialog before is somewhere else by now.
+    if (!isClosed) {
+      dialog.close();
+      // The button that opened it is turned off when no record matches any more.
+      session.view.focus();
+    }
     toast(texts.added);
   }
 

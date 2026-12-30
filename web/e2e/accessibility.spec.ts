@@ -1892,11 +1892,14 @@ async function ofLine({ page, tab, press, choose }: Hands, name: string): Promis
 }
 const inRecords = (page: Page) => expect(page.locator('#viewport')).toBeFocused();
 const ofBar = (page: Page, name: string): Locator => bar(page).getByRole('button', { name });
+/** The records are those of the new file: the rows of before have bars. A key is for them only then. */
+const savedRows = (page: Page) => expect(rows(page).locator('.bar')).toHaveCount(0);
 /** `Ctrl S`, and the file is written. */
 async function saveByKey({ page, press }: Hands): Promise<void> {
   await press('ControlOrMeta+s');
   await expect(page.locator('.toast').getByText(pending.saved, { exact: true })).toBeVisible();
   await pendingIs(page, 0);
+  await savedRows(page);
 }
 
 /** Sections 7 and 21: editing. */
@@ -2126,6 +2129,7 @@ const EDITING: Action[] = [
       await pendingIs(page, 1);
       await use(ofBar(page, pending.save));
       await pendingIs(page, 0);
+      await savedRows(page);
       await inRecords(page);
     },
   ],
@@ -2253,7 +2257,7 @@ test('edits a value by keyboard alone', async ({ page, run }, testInfo) => {
   await inRecords(page);
   expect(readFileSync(path, 'utf8')).toBe('{"n":1,"level":"warn"}\n{"n":2}\n');
   // The next key is one of the records, as soon as those of the new file are there.
-  await expect(rows(page).locator('.bar')).toHaveCount(0);
+  await savedRows(page);
   await press('ArrowUp');
   await expect(line).toHaveText('n: 1');
   expect(await page.evaluate(() => (window as unknown as { pointed: number }).pointed)).toBe(0);

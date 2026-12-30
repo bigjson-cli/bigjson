@@ -217,6 +217,20 @@ it('the value goes out as it was typed', async () => {
   }
 });
 
+it('a dialog that was left takes no focus when the answer comes', async () => {
+  const of = await page();
+  await of.open(bulkEdit.deleteMatches);
+  await ready(of);
+  of.backend.reply = ({ op }) => (op === 'change.add' ? 'hold' : undefined);
+  of.add().click();
+  await settle();
+  of.dialog()?.close();
+  $('query').focus();
+  of.backend.release();
+  await until(() => of.toast() === bulkEdit.added, 'the toast');
+  expect(document.activeElement).toBe($('query'));
+});
+
 it('the toast waits for the answer', async () => {
   const of = await page();
   await of.open(bulkEdit.deleteMatches);
