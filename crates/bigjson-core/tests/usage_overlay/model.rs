@@ -7,6 +7,7 @@
 #![allow(dead_code, reason = "each of two tests uses a part of it")]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
@@ -39,7 +40,62 @@ pub type Which = (u64, u64);
 /// All that a value is called, the newest first. One that takes the place of another one goes on
 /// being that one. It is also that of the change that has put it there: without the other one it
 /// is still there, as a new member or in the place of a third one.
-pub type Names = Vec<Which>;
+pub type Names = Vec<Name>;
+
+#[derive(Clone, Debug)]
+pub struct Name {
+    pub which: Which,
+    /// Of the text of a bulk change, which can come to more than one value of an object: where it
+    /// stands. `None`: no other value is ever called so.
+    text: Option<Arc<Text>>,
+}
+
+/// Where the text of a bulk change stands.
+#[derive(Debug)]
+struct Text {
+    /// The names of the value whose place it has taken. Empty for a new member.
+    replaced: Names,
+    /// Those of the object, or of the value itself.
+    around: Names,
+}
+
+impl Name {
+    fn own(which: Which) -> Self {
+        Self { which, text: None }
+    }
+
+    /// Whether a value that was called `self` is the one that is called `now`. The number alone
+    /// does not tell it: the text can have come to a value that was another one before.
+    fn is(&self, now: &Self) -> bool {
+        self.which == now.which && self.is_there(now)
+    }
+
+    fn is_there(&self, now: &Self) -> bool {
+        match (&self.text, &now.text) {
+            (Some(own), Some(now)) => {
+                can_be(&own.replaced, &now.replaced) && can_be(&own.around, &now.around)
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Whether one value can have been called `was` and then, without some change, `now`. The last
+/// name is that of its beginning.
+fn can_be(was: &[Name], now: &[Name]) -> bool {
+    let (Some(first), Some(first_now)) = (was.last(), now.last()) else {
+        return true;
+    };
+    match (&first.text, &first_now.text) {
+        (None, None) => first.which == first_now.which,
+        (None, Some(_)) => {
+            let has = |name: &Name| was.iter().any(|one| one.which == name.which);
+            now.iter().any(has)
+        }
+        (Some(_), None) => true,
+        (Some(_), Some(_)) => first.is_there(first_now),
+    }
+}
 
 /// A value, or a line that is none.
 #[derive(Clone, Debug)]
@@ -318,7 +374,7 @@ impl Node {
             return Self::read(text, Some(base), 0);
         }
         Self {
-            names: vec![(0, base)],
+            names: vec![Name::own((0, base))],
             start: Some(base),
             beside: Default::default(),
             body: Body::Plain(text.to_owned()),
@@ -346,18 +402,18 @@ impl Node {
         }
     }
 
-    fn is(&self, which: Which) -> bool {
-        self.names.contains(&which)
+    fn is(&self, name: &Name) -> bool {
+        self.names.iter().any(|own| name.is(own))
     }
 
     /// The first of these names that a value here has.
-    fn name_here(&mut self, names: &[Which]) -> Option<Which> {
-        let mut names = names.iter().copied();
-        names.find(|which| self.find(*which).is_some())
+    fn name_here(&mut self, names: &[Name]) -> Option<Name> {
+        let mut names = names.iter();
+        names.find(|name| self.find(name).is_some()).cloned()
     }
 
     /// The value itself, if it is there.
-    fn find(&mut self, which: Which) -> Option<&mut Self> {
+    fn find(&mut self, which: &Name) -> Option<&mut Self> {
         if self.is(which) {
             return Some(self);
         }
@@ -366,7 +422,7 @@ impl Node {
     }
 
     /// The object in which it is a member.
-    fn owner_of(&mut self, which: Which) -> Option<&mut Children> {
+    fn owner_of(&mut self, which: &Name) -> Option<&mut Children> {
         let children = self.children_mut()?;
         let is_it = |child: &Child| child.is_shown() && child.node.is(which);
         if children.is_object && children.all.iter().any(is_it) {
@@ -450,7 +506,7 @@ impl Reader<'_> {
         let is_object = self.text[self.at..].starts_with('{');
         if !is_object && !self.text[self.at..].starts_with('[') {
             return Node {
-                names: vec![which],
+                names: vec![Name::own(which)],
                 start,
                 beside: Default::default(),
                 body: Body::Plain(self.plain()),
@@ -489,7 +545,7 @@ impl Reader<'_> {
         };
         self.at += 1;
         Node {
-            names: vec![which],
+            names: vec![Name::own(which)],
             start,
             beside: Default::default(),
             body: Body::List(Children {
@@ -804,7 +860,7 @@ impl Model {
             let beside = std::mem::take(&mut node.beside);
             let names = std::mem::take(&mut node.names);
             *node = Node::read(text, None, change.seq);
-            node.names.extend(names.iter().copied());
+            node.names.extend(names.iter().cloned());
             if is_valid {
                 node.beside = beside;
             }
@@ -827,12 +883,12 @@ impl Model {
             Doing::Set(path, text) => {
                 let names = value(path)?;
                 let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
-                put(child.node.find(which).ok_or(Not::NoRecord)?, text, true)
+                put(child.node.find(&which).ok_or(Not::NoRecord)?, text, true)
             }
             Doing::Rename(path, to, nth) => {
                 let mut names = value(path)?;
                 if let (Some(nth), How::First) = (nth, how) {
-                    let owner = child.node.owner_of(names[0]).ok_or(Not::NoRecord)?;
+                    let owner = child.node.owner_of(&names[0]).ok_or(Not::NoRecord)?;
                     let Some(PathStep::Key(from)) = path.last() else {
                         return Err(Not::NoRecord);
                     };
@@ -840,9 +896,9 @@ impl Model {
                     names = owner.all[place].node.names.clone();
                 }
                 let which = child.node.name_here(&names).ok_or(Not::NoRecord)?;
-                let owner = child.node.owner_of(which).ok_or(Not::NoRecord)?;
+                let owner = child.node.owner_of(&which).ok_or(Not::NoRecord)?;
                 let mut all = owner.all.iter();
-                let place = all.position(|child| child.is_shown() && child.node.is(which));
+                let place = all.position(|child| child.is_shown() && child.node.is(&which));
                 let place = place.ok_or(Not::NoRecord)?;
                 let from = owner.all[place].name().ok_or(Not::NoRecord)?;
                 rename(owner, &from, to, nth.map(|_| place))?;
@@ -889,29 +945,37 @@ impl Child {
 }
 
 impl Node {
-    /// The text of a bulk change as a value.
-    fn brought(text: &str, seq: u64, owner: &[Which]) -> Self {
-        fn number(node: &mut Node, owner: &[Which]) {
-            let (seq, count) = node.names[0];
-            let called = |owner: &Which| (seq, number_of(*owner, count));
+    /// The text of a bulk change as a value. `replaced` are the names of the one whose place it
+    /// takes.
+    fn brought(text: &str, seq: u64, owner: &[Name], replaced: Names) -> Self {
+        fn number(node: &mut Node, owner: &[Name], text: &Arc<Text>) {
+            let (seq, count) = node.names[0].which;
+            let called = |owner: &Name| Name {
+                which: (seq, number_of(owner.which, count)),
+                text: Some(Arc::clone(text)),
+            };
             node.names = owner.iter().map(called).collect();
             for child in node.children_mut().into_iter().flat_map(|one| &mut one.all) {
-                number(&mut child.node, owner);
+                number(&mut child.node, owner, text);
             }
         }
         let mut node = Self::read(text, None, seq);
-        number(&mut node, owner);
+        let stands = Text {
+            replaced: replaced.clone(),
+            around: owner.to_vec(),
+        };
+        number(&mut node, owner, &Arc::new(stands));
+        node.names.extend(replaced);
         node
     }
 
-    fn replace(&mut self, text: &str, seq: u64, owner: &[Which]) {
+    fn replace(&mut self, text: &str, seq: u64, owner: &[Name]) {
         if is_same_but_for_space(self.text().as_bytes(), text.as_bytes()) {
             return;
         }
         let beside = std::mem::take(&mut self.beside);
         let names = std::mem::take(&mut self.names);
-        *self = Self::brought(text, seq, owner);
-        self.names.extend(names);
+        *self = Self::brought(text, seq, owner, names);
         self.beside = beside;
     }
 
@@ -966,7 +1030,7 @@ impl Node {
 
 impl Children {
     /// To the members with a name. `owner` is the object itself.
-    fn act(&mut self, name: &str, act: &Act, seq: u64, owner: &[Which]) {
+    fn act(&mut self, name: &str, act: &Act, seq: u64, owner: &[Name]) {
         let has =
             |child: &Child, name: &str| child.is_shown() && child.name().as_deref() == Some(name);
         match act {
@@ -974,7 +1038,7 @@ impl Children {
                 if let Some(child) = self.all.iter_mut().rfind(|child| has(child, name)) {
                     child.node.replace(text, seq, owner);
                 } else {
-                    self.add(name, Node::brought(text, seq, owner));
+                    self.add(name, Node::brought(text, seq, owner, Names::new()));
                 }
             }
             Act::Remove(_) => {
@@ -1244,6 +1308,25 @@ pub fn doubled(chance: &mut Chance, is_document: bool) -> String {
         text.push('}');
     }
     text
+}
+
+/// One or two small objects with other names, whose values are often objects, too.
+pub fn small(chance: &mut Chance, is_document: bool) -> String {
+    let object = |chance: &mut Chance| {
+        let names = [["a", "b", "c"], ["c", "a", "b"], ["b", "d", "a"]];
+        let names = &chance.of(&names)[..1 + chance.below(3)];
+        let member = |name: &&str| {
+            let value = chance.of(&["1", "{}", "{\"a\":2}", "{\"b\":3,\"a\":{\"a\":4}}"]);
+            format!("\"{name}\":{value}")
+        };
+        let all: Vec<String> = names.iter().map(member).collect();
+        format!("{{{}}}", all.join(","))
+    };
+    if is_document {
+        return object(chance);
+    }
+    let lines = 1 + chance.below(2);
+    (0..lines).map(|_| object(chance) + "\n").collect()
 }
 
 pub const NAMES: [&str; 5] = ["a", "b", "c", "\\u0061", "long name"];
