@@ -384,6 +384,17 @@ describe('an edit', () => {
     expect(page.rows()).toEqual(['level | == | a', 'code | == | b']);
   });
 
+  it.each(['mixed', 'code'])('keeps a number of %s with a line break in it', async (field) => {
+    for (const gap of ['\n', '\t', ' \n ']) {
+      const page = await popup(`${field} in [-${gap}5, 3]`);
+      expect(page.box('value').value).toBe('- 5, 3');
+      await page.type('- 5, 4', page.box('value'));
+      // `code` has texts alone, so what is new there is one. What was there stays a number.
+      expect(page.draft.text).toBe(`${field} in [- 5, ${field === 'code' ? '"4"' : '4'}]`);
+      expect(page.draft.state.is).toBe('right');
+    }
+  });
+
   it('turns the switch, and empties the box', async () => {
     const page = await popup('level == "error"');
     await page.click(texts.toField);

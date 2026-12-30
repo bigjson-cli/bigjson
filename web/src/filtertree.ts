@@ -100,12 +100,17 @@ const shownField = (field: string): string =>
     part.trim() ? escaped(part) : ' ',
   );
 
+/** The values of a row for a box of one line: a number can have a line break behind its sign. */
+const onOneLine = (right: readonly FilterValue[]): FilterValue[] =>
+  right.map((value) => (value.is === 'number' ? { ...value, text: value.text.replace(/\s+/g, ' ') } : value));
+
 /** The right side as its box shows it. In quotes an escape means the same as its sign. */
 function shownValue(row: Row, seen: readonly ValueType[]): string {
-  const shown = shownRight(row, seen);
+  const right = onOneLine(row.right);
+  const shown = shownRight({ op: row.op, right }, seen);
   if (shown.search(UNSEEN) < 0) return shown;
   if (row.rightIs === 'field') return shownField(shown);
-  return row.right.map(({ text }) => escaped(text)).join(', ');
+  return right.map(({ text }) => escaped(text)).join(', ');
 }
 
 /** How a node is drawn at this depth. The top has the depth 1. */
@@ -460,7 +465,10 @@ class RowView extends BoxView {
     if (part === 'field') this.node = { ...this.node, field: text.trim() };
     if (part === 'value') {
       const { isEmptyList: _, ...row } = this.node;
-      this.node = { ...row, right: rightOf(row, text, this.owner.typesOf(row), this.#drawn.right) };
+      this.node = {
+        ...row,
+        right: rightOf(row, text, this.owner.typesOf(row), onOneLine(this.#drawn.right)),
+      };
     }
     this.#follow();
     this.owner.put(this, this.node, part);
