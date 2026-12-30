@@ -439,7 +439,6 @@ fn a_step_reads_no_chunk_again() {
 /// next pass before the tally comes to it, and then nobody calls the tally.
 #[test]
 fn a_view_with_the_same_filter_takes_no_count_away() {
-    const TIME: Duration = Duration::from_secs(3);
     let lines = numbered_lines(3);
     let mut page = Page::new(&[lines.as_bytes(); 3]);
     for file in page.files.clone() {
@@ -469,11 +468,8 @@ fn a_view_with_the_same_filter_takes_no_count_away() {
             message["ev"] == "tally.counts" && counts.is_some_and(|all| all.iter().any(is_it))
         };
         // Nothing else happens meanwhile that would wake the tally.
-        let until = Instant::now() + TIME;
-        while !page.tab.waiting.iter().any(is_told) {
-            assert!(Instant::now() < until, "no count of step {step}");
-            page.tab.listen(Duration::from_millis(5));
-        }
+        page.tab
+            .next_that(&format!("count of step {step}"), is_told);
         page.tab.waiting.clear();
     }
 }
@@ -742,14 +738,29 @@ fn the_user_goes_first() {
     let shown = page.files.remove(1);
     let one = page.open("n > 1");
     wait_until("the threads", || gate.waiting() == pass_threads());
-    let view = page.tab.filter(&shown, "n > 2");
+    let request = page
+        .tab
+        .send("view.open", with_filter(&shown, json!([]), "n > 2"));
+    let view = page.tab.answer(request)["view"].take();
+    // Without its count nothing but the window asks for a chunk of this file.
+    page.tab.ask("cancel", json!({ "target": request }));
     let from = json!({ "fraction": 0 });
     let id = page.tab.send("view.window", window(&view, from, 1, 10));
-    page.tab.settle();
-    // Those at the gate have their chunks already. The next one is that of the window.
-    gate.let_through(pass_threads() + 1);
-    let (records, _) = page.tab.whole_window(id);
-    assert_eq!(records.len(), 1);
+    assert_eq!(page.tab.answer(id)["end"], "pending");
+    // Those at the gate have their chunks already. One thread alone goes on: of several, one
+    // that has taken its chunk later can come to the gate first.
+    let come = gate.arrived();
+    gate.let_through(1);
+    wait_until("the next chunk", || gate.arrived() > come);
+    // It is that of the window, and the last one that goes through now.
+    gate.let_through(pass_threads());
+    let part = loop {
+        let part = page.tab.late(id);
+        if part["end"] != "pending" {
+            break part;
+        }
+    };
+    assert_eq!(part["records"].as_array().map(Vec::len), Some(1), "{part}");
     gate.open();
     assert_eq!(page.told(one).counts.len(), 1);
 }
