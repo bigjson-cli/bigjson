@@ -1,0 +1,70 @@
+# Limits
+
+What bigjson cannot do, or only up to a point, and what to do then. [Open files](files.md) · [edit and save](edit.md) · [export](export.md) · [sessions](sessions.md)
+
+## Files
+
+| Limit | What to do |
+|---|---|
+| No compressed files (`.gz`, `.zst`) | Unpack the file first |
+| Text must be UTF-8. A UTF-8 byte-order mark is kept | Convert the file first |
+| A JSON document is read from its start on one core, and you cannot scroll past the part read so far | A JSONL file has neither limit |
+| A record above 1 MiB opens in parts. A value above 256 KiB inside it shows its size and count; a text above 1 MiB shows its first 4 KiB | **Zoom in**, or copy the value |
+| The format of a file can be guessed wrong when a JSONL file has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | **Reopen as JSONL**, or `--as jsonl` |
+| A change in the middle of a file is not noticed when size and time are the same, or when the file also grew | Rebuild the indexes in a [session](sessions.md), or start with `--clear-cache` |
+| At most 100 files from a manifest, folders and lists without `--yes`, and 500 with it | Open fewer, or name the files themselves |
+| A folder with more than 10,000 files and folders is listed in part | Type the path |
+
+## Filters and queries
+
+| Limit | What to do |
+|---|---|
+| Records above 64 MiB are not read by filters. Only `$line`, `$bytes` and `$key` work on them, and the number left out is shown | Filter on those, or export without a filter |
+| Regular expressions have no look-around and no back-references | Write the test in another way |
+| At most 100 regular expressions and 1 MiB of text in one filter; a query has 256 KiB and 16 regular expressions | |
+| The list of fields and suggested filters come from a sample of at most 20,000 records, marked `≈` | A rare field can be missing: type it |
+| A query has no sorting, grouping or totals over all records | |
+| The work of a query on one record is limited | The export says how many records it left out |
+
+## Editing and saving
+
+| Limit | What to do |
+|---|---|
+| Pending changes live in memory only, and are lost if bigjson is killed or crashes | Save often |
+| Save writes a whole new file beside the old one | Keep that much disk space free |
+| Owner, group, access-control lists and extended attributes are not kept by Save | |
+| A file with several hard links, in a folder that accepts no new file, or a copy of bigjson cannot be saved in place | **Save as…** |
+| On Windows bigjson cannot save in place yet | **Save as…** |
+| Save as is not possible after the file was changed in place by another program | Export the pending changes, then **Reload** |
+| Pending changes cannot be moved to a file that changed on the disk | Export them as a list |
+| A record above 1 MiB cannot be edited as JSON; duplicate and copy go up to 16 MiB | Edit single values |
+| No inserting or duplicating in an object | Edit the record around it |
+| Inside a record, a key that occurs twice and that a path does not name can be changed only by editing the whole record | |
+| A new or replaced value cannot be zoomed into before Save | It opens in place |
+
+## Export
+
+| Limit | What to do |
+|---|---|
+| A JSON array leaves broken records out, and says how many | JSONL keeps them |
+| A table from the records takes their fields from a sample | Name the columns with a query |
+
+## Sessions, indexes and piped data
+
+| Limit | What to do |
+|---|---|
+| A session is open in one bigjson at a time, has at most 500 files and 20 places for each file | |
+| Indexes on fields: lists of 256 MiB or more, at most 16 fields in a list, 50 GB for all in one folder of sessions | |
+| A session is not encrypted | It holds paths, filters and values of the files |
+| The copy of piped data is deleted when bigjson ends | Use a session, or **Save as…** |
+| Piped data that never ends fills the disk, and the reading then stops with a message | |
+| Closing `stdin` in the page does not end the other program | It waits, or fails, with its next write |
+| Copies of dropped files are deleted after 7 days | Open the file by its path instead |
+
+## Other
+
+| Limit | What to do |
+|---|---|
+| English only, one user | |
+| No encryption with `--host` | Forward the port through SSH: see [a file on a server](remote.md) |
+| On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` |
