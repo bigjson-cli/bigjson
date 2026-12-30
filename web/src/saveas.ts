@@ -272,8 +272,8 @@ export type Loss = 'close' | 'reload' | 'rebuild';
 export interface Lost {
   title: Text;
   texts: HTMLElement[];
-  /** What is not lost, for a dialog in which nothing else says it. */
-  stays: Text | null;
+  /** The same for a dialog in which nothing else says what is not lost. */
+  whole: HTMLElement[];
   /** On the button. */
   label: Text;
 }
@@ -289,10 +289,11 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
   const label = isClose ? pending.closeWithoutSaving : pending.discardAndReload;
   if (files.length === 1) {
     const name = shownName(first.info.name);
+    const texts = [h('p', {}, pending.willBeLost(first.pending.count))];
     return {
       title: isClose ? pending.closeFile(name) : pending.readAgain(name),
-      texts: [h('p', {}, pending.willBeLost(first.pending.count))],
-      stays: isClose ? pending.fileStays : null,
+      texts,
+      whole: isClose ? [h('p', {}, pending.lostButNotTheFile(first.pending.count))] : texts,
       label,
     };
   }
@@ -302,13 +303,14 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
     .slice(0, NAMED_FILES)
     .map(({ info }) => h('li', {}, h('bdi', {}, shownName(info.name))));
   const more = unsaved.length - named.length;
+  const texts = [
+    h('p', {}, pending.lostInFiles(count, unsaved.length)),
+    h('ul.lost-names', {}, ...named, more > 0 ? h('li', {}, pending.moreFiles(more)) : null),
+  ];
   return {
     title: pending.closeFiles(files.length),
-    texts: [
-      h('p', {}, pending.lostInFiles(count, unsaved.length)),
-      h('ul.lost-names', {}, ...named, more > 0 ? h('li', {}, pending.moreFiles(more)) : null),
-    ],
-    stays: pending.filesStay,
+    texts,
+    whole: [...texts, h('p', {}, pending.filesStay)],
     label,
   };
 }
@@ -369,10 +371,10 @@ export function askToDrop(lost: Lost | null, yes: () => void): Dialog | null {
     yes();
     return null;
   }
-  const { title, texts, stays, label } = lost;
+  const { title, whole, label } = lost;
   return openDialog({
     title,
-    body: h('div.form', {}, ...texts, stays && h('p', {}, stays)),
+    body: h('div.form', {}, ...whole),
     actions: [{ label: common.cancel }, { label, primary: true, run: yes }],
   });
 }

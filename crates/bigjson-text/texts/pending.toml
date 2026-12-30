@@ -188,6 +188,12 @@ where = "below a question about one file"
 one = "It has {count:change}. It will be lost."
 other = "It has {count:change}. They will be lost."
 
+[lost_but_not_the_file]
+kind = "warning"
+where = "below the question whether to close one file"
+one = "It has {count:change}. It will be lost. The file on disk stays as it is."
+other = "It has {count:change}. They will be lost. The file on disk stays as it is."
+
 [lost_in_files]
 kind = "warning"
 where = "below a question about several files; the names stand below"
@@ -197,10 +203,6 @@ text = "{count:change} in {files:file} will be lost"
 kind = "part"
 where = "below the names of the first three files"
 text = "and {count:number} more"
-
-[file_stays]
-kind = "hint"
-text = "The file on disk stays as it is"
 
 [files_stay]
 kind = "hint"

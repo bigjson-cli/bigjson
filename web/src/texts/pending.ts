@@ -55,9 +55,6 @@ export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
 /** action: Export pending changes */
 export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
 
-/** hint: The file on disk stays as it is */
-export const fileStays: Text = /* @__PURE__ */ made(`The file on disk stays as it is`);
-
 /** hint: The files on disk stay as they are */
 export const filesStay: Text = /* @__PURE__ */ made(`The files on disk stay as they are`);
 
@@ -72,6 +69,9 @@ export const keyRenamed = (path: string): Text => made(`${`\u2068${path}\u2069`}
 
 /** warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file. */
 export const lateChanges = (file: string): Text => made(`Another program still writes to the old ${`\u2068${file}\u2069`}. What it writes is not in the saved file.`);
+
+/** warning: It has {count:change}. It will be lost. The file on disk stays as it is. | It has {count:change}. They will be lost. The file on disk stays as it is. */
+export const lostButNotTheFile = (count: number): Text => count === 1 ? made(`It has ${plural(count, 'pending change', 'pending changes')}. It will be lost. The file on disk stays as it is.`) : made(`It has ${plural(count, 'pending change', 'pending changes')}. They will be lost. The file on disk stays as it is.`);
 
 /** warning: {count:change} in {files:file} will be lost */
 export const lostInFiles = (count: number, files: number): Text => made(`${plural(count, 'pending change', 'pending changes')} in ${plural(files, 'file', 'files')} will be lost`);
