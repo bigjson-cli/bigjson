@@ -67,7 +67,7 @@ test('a session of 0.2.0 with stages', async ({ page, run }, testInfo) => {
   const dialog = page.locator('.filter-popup');
   await dialog.getByRole('tab', { name: popup.recent }).click();
   const before = dialog.locator('.list section');
-  await expect(before.locator('h3')).toHaveText(viewBar.recentStages);
+  await expect(before.getByRole('heading')).toHaveText(viewBar.recentStages);
   await expect(before.locator('button.use')).toHaveText(['errors', stages.restOf('n > 500'), 'n > 50']);
   await before.locator('button.use').first().click();
   await page.locator('#popup-code').click();
