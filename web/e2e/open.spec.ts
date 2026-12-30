@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileS
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import { expect, openPage, record, test } from './page.ts';
 import { generate } from './program.ts';
@@ -116,4 +117,27 @@ test('the default link opens', async ({ page, run }) => {
   // range, and some ports are refused by browsers.
   const program = await run({ files: [generate('events.jsonl', { records: 2_000 })], port: null });
   await openPage(page, program);
+});
+
+test('a click beside a dialog gives the focus back', async ({ page, run }) => {
+  const program = await run({ files: [generate('events.jsonl', { records: 2_000 })] });
+  await openPage(page, program);
+  const button = page.locator('#open-files');
+  const dialog = page.getByRole('dialog', { name: sidebar.openTitle });
+  await button.click();
+  await expect(dialog).toBeVisible();
+  // Beside it stand the records: the click is none on them.
+  await page.mouse.click(1270, 400);
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(page.locator('#viewport .row.current')).toHaveCount(0);
+  // Text that is marked can end beside it.
+  await button.click();
+  const field = await dialog.getByRole('combobox', { name: pending.path }).boundingBox();
+  if (!field) throw new Error('no field');
+  await page.mouse.move(field.x + 20, field.y + field.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(1270, 400);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
 });
