@@ -26,6 +26,13 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | A query has no sorting, grouping or totals over all records | |
 | The work of a query on one record is limited | The export says how many records it left out |
 
+## Several files in view
+
+| Limit | What to do |
+|---|---|
+| No editing and no bulk change | View one file |
+| An export writes one file, that of the record at the top of the list | View that file alone, or export one after the other |
+
 ## Editing and saving
 
 | Limit | What to do |

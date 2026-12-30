@@ -42,6 +42,8 @@ cargo xtask gen --dataset orders --records 200 --out orders.json
 bigjson events.jsonl orders.json
 ```
 
+With several files, tick the boxes of the files in the sidebar to see their records in one list.
+
 **2. Search** all records for a text: type it in `Search the records`, or press `/`.
 
 **3. Filter**: press `F`, write the filter and press `Ctrl Enter` ([all of them](docs/guide/filter.md)):
@@ -94,6 +96,7 @@ ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /v
 | Pending changes live in memory only | Save often |
 | Save needs free disk space for a second copy of the file | Keep that much free |
 | On Windows bigjson cannot save in place yet, and nothing of saving was run there or on macOS | `Save as…` |
+| With several files in view there is no editing, and an export writes one of them | View one file |
 | English only, one user | |
 
 All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](docs/guide/performance.md).

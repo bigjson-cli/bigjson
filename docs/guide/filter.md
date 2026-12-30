@@ -6,6 +6,8 @@ A filter is a test on one record. bigjson shows the records for which it is true
 
 In the page there are two ways to narrow the records, and they work together: a record is listed when it passes both.
 
+One search and one filter count for all [files in view](files.md#one-some-or-all-files-at-once): a change of the files keeps them. A list inside of a file has its own, and so has a file that is one object. When nothing matches in the files in view, the list says so, and **Look in all files** offers the other files that have matches.
+
 ## Search
 
 The field **Search the records**, above the records, finds a text anywhere in a record: in names, values and numbers, in any letter case. The key `/` goes there.
@@ -13,7 +15,7 @@ The field **Search the records**, above the records, finds a text anywhere in a 
 - The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc empties the field, and when it is empty, goes to the records.
 - The field counts what is found, such as `28 match · 2.8%`, or `so far` while bigjson still reads.
 - What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
-- An object has no records to search, so the field is off there.
+- An object has no records to search, so the field is off there. The filter stays: `$key startswith "user_"`.
 
 The status bar shows the matches as they are counted. **Stop** there stops the count and the search; **Continue**, or more scrolling, starts the search again from the same place.
 

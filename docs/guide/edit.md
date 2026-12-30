@@ -4,7 +4,7 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-While several files are shown, there is no editing: show one file to edit its records.
+While several files are shown, there is no editing: show one file to edit its records. **Edit** is off and says `Show one file to edit its records`, and **Bulk edit** says `show one file first`. Pending changes stay as they are while you look at more files.
 
 ## Change one value
 

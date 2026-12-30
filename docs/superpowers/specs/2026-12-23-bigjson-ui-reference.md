@@ -1498,6 +1498,7 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 | Section 19, the button `Export…` beside `Bulk edit` | The entries of `More` |
 | Section 20, stages | Gone. A session that has stages opens with their filters joined, and says so |
 | Section 21, the button `Bulk edit` | The entry of `More` |
+| Section 8, "Sidebar list" and "Switching files", and section 15 as far as it says that a filter belongs to one list | The files in view, below |
 
 ### The bar
 
@@ -1524,6 +1525,14 @@ A search and a filter narrow the list together. The applied filter stands on a s
 | `Collapse all` | The menu stays open |
 | `Colors`, `Wrap long lines` | On or off |
 
+### The files in view
+
+With more than one open file the sidebar list begins with `All files`, and each file has a box. A click on a name views only that file; on the file that is in view alone it goes back to the files before. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`). `All files` views all, and once more goes back. `Shift click` adds every file from the last clicked one; `Ctrl click` / `⌘ click` is the box. A file that is one object is viewed on its own and its box is off. A zoom into a list leaves only that file.
+
+The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. The title says `2 files` or `All 5 files`; the status bar names file and record; the fields are headed `Fields of 2 files`. One search and one filter count for all of them; a list inside of a file, and a file that is one object, have their own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
+
+While several files are in view, nothing is edited (`Show one file to edit its records`, `show one file first`), and `Export…` writes the file of the record at the top.
+
 ### Keyboard, narrow windows, roles
 
 | Key | Where | Action |
@@ -1534,6 +1543,9 @@ A search and a filter narrow the list together. The applied filter stands on a s
 | `Enter` | `Code` | A new line; with the completion list open: accept |
 | `Enter` | a box of `Tree` | Apply |
 | `Ctrl Z`, `Ctrl Shift Z` | popup | Undo, redo the draft; never the pending changes |
+| `↑` `↓` | the list of files | Move along the names, or along the boxes |
+| `Enter`, `Space` | the name of a file | View only this file; add it or take it out |
+| `Ctrl A` / `⌘A` | the list of files | View all files |
 
 At 720px and less the lists of the popup stand below the editor. At 640px and less the rows of `Tree` grow narrower. At 520px and less `Filter` shows only its icon.
 

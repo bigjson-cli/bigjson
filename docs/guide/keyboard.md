@@ -66,6 +66,10 @@ While several files are shown, there is no editing: show one file to edit its re
 | `↑ ↓ Home End` | Move in a menu or the list of files |
 | `→ ←` | Into the card of a field and back |
 
+## In the list of files
+
+↑ and ↓ move along the names or along the boxes. Enter on a name views only that file; Space on it adds the file to the view or takes it out. Ctrl A (⌘ A on a Mac) views all files.
+
 ## In the filter popup
 
 Ctrl Z and Ctrl Shift Z undo and redo what you did in the popup, not the changes of your file. In the box of a **Tree** line, Enter applies the filter.

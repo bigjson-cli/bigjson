@@ -11,7 +11,7 @@ cargo xtask gen --records 1000 --out events.jsonl
 A session is a named piece of work. It remembers:
 
 - the files, and the format that you gave them
-- where you were in each file, the search and the filter, and which files are in view
+- where you were in each file, the search and the filter, and which files are in view. One search and one filter count for all lists in view; a list inside of a file, and a file that is one object, have their own
 - the history of filters and of queries, with their stars
 - the indexes
 - the copies of dropped files and of piped data

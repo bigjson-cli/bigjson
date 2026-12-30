@@ -97,6 +97,24 @@ git ls-files -z '*.json' | bigjson --from-pipe=paths0
 bigjson --from-dir logs --yes
 ```
 
+## One, some or all files at once
+
+With more than one file open, the sidebar lists them under **All files**, each with a box. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The status bar names the file and the record under the mouse, else that of the first line.
+
+| Click on | What happens |
+|---|---|
+| A file | Only this file is in view. On the file that is in view alone: back to the files before |
+| The box at its start | The file is added to the view, or taken out of it. One file always stays in view |
+| **All files**, its name or its box | All files are in view. Once more: back to the files before |
+| A file with Shift | Every file from the last one that you clicked to this one is added |
+| A file with Ctrl (⌘ on a Mac) | The same as its box |
+
+The title says `2 files`, or `All 5 files`. A file that is one object has no records, so it is viewed on its own and its box is off. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back.
+
+Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. When a part of the list cannot be read, **Try again** stands there.
+
+While several files are in view you cannot edit, and an export writes one of them: see [edit and save](edit.md) and [export](export.md#in-the-page).
+
 ## Read what another program writes
 
 ```sh not run: needs a cluster
