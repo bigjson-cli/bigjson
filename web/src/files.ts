@@ -300,6 +300,10 @@ export class TabPlace extends InScope implements Place {
    * for the filter that stood below it: until then the session keeps both. `null`: none.
    */
   joins: StageId | null = null;
+  /** The filter that `joins` is about, as the session has said it. */
+  joinsWith = '';
+  /** The session has named a stage here: the place is named to it, or it keeps that one. */
+  hadStage = false;
   /** What became of its stages, until somebody looks at the place. */
   untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
@@ -662,6 +666,8 @@ export class TabFile implements FileTab {
       this.place = place;
       // Anybody can have written the state: a stage that is not there is none.
       place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
+      place.joinsWith = filter ?? '';
+      place.hadStage = stage !== undefined;
       if (place.scope !== this.view) {
         // The members of a file are not searched.
         const isSearched = search && container.length > 0;

@@ -64,9 +64,10 @@ import type {
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf } from './stages.ts';
-import { Tallies } from './tallies.ts';
+import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
+import { fileFailed } from './texts/files_in_view.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
 import * as stageTexts from './texts/stages.ts';
@@ -580,6 +581,15 @@ export class Session {
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
   }
+  /** The matches of all files in view. `null`: nothing narrows them, or they cannot be counted. */
+  get countInView(): Sum | null {
+    return this.tallies.sum(this.#choice.files, (id) => {
+      const place = this.#fileOf(id)?.place;
+      const { count, windows, isBroken } = place ?? {};
+      if (!place || !count?.done || count.cancelled || isBroken || !windows) return null;
+      return this.#hasOldView(place) ? null : count;
+    });
+  }
   /** Without it the page says why, in place of changing a record. */
   get canEditRows(): boolean {
     return this.canEdit && (EDITS_SEVERAL_FILES || !this.isOneOfSeveral);
@@ -695,12 +705,17 @@ export class Session {
     }
   }
 
-  /** What narrows the files in view: applied, and not only typed. */
-  get #narrows(): Wanted {
+  /** The search and the filter that the files in view share: applied, and not only typed. */
+  get #shared(): Wanted {
     const { search = '', text = '' } = this.#scope.filter ?? {};
+    return { ...NOTHING, search, filter: text };
+  }
+
+  /** What narrows the files in view, as far as it is known. */
+  get #narrows(): Wanted {
     // Until the way to the stage of a session is joined with it, the filter is only a part.
     const isPart = this.#roots.some(({ joins }) => joins !== null);
-    return isPart ? NOTHING : { ...NOTHING, search, filter: text };
+    return isPart ? NOTHING : this.#shared;
   }
 
   /** Asks how many records of each file match, where that is not known. */
@@ -828,6 +843,13 @@ export class Session {
   #isPart(place: Place): boolean {
     const { files } = this.#choice;
     return files.length > 1 && place.path.length === 0 && files.includes(place.file.info.id);
+  }
+
+  /** What is on the screen: the place, or those of all files of the list. */
+  get #shownPlaces(): TabPlace[] {
+    const place = this.#place;
+    if (!place) return [];
+    return this.#isPart(place) ? this.#choice.files.flatMap((id) => this.#fileOf(id)?.place ?? []) : [place];
   }
 
   #activate(file: FileTab): void {
@@ -1117,22 +1139,26 @@ export class Session {
     // and when that is missing, another one is there.
     const isThere = wanted !== undefined || this.#files.some(({ info }) => info.path === active);
     const shown = (isThere ? active : null) ?? first?.info.path ?? null;
-    // Only the file on the screen goes on in the stage that a session has shown. For the others
-    // their stages are in the tree, as before.
+    const narrowed = saved ? wantedOf(saved.view, shown, isObject).wanted : {};
+    // The stage of a file waits as long as the files have the filter that it is about. An older
+    // bigjson names one for each file: there only the file on the screen goes on in it, and for the
+    // others their stages are in the tree.
+    const filter = (isAll ? narrowed.filter : this.#scope.filter?.text) ?? '';
     for (const file of fresh) {
       const root = file.knownPlace([]);
-      if (root?.scope === this.#scope && (file.info.path !== shown || !isAll)) root.joins = null;
+      const isNamed = wanted ? root?.joinsWith === filter : isAll && file.info.path === shown;
+      if (root?.scope === this.#scope && !isNamed) root.joins = null;
     }
     if (saved && (fresh.size > 0 || isAll)) {
       const { others } = wantedOf(saved.view, shown, isObject);
       if (others.length > 0) void this.#keepFilters(others);
     }
     if (!isAll) return;
-    const before = this.#narrows;
+    const before = this.#shared;
     this.#orphan = null;
-    this.#scope.restore(saved ? wantedOf(saved.view, shown, isObject).wanted : {});
+    this.#scope.restore(narrowed);
     // Another tab hears of the files first, and has shown them with what was applied until then.
-    const now = keyOfWanted(this.#narrows);
+    const now = keyOfWanted(this.#shared);
     for (const { file, windows, opening } of this.#roots) {
       if ((!windows && !opening) || keyOfWanted(opening?.wanted ?? before) === now) continue;
       this.#drop(file.placeAt([], this.#depth));
@@ -2059,7 +2085,12 @@ export class Session {
       else this.#refused.add(windows);
     } else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
     else if (code === 'internal' && place.filter) this.#break(place);
-    else if (code !== 'disconnected' && place === this.#place) this.#tellError(error);
+    else if (code === 'disconnected') return;
+    else if (this.#isPart(place)) {
+      // What cannot be read beyond the rows has a row. That they are old and stay so, only this tells.
+      if (windows.isOutdated)
+        this.#tellError({ code, message: fileFailed(place.file.info.name, error.message) });
+    } else if (place === this.#place) this.#tellError(error);
   }
 
   // ------------------------------------------------------- what the pass tells
@@ -2131,6 +2162,7 @@ export class Session {
     const wish = Symbol('filter');
     this.#wishes.set(place.scope, wish);
     const { joins } = place;
+    this.#openOthersAgain(place, wanted);
     const isShown = this.#isShown(place, wanted);
     if (isShown) place.opening = null; // a view that is on its way is not wanted any more
     const isOpen = isShown ? Promise.resolve(true) : this.#open(place, wanted);
@@ -2143,6 +2175,18 @@ export class Session {
     }
     if (wanted.filter) this.#remember('filter', wanted.filter);
     return true;
+  }
+
+  /**
+   * What is applied already is applied again. In the other files of the list, too, it finds what is
+   * there now. When it is another one, `#leaveOld` does that.
+   */
+  #openOthersAgain(place: TabPlace, wanted: Wanted): void {
+    if (keyOfWanted(wanted) !== keyOfWanted(place.applied)) return;
+    for (const other of this.#shownPlaces) {
+      const isOld = other.windows && !other.opening && !this.#isShown(other, wanted);
+      if (other !== place && isOld) void this.#open(other, wanted);
+    }
   }
 
   /** Whether the view of a place shows just this, whole and as the records are now. */
@@ -2286,17 +2330,19 @@ export class Session {
 
   /** Stops the count of the view, and with it what still searches for its records. */
   stopCount(): void {
-    const place = this.#place;
-    if (!place?.filter) return;
-    place.stopCount();
-    place.windows?.stopSearching();
+    for (const place of this.#shownPlaces) {
+      if (!place.filter) continue;
+      place.stopCount();
+      place.windows?.stopSearching();
+    }
   }
 
   /** Opens the view again, after a fault or a stopped count. */
   tryAgain(): void {
-    const place = this.#place;
-    if (!place || place.opening) return; // a newer view is on its way
-    if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+    for (const place of this.#shownPlaces) {
+      if (place.opening) continue; // a newer view is on its way
+      if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+    }
   }
 
   /** The draft of the filter popup of a list. It begins with the filter that is applied there. */
