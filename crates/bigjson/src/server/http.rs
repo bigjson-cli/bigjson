@@ -127,7 +127,7 @@ async fn page(app: &Arc<App>) -> Response {
     let mut response = match page.await {
         Ok(Some(page)) => Html(page).into_response(),
         Ok(None) => plain(StatusCode::OK, terminal::NO_PAGE.as_str()),
-        Err(failure) => plain(StatusCode::INTERNAL_SERVER_ERROR, &failure.message),
+        Err(failure) => plain(StatusCode::INTERNAL_SERVER_ERROR, failure.message()),
     };
     // It names the files of this version, and it has the theme of now.
     response

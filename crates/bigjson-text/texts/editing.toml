@@ -128,12 +128,6 @@ kind = "notification"
 where = "another list was opened while a field was open"
 text = "Another list was opened, and your text for a record is lost"
 
-[records_not_open]
-kind = "error"
-code = "not_open"
-where = "a bulk change or its preview while the records are being opened again"
-text = "These records are not open"
-
 [still_counting]
 kind = "error"
 code = "counting"

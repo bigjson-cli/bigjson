@@ -58,6 +58,3 @@ pub fn stdin_read_no_further(error: impl Display) -> Text { Text::made(format!("
 
 /// error: The piped data cannot be read: {error:system}
 pub fn stdin_unreadable(error: impl Display) -> Text { Text::made(format!("The piped data cannot be read: {error}")) }
-
-/// reason: bigjson has stopped
-pub static STOPPED: Text = Text::fixed("bigjson has stopped");

@@ -89,12 +89,6 @@ pub static NOT_SAVABLE: Text = Text::fixed("The session cannot be saved");
 /// status: Now
 pub static NOW: Text = Text::fixed("Now");
 
-/// status: Opening {name}…
-pub fn opening(name: impl Display) -> Text { Text::made(format!("Opening {name}…")) }
-
-/// question: Piped data is still arriving. Save without it?
-pub static PIPE_QUESTION: Text = Text::fixed("Piped data is still arriving. Save without it?");
-
 /// hint: Remembers the open files, their filters and places
 pub static REMEMBERS: Text = Text::fixed("Remembers the open files, their filters and places");
 
@@ -124,9 +118,6 @@ pub fn session_named(name: impl Display) -> Text { Text::made(format!("Session: 
 
 /// label: Start empty
 pub static START_EMPTY: Text = Text::fixed("Start empty");
-
-/// part: cannot be read
-pub static STATE_DAMAGED: Text = Text::fixed("cannot be read");
 
 /// part: open elsewhere
 pub static STATE_ELSEWHERE: Text = Text::fixed("open elsewhere");

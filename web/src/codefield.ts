@@ -2,7 +2,7 @@
 // an error and the list of completions. What a text means, only the server knows. What is
 // wrong stands in the foot of the popup.
 import { CompletionList, replaceText } from './completion.ts';
-import { h } from './doors.ts';
+import { h } from './dom.ts';
 import type { PopupHost, PopupPart } from './filterpopup.ts';
 import type { AnalyzeAnswer, TextRange } from './protocol/index.ts';
 import { data } from './text.ts';

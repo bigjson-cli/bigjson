@@ -494,7 +494,7 @@ impl Files {
     /// follows when that is on the disk.
     fn keep_later(current: &Current, file: &Arc<File>, moved: &Moved) {
         for name in &moved.lost {
-            current.say(sessions::list_not_found(&file.name, name).as_str());
+            current.say(sessions::list_not_found(&file.name, name));
         }
         if moved.since == Since::Changed
             && let Some(key) = file.key()
@@ -502,7 +502,7 @@ impl Files {
             current.has_changed(&key);
         }
         if moved.is_unsure {
-            current.say(sessions::lists_unsure(&file.name).as_str());
+            current.say(sessions::lists_unsure(&file.name));
         }
         // Without its state on the disk, the next start looks for the lists again.
         if file.is_unkept() {
@@ -1073,17 +1073,17 @@ impl File {
             return Home::Nowhere;
         };
         let Some(folder) = folder.filter(|folder| !is_given_up(folder)) else {
-            return Home::Never(indexes::OLD_NOT_DELETED.as_str());
+            return Home::Never(&indexes::OLD_NOT_DELETED);
         };
         if let Some(stand_in) = stand_in
             && !is_same_content(&stand_in.identity, &self.identity())
         {
-            return Home::Never(indexes::OTHER_COPY.as_str());
+            return Home::Never(&indexes::OTHER_COPY);
         }
         if folder.identity().is_some() {
             Home::Folder(folder)
         } else if self.indexes_are_homeless() {
-            Home::Never(indexes::SESSION_NOT_WRITTEN.as_str())
+            Home::Never(&indexes::SESSION_NOT_WRITTEN)
         } else if self.is_unkept() {
             Home::Later
         } else {
@@ -1636,6 +1636,8 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use bigjson_text::Text;
+
     use super::*;
     use crate::browse::Access;
     use crate::files::Histories;
@@ -1735,7 +1737,7 @@ mod tests {
                 (Held::Held, &files::MADE_BY_ANOTHER)
             };
             assert_eq!(rows[0].1.why, crate::protocol::MissingWhy::Held(why));
-            assert_eq!(rows[0].1.message, message.as_str());
+            assert_eq!(rows[0].1.message, *message);
             let file = &current.locked().state().files[0];
             assert_eq!((file.is_held, file.is_link), (true, is_own));
             files.stop();
@@ -2352,7 +2354,7 @@ mod tests {
         let _entered = runtime.enter();
         let files = with_session(&folder);
         let current = files.current().expect("a session");
-        let why = Failure::new(ErrorCode::NotFound, "It is gone");
+        let why = Failure::said(ErrorCode::NotFound, Text::data("It is gone"));
         files.add_missing(&current, &path, None, Origin::Named, why);
         let state = current.locked().state();
         let wanted = Wanted {
@@ -2369,7 +2371,7 @@ mod tests {
         assert_eq!((new.len(), files.list().len(), entries(&files)), (0, 0, 0));
         // One that is open is not missing, whatever is said of it.
         files.open(&path, None).expect("it opens");
-        let why = Failure::new(ErrorCode::ReadFailed, "There is no handle");
+        let why = Failure::said(ErrorCode::ReadFailed, Text::data("There is no handle"));
         files.add_missing(&current, &path, None, Origin::Named, why);
         assert_eq!(current.open_session().missing, []);
         files.stop();

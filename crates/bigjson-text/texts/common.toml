@@ -24,6 +24,11 @@ text = "Download"
 kind = "action"
 text = "Duplicate"
 
+[go_ahead]
+kind = "action"
+where = "after something that was stopped"
+text = "Continue"
+
 [more]
 kind = "label"
 text = "More"
@@ -31,6 +36,15 @@ text = "More"
 [name]
 kind = "label"
 text = "Name"
+
+[open]
+kind = "action"
+text = "Open"
+
+[opening]
+kind = "status"
+where = "while a file or a session is being opened"
+text = "Opening {name}…"
 
 [rename]
 kind = "action"
@@ -53,8 +67,3 @@ text = "Try again"
 kind = "error"
 where = "what a request fails with when there is no connection"
 text = "The connection to bigjson was lost"
-
-[request_stopped]
-kind = "error"
-where = "what a request fails with when the page has stopped it"
-text = "The request was stopped"

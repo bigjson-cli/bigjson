@@ -7,9 +7,6 @@ import { made, type Text } from '../text.ts';
 export const acceptCompletion: Text = /* @__PURE__ */ made(`Accept a completion`);
 
 /** help: Add a filter with "and" */
-export const addConditionWithAnd: Text = /* @__PURE__ */ made(`Add a filter with "and"`);
-
-/** help: Add a filter with "and" */
 export const addWithAnd: Text = /* @__PURE__ */ made(`Add a filter with "and"`);
 
 /** help: All sessions */

@@ -2,7 +2,7 @@
 // completion list. What a text means, only the server knows, and whoever makes the
 // field asks it.
 import { CompletionList, cut, replaceText } from './completion.ts';
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { ExportFormat, QueryAnalyzeAnswer, TextRange } from './protocol/index.ts';
 import { data, told } from './text.ts';
 import * as filterBar from './texts/filter_bar.ts';

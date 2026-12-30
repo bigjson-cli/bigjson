@@ -504,8 +504,8 @@ mod tests {
 
     fn room(all: &Conditions, name: &str, bytes: u64, list: List) -> Result<Room, String> {
         all.room_for(name, bytes, &list).map_err(|failure| {
-            assert_eq!(failure.code, ErrorCode::Filter);
-            failure.message
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            failure.message().to_owned()
         })
     }
 
@@ -529,8 +529,8 @@ mod tests {
     fn place(room: &Room) -> Result<Placed, String> {
         let placed = room.place(compile("a = 1").expect("it compiles"));
         placed.map_err(|failure| {
-            assert_eq!(failure.code, ErrorCode::Filter);
-            failure.message
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            failure.message().to_owned()
         })
     }
 

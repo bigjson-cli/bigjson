@@ -28,14 +28,14 @@ beforeEach(() => {
   buildLayout(document.body);
   setWidth(1_200);
   drawers = makeDrawers();
-  opener = h('button', {}, 'opens it');
+  opener = h('button', {}, data('opens it'));
   $('viewport').before(opener);
 });
 afterEach(closePages);
 
 /** A panel with one button, which gets the focus. */
 function panel(name: string) {
-  const inside = h('button', {}, name);
+  const inside = h('button', {}, data(name));
   const made = {
     label: data(name),
     inside,

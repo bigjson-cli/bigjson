@@ -7,6 +7,7 @@ import type { Editors } from '../src/editing.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
 import type { Limits, RecordId, ViewRecord } from '../src/protocol/index.ts';
 import type { Topic } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import { Windows } from '../src/windows.ts';
 import { until } from './backend.ts';
 import { connect, settle } from './connect.ts';
@@ -121,7 +122,7 @@ it('what the changes can ask of the session', async () => {
   expect([host.fileOf(two.info.id), host.fileOf(NO_FILE)]).toEqual([two, null]);
   host.changed(two);
   expect(told).toEqual(['changes']);
-  host.tell('Wait until the save is done');
+  host.tell(data('Wait until the save is done'));
   expect(session.notice).toBe('Wait until the save is done');
 
   // A second place of the first file, which keeps its view.

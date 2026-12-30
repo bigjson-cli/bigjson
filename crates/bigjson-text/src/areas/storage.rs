@@ -41,9 +41,6 @@ pub fn freed(size: u64) -> Text { let size = format::bytes(size); Text::made(for
 /// label: In {path}
 pub fn in_folder(path: impl Display) -> Text { Text::made(format!("In {path}")) }
 
-/// action: Open
-pub static OPEN_SESSION: Text = Text::fixed("Open");
-
 /// label: Copies {size}
 pub fn row_copies(size: impl Display) -> Text { Text::made(format!("Copies {size}")) }
 

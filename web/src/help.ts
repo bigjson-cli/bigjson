@@ -1,8 +1,8 @@
 // The keyboard shortcuts: the global ones are handled here, all are listed here.
 // The keys of the records are handled by the data view.
-import { $, isMac, keyLabel } from './dom.ts';
-import { h, openDialog } from './doors.ts';
+import { $, h, isMac, keyLabel } from './dom.ts';
 import type { Editing } from './editing.ts';
+import { openDialog } from './layers.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -54,7 +54,7 @@ const shortcuts = (): Group[] => [
       [data('Shift S'), helpDialog.allSessions], // not a text: the name of a key
       [data('I'), helpDialog.indexes], // not a text: the name of a key
       [data('?'), helpDialog.thisList], // not a text: the name of a key
-      [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
+      [helpDialog.shiftClick, helpDialog.addWithAnd],
       [data('Shift Enter'), helpDialog.addWithAnd], // not a text: the name of a key
       [data('Esc'), helpDialog.closeMenu], // not a text: the name of a key
       [data('↑ ↓ Home End'), helpDialog.moveInMenu], // not a text: the names of keys
@@ -75,7 +75,7 @@ const editing = (): Group => [
     [data(keyLabel('Z')), pending.undo], // not a text: the name of a key
     [data(keyLabel('Z', true)), pending.redo], // not a text: the name of a key
     [data(keyLabel('Y')), pending.redo], // not a text: the name of a key
-    [data(keyLabel('S')), pending.save], // not a text: the name of a key
+    [data(keyLabel('S')), common.save], // not a text: the name of a key
   ],
 ];
 

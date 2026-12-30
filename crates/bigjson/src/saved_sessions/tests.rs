@@ -214,7 +214,7 @@ fn open(sessions: &SavedSessions, id: &SessionId) -> Locked {
 }
 
 fn code<T>(result: Result<T, Failure>) -> Option<ErrorCode> {
-    result.err().map(|failure| failure.code)
+    result.err().map(|failure| failure.code())
 }
 
 /// The ids in the list.

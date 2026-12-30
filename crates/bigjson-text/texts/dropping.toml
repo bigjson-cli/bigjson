@@ -31,14 +31,9 @@ text = "Opening {count:number} dropped files"
 kind = "action"
 text = "Done"
 
-[opening_path]
-kind = "status"
-text = "Opening {path}…"
-
 [found]
 kind = "status"
-where = "the path follows"
-text = "Found: "
+text = "Found: {path}"
 
 [path_placeholder]
 kind = "placeholder"
@@ -51,10 +46,6 @@ text = "Full path"
 [not_found]
 kind = "error"
 text = "This file cannot be found. Browsers do not reveal where a dropped file lives."
-
-[open_file]
-kind = "action"
-text = "Open"
 
 [open_copy]
 kind = "action"

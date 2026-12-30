@@ -423,7 +423,7 @@ mod tests {
         // An export that ends a moment later.
         let refused = downloads.offer(after.clone(), "b.json".to_owned());
         assert_eq!(
-            refused.map_err(|error| error.code),
+            refused.map_err(|error| error.code()),
             Err(ErrorCode::Internal)
         );
         assert!(!after.exists());
@@ -435,7 +435,7 @@ mod tests {
         let (_runtime, downloads) = offers(data.path());
         let folder = data.path().join("downloads");
         let assert_refused = || {
-            let refused = downloads.place().map_err(|error| error.code);
+            let refused = downloads.place().map_err(|error| error.code());
             assert_eq!(refused, Err(ErrorCode::WriteFailed));
         };
         fs::write(&folder, "a file").expect("a file");
@@ -499,7 +499,7 @@ mod tests {
         fs::write(&file, "1").expect("a file");
         let refused = downloads.offer(file.clone(), "a.json".to_owned());
         assert_eq!(
-            refused.map_err(|error| error.code),
+            refused.map_err(|error| error.code()),
             Err(ErrorCode::Internal)
         );
         assert!(file.exists());

@@ -2,9 +2,9 @@
 // what other panels need of them: how a session is opened from anywhere, and how one is
 // deleted.
 import { RequestError } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { $, h, icon, say, sayAs } from './dom.ts';
 import { formatBytes } from './format.ts';
+import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionInfo, SessionState } from './protocol/index.ts';
 import { sentence } from './saveas.ts';
 import type { Session } from './session.ts';
@@ -44,7 +44,7 @@ export const STATES: Record<SessionState, Text | ''> = {
   free: '',
   open: texts.stateOpen,
   elsewhere: texts.stateElsewhere,
-  damaged: texts.stateDamaged,
+  damaged: sessionTexts.wordDamaged,
 };
 
 const asError = (error: unknown): RequestError =>
@@ -349,7 +349,7 @@ function openSaveAs(session: Session): void {
       }
       if (error.code !== 'busy' || force) return field.explain(error);
       force = true;
-      say(question, texts.pipeQuestion);
+      say(question, sessionTexts.dataStillComing);
       question.hidden = false;
       say(form.button, texts.saveWithout);
       return null;
@@ -372,7 +372,7 @@ function openNewSession(session: Session): void {
   const kept = radio('current', keepOpen(session.files.length), true);
   const empty = radio('none', texts.startEmpty, false);
   const choices = h('div.choices', {}, kept.label, empty.label);
-  const question = h('p', { role: 'status', hidden: true }, texts.pipeQuestion);
+  const question = h('p', { role: 'status', hidden: true }, sessionTexts.dataStillComing);
   /** What the request that is out, or the last one, has asked for. */
   let sent: 'current' | 'none' = 'current';
   /** The open files are kept, without the data that still comes through the pipe. */
@@ -547,7 +547,7 @@ function openList(session: Session, ended: () => void): void {
         },
       },
       {
-        label: storage.openSession,
+        label: common.open,
         primary: true,
         run: () => {
           openSelected();
@@ -595,7 +595,7 @@ function openList(session: Session, ended: () => void): void {
     const { info } = row;
     const at = () => visible().indexOf(row);
     const isOpen = info.id === session.saved?.id;
-    const remove: StrictItem = {
+    const remove: MenuItem = {
       label: storage.deleteSession,
       disabled: isOpen,
       ...(isOpen && { hint: texts.leaveFirst }),
@@ -611,11 +611,11 @@ function openList(session: Session, ended: () => void): void {
       focusNext = { id };
       void load();
     };
-    const items: (StrictItem | '-')[] =
+    const items: (MenuItem | '-')[] =
       info.state === 'damaged'
         ? [remove]
         : [
-            { label: storage.openSession, disabled: !canOpen(session, info), run: () => openRow(row) },
+            { label: common.open, disabled: !canOpen(session, info), run: () => openRow(row) },
             { label: texts.renameAsk, run: () => openRename(session, info, () => change(info.id)) },
             { label: texts.duplicateAsk, run: () => openDuplicate(session, info, change) },
             '-',
@@ -814,7 +814,7 @@ export function mountSessions(
     // It holds what is seen: who speaks to the page says that.
     sayAs(button, 'aria-label', name === null ? shown : texts.sessionNamed(name));
     opening.hidden = switching.opening === null;
-    say(opening, switching.opening === null ? '' : texts.opening(switching.opening));
+    say(opening, switching.opening === null ? '' : common.opening(switching.opening));
   }
   const stops = [session.on('session connection', show), switching.on(show)];
   signal.addEventListener('abort', () => {
@@ -855,7 +855,7 @@ export function mountSessions(
     asked = null;
     if (document.querySelector('dialog[open]')) return;
     const { saved } = session;
-    const head: StrictItem[] = [];
+    const head: MenuItem[] = [];
     if (saved) {
       const open = { id: saved.id, name: saved.name };
       head.push(
@@ -866,7 +866,7 @@ export function mountSessions(
     } else if (session.files.length > 0) {
       head.push({ label: texts.saveAsSession, run: () => openSaveAs(session) });
     }
-    const others: StrictItem[] = sessions
+    const others: MenuItem[] = sessions
       .filter(({ id }) => id !== saved?.id)
       .slice(0, MENU_SESSIONS)
       .map((info) => {
@@ -879,14 +879,14 @@ export function mountSessions(
           run: () => void switchTo(session, info),
         };
       });
-    const tail: StrictItem[] = [
+    const tail: MenuItem[] = [
       { label: texts.newSession, run: () => openNewSession(session) },
       { label: topBar.allSessions, run: open },
       { label: texts.storage, run: to.openStorage },
     ];
     const items = [head, others, tail]
       .filter((part) => part.length > 0)
-      .flatMap((part, index): (StrictItem | '-')[] => (index === 0 ? part : ['-', ...part]));
+      .flatMap((part, index): (MenuItem | '-')[] => (index === 0 ? part : ['-', ...part]));
     button.setAttribute('aria-expanded', 'true');
     menu = openMenu(button, items, {
       label: texts.session,

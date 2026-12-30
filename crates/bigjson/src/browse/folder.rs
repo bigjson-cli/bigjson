@@ -80,7 +80,7 @@ impl Browser {
 fn real_folder(access: &Access, asked: &Path) -> Result<PathBuf, Failure> {
     match access.resolve(asked) {
         Ok(folder) if folder.is_dir() => Ok(folder),
-        Err(failure) if failure.code != ErrorCode::NotFound => Err(failure),
+        Err(failure) if failure.code() != ErrorCode::NotFound => Err(failure),
         _ => Err(not_a_folder(asked)),
     }
 }

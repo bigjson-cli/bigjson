@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as layout from '../src/texts/layout.ts';
@@ -101,7 +102,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   // From the field, where `Enter` alone is a new line.
   await field.press('ControlOrMeta+Enter');
   await expect(
-    page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}[\\d,]+ records`)),
+    page.getByText(new RegExp(`^${exporting.wrote(0).split('0')[0]}[\\d,]+ records`)),
   ).toContainText(path);
   await expect(box).toHaveCount(0);
   expect(readFileSync(path, 'utf8')).toMatch(/^("\w+"\n)+$/);
