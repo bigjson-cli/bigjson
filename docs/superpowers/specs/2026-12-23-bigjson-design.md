@@ -783,7 +783,7 @@ The export dialog gets a field for the query, of several lines. It colours the t
 - Ctrl+C ends with code 1 and leaves no file. A signal that comes after the new file has its name ends with code 1 and leaves a complete file; bigjson says so.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
 - Progress and the closing sentence ("Wrote 1,204 records. Left out 3 broken ones.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
-- Exit code 1: the file cannot be read or written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
+- Exit code 1: the file cannot be read or written, also when a document breaks off before all that was asked for was there. What was there is written, and the sentence says where the document breaks off. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
 - The page and the command line write the same bytes for the same file, filter, query and settings.
 
 ### Protocol

@@ -211,10 +211,11 @@ impl Taken {
         matches!(plan, Plan::AsTheyAre(_)) && self.matches.is_none() && !self.is_all_known()
     }
 
-    /// Whether every record can be asked for. Lines are found without an index.
+    /// Whether every record can be asked for. Lines are found without an index. A document
+    /// without a value begins at its end, and only its index says that nothing is there.
     fn is_all_known(&self) -> bool {
-        let progress = self.track.progress();
-        progress.done || progress.reach >= self.track.bytes().size()
+        let (progress, size) = (self.track.progress(), self.track.bytes().size());
+        progress.done || (progress.reach >= size && self.track.extent().span.start < size)
     }
 
     /// Writes the export. Blocks, on a thread with the stack of conditions. The index of the
