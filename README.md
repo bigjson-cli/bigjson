@@ -147,7 +147,7 @@ $.map(r => ({record: r, max: r.plan == "pro" ? 1000 : 100})).filter(record.used 
 `Export…` writes the records of the list on the screen, or those that match the filter,
 to a path, or downloads them: as JSONL, a JSON array, CSV or TSV. JSONL without a
 [query](#export-with-a-query) keeps broken records as they are; everything else leaves
-them out and says how many. With `--read-only` there is only the download.
+them out and says how many.
 
 ## Export with a query
 
@@ -271,7 +271,6 @@ was the first.
 Double-click a value to change it, or press `Enter` on it. The menu `More` of a record has
 the rest: edit it as JSON, rename a key, insert, duplicate and delete. `Bulk edit` sets,
 removes or renames a field in all records that match the filter, or deletes them.
-`--read-only` turns all of this off.
 
 **Changes are pending until you save.** They are kept in memory, all tabs show them, and
 your file is not touched. The bar below the records says how many there are. `Changes` lists

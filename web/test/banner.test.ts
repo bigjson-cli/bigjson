@@ -79,13 +79,8 @@ it('a changed file with changes', async () => {
   button(pending.discardAndReload, dialog()).click();
   await until(() => banner('disk') === null, 'the end of the reload');
   expect(backend.requests('file.reload')).toMatchObject([{ file: 1, drop: 6 }]);
-  // Without them it is the banner of before, and with `--read-only` too.
+  // Without them it is the banner of before.
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
-  expect(banner('disk')?.textContent).toBe(
-    `${NAME} changed on the disk. Reload it to see the new content.Reload`,
-  );
-  Object.assign(session.client.hello as object, { readOnly: true });
-  pushed(backend, 1, 60);
   expect(banner('disk')?.textContent).toBe(
     `${NAME} changed on the disk. Reload it to see the new content.Reload`,
   );
@@ -148,11 +143,8 @@ it('a file that is gone', async () => {
   session.activate(second);
   expect(banner('disk')).toBeNull();
   session.activate(first);
-  // What cannot be read any more cannot be saved, and with `--read-only` nothing can.
+  // What cannot be read any more cannot be saved.
   gone(false);
-  expect(banner('disk')?.querySelector('button')).toBeNull();
-  Object.assign(session.client.hello as object, { readOnly: true });
-  gone(true);
   expect(banner('disk')?.querySelector('button')).toBeNull();
 });
 
@@ -451,7 +443,7 @@ it('an empty list offers a first record', async () => {
   expect(button()?.textContent).toBe('Insert record');
   button()?.click();
   expect(insert).toHaveBeenCalledExactlyOnceWith(null);
-  // Not where the reason is another one, in an object, and with `--read-only`.
+  // Not where the reason is another one, and not in an object.
   const { place } = session;
   if (place) place.failed = { code: 'read_failed', message: 'The file cannot be read.' } as never;
   nothing = 'failed';
@@ -465,9 +457,6 @@ it('an empty list offers a first record', async () => {
   kind.mockRestore();
   session.emit('frame');
   expect(button()).not.toBeNull();
-  Object.assign(session.client.hello as object, { readOnly: true });
-  session.emit('frame');
-  expect(button()).toBeNull();
 });
 
 // Spec, section 6: a notice says how many records were added, whichever tab or
