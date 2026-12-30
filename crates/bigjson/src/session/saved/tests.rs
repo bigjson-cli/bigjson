@@ -39,7 +39,7 @@ fn with_session(folder: &TempDir) -> (Files, Arc<Current>) {
         ..Hooks::default()
     };
     let folders = Folders::under(&folder.path().join("data"), folder.path());
-    let access = Access::new(&[], &folders).expect("no roots");
+    let access = Access::new(&folders);
     let sessions = SavedSessions::new(&folders, None).expect("a folder");
     let locked = sessions.create("a", State::default()).expect("a session");
     let (notices, _) = tokio::sync::mpsc::unbounded_channel();

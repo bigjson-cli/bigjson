@@ -17,9 +17,7 @@ export from standard input | `bigjson export -`, on the command line only
 --from-pipe | reads standard input: as data, or with `=paths` and `=paths0` as a list of paths
 --yes | lets a manifest, folders and lists of paths name more than 100 files, at most 500
 --as | the kind of the files of the command line and of the piped data; the `as` of a manifest entry wins over it
---root | only paths below these folders are listed, completed, found and opened; the folders for copies are always allowed
 --session | the files of the command line are added to the session, and piped data is copied into its folder
---read-only | changes nothing here: files are opened, dropped files copied and piped data copied as without it
 --clear-cache | alone it does only this, and the program ends; at the start deletes the copies of dropped files and what a crash has left of piped data; piped data that another bigjson writes and a copy that it has open stay
 --no-cache | changes nothing here but that no index of an opened file is kept between runs
 
@@ -76,7 +74,6 @@ not_open | "This file is not open" | text files.file_not_open
 saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
 not_found | "The path is too long" | text paths.too_long
-outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
 not_found | "{path} is not a folder" | text paths.not_a_folder
 not_found | "No JSON or JSONL files in {path}" | text paths.no_json_files
 read_failed | "{path} is not a manifest: {reason:system}" | text paths.not_a_manifest
@@ -220,7 +217,7 @@ read: hello [files, input]
 look: the list of files, which has the new file in the place of `stdin`
 w: copies=<the copy is deleted, without a session>; session_copies=<the copy is deleted when the state without it is on the disk>
 ev: files.updated
-fx: with --read-only there is no `Save as…` (saving); what arrives after the save has begun is lost, as the dialog says before (saving)
+fx: what arrives after the save has begun is lost, as the dialog says before (saving)
 
 ### T-10 arriving,ended>none
 actor: system
@@ -260,14 +257,13 @@ look: the list of files; the last file that was opened is on the screen
 g1 * cli | a manifest, folders and lists of paths name at most 500 files; plain arguments do not count | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
 g2 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 g3 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
-g4 * outside_root | with --root: the path leads into one of the folders | the path | text paths.outside_root | fn browse::access::Access::resolve
-g5 * not_found | the file is there | the path | text files.not_found | fn browse::access::Access::resolve
-g6 * is_folder | it is a file, or a folder that is a plain argument | the path | text files.is_folder | fn core::source::SourceFile::open; server::open_all
-g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g9 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
-g11 * cli | without a session, something that was named is open, or a folder for the dialog | what was named | text terminal.no_file_opened | fn server::prepare
+g4 * not_found | the file is there | the path | text files.not_found | fn browse::access::Access::resolve
+g5 * is_folder | it is a file, or a folder that is a plain argument | the path | text files.is_folder | fn core::source::SourceFile::open; server::open_all
+g6 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g7 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g8 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g9 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g10 * cli | without a session, something that was named is open, or a folder for the dialog | what was named | text terminal.no_file_opened | fn server::prepare
 w: settings=<the opened files, first in the list of recent files>
 fx: a folder that is a plain argument opens the dialog there in every page that is loaded, the first one of several (opening); a file that cannot be opened is missing in the open session, and else is told on the page and in the terminal (sessions)
 
@@ -280,14 +276,13 @@ fn: server::prepare; sources::steps; sources::manifest; sources::read_manifest; 
 read: hello [files]
 look: the list of files
 g1 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
-g2 * outside_root | with --root: the manifest lies in one of the folders | the path | text paths.outside_root | fn browse::access::Access::resolve
-g3 * not_found | the manifest is there | the path | text files.not_found | fn browse::access::Access::resolve
-g4 * read_failed | it is a file | the path | text paths.not_a_manifest | fn sources::manifest
-g5 * no_permission | it may be read | the file | text files.no_permission | fn sources::manifest
-g6 * read_failed | it can be read and has at most 4 MiB | the file | text paths.not_a_manifest | fn sources::read_short
-g7 * read_failed | it is UTF-8 and JSON, an array with at least one entry, and each entry is a path or an object with `path` and, if wanted, `as`, with no other key | the file | text paths.not_a_manifest | fn sources::read_manifest; sources::read_entry
-g8 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g9 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g2 * not_found | the manifest is there | the path | text files.not_found | fn browse::access::Access::resolve
+g3 * read_failed | it is a file | the path | text paths.not_a_manifest | fn sources::manifest
+g4 * no_permission | it may be read | the file | text files.no_permission | fn sources::manifest
+g5 * read_failed | it can be read and has at most 4 MiB | the file | text paths.not_a_manifest | fn sources::read_short
+g6 * read_failed | it is UTF-8 and JSON, an array with at least one entry, and each entry is a path or an object with `path` and, if wanted, `as`, with no other key | the file | text paths.not_a_manifest | fn sources::read_manifest; sources::read_entry
+g7 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
+g8 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a manifest that cannot be used is told, and the other sources go on (opening); its files are then opened as under A-1 (opening)
 
@@ -299,12 +294,11 @@ who: the start of the program
 fn: server::prepare; sources::steps; browse::folder::Browser::json_files; server::open_all
 read: hello [files]
 look: the list of files
-g1 * outside_root | with --root: the folder lies in one of the folders | the path | text paths.outside_root | fn browse::folder::real_folder
-g2 * not_found | it is a folder | the path | text paths.not_a_folder | fn browse::folder::real_folder
-g3 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::folder::Browser::json_files
-g4 * not_found | it has a file that ends with .json, .jsonl or .ndjson, with --recursive also in its subfolders | the folder | text paths.no_json_files | fn browse::folder::Browser::json_files
-g5 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g6 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g1 * not_found | it is a folder | the path | text paths.not_a_folder | fn browse::folder::real_folder
+g2 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::folder::Browser::json_files
+g3 * not_found | it has a file that ends with .json, .jsonl or .ndjson, with --recursive also in its subfolders | the folder | text paths.no_json_files | fn browse::folder::Browser::json_files
+g4 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
+g5 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a subfolder that cannot be read is told, and the other folders go on (opening)
 
@@ -350,11 +344,10 @@ read: fs.list [path, parent, entries, cut]
 look: the list of the dialog
 g1 * read_failed | the folder answers within 10 seconds | the folder | text files.folder_silent | fn server::work::Work::run_in_time
 g2 * not_found | the path is not too long | FsList.path | text paths.too_long | fn browse::access::check_length
-g3 * outside_root | with --root: the path leads into one of the folders | FsList.path | text paths.outside_root | fn browse::access::Access::resolve
-g4 * not_found | it is there | FsList.path | text files.not_found | fn browse::access::Access::resolve
-g5 * not_found | it is a folder | FsList.path | text paths.not_a_folder | fn browse::list::Browser::list
-g6 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::list::Browser::list
-g7 * read_failed | the system gives its list | the folder | text files.cannot_be_read | fn browse::list::Browser::list
+g3 * not_found | it is there | FsList.path | text files.not_found | fn browse::access::Access::resolve
+g4 * not_found | it is a folder | FsList.path | text paths.not_a_folder | fn browse::list::Browser::list
+g5 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::list::Browser::list
+g6 * read_failed | the system gives its list | the folder | text files.cannot_be_read | fn browse::list::Browser::list
 
 ### A-7 none
 actor: person
@@ -389,17 +382,16 @@ read: hello [files]
 look: the list of files; the last file that opens is on the screen
 g1 * page | a file is chosen | - | text - | fn openfiles#showBrowser
 g2 * not_found | the path is not too long | FileOpen.path | text paths.too_long | fn browse::access::check_length
-g3 * outside_root | with --root: the path leads into one of the folders | FileOpen.path | text paths.outside_root | fn browse::access::Access::resolve
-g4 * not_found | the file is there | FileOpen.path | text files.not_found | fn browse::access::Access::resolve
-g5 * cancelled | no other session is being opened | the switch that runs | text sessions.opened_meanwhile | fn files::Files::try_to_add
-g6 * no_space | with a session: a copy that bigjson has stored elsewhere can be copied into it | session_copies | text copies.no_space_for_file | fn browse::upload::copy_into
-g7 * write_failed | the same copy can be written | session_copies | text copies.file_not_copied | fn browse::upload::copy_into
-g8 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
-g9 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g10 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g11 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g12 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
-g13 * cancelled | the tab is still there; nobody sees the message | - | text files.stopped | fn files::Files::file_of
+g3 * not_found | the file is there | FileOpen.path | text files.not_found | fn browse::access::Access::resolve
+g4 * cancelled | no other session is being opened | the switch that runs | text sessions.opened_meanwhile | fn files::Files::try_to_add
+g5 * no_space | with a session: a copy that bigjson has stored elsewhere can be copied into it | session_copies | text copies.no_space_for_file | fn browse::upload::copy_into
+g6 * write_failed | the same copy can be written | session_copies | text copies.file_not_copied | fn browse::upload::copy_into
+g7 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
+g8 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g9 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g10 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g11 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g12 * cancelled | the tab is still there; nobody sees the message | - | text files.stopped | fn files::Files::file_of
 w: settings=<the file, first in the list of recent files, unless it is a copy of a session>; lock_file=<without a session, for a copy of a dropped file: made beside it, and locked until the file is closed>
 ev: files.updated
 fx: the file is added to the open session (sessions); its index and profile begin (indexes)
@@ -462,13 +454,12 @@ g1 * page | with pending changes, the user has said yes | OpenFile.pending | tex
 g2 * not_open | the file is still open | FileReload.file | text files.file_not_open | fn session::requests::Context::begin_anew
 g3 * saving | no save of it runs | the save that runs | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g4 * busy | it has no pending changes, or the user has said yes | OpenFile.pending | text editing.would_be_lost | fn files::pending::File::may_be_dropped
-g5 * outside_root | with --root: the path still leads into one of the folders | OpenFile.path | text paths.outside_root | fn browse::access::Access::resolve
-g6 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
-g7 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
-g8 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g9 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g10 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g11 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g5 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
+g6 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
+g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g9 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
 
@@ -485,13 +476,12 @@ g1 * page | with pending changes, the user has said yes | OpenFile.pending | tex
 g2 * not_open | the file is still open | FileReload.file | text files.file_not_open | fn session::requests::Context::begin_anew
 g3 * saving | no save of it runs | the save that runs | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g4 * busy | it has no pending changes, or the user has said yes | OpenFile.pending | text editing.would_be_lost | fn files::pending::File::may_be_dropped
-g5 * outside_root | with --root: the path still leads into one of the folders | OpenFile.path | text paths.outside_root | fn browse::access::Access::resolve
-g6 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
-g7 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
-g8 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g9 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g10 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g11 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g5 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
+g6 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
+g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g9 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
 
@@ -503,7 +493,7 @@ R-4 | In a file of lines every line is a record, also a blank or a broken one; a
 R-5 | A record that is not JSON is shown as its raw text | fn lines#buildLines; lines#Builder.addBroken
 R-6 | After a syntax error in a document nothing more is shown; the page says where, and offers `Reopen as JSONL` | fn render#remarks | at A-14
 R-7 | A file is open once: another path or symbolic link that leads to it, but not a hard link, gives the open one, and the asked kind is ignored | fn files::Files::try_to_add; browse::access::Access::resolve | at A-9
-R-8 | Without --root a path is resolved through links; with --root every step of it must stay inside the folders | fn browse::access::Access::resolve; browse::access::Access::walk
+R-8 | A path is resolved through links, and the path that comes out is the one that is opened | fn browse::access::Access::resolve
 R-9 | A relative path counts from the folder in which bigjson was started; in a manifest from the folder of the manifest | fn browse::access::Access::real; sources::manifest | at A-1; A-2
 R-10 | The sources of the command line are opened in the order in which they were given | fn cli::Sources::from_arg_matches; server::open_all | at A-1
 R-11 | A file that is named twice is opened and counted once | fn sources::Names::is_new | at A-1; A-2; A-3; A-4
@@ -521,13 +511,13 @@ R-22 | A copy that cannot be opened is deleted | fn pipe::Copying::open; pipe::P
 R-23 | A session that has 500 files takes in no piped data: it is open without the session, and its copy is deleted as without one | fn files::Files::try_to_add; files::restore::Files::place_at | at T-1; T-2
 R-24 | `Save as session…` while the data arrives leaves it out of the new session, and the reading goes on; piped data that has ended is copied into the folder of the new session | fn files::switch::Making::plan; files::switch::Making::copy
 R-25 | The command that the page shows to start bigjson again leaves out piped data, unless a session is open: then it names the session | fn banner#startCommand
-R-26 | The dialog starts in the folder of the command line, else in that of the start, else in the first folder of --root | fn browse::list::Browser::first_folder; openfiles#mountOpenFiles
+R-26 | The dialog starts in the folder of the command line, else in that of the start | fn browse::list::Browser::list; openfiles#mountOpenFiles
 R-27 | The dialog lists folders first, then by name without regard to case, at most 10,000 entries | fn browse::list::Browser::list; browse::list::Found::order | at A-6
 R-28 | With `JSON files` the dialog shows folders and files that end with .json, .jsonl or .ndjson; a full path that is typed selects any file | fn browse::list::Browser::list; openfiles#showBrowser | at A-6
 R-29 | Files whose names begin with a dot are listed; a path is completed to such a name only when the dot is typed | fn browse::list::Browser::list; browse::list::Browser::complete | at A-6; A-7
-R-30 | A link that leads outside of --root is not listed | fn browse::list::Browser::found | at A-6
-R-31 | At most 20 paths are offered, and none for a folder that cannot be read or is outside of --root | fn browse::list::Browser::complete | at A-7
-R-32 | 20 recent files are kept and 4 are shown; a file outside of --root is left out, and one that is gone has no size | fn prefs::Store::add_all_recent; browse::list::Browser::recent; openfiles#showBrowser | at A-8
+R-30 | A link is listed as what it leads to; one that leads nowhere is listed as a file without a size | fn browse::list::Browser::found | at A-6
+R-31 | At most 20 paths are offered, and none for a folder that cannot be read | fn browse::list::Browser::complete | at A-7
+R-32 | 20 recent files are kept and 4 are shown; one that is gone has no size | fn prefs::Store::add_all_recent; browse::list::Browser::recent; openfiles#showBrowser | at A-8
 R-33 | A dropped file is looked for by name, size, time and the hashes of its first and last 64 KiB, in the folders of recent and open files, in 4 levels of the folder of the start, 3 levels of Downloads, Desktop and Documents, and on macOS with Spotlight, for 2 seconds at most | fn browse::locate::Browser::locate_with; browse::locate::Search::check | at A-10
 R-34 | One sure match is opened at once; one that is not sure is asked about; several are listed; none lets the user paste the path or make a copy | fn drop#showDropped | at A-10
 R-35 | Without `crypto.subtle` the page sends no hashes, and the match is not sure | fn drop#hashes | at A-10
@@ -542,7 +532,7 @@ R-43 | Without the connection the page sends nothing and says "The connection to
 R-44 | Several files are opened one after the other; the dialog closes when all are open, else those that failed stay chosen with their messages in the dialog; closing it stops nothing, and the messages then come at the edge of the page | fn openfiles#showBrowser; session#Session.openFiles | at A-9
 R-45 | A typed path whose folder cannot be listed, or whose file is not there, gives no message: nothing is chosen, and `Open file` stays off | fn openfiles#showBrowser | at A-6; A-9
 R-46 | When nothing that was named can be opened, no folder for the dialog is among it and there is no session, the program ends with "None of the files can be opened", behind the reasons | fn server::prepare | at T-1; T-2; A-1; A-2; A-3; A-4
-R-47 | A folder of --root that is not there, is no folder or cannot be listed ends the program at the start with its message | fn browse::access::Access::new | at A-1; A-2; A-3; A-4; T-1; T-2
+R-47 | A file counts as a copy of a session when it lies in the folder for copies of the open one, or in that of an earlier one as long as a file there is open | fn browse::access::Access::is_copy_of_session; browse::access::Access::open_copies; browse::access::Access::keep_copies
 R-48 | When the folder for copies is a link or a file, nothing in it is used or deleted: without a session no dropped file and no piped data can be copied; the terminal warns at the start | fn folders::Folders::own_copies; folders::Folders::left_alone | at T-1; T-2; A-5; A-11
 R-49 | `Copies outside of sessions` in the dialog `Storage` deletes the copies in the cache that are not open here, but not piped data that another bigjson writes, nor a copy that another bigjson has open | fn session::storage::Copies::look; session::storage::Copies::clear
 R-50 | When reading ends early, the page and the terminal say "The piped data cannot be read any further: {error:system}. What came until then stays open.", "There is not enough space for the rest of the piped data. What came until then stays open." or "The rest of the piped data cannot be copied: {error:system}. What came until then stays open."; the reading is not tried again | fn pipe::not_read; pipe::not_written; pipe::Copying::tell | at T-4; T-5; T-6; T-12

@@ -1213,9 +1213,7 @@ fn a_pipe_that_has_ended_goes_into_the_session() {
 #[test]
 fn a_copy_of_an_earlier_session_stays_there() {
     let place = Place::new();
-    fs::create_dir(place.path("in")).expect("a folder");
-    let root = shown_path(&place.path("in"));
-    let server = place.start(&["--session", "one", "--root", &root]);
+    let server = place.start(&["--session", "one"]);
     let mut tab = server.tab();
     let file = drop_file(&server, &mut tab, "x.jsonl", &numbered_lines(100));
     let view = tab.view(&file);
@@ -1228,13 +1226,11 @@ fn a_copy_of_an_earlier_session_stays_there() {
     assert_eq!(window["records"][0]["text"], "{\"n\":5}");
     let old = PathBuf::from(file["path"].as_str().expect("a path"));
     assert!(old.starts_with(&folders[0]));
-    // Its folder is allowed as long as the file is open.
+    // It is still known there.
     assert_eq!(tab.open(&shown_path(&old))["id"], file["id"]);
     let read = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
     let new = PathBuf::from(read["path"].as_str().expect("a path"));
     assert!(new.starts_with(&folders[1]));
-    let again = json!({ "path": shown_path(&old) });
-    assert_eq!(tab.refused("file.open", again), "outside_root");
     // Closing takes it out of the open session only.
     tab.ask("file.close", json!({ "file": file["id"] }));
     wait_gone(&new);

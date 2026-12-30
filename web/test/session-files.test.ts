@@ -102,14 +102,12 @@ describe.each([
       gone('/a/users.jsonl', 'not_found'),
       gone('/a/prices.json', 'held'),
       gone('/a/secret.json', 'no_permission'),
-      gone('/b/far.json', 'outside_root'),
       gone('/b/odd.json', 'read_failed', 'The disk was removed.'),
     ]);
     expect(missingTexts()).toEqual([
       ['users.jsonl', texts.notFound],
       ['prices.json', texts.notOpened],
       ['secret.json', texts.noPermission],
-      ['far.json', texts.outsideRoot],
       ['odd.json', 'The disk was removed.'],
     ]);
     // The open ones stand first; a missing one cannot be active.

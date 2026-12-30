@@ -309,7 +309,7 @@ export function mountRowActions(session: Session): void {
 
   /** Off with several files in view. A press says why, also to whoever sees no tooltip. */
   function turnEditing(): void {
-    const isOff = session.canEdit && !session.canEditRows;
+    const isOff = !session.canEditRows;
     for (const button of [edit, restore]) {
       if (isOff) button.setAttribute('aria-disabled', 'true');
       else button.removeAttribute('aria-disabled');
@@ -328,8 +328,8 @@ export function mountRowActions(session: Session): void {
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
     filter.hidden = isDeleted;
-    edit.hidden = isDeleted || !session.canEdit;
-    restore.hidden = !isDeleted || !session.canEdit;
+    edit.hidden = isDeleted;
+    restore.hidden = !isDeleted;
     turnEditing();
     // Beside the reason, the words `no longer matches` and the button of a long text, which stay seen.
     let notes = 0;
@@ -359,7 +359,7 @@ export function mountRowActions(session: Session): void {
     target = line && !NO_VALUE.has(line.kind) ? line : null;
     // Asks what stands above it, if nobody knows: the menu tells by that whether it is the first.
     // Not under a filter: that would search through the file.
-    if (target && session.canEdit && !placeNow()?.filter) windows()?.next(target.id, -1);
+    if (target && !placeNow()?.filter) windows()?.next(target.id, -1);
     place();
   }
 
@@ -423,7 +423,7 @@ export function mountRowActions(session: Session): void {
     const view = windows()?.view;
     const record = windows()?.record(line.id);
     const rows = session.editors?.editing;
-    if (!view || !record || !rows || !session.canEdit) return [];
+    if (!view || !record || !rows) return [];
     const isSaving = placeNow()?.file.pending.saving !== null;
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;

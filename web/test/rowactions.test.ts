@@ -1222,7 +1222,7 @@ describe('the menu knows what is possible', () => {
     expect(await page.offers(3)).toEqual(ON);
   });
 
-  it('while a save runs, and with --read-only', async () => {
+  it('while a save runs', async () => {
     const step = new Stepper();
     const page = await withMenu(numbered(50), { saving: { steps: 3, step } });
     await page.change({ kind: 'delete', container: [], id: page.id(1) });
@@ -1247,16 +1247,6 @@ describe('the menu knows what is possible', () => {
     expect(page.notices).toEqual(Array(7).fill(editing.waitForSave));
     for (const spy of opened) expect(spy).not.toHaveBeenCalled();
     expect(page.sent()).toHaveLength(before);
-
-    const reader = await withMenu(numbered(50));
-    vi.spyOn(reader.session, 'readOnly', 'get').mockReturnValue(true);
-    expect(await reader.offers(0)).toEqual({});
-    expect(reader.buttons()).toEqual([records.filterByThis, records.copyValue, common.more]);
-    const { editing: none, editor: closed } = reader.session.editors as Editors;
-    const insert = vi.spyOn(closed, 'insert');
-    none.insertBelow(line);
-    none.insertAbove(line);
-    expect(insert).not.toHaveBeenCalled();
   });
 });
 
