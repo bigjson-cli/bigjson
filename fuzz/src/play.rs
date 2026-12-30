@@ -580,16 +580,14 @@ impl Play {
         change: NewChange,
     ) -> Checked {
         let said = format!("{:?} {}", id, told(&change));
-        let is_of_record = match &change {
-            NewChange::Set { path, .. } | NewChange::Rename { path, .. } => path.is_empty(),
-            _ => true,
-        };
+        let own = id.and_then(|id| self.way_to(place, id).ok());
+        let own = own.map(|way| self.state().model.at(&way).first_name());
         let asked = Asked::Add {
             at: self.places[place].place.clone(),
             record: id.map(|id| self.id_of(id)),
             change,
         };
-        self.make(asked, in_new, is_of_record, expected, &said)
+        self.make(asked, in_new, own, expected, &said)
     }
 
     fn bulk(&mut self, place: usize, which: u8, act: Act) -> Checked {
@@ -657,7 +655,7 @@ impl Play {
             action,
             label: "a > 1".into(),
         };
-        self.make(asked, None, true, expected, &said)
+        self.make(asked, None, None, expected, &said)
     }
 
     /// Makes a step in both.
@@ -665,7 +663,7 @@ impl Play {
         &mut self,
         asked: Asked,
         in_new: Option<u64>,
-        is_of_record: bool,
+        record: Option<Name>,
         expected: Result<Option<Does>, Not>,
         said: &str,
     ) -> Checked {
@@ -676,7 +674,7 @@ impl Play {
             let change = Change {
                 seq,
                 in_new,
-                is_of_record,
+                record,
                 does,
             };
             match model.make(&change) {

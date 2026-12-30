@@ -27,7 +27,7 @@ pub(crate) enum Name {
     Member { seq: u64, at: u64, of: u64 },
 }
 
-/// A short form of the first name of a value.
+/// A short form of a name.
 fn mark(name: Name) -> u64 {
     let (kind, seq, at, of) = match name {
         Name::File(at) => (1, 0, at, 0),
@@ -407,6 +407,24 @@ impl Value {
     }
 }
 
+/// Whether a value with this name is in `value`, and the rest of the way to it.
+fn go(value: &Value, name: Name, way: &mut Vec<usize>) -> bool {
+    if value.names.contains(&name) {
+        return true;
+    }
+    for (at, slot) in value.slots().iter().enumerate() {
+        if slot.is_ghost {
+            continue;
+        }
+        way.push(at);
+        if go(&slot.value, name, way) {
+            return true;
+        }
+        way.pop();
+    }
+    false
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Differs {
     /// Another value.
@@ -470,8 +488,8 @@ pub(crate) struct Change {
     pub(crate) seq: u64,
     /// The new record in which it was made.
     pub(crate) in_new: Option<u64>,
-    /// It is about the whole record on the screen, and not about a value in it.
-    pub(crate) is_of_record: bool,
+    /// The record on the screen in which it was made, by the first name of its value.
+    pub(crate) record: Option<Name>,
     pub(crate) does: Does,
 }
 
@@ -493,7 +511,7 @@ pub(crate) enum Not {
 pub(crate) enum Belongs {
     /// The one that it was made in.
     WhereMade,
-    /// The one with the newest of its names, if it was made on a value in a record. This is not right: it is the fault that
+    /// The one in the same record with the newest of its names. This is not right: it is the fault that
     /// `docs/HANDOFF.md` holds first, "a wrong value in the saved file", so that a run can
     /// look for others.
     Newest,
@@ -513,22 +531,6 @@ impl Model {
 
     /// The places on the way to a value, and whether one of them is deleted.
     fn find_name(&self, name: Name) -> Option<(Vec<usize>, bool)> {
-        fn go(value: &Value, name: Name, way: &mut Vec<usize>) -> bool {
-            if value.names.contains(&name) {
-                return true;
-            }
-            for (at, slot) in value.slots().iter().enumerate() {
-                if slot.is_ghost {
-                    continue;
-                }
-                way.push(at);
-                if go(&slot.value, name, way) {
-                    return true;
-                }
-                way.pop();
-            }
-            false
-        }
         let mut way = Vec::new();
         go(&self.root, name, &mut way).then(|| {
             let is_deleted = self.is_deleted(&way);
@@ -552,34 +554,14 @@ impl Model {
 
     /// The value that a change belongs to.
     pub(crate) fn find(&self, names: &[Name]) -> Result<Vec<usize>, Not> {
-        self.find_by(names, Belongs::WhereMade)
-    }
-
-    /// The value on which a change is made again.
-    fn find_for(&self, change: &Change, names: &[Name]) -> Result<Vec<usize>, Not> {
-        let is_newest = self.belongs == Belongs::Newest && !change.is_of_record;
-        let belongs = if is_newest {
-            Belongs::Newest
-        } else {
-            Belongs::WhereMade
-        };
-        self.find_by(names, belongs)
-    }
-
-    fn find_by(&self, names: &[Name], belongs: Belongs) -> Result<Vec<usize>, Not> {
         let mut found = None;
-        let mut order: Vec<Name> = names.to_vec();
-        if belongs == Belongs::Newest {
-            order.reverse();
-        }
-        for name in &order {
+        for name in names {
             if let Some(there) = self.find_name(*name) {
                 found = Some(there);
                 break;
             }
             // The value in whose place it stood is there, and it is another one now.
-            if belongs == Belongs::WhereMade
-                && let Name::Instead { of, .. } = *name
+            if let Name::Instead { of, .. } = *name
                 && self.has_mark(of)
             {
                 break;
@@ -588,6 +570,23 @@ impl Model {
         match found {
             Some((way, false)) => Ok(way),
             Some((_, true)) => Err(Not::Deleted),
+            None => Err(Not::Gone),
+        }
+    }
+
+    /// The value on which a change is made again.
+    fn find_for(&self, change: &Change, names: &[Name]) -> Result<Vec<usize>, Not> {
+        let (Belongs::Newest, Some(record)) = (self.belongs, change.record) else {
+            return self.find(names);
+        };
+        let (way, is_deleted) = self.find_name(record).ok_or(Not::Gone)?;
+        let inside = names.iter().rev().find_map(|name| {
+            let mut way = way.clone();
+            go(self.at(&way), *name, &mut way).then_some(way)
+        });
+        match inside {
+            Some(way) if !is_deleted && !self.is_deleted(&way) => Ok(way),
+            Some(_) => Err(Not::Deleted),
             None => Err(Not::Gone),
         }
     }
@@ -821,33 +820,40 @@ fn places(slots: &[Slot], step: &Step) -> Vec<usize> {
     }
 }
 
+/// More would double with each bulk change.
+const OWNER_NAMES_MAX: usize = 5;
+
+/// The marks by which a value is known as an owner: that of its birth, which can be missing
+/// when a change is taken back, and those of its newest names.
+fn marks(value: &Value) -> Vec<u64> {
+    let newest = value.names.iter().skip(1).rev().take(OWNER_NAMES_MAX);
+    let all = value.names.iter().take(1).chain(newest);
+    all.map(|name| mark(*name)).collect()
+}
+
 fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
     owners(record, path, &mut |owner, last| {
         if !owner.is_holder() || owner.is_object() != matches!(last, Step::Key(_)) {
             return;
         }
-        let object = mark(owner.names[0]);
+        let object = marks(owner);
         let is_object = owner.is_object();
         let found = places(owner.slots(), last);
         for at in &found {
             let value = &mut owner.slots_mut()[*at].value;
-            let of = mark(value.names[0]);
-            let instead = Origin::Instead { seq, of };
-            let member = Origin::Member { seq, of: object };
-            let origins = [instead, member];
-            let origins = if is_object {
-                &origins[..]
-            } else {
-                &origins[..1]
-            };
-            let new = read(text.as_bytes(), 0, origins).expect("it is JSON");
+            let instead = marks(value);
+            let instead = instead.iter().map(|of| Origin::Instead { seq, of: *of });
+            let member = object.iter().map(|of| Origin::Member { seq, of: *of });
+            let origins: Vec<Origin> = instead.chain(member.filter(|_| is_object)).collect();
+            let new = read(text.as_bytes(), 0, &origins).expect("it is JSON");
             if new.text() != value.text() {
                 put(value, new);
             }
         }
         if let ([], Step::Key(name)) = (&*found, last) {
-            let origin = [Origin::Member { seq, of: object }];
-            let value = read(text.as_bytes(), 0, &origin).expect("it is JSON");
+            let origins = object.iter().map(|of| Origin::Member { seq, of: *of });
+            let origins: Vec<Origin> = origins.collect();
+            let value = read(text.as_bytes(), 0, &origins).expect("it is JSON");
             owner.is_loose = true;
             owner.slots_mut().push(Slot {
                 id: Id::None,
