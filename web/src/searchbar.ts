@@ -1,4 +1,4 @@
-// The bar above the records: the search with its count, `Filter` and `Schema`. Below it, only
+// The bar above the records: the search with its count, and `Filter`. Below it, only
 // while there is something to say, the line of the breadcrumb and the line with the filter.
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
@@ -101,20 +101,8 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     icon('filter'),
     h('span', {}, viewBar.filterButton),
   );
-  // The check comes in a later release: until then the button only says what it is for.
-  const schema = h(
-    'button.btn',
-    { id: 'schema-button', type: 'button', title: viewBar.schemaHint, disabled: true },
-    icon('schema'),
-    h('span', {}, viewBar.schemaButton),
-  );
   const progress = h('i.count-progress', { id: 'count-progress', hidden: true });
-  $('search-bar').append(
-    h('div.search-field', {}, icon('search'), input, count, clear),
-    filter,
-    schema,
-    progress,
-  );
+  $('search-bar').append(h('div.search-field', {}, icon('search'), input, count, clear), filter, progress);
 
   const crumbs = h('nav.crumbs', { id: 'crumbs', 'aria-label': layout.placeInFile });
   const lists = h(

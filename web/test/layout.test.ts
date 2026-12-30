@@ -117,7 +117,7 @@ describe('the layout', () => {
     const added = [
       ...['empty-command'],
       ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
-      ...['pending-stop', 'search-bar', 'lines', 'i-search', 'i-schema', 'i-dots'],
+      ...['pending-stop', 'search-bar', 'lines', 'i-search', 'i-dots'],
     ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
     expect(new Set(ids).size).toBe(ids.length);
