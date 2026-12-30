@@ -1,8 +1,14 @@
 // Sessions, indexes on fields and storage of the demo server.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile, type SampleList } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
-import type { ContainerIndexes, OpenSession, SessionId, SessionView } from '../src/protocol/index.ts';
+import type {
+  ContainerIndexes,
+  OpenSession,
+  SessionId,
+  SessionView,
+  StageFilter,
+} from '../src/protocol/index.ts';
 import * as fileTexts from '../src/texts/files.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as indexes from '../src/texts/indexes.ts';
@@ -409,15 +415,16 @@ it('an index changes no record', async () => {
   const some = { ...events, content: { ...(events.content as SampleList), count: 5_000 } };
   const { tab, of } = await indexed({ samples: [some, users], indexableFrom: 1_000_000 });
   const text = 'level == "error" and latency_ms > 1000';
-  const look = async () => {
-    const { view } = await tab.ask('view.open', { ...of, spec: { mode: 'filter', text } });
+  const look = async (within: StageFilter[] = []) => {
+    const { view } = await tab.ask('view.open', { ...of, spec: { mode: 'filter', text, within } });
     const counted = () =>
       tab.events.find((event) => event.ev === 'view.count' && event.view === view.id && event.done);
     await until(() => counted() !== undefined, 'the count');
     const window = { view: view.id, from: { fraction: 0.4 }, dir: 1, count: 50, inclusive: true } as const;
     const { records } = await tab.ask('view.window', window);
+    const { unindexed } = view;
     const { view: _, elapsed: __, fromIndex, ...count } = counted() as never as Record<string, unknown>;
-    return { records, count, fromIndex };
+    return { records, count, fromIndex, unindexed };
   };
   const before = await look();
   expect(before.fromIndex).toBeUndefined();
@@ -426,6 +433,10 @@ it('an index changes no record', async () => {
   await tab.ask('index.create', { ...of, fields: ['latency_ms'] });
   const after = await look();
   expect(after.fromIndex).toBe(1);
+  // A search is no filter whose fields an index could have, and it reads every record.
+  const searched = await look([{ text: 'level_2 == 1', search: true }]);
+  expect([searched.fromIndex, searched.unindexed]).toEqual([undefined, undefined]);
+  expect((await look([{ text: '  ', search: true }])).fromIndex).toBe(1);
   expect(after.records.length).toBeGreaterThan(20);
   expect([after.records, after.count]).toEqual([before.records, before.count]);
 });
@@ -852,4 +863,75 @@ it('what could be indexed is told without a session, and not when there is no ro
   const fields = Array.from({ length: 16 }, (_, n) => `f${n}`);
   await tab.ask('index.create', { file: await fileId(tab), container: [], fields });
   expect(await unindexed()).toBeUndefined();
+});
+
+describe('the files in view', () => {
+  const wanted = { search: 'timed out', filter: 'n > 1' };
+  const place = { file: EVENTS, container: [], filter: 'n > 1', search: 'x', fraction: 0 };
+  const view: SessionView = { active: EVENTS, places: [place], chosen: [EVENTS, USERS], wanted };
+  const viewNow = async (tab: TestTab) => (await tab.ask('hello', {})).session?.view;
+  const started = (saved?: SessionView) =>
+    start({
+      sessions: [
+        { name: 'one', files: [EVENTS, USERS], state: 'open', ...(saved && { view: saved }) },
+        { name: 'other', files: [] },
+      ],
+    });
+  const openAgain = async (tab: TestTab) => {
+    await open(tab, 'other');
+    await open(tab, 'one');
+    return viewNow(tab);
+  };
+
+  it('are kept with what narrows them', async () => {
+    const { tab } = started();
+    await tab.ask('session.save', { view: { ...view, chosen: [EVENTS, '/nowhere.jsonl', USERS] } });
+    expect(await viewNow(tab)).toEqual(view);
+    expect(await openAgain(tab)).toEqual(view);
+    // The program leaves out what is empty.
+    const empty = { search: '', filter: '' };
+    const { filter: _, ...bare } = place;
+    await tab.ask('session.save', { view: { ...view, places: [bare], wanted: empty } });
+    expect(await viewNow(tab)).toEqual({ ...view, places: [bare], wanted: {} });
+    await tab.ask('session.save', { view: { active: EVENTS, places: [place], chosen: [] } });
+    expect(await viewNow(tab)).toEqual({ active: EVENTS, places: [place] });
+  });
+
+  it('are left alone when an older bigjson has changed the rest', async () => {
+    const users = { file: USERS, container: [], fraction: 0 };
+    const changed: SessionView[] = [
+      { ...view, places: [{ ...place, filter: 'n > 2' }] },
+      { ...view, places: [] },
+      { ...view, active: null },
+      { ...view, chosen: [USERS] },
+      { ...view, active: USERS, places: [users, place] },
+      { active: EVENTS, places: [place], chosen: [EVENTS] },
+    ];
+    for (const one of changed) {
+      const { active, places } = one;
+      expect(await viewNow(started(one).tab)).toEqual({ active, places });
+    }
+    const [bare] = [{ ...view, places: [users], active: USERS, wanted: { search: 'x' } }];
+    expect(await viewNow(started(bare).tab)).toEqual(bare);
+  });
+
+  it('go along with a file, and without one that is closed', async () => {
+    const { tab, server } = started(view);
+    const id = await fileId(tab);
+    await tab.ask('save.as', { file: id, path: '/data/copy.jsonl' });
+    await until(() => server.files.some(({ path }) => path === '/data/copy.jsonl'), 'the copy');
+    expect(await viewNow(tab)).toMatchObject({ active: '/data/copy.jsonl', wanted });
+    expect((await viewNow(tab))?.chosen).toEqual(['/data/copy.jsonl', USERS]);
+    await tab.ask('file.close', { file: await fileId(tab, USERS) });
+    expect((await viewNow(tab))?.chosen).toEqual(['/data/copy.jsonl']);
+  });
+
+  it('go along when a missing file is found', async () => {
+    const gone = '/nowhere/events.jsonl';
+    const files = [gone, USERS];
+    const saved = { ...view, active: gone, places: [{ ...place, file: gone }], chosen: [gone, USERS] };
+    const { tab } = start({ sessions: [{ name: 'one', files, state: 'open', view: saved }] });
+    await tab.ask('session.mend', { files: [gone], how: 'move', path: EVENTS });
+    expect(await viewNow(tab)).toEqual(view);
+  });
 });
