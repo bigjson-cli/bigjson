@@ -115,6 +115,25 @@ impl ReadAt for Repeated {
     }
 }
 
+/// Stops whoever reads it behind its first 10 MiB.
+struct StopsAt {
+    text: Vec<u8>,
+    stop: Cancel,
+}
+
+impl ReadAt for StopsAt {
+    fn size(&self) -> u64 {
+        self.text.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if offset > 10 * MIB && offset < self.size() - MIB {
+            self.stop.cancel();
+        }
+        self.text.read_at(offset, buffer)
+    }
+}
+
 fn of(source: &Arc<Repeated>) -> Lines {
     Lines::new(Arc::clone(source) as Arc<dyn ReadAt>, 0, None)
 }
@@ -225,6 +244,12 @@ fn one_large_list_is_todays_profile() {
     let today = profile(&of(&source), &Cancel::new()).expect("it reads");
     assert!(!today.whole);
     assert_eq!(together(&[&of(&source)]), today);
+
+    // Small and indexed, with more records than a sample has.
+    let text: String = (0..30_000).map(|n| format!("{{\"a\":{n}}}\n")).collect();
+    let today = profile(&lines(&text), &Cancel::new()).expect("it reads");
+    assert!(!today.whole);
+    assert_eq!(together(&[&lines(&text)]), today);
 
     // One record that takes nearly all: few places have any, and one list is not filled up.
     let huge = format!("{{\"h\":\"{}\"}}\n", "x".repeat(70 * MIB as usize));
@@ -366,8 +391,10 @@ fn records_of_very_different_sizes_are_enough() {
     for (bytes, cases) in [(300_000, &all[..]), (8 * MIB as usize, &all[..2])] {
         let huge = format!("{{\"h\":\"{}\"}}\n", "x".repeat(bytes));
         for &(before, after) in cases {
-            let small = |count| "{\"a\":1}\n".repeat(count);
-            let text = small(before) + &huge + &small(after);
+            let small = |numbers: std::ops::Range<u64>| -> String {
+                numbers.map(|n| format!("{{\"a\":{n}}}\n")).collect()
+            };
+            let text = small(0..before) + &huge + &small(before..before + after);
             let found = together(&[&of(&many), &lines(&text)]);
             let of_file = |path: &str| {
                 let mut fields = found.fields.iter();
@@ -375,9 +402,11 @@ fn records_of_very_different_sizes_are_enough() {
                 let share = field.map_or(0.0, |field| field.presence);
                 (share * found.sampled as f64).round() as u64
             };
-            let all = (before + after + 1) as u64;
+            let all = before + after + 1;
             // None of them twice.
             assert!(of_file("h") <= 1);
+            let most = field(&found, "a").values[0].share * found.sampled as f64;
+            assert_eq!(most.round() as u64, 1);
             let taken = of_file("a") + of_file("h");
             assert_eq!(taken, LEAST.min(all), "{bytes}, {before}, {after}");
         }
@@ -406,6 +435,27 @@ fn whole_only_when_all_are() {
     document.index(&Cancel::new()).expect("an index");
     let found = together(&[&small(), &*document]);
     assert_eq!((state(&found), found.sampled), ((true, false, false), 2));
+
+    // As far as their indexes have come, the first records of each, by its part.
+    let half_indexed = || {
+        let bytes = Arc::new(StopsAt {
+            text: format!(
+                "[{}1{}]",
+                "1,".repeat(30_000),
+                " ".repeat(70 * MIB as usize)
+            )
+            .into_bytes(),
+            stop: Cancel::new(),
+        });
+        let document = Containers::new().document(Arc::clone(&bytes) as Arc<dyn ReadAt>, 0);
+        let document = document.expect("it opens");
+        assert!(document.index(&bytes.stop).is_err());
+        assert!(document.progress().records > SAMPLE_MAX_RECORDS);
+        document
+    };
+    let found = together(&[&*half_indexed(), &*half_indexed()]);
+    assert_eq!(state(&found), (false, true, false));
+    assert_eq!(found.sampled, SAMPLE_MAX_RECORDS);
 
     let names: Vec<String> = (0..1_001).map(|n| format!("\"n{n}\":1")).collect();
     let wide = lines(&format!("{{\"a\":{{{}}}}}\n", names.join(",")));
@@ -441,6 +491,27 @@ fn new_records_need_room() {
     assert_eq!(found(&one), (SAMPLE_MAX_RECORDS, true, true));
     one.new_record(&root, None, insert("{\"new\":1}"));
     assert_eq!(found(&one), (SAMPLE_MAX_RECORDS - 1, false, false));
+}
+
+/// Also where each list has only its part of the sample.
+#[test]
+fn new_records_need_room_in_the_part_of_their_list() {
+    let large = Repeated::lines(r#"{"a":1}"#, 1 << 10, 1 << 20);
+    let mut file = overlay_support::lines(&"[1]\n".repeat(15));
+    let root = file.root();
+    let has_new = |file: &Opened| {
+        let laid = file.changes.overlay().over(&root);
+        let lists: [(&dyn Container, &dyn Laid); 2] =
+            [(&of(&large), &Untouched), (&*file.file, &*laid)];
+        let profile = try_together(&lists, &Cancel::new()).expect("it reads");
+        paths(&profile).contains(&"new".to_owned())
+    };
+    for _ in 15..LEAST {
+        file.new_record(&root, None, insert("{\"new\":1}"));
+    }
+    assert!(has_new(&file));
+    file.new_record(&root, None, insert("{\"new\":1}"));
+    assert!(!has_new(&file));
 }
 
 /// Nobody can say what stands in a list that cannot be read, so the caller hears which one it is.

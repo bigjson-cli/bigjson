@@ -1,10 +1,10 @@
 //! What a profile holds while it has a long record in memory: a place in the room that the
 //! filters use, and nothing when it looks for the next one.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{Listed, Profile, profile_of_lists, profile_within};
 use crate::cancel::Cancel;
@@ -20,7 +20,7 @@ use crate::kind::ContainerKind;
 use crate::limits::{LONG_RECORDS_AT_ONCE, MIB, TESTED_ALONE_ABOVE_BYTES};
 use crate::overlay::Untouched;
 use crate::pass::{Candidate, Passes, RecordTest, Verdict};
-use crate::source::ReadAt;
+use crate::source::{Identity, ReadAt};
 use crate::truth::Truth;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -353,6 +353,45 @@ fn long_records() {
     assert_eq!((profile.sampled, profile.whole), (3, true));
     assert_eq!(reads.load(Ordering::SeqCst), 3);
     assert_eq!((long.taken(), long.awake()), (0, 0));
+}
+
+/// One list grows after its records were counted, and gives no more than its part.
+#[test]
+fn a_list_that_grows_gives_no_more() {
+    let half = "[1]\n".repeat(15_000).into_bytes();
+    let file = Arc::new(Lines::new(Arc::new(half.clone()), 0, None));
+    let grown = Arc::new(half.repeat(2));
+    let list = Watched {
+        on_search: Box::new({
+            let file = Arc::clone(&file);
+            let is_grown = AtomicBool::new(false);
+            move || {
+                if !is_grown.swap(true, Ordering::SeqCst) {
+                    let identity = Identity {
+                        size: grown.size(),
+                        modified: SystemTime::UNIX_EPOCH,
+                        head: [0; 32],
+                        tail: [0; 32],
+                    };
+                    file.grow(Arc::clone(&grown) as Arc<dyn ReadAt>, identity);
+                }
+            }
+        }),
+        ..Watched::new(file, |_, length| length)
+    };
+    let other = lines(half);
+    let listed = [&list as &dyn Container, &*other].map(|container| Listed {
+        container,
+        laid: &Untouched,
+    });
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &Mutex::new(()),
+        long: &LongRecords::default(),
+    };
+    let profile = profile_of_lists(&listed, how).expect("it reads");
+    assert_eq!((profile.sampled, profile.whole), (20_000, false));
+    assert_eq!(list.progress().records, 15_000);
 }
 
 #[test]

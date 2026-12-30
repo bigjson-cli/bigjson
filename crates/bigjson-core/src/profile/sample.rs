@@ -151,10 +151,7 @@ impl Sampler<'_> {
             let found = self.records(from, inclusive, usize::MAX)?;
             for record in &found.records {
                 // The file can have grown.
-                if number == all {
-                    return Ok(());
-                }
-                if is_taken(number) {
+                if number < all && is_taken(number) {
                     self.give(record)?;
                 }
                 number += 1;
@@ -246,9 +243,6 @@ impl Sampler<'_> {
             let left = (self.most - self.sampled).div_ceil(places - place);
             let left = usize::try_from(left).unwrap_or(usize::MAX);
             let here = left.min(SAMPLE_RECORDS_PER_PLACE);
-            if here == 0 {
-                return Ok(());
-            }
             let mut batch = FIRST_BATCH;
             'place: loop {
                 let count = batch.min(here - taken);
