@@ -310,6 +310,20 @@ describe('before changes are lost', () => {
     expect(backend.requests('file.reload')[1]).toMatchObject({ as: 'json', drop: file.pending.rev });
   });
 
+  it('a file that was deleted on the disk is not said to stay', async () => {
+    const { backend, change } = await page({ samples: [lines(), lines('b.jsonl'), lines('c.jsonl')] });
+    await change(0, 7);
+    backend.push({ ev: 'file.changed', file: 1, what: 'gone', canSaveAs: true });
+    button('Close a.jsonl', $('files')).click();
+    expect(paragraphs()).toEqual(['It has 1 pending change. It will be lost.']);
+    choose('Cancel');
+    await change(0, 7, 2);
+    moreOf(2).click();
+    menuItem('Close the others').click();
+    expect(title()).toBe(pending.closeFiles(2));
+    expect(paragraphs()).toEqual(['2 pending changes in 2 files will be lost']);
+  });
+
   it('a change of another tab in between', async () => {
     const { session, backend, change, file } = await page();
     const close = () => button('Close a.jsonl', $('files')).click();

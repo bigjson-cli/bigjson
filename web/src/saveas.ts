@@ -303,6 +303,8 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
   const [first, ...others] = files.filter(hasChanges);
   if (!first) return null;
   const isClose = loss === 'close';
+  // What was deleted on the disk is only here.
+  const stays = isClose && !files.some(({ disk }) => disk?.what === 'gone');
   const label = isClose ? pending.closeWithoutSaving : pending.discardAndReload;
   if (files.length === 1) {
     const name = shownName(first.info.name);
@@ -310,7 +312,7 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
     return {
       title: isClose ? pending.closeFile(name) : pending.readAgain(name),
       texts,
-      whole: isClose ? [h('p', {}, pending.lostButNotTheFile(first.pending.count))] : texts,
+      whole: stays ? [h('p', {}, pending.lostButNotTheFile(first.pending.count))] : texts,
       label,
     };
   }
@@ -327,7 +329,7 @@ function lostOf(files: readonly FileTab[], loss: Loss): Lost | null {
   return {
     title: pending.closeFiles(files.length),
     texts,
-    whole: [...texts, h('p', {}, pending.filesStay)],
+    whole: stays ? [...texts, h('p', {}, pending.filesStay)] : texts,
     label,
   };
 }
