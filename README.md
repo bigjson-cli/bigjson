@@ -505,7 +505,7 @@ npm run design
 ```
 
 A change of the look, or of what a screen shows, changes the design in the same pull
-request: `npx vitest run test/design.test.ts -u` and `npm run design -- -u` write it
+request: `npm test -- test/design.test.ts -u` and `npm run design -- -u` write it
 again. [`design/README.md`](design/README.md) has the rest.
 
 The program and the page together are tested in `web/`, after `npm run build`
