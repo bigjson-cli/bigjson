@@ -515,7 +515,11 @@ export class Scroller {
     const canHold = ({ id, line }: Row) => !isWaiting(line) && source.has(id);
     const held = rows.slice(from).find(canHold) ?? rows.find(canHold);
     if (!held) return;
-    this.#place(held.id, findLine(source.lines(held.id), held.line), held.y);
+    const lines = source.lines(held.id);
+    // That a record is the first one can be known later than the record. The draft of a new one
+    // stands above it then: at the start of the list it is on the screen, and not just above.
+    const isDraftAbove = lines[0]?.kind === 'editor' && held.index === 0 && held.y >= 0;
+    this.#place(held.id, isDraftAbove ? 0 : findLine(lines, held.line), held.y);
     this.#isHeld = true;
   }
 
