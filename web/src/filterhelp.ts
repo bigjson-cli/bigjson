@@ -521,7 +521,7 @@ export function cardPlace(
 /** What the parts of the popup read of it: `PopupHost` of `filterpopup.ts`. */
 export interface Host {
   readonly session: Session;
-  readonly draft: Pick<FilterDraft, 'state' | 'add' | 'setText'>;
+  readonly draft: Pick<FilterDraft, 'state' | 'tree' | 'add' | 'replace'>;
 }
 
 /** `PopupPart` of `filterpopup.ts`. */
@@ -532,8 +532,20 @@ export interface Part {
   close(): void;
 }
 
-/** While the draft has an error, nothing can be added to it. */
-export const isWrong = (popup: Host): boolean => popup.draft.state.is === 'wrong';
+/**
+ * Why nothing can be added to the draft: it has an error, or it is too long for a tree, which is
+ * what a filter is added to. `null`: something can.
+ */
+export function blocked({ draft }: Host): Text | null {
+  if (draft.state.is === 'wrong') return popupTexts.mendFirst;
+  return draft.state.is === 'right' && draft.tree === null ? popupTexts.tooLong : null;
+}
+
+/** Signs that are none on the page, or that turn the direction of the text around them. Not white space. */
+const UNSEEN = /(?![\t\n\r])[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+
+/** A filter or a name of the file as a list shows it: cut, and without what would make it read as another. */
+export const seen = (text: string, length: number): Text => data(cut(text, length).replace(UNSEEN, '\ufffd'));
 
 /** So long the pointer is on a line until the card shows: the first time, and from line to line. */
 const SHOW_FIRST = 120;
@@ -567,7 +579,7 @@ export function filterHelp(popup: Host): Part {
   const jump = h('div.jump', { role: 'group', 'aria-label': texts.goTo });
   const items = h('div.items');
   const found = h('span.sr', { role: 'status' });
-  const note = h('p.lists-note', { hidden: true }, popupTexts.mendFirst);
+  const note = h('p.lists-note', { hidden: true });
   cards += 1;
   const card = h('div.usage', { id: `filter-usage-${cards}`, role: 'tooltip', hidden: true });
   const host = h('div.help', {}, h('div.find', {}, input, unfind), note, jump, items, found, card);
@@ -579,6 +591,8 @@ export function filterHelp(popup: Host): Part {
   let pressed = '';
   /** The group that a button scrolled to: it stays marked while the list stays there. */
   let jumped: { at: number; group: number } | null = null;
+  /** The line that a key has given the focus: its card comes back when the pointer is gone. */
+  let keyed: { button: HTMLElement; line: HelpLine } | null = null;
   /** The lines that are listed, in order. */
   let listed: { button: HTMLButtonElement; line: HelpLine }[] = [];
   let groups: { heading: HTMLElement; button: HTMLButtonElement }[] = [];
@@ -624,7 +638,10 @@ export function filterHelp(popup: Host): Part {
   };
   const later = (): void => {
     clearTimeout(timer);
-    timer = setTimeout(hide, HIDE_AFTER);
+    timer = setTimeout(() => {
+      hide();
+      if (keyed && keyed.button === document.activeElement) show(keyed);
+    }, HIDE_AFTER);
   };
 
   function fill(): void {
@@ -634,7 +651,8 @@ export function filterHelp(popup: Host): Part {
       list.length === 0
         ? []
         : [h('dt', {}, title), ...list.map((raw) => h('dd', {}, h('code', {}, data(raw))))];
-    const wrong = isWrong(popup);
+    const reason = blocked(popup);
+    const hadFocus = card.contains(document.activeElement);
     card.replaceChildren(
       h('code.use', {}, data(line.usage)),
       ...(line.note ? [h('p', {}, line.note)] : []),
@@ -642,9 +660,14 @@ export function filterHelp(popup: Host): Part {
       ...(line.yes.length + line.no.length > 0
         ? [h('dl', {}, ...records(texts.thisMatches, line.yes), ...records(texts.thisDoesNot, line.no))]
         : []),
-      h('p.tip', {}, wrong ? popupTexts.mendFirst : popupTexts.clickToAdd),
-      h('button.btn', { type: 'button', disabled: wrong, onclick: () => add(line) }, popupTexts.addToFilter),
+      h('p.tip', {}, reason ?? popupTexts.clickToAdd),
+      h(
+        'button.btn',
+        { type: 'button', 'aria-disabled': String(reason !== null), onclick: () => add(line) },
+        popupTexts.addToFilter,
+      ),
     );
+    if (hadFocus) card.querySelector('button')?.focus();
   }
 
   function place(): void {
@@ -661,8 +684,13 @@ export function filterHelp(popup: Host): Part {
   }
 
   function add(line: HelpLine): void {
-    if (isWrong(popup)) return;
+    if (blocked(popup)) return;
+    const from = card.contains(document.activeElement) ? shown?.button : undefined;
     hide();
+    // The focus goes back from the card to its line: on nothing, the keys would be those of the page.
+    pressed = 'back';
+    from?.focus();
+    pressed = '';
     void popup.draft.add(line.usage);
   }
 
@@ -676,6 +704,7 @@ export function filterHelp(popup: Host): Part {
   function render(): void {
     hide();
     jumped = null;
+    keyed = null;
     const typed = input.value.trim();
     const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = SYNTAX.map(({ title, lines }) => ({
@@ -694,7 +723,7 @@ export function filterHelp(popup: Host): Part {
     const buttons = hits.map(({ title, lines }, group) => {
       const button = h('button', { type: 'button', disabled: lines.length === 0 }, title);
       button.onclick = () => go(group);
-      const heading = h('h3', {}, title);
+      const heading = h('h2', {}, title);
       groups.push({ heading, button });
       if (lines.length === 0) return button;
       parts.push(heading);
@@ -711,17 +740,18 @@ export function filterHelp(popup: Host): Part {
       return button;
     });
     jump.replaceChildren(...buttons);
-    if (count === 0) parts.push(h('p.empty-note', {}, texts.nothing(cut(typed, 200))));
+    if (count === 0) parts.push(h('p.empty-note', {}, texts.nothing(seen(typed, 200))));
     items.replaceChildren(...parts);
     showState();
     mark();
   }
 
   function showState(): void {
-    const wrong = isWrong(popup);
-    note.hidden = !wrong;
+    const reason = blocked(popup);
+    note.hidden = reason === null;
+    say(note, reason ?? '');
     for (const { button } of listed) {
-      if (wrong) button.setAttribute('aria-disabled', 'true');
+      if (reason) button.setAttribute('aria-disabled', 'true');
       else button.removeAttribute('aria-disabled');
     }
   }
@@ -774,9 +804,12 @@ export function filterHelp(popup: Host): Part {
   items.addEventListener('focusin', (event) => {
     // The focus of a press is told by the press itself.
     const found = lineAt(event.target);
-    if (found && !pressed) show(found);
+    if (!found || pressed) return;
+    keyed = found;
+    show(found);
   });
   items.addEventListener('focusout', (event) => {
+    keyed = null;
     if (!card.contains(event.relatedTarget as Node | null)) hide();
   });
   items.addEventListener('click', (event) => {

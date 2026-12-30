@@ -58,14 +58,14 @@ describe('suggested adds with and', () => {
     click(items()[0]);
     click(items()[1], true);
     expect(draft.add.mock.calls).toEqual([['a == 1'], ['a == 2']]);
-    expect(draft.setText).not.toHaveBeenCalled();
+    expect(draft.replace).not.toHaveBeenCalled();
     expect(session.place?.filter).toBeNull();
     expect(backend.sent.filter(({ op }) => op === 'view.open')).toHaveLength(opened);
   });
 
   it('shows the groups with their shares', async () => {
     const { all } = await lists([suggestion('a == 1'), suggestion('missing(b)', 'missing')]);
-    expect(all('.list h3').map((h) => h.textContent)).toEqual([
+    expect(all('.list h2').map((h) => h.textContent)).toEqual([
       suggestedTexts.values,
       suggestedTexts.missingFields,
     ]);
@@ -101,11 +101,11 @@ describe('recent replaces', () => {
   it('a click replaces the draft and a shift click adds', async () => {
     const { items, draft } = await recent();
     click(items()[2]);
-    expect(draft.setText).toHaveBeenCalledWith('n == 2');
+    expect(draft.replace).toHaveBeenCalledWith('n == 2');
     expect(draft.add).not.toHaveBeenCalled();
     click(items()[1], true);
     expect(draft.add).toHaveBeenCalledWith('n == 1');
-    expect(draft.setText).toHaveBeenCalledTimes(1);
+    expect(draft.replace).toHaveBeenCalledTimes(1);
   });
 
   it('a star is set and taken away', async () => {
@@ -165,7 +165,7 @@ describe('an error stops adding', () => {
   it('turns off Suggested with the sentence and Recent works', async () => {
     const { items, draft, part, q, session, tab, all } = await lists();
     wrong(draft, part);
-    expect(items().every((item) => item.disabled)).toBe(true);
+    expect(items().every((item) => item.getAttribute('aria-disabled') === 'true')).toBe(true);
     expect(q('.lists-note')?.hidden).toBe(false);
     expect(q('.lists-note')?.textContent).toBe(popupTexts.mendFirst);
     await session.setFilter('n == 1');
@@ -173,7 +173,7 @@ describe('an error stops adding', () => {
     await until(() => all('.list .row').length === 1, 'the history');
     expect(q('.lists-note')?.hidden).toBe(true);
     click(items()[0]);
-    expect(draft.setText).toHaveBeenCalledWith('n == 1');
+    expect(draft.replace).toHaveBeenCalledWith('n == 1');
   });
 
   it('turns them on again', async () => {
@@ -181,7 +181,7 @@ describe('an error stops adding', () => {
     wrong(draft, part);
     draft.state = { is: 'right' };
     part.changed();
-    expect(items().every((item) => !item.disabled)).toBe(true);
+    expect(items().every((item) => item.getAttribute('aria-disabled') === 'false')).toBe(true);
     expect(q('.lists-note')?.hidden).toBe(true);
   });
 });
