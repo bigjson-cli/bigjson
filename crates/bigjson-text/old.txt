@@ -1,13 +1,4 @@
 copies.stdin_name
-stages.below_many
-stages.below_one
-stages.chain_too_deep
-stages.delete_before
-stages.file_changed
-stages.gone_then_file_stays
-stages.rest_of
-stages.the_rest
-stages.too_long_for_one_filter
 status_bar.counted_in
 status_bar.counting
 status_bar.indexed
