@@ -1,6 +1,6 @@
 # bigjson UI reference: what the approved preview does
 
-Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
+Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
 
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 

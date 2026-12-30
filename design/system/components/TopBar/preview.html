@@ -1,0 +1,26 @@
+<!-- @dsCard group="Frame" height=40 width=1180 subtitle="Name, session, file, the actions of the window" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TopBar</title>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true"><symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></symbol><symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.3a1.8 1.8 0 1 1 2.6 1.6c-.5.3-.8.6-.8 1.2M8 11.3v.01"/></symbol><symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.75v1M8 13.25v1M1.75 8h1M13.25 8h1M3.6 3.6l.7.7M11.7 11.7l.7.7M3.6 12.4l.7-.7M11.7 4.3l.7-.7"/></symbol><symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></symbol><symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol><symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2.500l5.500 3L8 8.500l-5.500-3zM2.500 8.250L8 11.250l5.500-3M2.500 11L8 14l5.500-3"/></symbol></svg>
+<header class="topbar" style="height:40px">
+<button aria-expanded="true" aria-label="Toggle sidebar" class="icon-btn" id="toggle-side" tabindex="-1" title="Toggle sidebar"><svg class="i"><use href="#i-sidebar"></use></svg></button>
+
+<span aria-hidden="true" class="wordmark"><b>b</b>igjson</span>
+<button aria-expanded="false" aria-haspopup="menu" aria-label="Session: api errors" class="btn" id="session-button" tabindex="-1" title="api errors" type="button"><svg class="i"><use href="#i-layers"></use></svg><span class="session-name">api errors</span><svg class="i"><use href="#i-down"></use></svg></button>
+<i class="vr"></i>
+<span class="top-file">
+<span class="top-path" title="/var/log/shop/events-2026-12.jsonl"><span class="dir" id="file-dir">/var/log/shop/</span><strong id="file-name">events-2026-12.jsonl</strong></span>
+<span class="badge" id="file-format">JSONL</span>
+</span>
+<span class="grow"></span>
+<button class="btn" id="open-files" tabindex="-1">Open… <kbd id="open-key">Ctrl O</kbd></button>
+<button aria-label="Keyboard shortcuts" class="icon-btn" id="show-help" tabindex="-1" title="Keyboard shortcuts"><svg class="i"><use href="#i-help"></use></svg></button>
+<button aria-label="Switch theme" class="icon-btn" id="toggle-theme" tabindex="-1" title="Switch theme"><svg class="i for-dark"><use href="#i-sun"></use></svg><svg class="i for-light"><use href="#i-moon"></use></svg></button>
+</header>
+</body>
+</html>

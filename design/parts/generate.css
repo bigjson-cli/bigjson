@@ -1,0 +1,30 @@
+.dialog.generate { width: 940px; max-width: calc(100vw - 32px); }
+.generate .from { margin: 0 0 12px; color: var(--text-muted); font: 12px / 18px var(--font-ui) !important; }
+.generate .from bdi { color: var(--text); font: 12px / 18px var(--font-data); }
+.generate .two { display: grid; grid-template-columns: 436px minmax(0, 1fr); gap: 20px; }
+.generate .pick { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 8px; min-width: 0; }
+.generate .pick-head { display: flex; align-items: center; gap: 6px; height: 24px; color: var(--text-muted); font-size: 12px; }
+.generate .pick-head strong { color: var(--text); font-weight: 600; }
+.generate .pick-head .btn { height: 24px; }
+.generate .pick-list { height: 440px; margin: 0; padding: 4px 0; overflow: hidden auto; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-input); list-style: none; }
+.generate .pick-list li { display: flex; align-items: center; gap: 8px; height: 27px; padding: 0 6px 0 10px; }
+.generate .pick-list label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+.generate .pick-list input { flex: none; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.generate .pick-list .path { overflow: hidden; font: 12px / 18px var(--font-data); text-overflow: ellipsis; white-space: nowrap; }
+.generate .pick-list .type { flex: none; color: var(--text-faint); font: 11px / 18px var(--font-data); }
+.generate .pick-list .off .path { color: var(--text-faint); }
+.generate .pick-list .how { display: flex; flex: none; align-items: center; gap: 4px; height: 22px; padding: 0 4px 0 6px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font: 12px / 18px var(--font-ui); }
+.generate .pick-list button.how:is(:hover, [data-hover], [aria-expanded="true"]) { background: var(--bg-hover); color: var(--text); }
+.generate .pick-list span.how { padding-right: 20px; }
+.generate .pick-list .how .i { width: 12px; height: 12px; }
+.generate .make { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.generate .make .three { display: grid; grid-template-columns: 120px 1fr 84px; gap: 10px; }
+.generate .make .three > label, .generate .make .to { display: grid; gap: 4px; }
+.generate .make label > span { color: var(--text-muted); font-size: 12px; }
+.generate .make .text-input { width: 100%; }
+.generate .make .preview { margin: 4px 0; }
+.generate .affected { margin: 0; font: 600 13px / 18px var(--font-ui) !important; }
+.generate-menu { position: absolute; z-index: 102; }
+.generate .pick-list input.mixed { display: grid; place-content: center; appearance: none; border-radius: 2.5px; background: var(--accent); }
+.generate .pick-list input.mixed::before { width: 8px; height: 2px; background: var(--accent-fg); content: ""; }
+.generate .make .preview { height: 302px; max-height: none; }

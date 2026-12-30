@@ -1,0 +1,21 @@
+<!-- @dsCard group="Frame" height=36 width=960 subtitle="Changes that are not on disk yet" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PendingBar</title>
+</head>
+<body>
+<div aria-label="Pending changes" class="pending" id="pending" role="group">
+
+<span id="pending-text" role="status">3 pending changes</span>
+<span class="grow"></span>
+<button aria-expanded="false" class="btn" id="pending-review" tabindex="-1" type="button">Changes</button>
+<button class="btn" id="pending-undo" tabindex="-1" type="button">Undo</button>
+<button class="btn" disabled="" id="pending-redo" tabindex="-1" type="button">Redo</button>
+<button class="btn" id="pending-discard" tabindex="-1" type="button">Discard all</button>
+
+<button class="btn primary" id="pending-save" tabindex="-1" type="button">Save <kbd>Ctrl S</kbd></button>
+</div>
+</body>
+</html>

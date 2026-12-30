@@ -1,0 +1,152 @@
+/* Made from `tokens.json` by `web/design/styles.ts`. */
+@font-face {
+  font-family: Poppins;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../web/src/fonts/poppins-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: Poppins;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../../web/src/fonts/poppins-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: Lora;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../web/src/fonts/lora-400.woff2") format("woff2");
+}
+:root,
+[data-theme="dark"] {
+  --bg: #141413;
+  --bg-raised: #1c1b19;
+  --bg-float: #22201d;
+  --bg-hover: #282622;
+  --bg-active: #2d2b27;
+  --bg-input: #0f0f0e;
+  --border: #302e2a;
+  --border-strong: #4a4842;
+  --border-field: #74726a;
+  --text: #e9e5da;
+  --text-muted: #b0aea5;
+  --text-faint: #9c9a90;
+  --accent: #d97757;
+  --accent-hover: #e08b6e;
+  --accent-fg: #141413;
+  --accent-soft: rgba(217, 119, 87, 0.14);
+  --focus: #d97757;
+  --syn-key: #cb9783;
+  --syn-string: #cfc1a5;
+  --syn-number: #d0a865;
+  --syn-bool: #bd99c3;
+  --syn-null: #9c9a90;
+  --syn-punct: #9c9a90;
+  --added: #7ba65c;
+  --modified: #d0a850;
+  --deleted: #e4777e;
+  --danger: #e4777e;
+  --warn: #d0a850;
+  --mark-bg: rgba(240, 200, 110, 0.22);
+  --mark-line: rgba(240, 200, 110, 0.5);
+  --scroll-thumb: rgba(176, 174, 165, 0.55);
+  --scroll-thumb-hover: rgba(176, 174, 165, 0.75);
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(250, 249, 245, 0.04);
+}
+[data-theme="light"] {
+  --bg: #faf9f5;
+  --bg-raised: #f3f1ea;
+  --bg-float: #ffffff;
+  --bg-hover: #efede4;
+  --bg-active: #e8e6dc;
+  --bg-input: #ffffff;
+  --border: #e8e6dc;
+  --border-strong: #cbc8bb;
+  --border-field: #85837a;
+  --text: #141413;
+  --text-muted: #5a5850;
+  --text-faint: #605e56;
+  --accent: #a84a2c;
+  --accent-hover: #903e24;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(217, 119, 87, 0.16);
+  --focus: #a84a2c;
+  --syn-key: #2b5f93;
+  --syn-string: #506437;
+  --syn-number: #7d5600;
+  --syn-bool: #82458c;
+  --syn-null: #605e56;
+  --syn-punct: #605e56;
+  --added: #4b6b2a;
+  --modified: #805800;
+  --deleted: #b3123f;
+  --danger: #b3123f;
+  --warn: #805800;
+  --mark-bg: #fdeebb;
+  --mark-line: #dcb43c;
+  --scroll-thumb: rgba(90, 88, 80, 0.7);
+  --scroll-thumb-hover: rgba(90, 88, 80, 0.85);
+  --shadow-float: 0 8px 28px rgba(20, 20, 19, 0.12), 0 0 0 1px rgba(20, 20, 19, 0.05);
+}
+:root {
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --radius-mark: 2px;
+  --radius-small: 3px;
+  --radius-control: 5px;
+  --radius-float: 8px;
+  --line: 22px;
+  --control: 26px;
+  --control-filter: 28px;
+  --control-view: 24px;
+  --control-chip: 22px;
+  --icon: 16px;
+  --icon-small: 12px;
+  --top-bar: 40px;
+  --filter-bar: 44px;
+  --suggestion-strip: 34px;
+  --view-bar: 32px;
+  --pending-bar: 36px;
+  --status-bar: 26px;
+  --sidebar: 252px;
+  --drawer: 380px;
+  --dialog: 480px;
+  --dialog-wide: 560px;
+  --scrollbar: 14px;
+  --disabled: 0.45;
+  --waiting: 0.35;
+  --layer-drawer: 15;
+  --layer-sidebar: 20;
+  --layer-popover: 40;
+  --layer-connection: 50;
+  --layer-drop: 60;
+  --layer-toast: 70;
+  --break-drawer: 1200px;
+  --break-path: 1100px;
+  --break-sidebar: 900px;
+  --break-narrow: 600px;
+  --break-phone: 480px;
+  --font-ui: Poppins, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-data: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --font-text: Lora, Georgia, serif;
+}
+.type-body { font: 400 13px / 1.4 var(--font-ui); }
+.type-small { font: 400 12px / 1.4 var(--font-ui); }
+.type-badge { font: 400 11px / 16px var(--font-ui); }
+.type-side-heading { font: 600 11px / 1.4 var(--font-ui); }
+.type-section-heading { font: 600 12px / 1.4 var(--font-ui); }
+.type-panel-title { font: 600 13px / 1.4 var(--font-ui); }
+.type-dialog-title { font: 600 14px / 1.4 var(--font-ui); }
+.type-drop-title { font: 600 18px / 1.4 var(--font-ui); }
+.type-data { font: 400 13px / 22px var(--font-data); }
+.type-query { font: 400 13px / 26px var(--font-data); }
+.type-code { font: 400 12px / 18px var(--font-data); }
+.type-field-name { font: 400 12px / 1.4 var(--font-data); }
+.type-field-type { font: 400 11px / 1.4 var(--font-data); }
+.type-wordmark { font: 600 14px / 1 var(--font-data); }
+.type-reading { font: 400 14px / 1.5 var(--font-text); }
+.type-lead { font: 400 17px / 1.5 var(--font-text); }

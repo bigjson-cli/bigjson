@@ -1,0 +1,46 @@
+<aside aria-label="Indexes" class="drawer" id="drawer"><header><div aria-label="Drawer view" class="seg" role="group"><button aria-pressed="true">Schema</button><button aria-pressed="false">Does not fit</button></div><span class="grow"></span><button aria-label="Close" class="icon-btn" title="Close"><svg class="i"><use href="#i-close"></use></svg></button></header><div class="drawer-body"><div class="schema-tab"><textarea aria-label="Schema" class="schema-text" spellcheck="false" wrap="off">{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "level": {
+      "enum": [
+        "info",
+        "debug",
+        "warn",
+        "error"
+      ]
+    },
+    "service": {
+      "type": "string"
+    },
+    "status": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599
+    },
+    "latency_ms": {
+      "type": "integer"
+    },
+    "user": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        }
+      }
+    }
+  },
+  "required": [
+    "ts",
+    "level"
+  ]
+}</textarea><div class="drawer-row"><span class="form-note" id="schema-status" role="status">Valid schema</span><span class="grow"></span><button class="btn">Reset to inferred</button></div></div></div></aside>

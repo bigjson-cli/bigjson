@@ -1,0 +1,12 @@
+body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 13px / 1.4 var(--font-ui); }
+h1 { margin: 0; font-size: 20px; }
+h2 { margin: 32px 0 12px; font-size: 16px; }
+h3 { margin: 24px 0 8px; font-size: 13px; }
+p { margin: 4px 0; color: var(--text-muted); }
+a { color: var(--accent); }
+iframe { display: block; max-width: 100%; border: 1px solid var(--border); background: var(--bg); }
+pre { max-width: 960px; margin: 8px 0; color: var(--text-muted); font: 12px / 18px var(--font-data); white-space: pre-wrap; }
+.screens { display: flex; flex-wrap: wrap; gap: 24px; }
+.screen { --s: 0.3; display: block; width: calc(var(--w) * var(--s) * 1px); color: var(--text-muted); text-decoration: none; }
+.screen iframe { width: calc(var(--w) * 1px); max-width: none; height: calc(var(--h) * 1px); margin: 0 calc(var(--w) * (var(--s) - 1) * 1px) calc(var(--h) * (var(--s) - 1) * 1px) 0; transform: scale(var(--s)); transform-origin: 0 0; pointer-events: none; }
+.screen span { display: block; margin-top: 6px; }

@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Schema check: the reasons</title>
+<link rel="stylesheet" href="screens.css">
+<script src="../theme.js"></script>
+</head>
+<body>
+<div class="bj" style="width: 1280px; height: 800px">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M6 3v10"></path></symbol>
+  <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><path d="M6.2 6.3a1.8 1.8 0 1 1 2.6 1.6c-.5.3-.8.6-.8 1.2M8 11.3v.01"></path></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"></circle><path d="M8 1.75v1M8 13.25v1M1.75 8h1M13.25 8h1M3.6 3.6l.7.7M11.7 11.7l.7.7M3.6 12.4l.7-.7M11.7 4.3l.7-.7"></path></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"></path></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"></path></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"></path></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><path d="M8 4.8V8l2.2 1.4"></path></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 2.5l1.7 3.4 3.8.6-2.7 2.7.6 3.8L8 11.2 4.6 13l.6-3.8L2.500 6.500l3.8-.6z"></path></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M6 3.500L10.500 8 6 12.500"></path></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"></path></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"></path></symbol>
+  <symbol id="i-collapse" viewBox="0 0 16 16"><path d="M5 2.500l3 3 3-3M5 13.500l3-3 3 3M3 8h10"></path></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M5 5l3-3 3 3M5 11l3 3 3-3M3 8h10"></path></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"></path></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"></rect><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500"></path></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="M3 13l.6-2.900 7-7 2.300 2.300-7 7zM9.300 4.400l2.300 2.300"></path></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.500 8v.01M8 8v.01M12.500 8v.01" stroke-width="2"></path></symbol>
+  <symbol id="i-revert" viewBox="0 0 16 16"><path d="M5.500 3L2.500 6l3 3M2.500 6H10a3.500 3.500 0 0 1 0 7H6"></path></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.500A1 1 0 0 1 3 3.500h3l1.500 1.500H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2.500h5L12.500 6v7.500H4zM9 2.500V6h3.500"></path></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2.500l5.500 3L8 8.500l-5.500-3zM2.500 8.250L8 11.250l5.500-3M2.500 11L8 14l5.500-3"></path></symbol>
+</svg>
+
+<header class="topbar">
+  <button class="icon-btn" id="toggle-side" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true">
+<svg class="i"><use href="#i-sidebar"></use></svg></button>
+  <h1 class="said">bigjson</h1>
+  <span class="wordmark" aria-hidden="true"><b>b</b>igjson</span>
+  <button class="btn" id="session-button" type="button" aria-haspopup="menu" aria-expanded="false" title="No session" aria-label="No session">
+<svg class="i"><use href="#i-layers"></use></svg>
+<span class="session-name muted">No session</span>
+<svg class="i"><use href="#i-down"></use></svg></button>
+  <i class="vr"></i>
+  <span class="top-file">
+    <span class="top-path" title="/var/log/shop/events-2026-12.jsonl">
+<span class="dir" id="file-dir">/var/log/shop/</span>
+<strong id="file-name">events-2026-12.jsonl</strong></span>
+    <span class="badge" id="file-format">JSONL</span>
+  </span>
+  <span class="grow"></span>
+  <button class="btn" id="open-files">Open… <kbd id="open-key">Ctrl O</kbd></button>
+  <button class="icon-btn" id="show-help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
+<svg class="i"><use href="#i-help"></use></svg></button>
+  <button class="icon-btn" id="toggle-theme" aria-label="Switch theme" title="Switch theme">
+<svg class="i for-dark"><use href="#i-sun"></use></svg>
+<svg class="i for-light"><use href="#i-moon"></use></svg></button>
+</header>
+
+<div class="main" id="main">
+  <aside class="sidebar" aria-label="Files and fields">
+    <div class="side-head">
+<h2>Files</h2>
+<span class="count" id="file-count">4</span>
+<span class="grow"></span>
+<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
+<svg class="i"><use href="#i-plus"></use></svg></button></div>
+    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
+    <ul class="files" id="files">
+<li class="file active">
+<button class="open" type="button" aria-current="true" title="/var/log/shop/events-2026-12.jsonl">
+<span class="name">
+<span>events-2026-12.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<span class="info">JSONL · 1,000,000 records · 560 MB</span></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close events-2026-12.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="file">
+<button class="open" type="button" aria-current="false" title="/data/exports/orders.json">
+<span class="name">
+<span>orders.json</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<span class="info">JSON · 3 records · 312 MB</span></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close orders.json">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="file">
+<button class="open" type="button" aria-current="false" title="/data/exports/users.jsonl">
+<span class="name">
+<span>users.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<span class="info">JSONL · 48,210 records · 19.0 MB</span></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close users.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="file">
+<button class="open" type="button" aria-current="false" title="/mnt/archive/clickstream-2026.jsonl">
+<span class="name">
+<span>clickstream-2026.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<span class="info">JSONL · 1.2 billion records · 412 GB</span></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close clickstream-2026.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li></ul>
+    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+    <div class="drop-hint">Drop files anywhere to open</div>
+    <section class="stages-panel" id="stages-panel" hidden></section>
+    <div class="side-head fields-head">
+<h2>Fields</h2>
+<span class="count" id="field-count">23</span></div>
+    <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false" value="">
+    <ul class="fields" id="fields">
+<li>
+<button class="field" type="button">
+<span class="path">ts</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">level</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">service</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">method</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">path</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">status</span>
+<span class="type">int</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">latency_ms</span>
+<span class="type mix">mix</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">bytes</span>
+<span class="type">int</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">user</span>
+<span class="type">obj</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">user.id</span>
+<span class="type">str</span>
+<span class="share">≈98.7%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">user.email</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">user.plan</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">tags</span>
+<span class="type">arr</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">tags[]</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">msg</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">trace_id</span>
+<span class="type">str</span>
+<span class="share">≈82.8%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">items</span>
+<span class="type">arr</span>
+<span class="share">≈10.3%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">items[].sku</span>
+<span class="type">str</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">items[].qty</span>
+<span class="type">int</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">items[].price</span>
+<span class="type">num</span>
+<span class="share"></span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">error</span>
+<span class="type">obj</span>
+<span class="share">≈3.8%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">error.code</span>
+<span class="type">str</span>
+<span class="share">≈3.8%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">error.message</span>
+<span class="type">str</span>
+<span class="share">≈3.8%</span></button></li></ul>
+  </aside>
+
+  <main class="content" id="content">
+    <div class="filterbar">
+<div class="filter-row">
+<div aria-label="Mode" class="seg" id="modes" role="group">
+<button aria-pressed="false" id="mode-filter">Filter</button><button aria-pressed="true" id="mode-schema">Schema check</button>
+</div>
+<div class="query" hidden="hidden" id="query-box"></div>
+<div class="schema-bar" id="schema-bar">
+<span class="name" id="schema-name">Inferred schema · 23 fields</span>
+<div aria-label="Which records" class="seg" role="group">
+<button aria-pressed="true" id="show-violations">Does not fit</button><button aria-pressed="false" id="show-matches">Fits</button>
+</div>
+<span class="kind-tag" hidden="hidden" id="schema-kind"></span>
+<span class="grow"></span>
+<span class="summary" id="schema-summary">4,145 so far</span>
+<button class="btn" id="edit-schema">Edit schema</button>
+</div>
+<button class="btn" disabled="disabled" hidden="hidden" id="bulk-edit"></button>
+</div>
+<div class="filter-error" hidden="hidden" id="filter-error" role="alert"></div>
+<i class="count-progress" id="count-progress" style="width: 55.3%;"></i>
+</div>
+
+    
+    <div class="toolbar">
+      <nav class="crumbs" id="crumbs" aria-label="Place in the file">
+<button type="button" aria-current="true">events-2026-12.jsonl</button></nav>
+      <span class="grow"></span>
+      <button class="icon-btn" id="collapse-all" aria-label="Collapse all" title="Collapse all">
+<svg class="i"><use href="#i-collapse"></use></svg></button>
+      <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all">
+<svg class="i"><use href="#i-expand"></use></svg></button>
+      <div class="seg stepper" id="depth" role="group" aria-label="How deep records open">
+        <button data-depth="1" aria-pressed="false">1</button><button data-depth="2" aria-pressed="true">2</button><button data-depth="3" aria-pressed="false">3</button><button data-depth="all" aria-pressed="false">All</button>
+      </div>
+      <i class="vr"></i>
+      <button class="toggle" id="toggle-colours" aria-pressed="true">Colours</button>
+      <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
+    </div>
+    <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 9;">
+<div class="flow" style="transform: translateY(0px);">
+<div class="rows" role="list"><div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">346</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:14:58.985Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/cart"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"6"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">8500</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"09ae34bb-65e2-4927-8c44-24a9d19df2f5"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"elena.popescu15@example.com"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"458a691194890fd4"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"cached"</span><span class="p gap">,</span><span class="s">"eu"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">366</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:15:49.777Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"billing"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/payments"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">28</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2661</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"de34eccb-87a9-4573-b01f-f1112b7685d3"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"bob@"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"25eed86685102949"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">436</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:18:52.771Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/products/8987"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">204</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"38"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">1298</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"7cc94b67-27c2-48c8-bce6-87e6d8baaa19"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"diego.ramos93@shop.example"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"ba45713d1d831850"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">536</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:23:13.154Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"DELETE"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/desk"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">421</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2072</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"4d066168-a209-4725-b4f1-ab15914f67e2"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">""</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"166027927b7e65bf"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"web"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-raw violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">569</span>
+<i class="fold none"></i></div>
+<div class="code" style="--d:0"><span class="raw">{"ts":"2026-12-01T00:24:36.826Z","level":"info","service":"billing","method":"GET","path":"/v</span></div>
+<span class="why">not valid JSON</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">579</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:25:03.166Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"error"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"worker"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/jobs/resize-image"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">503</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">804</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2248</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"a55fad0e-e6f2-4f38-acf3-7d14ada3f998"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">""</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"apac"</span><span class="p gap">,</span><span class="s">"retry"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"error"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"code"</span><span class="p gap">:</span><span class="s">"ETIMEDOUT"</span><span class="p gap">,</span><span class="k">"message"</span><span class="p gap">:</span><span class="s">"upstream timed out"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request failed: upstream timed out"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">651</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:28:11.625Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"auth"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/login"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"167"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2298</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"fb248dd0-1395-453e-90d3-49b86d2b07d2"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"wei.zhang14@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"retry"</span><span class="p gap">,</span><span class="s">"cached"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"cache hit"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">699</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:30:16.840Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"auth"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/oauth/token"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">249</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">172</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"39193f58-3e85-4f88-8d3b-86396a6e136a"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"5c99b2c7c5abd467"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"checkout"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">767</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:33:12.916Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"warn"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/orders/71843"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">429</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">190</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2950</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"12a1be67-7768-446c-a22e-f94543cd87cd"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"bob@"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"8d36c08c3614bf0e"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"apac"</span><span class="p gap">,</span><span class="s">"internal"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"items"</span><span class="p gap">:</span><span class="p">[</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"NBK-0450"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">12.8</span><span class="p">}</span><span class="p gap">,</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"LMP-1903"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">3</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">64.95</span><span class="p">}</span><span class="p gap">,</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"LMP-1903"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">64.95</span><span class="p">}</span><span class="p gap">,</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"TS-0142"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">29.9</span><span class="p">}</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"rate limit nearly reached"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">834</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:36:07.984Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"auth"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/login"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"73"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2644</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"c8a88aca-433d-4822-8672-2453d239f558"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"matteo.ricci5@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"631c0e3ec52856eb"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"internal"</span><span class="p gap">,</span><span class="s">"checkout"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">924</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:40:02.305Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/home"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">42</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">3247</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"55a722f5-01c2-42a3-9445-9b3af98448dd"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"9e544c0a41f664d7"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-raw violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">952</span>
+<i class="fold none"></i></div>
+<div class="code" style="--d:0"><span class="raw">{"ts":"2026-12-01T00:41:13.234Z","level":"info","service":"api","method":"POST","path":"/v</span></div>
+<span class="why">not valid JSON</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,017</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:44:02.304Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/suggest"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">366</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">1810</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"7fd6b540-a035-4de7-b8a8-967a608c637b"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"9684c8c552545ac5"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"internal"</span><span class="p gap">,</span><span class="s">"checkout"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,122</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:48:36.570Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"auth"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/login"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">883</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2549</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"25bdbe4a-0972-443d-b86a-accf8eb4c565"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"9bc4aecc048d1a9f"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"beta"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,125</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:48:43.991Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"warn"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/wear"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">429</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"12"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">999</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"6b881645-bdb1-4612-a62b-1d1fafb4e9c9"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"fatima.zahra9@shop.example"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"d1a47f68d14c262b"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"timed out waiting for lock, retrying"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,166</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:50:29.848Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/products/2311"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">27</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">9070</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"93cfb7e1-b607-4fc8-b9b1-77b49cf1af60"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"bob@"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"7c6ac1335e94f74f"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"web"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"cache hit"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,167</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:50:33.624Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/cart"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">196</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">4387</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"5f7288c3-1a6e-415e-b63d-1b844d49d6f5"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"b8737ad1c7c49d38"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"cache hit"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,340</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:58:01.539Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/suggest"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"3"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">871</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"ae11592a-10fb-4dc1-9981-e4c1a2233180"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"noor.haddad78@example.com"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="z">null</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"f67a3021bdb5f27e"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"web"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,453</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T01:02:55.517Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/search?q=mug"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"21"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">5161</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"c94e2b22-ac78-4f7c-8b97-94b569f5dbee"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"zofia.nowak78@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"team"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"internal"</span><span class="p gap">,</span><span class="s">"web"</span><span class="p gap">,</span><span class="s">"retry"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">1,774</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T01:16:51.459Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/search?q=lamp"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">21</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">6286</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"626d30d7-ce0e-42ae-a606-006998bc9b3b"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"n/a"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="z">null</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"48ab18803e0e795f"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"promo"</span><span class="p gap">,</span><span class="s">"eu"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-raw violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">2,049</span>
+<i class="fold none"></i></div>
+<div class="code" style="--d:0"><span class="raw">{"ts":"2026-12-01T01:28:46.419Z","level":"error","service":"worker","method":"GET","path":"/jo</span></div>
+<span class="why">not valid JSON</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">2,319</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T01:40:29.204Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/home"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">259</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">841</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"cb8234f3-35f7-409e-9b2a-ded1bed6c222"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">""</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"8f3f6132c88781e3"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">2,595</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T01:52:26.415Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"worker"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/jobs/send-receipt"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">204</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"28"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">7271</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"81a1190f-265d-4bd3-a1e7-1969091d7850"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"zofia.nowak66@shop.example"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"apac"</span><span class="p gap">,</span><span class="s">"internal"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"session refreshed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">2,640</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T01:54:23.898Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/gifts"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">1737</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">8336</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"80bc25bf-e0d7-497b-9c4d-76e028511861"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"bob@"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"f252f8783282d757"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"apac"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">user.email: not a valid email</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">3,005</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T02:10:10.614Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/search?q=chair"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"32"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">851</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"d99edce7-857a-428f-8f48-ad160bdc4cbb"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"kwame.mensah84@example.org"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"f92b8a6924a3d49b"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"apac"</span><span class="p gap">,</span><span class="s">"retry"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">3,055</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T02:12:20.611Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/suggest"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"3"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">551</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"cd55bc29-161b-4ef6-b946-6b0bf8a742a8"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"diego.ramos56@shop.example"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"1dfaec07699a19c9"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">3,086</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T02:13:43.402Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"auth"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/logout"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">201</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"106"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">1355</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"e9a0ab6f-66b7-49d3-9837-e8f0c3c20823"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"hannah.cohen45@example.com"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"1c9bbf787f3cd3b9"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"cached"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">3,257</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T02:21:06.713Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/categories/gifts"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"6"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">3078</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"cba30890-0abe-44a2-88a3-94c986fb0be8"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"diego.ramos18@example.com"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"team"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"fe9983d916e47229"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"eu"</span><span class="p gap">,</span><span class="s">"apac"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"cache hit"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+<div class="row k-compact violates" role="listitem">
+<div class="gut">
+<i class="dot"></i>
+<span class="num">3,396</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d:0"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T02:27:09.082Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/search?q=usb-c"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="s">"33"</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2703</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"5e7ff289-f040-4400-bc11-96f4cc42cb11"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"soren.holm11@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"aebaea020ff85fa9"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"promo"</span><span class="p gap">,</span><span class="s">"eu"</span><span class="p gap">,</span><span class="s">"checkout"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div>
+<span class="why">latency_ms: expected integer, got string</span></div>
+
+
+
+</div>
+<div class="edge-note" hidden></div></div>
+<div class="edge-note head" hidden></div>
+<div class="rows measure" aria-hidden="true"></div>
+<div class="track" aria-hidden="true">
+<div class="thumb" style="height: 28px; transform: translateY(0px);"></div>
+<div class="thumb-tip" hidden></div></div>
+<div class="said" role="status"></div>
+<div class="row-actions" role="group" aria-label="Actions for this line" style="right: 18px; top: -2px;">
+<button class="icon-btn" type="button" aria-label="Filter by this" title="Filter by this" aria-haspopup="menu">
+<svg class="i"><use href="#i-filter"></use></svg></button>
+<button class="icon-btn" type="button" aria-label="Copy value" title="Copy value">
+<svg class="i"><use href="#i-copy"></use></svg></button>
+<button class="icon-btn" type="button" aria-label="Edit" title="Edit">
+<svg class="i"><use href="#i-edit"></use></svg></button>
+<button class="btn restore" type="button" hidden></button>
+<button class="icon-btn" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button></div></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div>
+  <div class="completion" role="listbox" id="completion" hidden aria-label="Completions"></div></main>
+  <main class="empty" id="empty" aria-label="No open files" hidden></main>
+  <aside aria-label="Indexes" class="drawer" id="drawer">
+<header>
+<div aria-label="Drawer view" class="seg" role="group">
+<button aria-pressed="false">Schema</button>
+<button aria-pressed="true">Does not fit</button></div>
+<span class="grow"></span>
+<button aria-label="Close" class="icon-btn" title="Close">
+<svg class="i"><use href="#i-close"></use></svg></button></header>
+<div class="drawer-body">
+<div class="menu">
+<button aria-pressed="false" class="item">
+<span class="text mono">user.email · format</span>
+<span class="hint">2,650</span></button>
+<button aria-pressed="false" class="item">
+<span class="text mono">latency_ms · type</span>
+<span class="hint">1,976</span></button>
+<button aria-pressed="false" class="item">
+<span class="text mono">not valid JSON</span>
+<span class="hint">290</span></button></div></div></aside>
+
+<div class="opening-session" role="status" hidden></div></div>
+
+<footer class="statusbar" data-hover="1">
+  <span class="st-group">
+<span id="st-format">JSONL</span>
+<i class="vr"></i>
+<span id="st-records">1,000,000 records</span>
+<i class="vr"></i>
+<span id="st-size">560 MB</span>
+<i class="vr"></i>
+<span id="st-index">indexed</span></span>
+  <span class="st-group st-filter" id="st-filter" hidden></span>
+  <span class="st-group going" hidden role="status"></span><span class="grow"></span>
+  <span class="st-group">
+<button id="st-position" title="Go to a record">record 1 · 0%</button></span>
+</footer>
+
+<div class="drop-overlay" id="drop-overlay" hidden></div>
+<div class="banner connection" role="alert" hidden></div>
+</div>
+</body>
+</html>
