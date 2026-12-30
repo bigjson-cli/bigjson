@@ -1,13 +1,15 @@
 // The bar above the records: the search with its count, `Filter` and `Schema`. Below it, only
 // while there is something to say, the line of the breadcrumb and the line with the filter.
-import { type BarPlace, type BarSession, type FilterPopup, onOneLine, wordsOf } from './barseam.ts';
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
 import { $, icon } from './dom.ts';
 import { h, openMenu, say } from './doors.ts';
 import type { Place } from './files.ts';
+import type { FilterPopup } from './filterpopup.ts';
+import { onOneLine, wordsOf } from './filtertext.ts';
 import { togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
+import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as layout from './texts/layout.ts';
 import * as suggestions from './texts/suggestions.ts';
@@ -25,9 +27,16 @@ const ASK_AGAIN = 200;
 /** Whether the records are the members of one object. Not known before its view is open. */
 export const isObject = (place: Place | null): boolean => place?.windows?.view.kind === 'object';
 
-/** What the count says. Nothing while nothing is narrowed, and while another view is being opened. */
+/** Whether the search in the field is not that of the records yet. Blanks alone are none. */
+const isSearchWaiting = ({ search, filter }: Place): boolean =>
+  search !== (filter?.search ?? '') && Boolean(search.trim() || filter?.search);
+
+/**
+ * What the count says. Nothing while nothing is narrowed, and until the records are those of what
+ * was typed or applied: the count of before would stand beside a search to which it does not belong.
+ */
 function countOf(place: Place | null): Text | '' {
-  if (!place?.count || place.isBroken || place.applying !== null) return '';
+  if (!place?.count || place.isBroken || place.applying !== null || isSearchWaiting(place)) return '';
   const { matched, checked, done, cancelled } = place.count;
   if (cancelled) return '';
   return done ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
@@ -52,7 +61,7 @@ function painted(text: string, tokens: readonly Token[]): HTMLElement[] {
   return parts;
 }
 
-export function mountSearchBar(session: BarSession, popup: FilterPopup): void {
+export function mountSearchBar(session: Session, popup: FilterPopup): void {
   const input = h('input.search-input', {
     id: 'search',
     type: 'search',
@@ -171,13 +180,13 @@ export function mountSearchBar(session: BarSession, popup: FilterPopup): void {
   // -------------------------------------------------------------- the filter
 
   /** The words of the applied filter, of which the server has told what they are. */
-  let read: { place: BarPlace; text: string; tokens: readonly Token[] | null } | null = null;
+  let read: { place: Place; text: string; tokens: readonly Token[] | null } | null = null;
 
   /**
    * The words of a filter, `null` until they are here. The popup knows them when its draft is that
    * filter. Else they are asked for past the session, which keeps the newest question alone.
    */
-  function tokensOf(place: BarPlace, text: string): readonly Token[] | null {
+  function tokensOf(place: Place, text: string): readonly Token[] | null {
     const draft = place.filterDraft;
     if (draft?.answer && draft.text === text) return draft.answer.tokens;
     if (read?.place === place && read.text === text) return read.tokens;
@@ -238,8 +247,9 @@ export function mountSearchBar(session: BarSession, popup: FilterPopup): void {
   differs.onclick = open;
   remove.onclick = () => {
     const { place } = session;
-    // It goes as a whole: also what was typed and is not applied. The popup can take that back.
-    void place?.filterDraft?.setText('');
+    // It goes as a whole: also what was typed and is not applied. As a step of its own, so that the
+    // popup can take it back.
+    void place?.filterDraft?.setTree({ not: false, join: 'and', nodes: [] });
     void session.setFilter('');
   };
 

@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // The bar above the records: the search, its count, the two buttons, and the lines below it.
 import { afterEach, expect, it, vi } from 'vitest';
-import type { BarSession } from '../src/barseam.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
+import type { Place } from '../src/files.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
+import type { Session } from '../src/session.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
@@ -23,8 +24,9 @@ afterEach(() => {
 const search = () => $('search') as HTMLInputElement;
 const isOff = (id: string) => ($(id) as HTMLButtonElement).disabled;
 const isShown = (id: string) => $(id).closest('[hidden]') === null;
+const draftOf = (session: Session) => session.draftOf(session.place as Place);
 /** What was asked of the search, in order. */
-const searches = (session: BarSession) => vi.spyOn(session, 'setSearch');
+const searches = (session: Session) => vi.spyOn(session, 'setSearch');
 
 function type(value: string): void {
   search().focus();
@@ -220,18 +222,16 @@ it('a question that was replaced is asked again', async () => {
 
 it('it takes the words from the draft, when that is the filter', async () => {
   const { session, backend } = await openBar({ samples: [thousand()] });
-  const tokens = [{ start: 0, end: 5, type: 'string' }];
-  const isApplied = vi.fn(() => true);
-  const draft = { text: 'n < 3', answer: { tokens }, isApplied, setText: async () => {} };
-  Object.assign(session.place as object, { filterDraft: draft });
+  const draft = draftOf(session);
+  await draft.setText('n < 3');
   await filterBy(session, 'n < 3');
-  expect($('filter-applied').firstElementChild?.className).toBe('t-string');
-  expect(isApplied).toHaveBeenLastCalledWith('n < 3');
-  expect(backend.count('analyze')).toBe(0);
+  expect($('filter-applied').children).toHaveLength(5);
+  // Only the draft has asked, which wants the tree.
+  expect(backend.requests('analyze').filter(({ tree }) => !tree)).toEqual([]);
   // Another draft says nothing about the filter that is applied.
-  Object.assign(draft, { text: 'n < 4' });
-  session.emit('filter');
-  await until(() => $('filter-applied').children.length === 3 + 2, 'the colours');
+  await draft.setText('n < 4 and n > 1');
+  await until(() => $('filter-applied').children.length === 5, 'the colours');
+  expect(text('filter-applied')).toBe('n < 3');
 });
 
 it('it asks once for one filter', async () => {
@@ -266,12 +266,16 @@ it('one long word is cut too', async () => {
 it('the cross removes the filter and what was not applied', async () => {
   const { session } = await openBar({ samples: [thousand()] });
   await filterBy(session, 'n < 3');
-  const setText = vi.fn(async () => {});
-  Object.assign(session.place as object, { filterDraft: { isApplied: () => false, setText } });
-  $('filter-remove').focus();
+  const draft = draftOf(session);
+  await draft.setText('n < 4');
+  await until(() => isShown('filter-differs'), 'the changes');
   $('filter-remove').click();
   await until(() => session.place?.filter === null, 'the filter to go');
-  expect(setText).toHaveBeenCalledExactlyOnceWith('');
+  expect(draft.text).toBe('');
+  expect(isShown('filter-line')).toBe(false);
+  // The popup can take it back.
+  await draft.undo();
+  expect(draft.text).toBe('n < 4');
 });
 
 it('the focus goes to the button when the line goes', async () => {
@@ -286,35 +290,72 @@ it('the focus goes to the button when the line goes', async () => {
 it('changes that are not applied', async () => {
   const { session, popup } = await openBar({ samples: [thousand()] });
   await filterBy(session, 'n < 3');
+  const draft = draftOf(session);
   await settle();
-  const isApplied = vi.fn((_words: string): boolean | null => null);
-  Object.assign(session.place as object, { filterDraft: { isApplied, setText: async () => {} } });
-  session.emit('filter');
-  expect(isApplied).toHaveBeenLastCalledWith('n\n<\n3');
-  // Not known yet.
   expect(isShown('filter-differs')).toBe(false);
-  isApplied.mockReturnValue(false);
-  session.emit('filter');
-  expect(isShown('filter-differs')).toBe(true);
+  // White space does not count.
+  await draft.setText('n  <\n3');
+  await settle();
+  expect(isShown('filter-differs')).toBe(false);
+  await draft.setText('n < 4');
+  await until(() => isShown('filter-differs'), 'the changes');
   $('filter-differs').click();
   expect(popup.opened).toEqual([undefined]);
   // The popup says it itself.
   expect(isShown('filter-differs')).toBe(false);
   popup.close();
-  isApplied.mockReturnValue(true);
-  session.emit('filter');
+  expect(isShown('filter-differs')).toBe(true);
+  await session.setFilter('n < 4');
+  await settle();
   expect(isShown('filter-differs')).toBe(false);
+});
+
+it('nothing is said of a draft before it is certain', async () => {
+  const { session, backend } = await openBar({ samples: [thousand()] });
+  await filterBy(session, 'n < 3');
+  await settle();
+  const draft = draftOf(session);
+  await settle();
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  const written = draft.setText('n < 4');
+  await settle();
+  expect(isShown('filter-differs')).toBe(false);
+  backend.release();
+  await written;
+  expect(isShown('filter-differs')).toBe(true);
 });
 
 it('a draft without an applied filter has the line too', async () => {
   const { session } = await openBar({ samples: [thousand()] });
-  const isApplied = vi.fn(() => false);
-  Object.assign(session.place as object, { filterDraft: { isApplied, setText: async () => {} } });
-  session.emit('filter');
-  expect(isApplied).toHaveBeenLastCalledWith('');
+  await draftOf(session).setText('n < 4');
   expect(isShown('filter-line')).toBe(true);
   expect(isShown('filter-applied')).toBe(false);
   expect(isShown('filter-differs')).toBe(true);
+});
+
+it('a search is found, counted, and removed again', async () => {
+  const { session } = await openBar({ samples: [thousand()] });
+  type('ERROR');
+  press('Enter', search());
+  await until(() => text('search-count') === '1 match · 0.1%', 'the count');
+  // It is no filter.
+  expect($('filter-button').classList.contains('on')).toBe(false);
+  expect(isShown('filter-line')).toBe(false);
+  // The count is not that of the next search, which waits for a pause.
+  type('ERRO');
+  expect(text('search-count')).toBe('');
+  type('ERROR');
+  expect(text('search-count')).toBe('1 match · 0.1%');
+  press('Escape', search());
+  await until(() => session.place?.filter === null, 'all records');
+  expect(text('search-count')).toBe('');
+});
+
+it('blanks alone are no search', async () => {
+  const { session } = await openBar({ samples: [thousand()] });
+  await filterBy(session, 'n < 3');
+  type('  ');
+  expect(text('search-count')).toBe('3 match · 0.3%');
 });
 
 it('the buttons say what is on', async () => {

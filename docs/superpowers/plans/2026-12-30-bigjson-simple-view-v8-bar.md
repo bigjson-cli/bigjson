@@ -14,7 +14,6 @@ The package has two halves. The first has files of its own and changes nothing t
 
 ## Second half: the old bars go
 
-- [ ] 5a. `barseam.ts` goes: `onOneLine` and `wordsOf` come from `filtertext.ts` (`v4a`), `search`, `filterDraft` and `setSearch` from the session (`v4c`), `FilterPopup` from `filterpopup.ts` (`v5`). `searching` in `test/bar-page.ts` goes with it, and the tests of the search run on the real one
 - [ ] 6. `layout.ts`: the hosts of the new parts and the symbols `i-search`, `i-schema` and `i-dots`; the markup of `.filterbar`, `.suggest` and `.toolbar` goes. The chain and the button of the stages get a place until `v10`
 - [ ] 7. `panels.ts`: the popup, the bar and the menu are mounted; `sidebar.ts`, `help.ts`, `bulk.ts`, `bulkedit.ts`, `statusbar.ts` and `rowactions.ts` follow the tables below
 - [ ] 8. `filterbar.ts`, `suggestbar.ts`, `viewbar.ts` and their tests go; what is only theirs in `filter.css`, `layout.css` and `panels.css` goes with them
@@ -80,11 +79,11 @@ The package has two halves. The first has files of its own and changes nothing t
 
 - **The modules make their own elements.** The page gives two hosts, `#search-bar` and `#lines`; everything in them is made at the mount. So nothing of `layout.ts` is needed before the second half.
 - **`More` is made by `viewmenu.ts`**, which puts it at the end of `#search-bar`.
-- **The count is empty while another view is being opened.** That of the view before would stand beside a search to which it does not belong. The new words have no `Applying…`.
+- **The count is empty until the records are those of what was typed or applied:** while a search waits for its pause, and while a view is being opened. That of the view before would stand beside a search to which it does not belong. The new words have no `Applying…`.
 - **A reader hears the count when it is done**, not each step on the way: `aria-busy` while it counts.
 - **The second line takes the words of the filter from the draft**, when that is the filter. Else it asks for them itself, straight from the client and without `tree`: the program has that in the lane of the lists (`Kind::List`), so it never ends the question of a draft. When a list ends the one of the bar, it is asked again after 200 ms. **The demo has to keep the two lanes apart too** (`REPLACED` in `demo/server.ts`): today it ends every `analyze` for a newer one.
 - **While its words are not known, the filter stands there without colours**, drawn as one line.
-- **`×` in the second line removes the applied filter and empties the draft**, as the preview does. The draft can be taken back in the popup.
+- **`×` in the second line removes the applied filter and empties the draft**, as the preview does. That is one step, which the popup can take back.
 - **`Export N records…` and `Bulk edit N records` name a number only when the count is done.** Before that they stand without one.
 - **`Bulk edit` can be used as soon as something is found**, as today. `still counting` stands there while nothing is found yet.
 - **An entry that is off can have the focus** (`aria-disabled`), so that a reader hears the reason. `Collapse all` has to keep the focus anyway.

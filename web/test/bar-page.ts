@@ -1,6 +1,5 @@
 // The bar and its menu on the demo server, without the rest of the page: until the old bars are
 // gone, the page has no place for them.
-import type { BarPlace, BarSession } from '../src/barseam.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { h } from '../src/dom.ts';
 import { resetLayers } from '../src/layers.ts';
@@ -16,8 +15,8 @@ const sessions: Session[] = [];
 export class FakePopup {
   isOpen = false;
   readonly opened: ({ field?: string } | undefined)[] = [];
-  readonly #session: BarSession;
-  constructor(session: BarSession) {
+  readonly #session: Session;
+  constructor(session: Session) {
     this.#session = session;
   }
   open(options?: { field?: string }): void {
@@ -33,22 +32,10 @@ export class FakePopup {
 
 export interface BarPage {
   backend: TestBackend;
-  session: BarSession;
+  session: Session;
   popup: FakePopup;
   /** What the menu has asked for. */
   asked: string[];
-}
-
-/** Until the session has a search, it only keeps what was typed for each list. */
-function searching(session: Session): BarSession {
-  return Object.assign(session, {
-    async setSearch(this: Session, search: string): Promise<boolean> {
-      const place: BarPlace | null = this.place;
-      if (place) Object.assign(place, { search });
-      this.emit('filter');
-      return place !== null;
-    },
-  });
 }
 
 export async function openBar(
@@ -59,7 +46,7 @@ export async function openBar(
   document.body.replaceChildren(h('div', { id: 'search-bar' }), h('div', { id: 'lines' }), viewport);
   const backend = new TestBackend(new DemoServer(options));
   prepare(backend);
-  const session = searching(new Session(testClient(backend)));
+  const session = new Session(testClient(backend));
   sessions.push(session);
   session.attach({
     show: () => {},
