@@ -144,8 +144,11 @@ export interface FileTab {
   /** The records found so far; the final number when `indexed` is 1. */
   readonly found: number;
   readonly pending: Pending;
-  /** Another program goes on writing to the file as it was before the last save. */
-  readonly isLate: boolean;
+  /**
+   * Another program goes on writing to the file as it was before the last save: its name then, which
+   * is another one after Save as.
+   */
+  readonly late: string | null;
   /** What happened on disk and was not answered by a reload. */
   readonly disk: FileChanged | null;
   readonly place: Place;
@@ -462,7 +465,9 @@ export class TabFile implements FileTab {
   pending: Pending = NOTHING_PENDING;
   /** This tab has heard what is pending. Before that it knows only the number in `info`. */
   isPendingKnown = false;
-  isLate = false;
+  late: string | null = null;
+  /** When the last save of it ran. */
+  nameAtSave: string | null = null;
   disk: FileChanged | null = null;
   /** The user has moved what this file shows. */
   isMoved = false;

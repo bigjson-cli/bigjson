@@ -81,12 +81,12 @@ it('another program still writes', async () => {
   const isToldBy = async (end: () => unknown) => {
     told.length = 0;
     await end();
-    await until(() => !one.isLate, 'the end of it');
+    await until(() => one.late === null, 'the end of it');
     return told.includes('changes');
   };
-  expect([one.isLate, two.isLate]).toEqual([false, false]);
+  expect([one.late !== null, two.late !== null]).toEqual([false, false]);
   late(two);
-  expect([one.isLate, two.isLate, told]).toEqual([false, true, ['changes']]);
+  expect([one.late !== null, two.late !== null, told]).toEqual([false, true, ['changes']]);
 
   late(one);
   expect(await isToldBy(() => host.moveTo(one, []))).toBe(true); // a save
@@ -97,11 +97,11 @@ it('another program still writes', async () => {
   // Another tab has read the file again: this one hears of it when it asks for something.
   const other = connect(backend.server);
   await other.ask('file.reload', { file: one.info.id });
-  expect(one.isLate).toBe(true);
+  expect(one.late !== null).toBe(true);
   expect(await isToldBy(() => session.goTo('last'))).toBe(true);
   other.transport.close();
   // Nothing of this was about the other file.
-  expect(two.isLate).toBe(true);
+  expect(two.late !== null).toBe(true);
 });
 
 it('an unknown file is no fault', async () => {
@@ -110,7 +110,7 @@ it('an unknown file is no fault', async () => {
   for (const message of [updated(NO_FILE), saving(NO_FILE), { ev: 'save.late', file: NO_FILE }]) {
     expect(() => backend.push(message)).not.toThrow();
   }
-  expect([one.isLate, two.isLate, one.pending, told]).toEqual([false, false, pending, []]);
+  expect([one.late !== null, two.late !== null, one.pending, told]).toEqual([false, false, pending, []]);
   expect(session.notice).toBeNull();
 });
 

@@ -107,23 +107,39 @@ function mountLateBanner(session: Session): void {
   $('viewport').before(banner);
   /** The files whose banner was closed. It comes again after another save. */
   const closed = new Set<FileTab>();
+  /**
+   * The names of the files about which it has to be said. One that is not open any more stays: what
+   * was written to it is lost all the same, and it is often told in the moment in which it goes.
+   */
+  const lates = new Map<FileTab, string>();
   /** The file that it speaks of. */
   let of: FileTab | null = null;
 
   function hide(): void {
-    if (session.active) closed.add(session.active);
+    if (of) {
+      closed.add(of);
+      lates.delete(of);
+    }
     update();
     session.view.focus();
   }
 
   function update(): void {
-    const { active } = session;
-    for (const file of closed) if (!file.isLate) closed.delete(file);
-    const late = active?.isLate && !closed.has(active) ? active : null;
+    const { active, files } = session;
+    for (const file of files) {
+      if (file.late === null) closed.delete(file);
+      if (file.late === null || closed.has(file)) lates.delete(file);
+      else lates.set(file, file.late);
+    }
+    const isShown = (file: FileTab) => file === active || !files.includes(file);
+    const late = active && lates.has(active) ? active : ([...lates.keys()].find(isShown) ?? null);
     // It is said when it comes, and not again with each event.
-    if (late && late !== of) say(text, pending.lateChanges(shownName(late.info.name)));
+    if (late && late !== of) say(text, pending.lateChanges(shownName(lates.get(late) ?? '')));
     of = late;
     banner.hidden = !late;
+    if (banner.hidden) return;
+    const place = files.length > 0 ? $('viewport') : $('empty').firstElementChild;
+    if (place && banner.nextElementSibling !== place) place.before(banner);
   }
 
   session.on('changes files', update);

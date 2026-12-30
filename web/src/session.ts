@@ -316,11 +316,16 @@ export class Session {
       else if (place) this.stages.take(place, stages);
     });
     client.on('changes.updated', (event) => this.changes.take(event));
-    client.on('save.progress', (event) => this.changes.progress(event));
+    client.on('save.progress', (event) => {
+      const saved = this.#fileOf(event.file);
+      // Before its new name is told.
+      if (saved && !event.done) saved.nameAtSave = saved.info.name;
+      this.changes.progress(event);
+    });
     client.on('save.late', ({ file }) => {
       const late = this.#fileOf(file);
       if (!late) return;
-      late.isLate = true;
+      late.late = late.nameAtSave ?? late.info.name;
       this.emit('changes');
     });
     client.on('index.progress', (event) => this.#indexed(event));
@@ -743,8 +748,8 @@ export class Session {
 
   /** The file is another one than that to which somebody has written too late. */
   #forgetLate(file: TabFile): void {
-    if (!file.isLate) return;
-    file.isLate = false;
+    if (file.late === null) return;
+    file.late = null;
     this.emit('changes');
   }
 
