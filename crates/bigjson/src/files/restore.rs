@@ -1624,7 +1624,7 @@ mod tests {
     use crate::browse::Access;
     use crate::files::Histories;
     use crate::folders::Folders;
-    use crate::protocol::{MissingWhy, SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
+    use crate::protocol::{SessionAnchor, SessionPlace, SessionStage, Stage, StageId};
     use crate::saved_sessions::SavedSessions;
     use crate::server::testing::{Clock, Gate, Hooks, runtime};
     use crate::server::work::Work;
@@ -1718,7 +1718,7 @@ mod tests {
             } else {
                 (Held::Held, &files::MADE_BY_ANOTHER)
             };
-            assert_eq!(rows[0].1.why, MissingWhy::Held(why));
+            assert_eq!(rows[0].1.why, crate::protocol::MissingWhy::Held(why));
             assert_eq!(rows[0].1.message, message.as_str());
             let file = &current.locked().state().files[0];
             assert_eq!((file.is_held, file.is_link), (true, is_own));
