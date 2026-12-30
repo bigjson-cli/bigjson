@@ -293,7 +293,7 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await button(page, exportTexts.recentQueries).focus();
   await press('Enter');
   const recent = dialog(page).getByRole('dialog', { name: exportTexts.recentQueries });
-  const star = recent.getByRole('button', { name: 'Star' });
+  const star = recent.getByRole('button', { name: 'Add star' });
   await star.focus();
   await press('Enter');
   await expect(recent.getByRole('button', { name: 'Remove star' })).toBeFocused();

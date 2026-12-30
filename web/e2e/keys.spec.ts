@@ -744,7 +744,7 @@ test('Shift Enter adds with and', async ({ page, run }) => {
     await page.keyboard.press('Shift+Enter');
     await expect(input).toHaveValue(`${first} and ${text}`);
     await expect(page.locator('.popover')).toHaveCount(0);
-    await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+    await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
   };
 
   await test.step('in the history', async () => {

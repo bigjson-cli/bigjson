@@ -1,12 +1,4 @@
 copies.stdin_name
-filter_bar.any_element
-filter_bar.applying
-filter_bar.broken_lines
-filter_bar.history_empty
-filter_bar.how_many_elements
-filter_bar.not_applied_lost
-filter_bar.not_removed_lost
-filter_bar.one_element_both
 filters.every_element
 filters.false_for_broken
 filters.flag_not_supported

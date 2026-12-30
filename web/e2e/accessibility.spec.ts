@@ -62,7 +62,7 @@ const stage = (page: Page, label: string): Locator =>
     .getByRole('treeitem')
     .filter({ has: page.locator('.label').getByText(label, { exact: true }) });
 const applied = (page: Page): Promise<void> =>
-  expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
 /** The field list knows the fields, and the strip its suggestions. */
 const profiled = (page: Page): Promise<void> => expect(page.locator('#chips .more')).toBeVisible();
 

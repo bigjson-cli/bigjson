@@ -156,7 +156,7 @@ export const count = (page: Page): Locator => page.locator('#st-count');
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {
   // Until the view of the typed filter is there, the count is that of the one before.
-  await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
   let found: string | undefined;
   await expect(async () => {
     const text = (await count(page).textContent()) ?? '';

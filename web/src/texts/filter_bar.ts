@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount, formatPercent } from '../format.ts';
+import { formatCount, formatPercent, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** label: All records */
@@ -22,14 +22,14 @@ export const alsoIpv4: Text = /* @__PURE__ */ made(`also ipv4, json, int`);
 /** help: also uuid, date-time, url */
 export const alsoUuid: Text = /* @__PURE__ */ made(`also uuid, date-time, url`);
 
-/** help: any element */
-export const anyElement: Text = /* @__PURE__ */ made(`any element`);
+/** help: any item */
+export const anyElement: Text = /* @__PURE__ */ made(`any item`);
 
 /** help: anywhere in the record */
 export const anywhere: Text = /* @__PURE__ */ made(`anywhere in the record`);
 
-/** status: applying… */
-export const applying: Text = /* @__PURE__ */ made(`applying…`);
+/** status: Applying… */
+export const applying: Text = /* @__PURE__ */ made(`Applying…`);
 
 /** help: Arrays */
 export const arrays: Text = /* @__PURE__ */ made(`Arrays`);
@@ -40,8 +40,8 @@ export const atColumn = (column: number, message: string): Text => made(`${messa
 /** error: {message} (line {line:plain}, column {column:plain}) */
 export const atLineColumn = (column: number, line: number, message: string): Text => made(`${message} (line ${line}, column ${column})`);
 
-/** help: broken lines */
-export const brokenLines: Text = /* @__PURE__ */ made(`broken lines`);
+/** help: broken records */
+export const brokenLines: Text = /* @__PURE__ */ made(`broken records`);
 
 /** help: Calculate and names */
 export const calculateAndNames: Text = /* @__PURE__ */ made(`Calculate and names`);
@@ -49,8 +49,8 @@ export const calculateAndNames: Text = /* @__PURE__ */ made(`Calculate and names
 /** action: Clear history */
 export const clearHistory: Text = /* @__PURE__ */ made(`Clear history`);
 
-/** hint: Click to use, Shift-click to add with "and" */
-export const clickToUse: Text = /* @__PURE__ */ made(`Click to use, Shift-click to add with "and"`);
+/** hint: Click to use it. Shift click to add it with "and". */
+export const clickToUse: Text = /* @__PURE__ */ made(`Click to use it. Shift click to add it with "and".`);
 
 /** help: Combine */
 export const combine: Text = /* @__PURE__ */ made(`Combine`);
@@ -88,14 +88,14 @@ export const formats: Text = /* @__PURE__ */ made(`Formats`);
 /** help: group */
 export const grouped: Text = /* @__PURE__ */ made(`group`);
 
-/** empty: Filters you use appear here. */
-export const historyEmpty: Text = /* @__PURE__ */ made(`Filters you use appear here.`);
+/** empty: Filters you use appear here */
+export const historyEmpty: Text = /* @__PURE__ */ made(`Filters you use appear here`);
 
 /** help: holds this value */
 export const holdsThisValue: Text = /* @__PURE__ */ made(`holds this value`);
 
-/** help: how many elements */
-export const howManyElements: Text = /* @__PURE__ */ made(`how many elements`);
+/** help: how many items */
+export const howManyElements: Text = /* @__PURE__ */ made(`how many items`);
 
 /** help: icontains ignores case */
 export const icontainsIgnoresCase: Text = /* @__PURE__ */ made(`icontains ignores case`);
@@ -109,8 +109,8 @@ export const keepAtTop: Text = /* @__PURE__ */ made(`Keep at the top`);
 /** hint: Make this filter a stage (N) */
 export const makeStage: Text = /* @__PURE__ */ made(`Make this filter a stage (N)`);
 
-/** status: {count:number} match · {share:percent2} */
-export const matches = (count: number, share: number): Text => made(`${formatCount(count)} match · ${formatPercent(share, 2)}`);
+/** status: {count:match} · {share:percent2} */
+export const matches = (count: number, share: number): Text => made(`${plural(count, 'match', 'matches')} · ${formatPercent(share, 2)}`);
 
 /** action: … */
 export const middleStages: Text = /* @__PURE__ */ made(`…`);
@@ -118,20 +118,20 @@ export const middleStages: Text = /* @__PURE__ */ made(`…`);
 /** reader: {count:number} more stages */
 export const moreStages = (count: number): Text => made(`${formatCount(count)} more stages`);
 
-/** help: the name, in an object */
-export const nameInObject: Text = /* @__PURE__ */ made(`the name, in an object`);
+/** help: the key, in an object */
+export const nameInObject: Text = /* @__PURE__ */ made(`the key, in an object`);
 
 /** help: none of these */
 export const noneOfThese: Text = /* @__PURE__ */ made(`none of these`);
 
-/** error: The filter was not applied: the connection to bigjson was lost. */
-export const notAppliedLost: Text = /* @__PURE__ */ made(`The filter was not applied: the connection to bigjson was lost.`);
+/** error: The filter was not applied: the connection to bigjson was lost */
+export const notAppliedLost: Text = /* @__PURE__ */ made(`The filter was not applied: the connection to bigjson was lost`);
 
 /** error: The filter was not applied, because the records were opened again. Press Enter to apply it. */
 export const notAppliedReopened: Text = /* @__PURE__ */ made(`The filter was not applied, because the records were opened again. Press Enter to apply it.`);
 
-/** error: The filter was not removed: the connection to bigjson was lost. */
-export const notRemovedLost: Text = /* @__PURE__ */ made(`The filter was not removed: the connection to bigjson was lost.`);
+/** error: The filter was not removed: the connection to bigjson was lost */
+export const notRemovedLost: Text = /* @__PURE__ */ made(`The filter was not removed: the connection to bigjson was lost`);
 
 /** error: The filter was not removed, because the records were opened again. Press Enter to remove it. */
 export const notRemovedReopened: Text = /* @__PURE__ */ made(`The filter was not removed, because the records were opened again. Press Enter to remove it.`);
@@ -139,8 +139,8 @@ export const notRemovedReopened: Text = /* @__PURE__ */ made(`The filter was not
 /** help: numbers, with spaces around the minus */
 export const numbersWithMinus: Text = /* @__PURE__ */ made(`numbers, with spaces around the minus`);
 
-/** help: one element, both */
-export const oneElementBoth: Text = /* @__PURE__ */ made(`one element, both`);
+/** help: one item, both */
+export const oneElementBoth: Text = /* @__PURE__ */ made(`one item, both`);
 
 /** help: one of these */
 export const oneOfThese: Text = /* @__PURE__ */ made(`one of these`);
@@ -148,8 +148,8 @@ export const oneOfThese: Text = /* @__PURE__ */ made(`one of these`);
 /** help: opposite */
 export const opposite: Text = /* @__PURE__ */ made(`opposite`);
 
-/** placeholder: Filter records, e.g. level == "error" and latency_ms > 500 */
-export const placeholder: Text = /* @__PURE__ */ made(`Filter records, e.g. level == "error" and latency_ms > 500`);
+/** placeholder: Filter records, such as level == "error" and latency_ms > 500 */
+export const placeholder: Text = /* @__PURE__ */ made(`Filter records, such as level == "error" and latency_ms > 500`);
 
 /** help: present, but null */
 export const presentButNull: Text = /* @__PURE__ */ made(`present, but null`);
@@ -193,8 +193,8 @@ export const soFar = (count: number): Text => made(`${formatCount(count)} so far
 /** reader: Stages between */
 export const stagesBetween: Text = /* @__PURE__ */ made(`Stages between`);
 
-/** reader: Star */
-export const star: Text = /* @__PURE__ */ made(`Star`);
+/** reader: Add star */
+export const star: Text = /* @__PURE__ */ made(`Add star`);
 
 /** reader: Filter syntax */
 export const syntax: Text = /* @__PURE__ */ made(`Filter syntax`);

@@ -333,7 +333,7 @@ test('keeps the history', async ({ page, run }) => {
   await expect(entries).toHaveText(['status >= 500', 'level == "error"', 'Clear history']);
   await list
     .locator('.item-row', { hasText: 'level == "error"' })
-    .getByRole('button', { name: 'Star' })
+    .getByRole('button', { name: 'Add star' })
     .click();
   await expect(entries).toHaveText(['level == "error"', 'status >= 500', 'Clear history']);
   await first.stop();
@@ -466,7 +466,7 @@ test('shows that a filter is being applied', async ({ page, run }) => {
   const release = await holdFilteredViews(page);
   await openPage(page, await run({ files: [twoThousand()] }));
   await filterBy(page, 'level == "error"');
-  await expect(page.locator('#filter-summary')).toHaveText('applying…');
+  await expect(page.locator('#filter-summary')).toHaveText('Applying…');
   release();
   await matches(page);
   await expect(page.locator('#filter-summary')).toContainText('match');
@@ -501,7 +501,7 @@ for (const before of ['', 'level == "warn"']) {
 
     isHolding = true;
     await filterBy(page, 'level == "error"');
-    await expect(page.locator('#filter-summary')).toHaveText('applying…');
+    await expect(page.locator('#filter-summary')).toHaveText('Applying…');
     await query(page).press('Escape');
     await expect(query(page)).toHaveValue(before);
     const closed = sent.filter((op) => op === 'view.close').length;
