@@ -734,6 +734,18 @@ describe('the demo server and the program', () => {
         '{"c":1,"p":{"m":5}}',
         false,
       ],
+      [
+        '{"c":1}',
+        [['rename', 0, 'p'], all('p', '0'), all('p', '{"m":1}'), ['set', ['p', 'm'], '5']],
+        '{"c":1,"p":{"m":5}}',
+        false,
+      ],
+      [
+        '{"p":1}',
+        [['bulk', { op: 'remove', path: 'p' }], all('p', '0'), all('p', '{"m":1}'), ['set', ['p', 'm'], '5']],
+        '{"p":{"m":5}}',
+        false,
+      ],
     ];
     // The other member is one that an earlier bulk change has added: the second change is taken back.
     const second: typeof histories = [
@@ -762,7 +774,7 @@ describe('the demo server and the program', () => {
           async (side) => {
             const file = await side.open(`members-${at}.jsonl`);
             const members = await idsIn(side, file, ['0']);
-            const { view } = await watch(side, file, [], 'len(.) > 0');
+            const { view } = await watch(side, file, [], 'n or not n');
             const seqs: number[] = [];
             for (const [kind, what, to] of steps) {
               const of = typeof what === 'number' && { container: ['0'], id: members[what] };
