@@ -45,6 +45,12 @@ async function show(options: DemoOptions = { samples: [small] }): Promise<Shown>
   return shown;
 }
 
+/**
+ * The rows go on without a finger: `step` of `touch.ts` waits for the next frame. Any other frame is
+ * no movement: the scroller draws once more when what it looked for has taken a moment.
+ */
+const glides = (): boolean => frame.some(({ name }) => name === 'step');
+
 /** Nothing moves any more. */
 async function still(): Promise<void> {
   await settle();
@@ -353,8 +359,9 @@ describe('when the rows cannot go on', () => {
     await draw(4);
     expect(tap(shown)).toBe(true);
     fling(shown, by);
+    expect(glides()).toBe(true);
     await draw(20);
-    expect(frame).toEqual([]); // nothing runs on unseen
+    expect(glides()).toBe(false); // nothing runs on unseen
     await still();
     expect(depth(shown)).toBe(at);
   });
@@ -411,7 +418,7 @@ describe('when the rows cannot go on', () => {
     fling(shown, -4_000);
     await draw(20);
     const at = depth(shown);
-    expect(frame).toEqual([]);
+    expect(glides()).toBe(false);
     // Nothing is left over of the way: they go back at once.
     shown.wheel(-10);
     await still();
@@ -430,7 +437,7 @@ describe('when the rows cannot go on', () => {
     await still();
     fling(shown, -60);
     await draw(25);
-    expect(frame).toEqual([]);
+    expect(glides()).toBe(false);
     expect(tap(shown)).toBe(true);
   });
 
@@ -441,7 +448,7 @@ describe('when the rows cannot go on', () => {
     await still();
     fling(shown, -60);
     await draw(25);
-    expect(frame).toEqual([]);
+    expect(glides()).toBe(false);
     expect(tap(shown)).toBe(true);
   });
 

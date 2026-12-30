@@ -504,3 +504,18 @@ test('a picture is locked only when it is named', () => {
   assert.notEqual(read(root, LOCK), before);
   assert.equal(run('check.mjs', root).status, 0);
 });
+
+test('a flow with the name of a feature: a picture that is named belongs to the flow', () => {
+  const root = project();
+  for (const end of ['json', 'lock']) {
+    write(root, `docs/flows/lamps.${end}`, read(root, `docs/flows/lamp.${end}`));
+    unlinkSync(join(root, `docs/flows/lamp.${end}`));
+  }
+  change(root, PANEL, 'name.length < 9', 'name.length < 10');
+  const before = read(root, 'docs/flows/lamps.lock');
+  assert.match(run('lock.mjs', root, 'lamps').stdout, /functions in docs\/spec\/lamps\/map\.lock/);
+  assert.equal(read(root, 'docs/flows/lamps.lock'), before);
+  const locked = run('lock.mjs', root, 'lamps', 'lamp-off.png');
+  assert.equal(locked.status, 0, locked.stderr);
+  assert.notEqual(read(root, 'docs/flows/lamps.lock'), before);
+});

@@ -475,7 +475,7 @@ impl Passes {
         }
         let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
         // Whoever goes on can hold a lock, under which nothing large is dropped. The next call
-        // that brings a pass clears up.
+        // that brings a pass clears up, and at the latest the end of this view.
         let gone = (!only_known).then(|| {
             let gone = state.clean(address_of(container), self.max_bytes);
             (gone, state.take_shed())
@@ -829,7 +829,13 @@ impl Drop for Filtered {
 
 /// Ends a hold or a search.
 fn leave(passes: &Passes, pass: u64, hold_or_wish: u64) {
-    let gone = passes.state().leave(pass, hold_or_wish, passes.max_bytes);
+    let gone = {
+        let mut state = passes.state();
+        let gone = state.leave(pass, hold_or_wish, passes.max_bytes);
+        // Whoever has gone on with a pass has left this for later. When the file is closed
+        // nobody else may come, and it would hold the file open.
+        (gone, state.take_shed())
+    };
     drop(gone);
 }
 
