@@ -3,6 +3,7 @@
 import { type ChangeHost, Changes } from './changes.ts';
 import { type Chosen, type Listed, listChanged, NONE, viewOnly } from './chosen.ts';
 import { type Client, RequestError } from './client.ts';
+import { CommonFields } from './commonfields.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import {
@@ -40,6 +41,7 @@ import type {
   OpenSession,
   Prefs,
   PrefsSet,
+  ProfileGetAnswer,
   ProfileReady,
   QueryAnalyzeAnswer,
   RecordId,
@@ -98,6 +100,16 @@ export type Topic =
   | 'session'
   /** The indexes of the container on the screen. */
   | 'indexes';
+
+/** The fields of what is in view, for the lists of fields and the suggested filters. */
+export interface FieldsInView {
+  /** `null`: not known yet. */
+  readonly profile: ProfileGetAnswer | null;
+  /** How many files they are of. */
+  readonly files: number;
+  /** The records of these files, as far as they are known. */
+  readonly total: number;
+}
 
 /** How a view is opened, when it is not only for another search or filter. */
 type To = Pick<Opening, 'held'>;
@@ -291,6 +303,12 @@ export class Session {
   readonly #arrived = new Set<TabFile>();
   /** The file that the user has made active since then. */
   #chosen: TabFile | null = null;
+  /** Of several files in view. One has the profile of its place. */
+  readonly #common = new CommonFields({
+    get: async ([file = 0, ...more], signal) =>
+      this.client.request('profile.get', { file, container: [], more }, signal),
+    changed: () => this.emit('profile'),
+  });
   /** The session that this tab has asked for last, until it is open. */
   #asked: SessionId | null = null;
   /** The newest call of `goToRecord`. */
@@ -370,6 +388,7 @@ export class Session {
     client.on('view.count', (count) => this.#counted(count));
     client.on('error', (error) => this.#failed(error));
     client.onState(() => this.#connectionChanged());
+    this.on('files place', () => this.#lookAtFields());
     window.addEventListener('focus', () => this.#focused());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.#focused();
@@ -477,6 +496,20 @@ export class Session {
   /** The files in view, in the order of the list. */
   get inView(): readonly FileTab[] {
     return this.#choice.files.flatMap((id) => this.#fileOf(id) ?? []);
+  }
+  /**
+   * The fields of what is in view: of the files together, or of the list on the screen. As long as
+   * those of several files are not there after the first choice, `profile` is `null`.
+   */
+  get fields(): FieldsInView {
+    const several = this.#common.isWanted ? this.#common.shown : undefined;
+    if (several === undefined) {
+      const place = this.#place;
+      return { profile: place?.profile ?? null, files: 1, total: place?.found ?? 0 };
+    }
+    const files = several?.files ?? this.inView.map(({ info }) => info.id);
+    const total = files.reduce((sum, id) => sum + (this.#fileOf(id)?.found ?? 0), 0);
+    return { profile: several?.profile ?? null, files: files.length, total };
   }
   /** The open files, for a click on the list of files. */
   get listed(): readonly Listed[] {
@@ -2150,11 +2183,12 @@ export class Session {
     if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed.set(whose, newest);
-    const fields = { file: place.file.info.id, container: place.path, ...asked };
-    const answer = await this.client.request('analyze', fields).catch((error) => {
-      if (this.#analyzed.get(whose) === newest) refused(asError(error));
-      return null;
-    });
+    const answer = await this.client
+      .request('analyze', { ...this.#whoseFields(place), ...asked })
+      .catch((error) => {
+        if (this.#analyzed.get(whose) === newest) refused(asError(error));
+        return null;
+      });
     return this.#analyzed.get(whose) === newest ? answer : null;
   }
 
@@ -2396,6 +2430,19 @@ export class Session {
 
   // ----------------------------------------------------------------- profiles
 
+  /** Of a list inside of a file, only that one is in view. */
+  #lookAtFields(): void {
+    const isWhole = this.#place?.path.length === 0;
+    this.#common.look(isWhole ? this.inView.map(({ info }) => info.id) : []);
+  }
+
+  /** Whose fields `analyze` offers. The first file is the first one in view, as in the common profile. */
+  #whoseFields(place: Place): Pick<Fields<'analyze'>, 'file' | 'container' | 'more'> {
+    const [first, ...more] = this.#common.files;
+    if (first === undefined) return { file: place.file.info.id, container: place.path };
+    return { file: first, container: [], more };
+  }
+
   async #loadProfile(place: TabPlace): Promise<void> {
     if (this.client.state !== 'open') return;
     const request = Symbol('profile.get');
@@ -2428,6 +2475,7 @@ export class Session {
   }
 
   #profileReady({ file, container }: ProfileReady): void {
+    if (container.length === 0) this.#common.heard(file);
     const place = this.#place;
     if (place && place === this.#fileOf(file)?.knownPlace(container)) this.#loadProfile(place);
   }
@@ -2439,6 +2487,7 @@ export class Session {
     this.#act(() => {
       this.emit('connection');
       if (client.state !== 'open') {
+        this.#common.stop();
         this.tallies.lost();
         this.#hasLostViews = true;
         this.#setGoing(null);
@@ -2465,6 +2514,7 @@ export class Session {
       this.#asked = null; // whatever became of it, this is the session now
       if (active && active === this.#active) this.#show();
       else this.#showAny();
+      this.#common.again();
       this.#planSave();
     });
   }

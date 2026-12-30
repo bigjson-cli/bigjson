@@ -1,0 +1,114 @@
+// @vitest-environment happy-dom
+// The fields of several files in view: the session, `Suggested` and the offers of `analyze`, on
+// the demo server.
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { viewAll, viewOnly } from '../src/chosen.ts';
+import type { SampleFile } from '../src/demo/data.ts';
+import { filterLists } from '../src/filterlists.ts';
+import type { FileId } from '../src/protocol/index.ts';
+import type { Session } from '../src/session.ts';
+import { until } from './backend.ts';
+import { settle } from './connect.ts';
+import { fileOf, giveSizes, type Shown, showView } from './view.ts';
+
+const shownViews: Shown[] = [];
+beforeEach(giveSizes);
+afterEach(() => {
+  for (const { client } of shownViews.splice(0)) client.close();
+  document.body.replaceChildren();
+});
+
+const lines = (name: string, count: number, make: (n: number) => object): SampleFile => ({
+  ...fileOf(Array.from({ length: count }, (_, n) => JSON.stringify(make(n)))),
+  name,
+});
+const SAMPLES = [
+  lines('a.jsonl', 30, (n) => ({ level: n % 3 ? 'info' : 'error' })),
+  lines('b.jsonl', 10, (n) => ({ color: n % 2 ? 'red' : 'blue', list: [{ inner: 1 }] })),
+];
+
+async function show() {
+  const shown = await showView({ samples: SAMPLES }, {});
+  shownViews.push(shown);
+  await settle();
+  await until(() => Boolean(shown.session.fields.profile), 'the profile of one file');
+  return shown;
+}
+const pathsOf = ({ fields: { profile } }: Session) => profile?.fields.map(({ path }) => path) ?? null;
+/** Puts all files in view, and waits for their fields. */
+async function all(session: Session): Promise<void> {
+  session.choose(viewAll(session.chosen, session.listed));
+  expect(session.fields).toMatchObject({ profile: null, files: 2, total: 40 });
+  await until(() => session.fields.profile !== null, 'the fields of both files');
+}
+
+it('the fields are those of all files in view', async () => {
+  const { session, backend } = await show();
+  expect([session.fields.files, session.fields.total, pathsOf(session)]).toEqual([1, 30, ['level']]);
+  await all(session);
+  expect(backend.requests('profile.get').at(-1)).toMatchObject({ file: 1, container: [], more: [2] });
+  const shares = session.fields.profile?.fields.map(({ path, presence }) => [path, presence]);
+  expect(shares).toContainEqual(['level', 0.75]);
+  expect(shares).toContainEqual(['color', 0.25]);
+  // One file again.
+  session.activate(session.files[1] as (typeof session.files)[number]);
+  await until(() => pathsOf(session)?.[0] === 'color', 'the profile of the second file');
+  expect([session.fields.files, pathsOf(session)]).toEqual([1, ['color', 'list', 'list[].inner']]);
+});
+
+it('a list inside of a file has its own fields', async () => {
+  const { session } = await show();
+  await all(session);
+  session.choose(viewOnly(session.chosen, 2 as FileId));
+  await settle();
+  session.zoomTo(['0', 'list']);
+  await until(() => pathsOf(session)?.[0] === 'inner', 'the fields of the list');
+  expect(session.fields.files).toBe(1);
+});
+
+it('the offers are those of all files, from whichever is on the screen', async () => {
+  const { session, backend } = await show();
+  await all(session);
+  // The one that was clicked last is on the screen.
+  session.choose({ ...session.chosen, last: 2 as FileId });
+  expect(session.active?.info.id).toBe(2);
+  for (const [text, label] of [
+    ['lev', 'level'],
+    ['col', 'color'],
+  ] as const) {
+    const answer = await session.complete(text, text.length);
+    expect(answer?.completions[0]?.label).toBe(label);
+  }
+  expect(backend.requests('analyze').at(-1)).toMatchObject({ file: 1, container: [], more: [2] });
+  // Nothing new was asked for: the same files are in view.
+  expect(backend.requests('profile.get').filter(({ more }) => more)).toHaveLength(1);
+});
+
+it('the suggested filters are for all in view', async () => {
+  const { session } = await show();
+  const draft = { state: { is: 'empty' }, tree: null, add: async () => {}, replace: async () => {} };
+  const { host } = filterLists({ session, draft } as unknown as Parameters<typeof filterLists>[0]);
+  document.body.append(host);
+  host.querySelector<HTMLButtonElement>('[role="tab"]')?.click();
+  const offered = () => [...host.querySelectorAll('.list code')].map(({ textContent }) => textContent);
+  expect(offered()).toContain('level == "error"');
+  expect(offered()).not.toContain('color == "red"');
+  await all(session);
+  expect(offered()).toEqual(expect.arrayContaining(['level == "error"', 'color == "red"', 'missing(level)']));
+  const share = [...host.querySelectorAll('button.use')].find((use) =>
+    use.textContent?.startsWith('missing(level)'),
+  );
+  expect(share?.querySelector('span')?.textContent).toBe('25%');
+});
+
+it('news of one of the files, and a new connection, ask again', async () => {
+  const { session, backend } = await show();
+  await all(session);
+  const asked = () => backend.requests('profile.get').filter(({ more }) => more).length;
+  backend.push({ ev: 'profile.ready', file: 2, container: ['0', 'list'] });
+  backend.push({ ev: 'profile.ready', file: 2, container: [] });
+  await until(() => asked() === 2, 'the next profile');
+  backend.lose();
+  await until(() => asked() === 3, 'the profile of the new connection');
+  expect(session.fields.files).toBe(2);
+});

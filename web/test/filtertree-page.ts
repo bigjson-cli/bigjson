@@ -35,7 +35,7 @@ await draft.start(query.get('filter') ?? '');
 const field = query.get('field');
 const start = performance.now();
 part = filterTree(
-  { session: { place: { profile }, complete }, draft, apply: async () => {}, showCode: () => {} },
+  { session: { fields: { profile }, complete }, draft, apply: async () => {}, showCode: () => {} },
   field ? { field } : {},
 );
 const frame = document.createElement('div');
