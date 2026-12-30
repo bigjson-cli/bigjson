@@ -625,6 +625,19 @@ it('. and , go through the values of a closed record', async () => {
   expect(picked()).toEqual([['["a"]', '1']]);
 });
 
+it('a value of a record that Home has just brought is picked', async () => {
+  const lines = Array.from({ length: 1_000 }, (_, n) => `{"n":${n}}`);
+  const { session, key, picked } = await withKeys(lines);
+  session.goTo('last');
+  await until(() => $('viewport').textContent.includes('{"n":999}'), 'the end');
+  $('viewport').focus();
+  // Both at once: the first record is not on the screen yet.
+  void key('Home');
+  void key('.');
+  await until(() => picked().length > 0, 'the pick');
+  expect(picked()).toEqual([['["n"]', '0']]);
+});
+
 it('the picked value is said', async () => {
   const long = 'é'.repeat(200);
   const { key } = await withKeys([`{"a":1,"b":{"c":2},"d":[3,[]],"<i>":"${long}"}`]);

@@ -614,7 +614,7 @@ export class Scroller {
       else then(id);
       this.schedule();
       if (!held?.length) return;
-      this.#setDim(false); // or the keys would do nothing, as with rows that are out of date
+      this.#frame(); // the keys are about rows that are on the screen, and not out of date
       for (const run of held) run();
     });
     this.#wakeAfter(search.since);
