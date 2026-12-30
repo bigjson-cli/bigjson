@@ -156,7 +156,13 @@ impl Look {
             None => error.into(),
         };
         let from = RowPlace::File(Place::Offset(0));
-        let search = RowSearch::new(&self.held.pass, from, Direction::Forward, true);
+        let search = RowSearch::new(
+            &self.held.pass,
+            from,
+            Direction::Forward,
+            true,
+            &self.is_gone,
+        );
         let mut search = search.map_err(failed)?;
         let mut looked = 0;
         loop {

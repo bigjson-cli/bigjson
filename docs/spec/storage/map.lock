@@ -11,7 +11,7 @@ core::jsonl::cache::save_in_cache 6da674a45e2fbf50
 core::jsonl::cache::write ef33cdc1cb00595b
 export::command::open 9c07e5b9dbca8120
 files::Files::closed 0f6ef790ac20cce7
-files::Files::file_of a4df0adcc23c14a3
+files::Files::file_of dd4cc11ec51b0ad8
 files::indexes::FieldFolders::new f5641669e44bb598
 files::save_as::Files::is_for_the_user 17ea17caaa92eeee
 files::save_as::Files::no_place_to_save 9a129d9150733e97
@@ -20,6 +20,7 @@ filterbar#mountHistory aadb7741f57e1025
 folders::Folders::clear_cache 28e4646ac01e467b
 folders::Folders::find 0d8db5f9a2ff0d1b
 folders::Folders::find_from 6fc90086bb20742a
+folders::Folders::hold_copy 2c19781c45eb6b44
 folders::Folders::left_alone 583f59210666fd01
 folders::Folders::remove_old 79dc7a834436d884
 folders::Folders::remove_old_copies 4405af2d6820ffa1
@@ -77,7 +78,7 @@ session::requests::set_pref 26be32b6b6780022
 session::requests::stops 38c33fd93bf51f48
 session::saved::Current::change_history f676e83aa4850dea
 session::storage::Copies::clear 7ca1429e8c790b39
-session::storage::Copies::look 7498f17239cf2d25
+session::storage::Copies::look abeabb124cebbf77
 session::storage::clear d6dd870103e2a8b7
 session::storage::clear_cache 324b2b843349beaf
 session::storage::clear_unused a613a6f0d4c7b772

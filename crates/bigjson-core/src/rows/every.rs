@@ -54,7 +54,7 @@ impl Merged {
         let (container, laid) = filtered.over();
         let news = match laid
             .inserted(&Cancel::new())
-            .and_then(|inserted| listed_new(filtered, inserted))
+            .and_then(|inserted| listed_new(filtered, inserted, &Cancel::new()))
         {
             Ok(listed) => {
                 let counted = listed.into_iter().filter(|(_, is_kept)| !is_kept);

@@ -153,7 +153,7 @@ fn clearing_spares_what_is_open() {
     let copies = fs::read_dir(place.folders().copies).expect("a folder");
     let names = copies.flatten().map(|entry| entry.path());
     let locks = names.filter(|path| path.extension().is_some_and(|it| it == "lock"));
-    assert_eq!(locks.count(), 2, "a copy of standard input is gone");
+    assert_eq!(locks.count(), 3, "a copy that is open is gone");
     // Closed, it is needed no more.
     let hello = tab.ask("hello", json!({}));
     tab.ask("file.close", json!({ "file": hello["files"][1]["id"] }));

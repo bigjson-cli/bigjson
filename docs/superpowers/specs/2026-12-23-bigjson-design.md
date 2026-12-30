@@ -756,7 +756,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 - **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names"
 - **Start from the fields.** The dialog can write a first query from the field profile: `$.map(r => ({a: r.a, b: r.b}))`. For CSV and TSV without a query it does so by itself.
-- **Decision (owner):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
+- **Decision (owner):** a text cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, because spreadsheet programs can run such cells as formulas. A switch "Write texts as they are" turns it off.
 - The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there. `null` is an empty cell.
 - A table without a query takes the fields of the record itself from the sample of the profile. Above 1,000 fields it is refused. The page and the command say that a rare field can be missing.
 - **Decision (owner):** CSV lines end with `\r\n`, as RFC 4180 says, and TSV lines with `\n`. A switch "For Excel" adds the mark that Excel needs to read UTF-8.
@@ -787,7 +787,7 @@ The export dialog gets a field for the query, of several lines. It colors the te
 - Ctrl+C ends with code 1 and leaves no file. A signal that comes after the new file has its name ends with code 1 and leaves a complete file; bigjson says so.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
 - Progress and the closing sentence ("Exported 1,204 records. Left out 3 broken records.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
-- Exit code 1: the file cannot be read or written, or a JSON document breaks off in the middle; what stands before that place is written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
+- Exit code 1: the file cannot be read or written, also when a document breaks off before all that was asked for was there. What was there is written, and the sentence says where the document breaks off. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
 - The page and the command line write the same bytes for the same file, filter, query and settings.
 
 ### Protocol
@@ -1151,7 +1151,7 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
 4. No match: the dialog asks for the path, or offers "Open a copy". The page then copies the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
-**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`, which also deletes exports that wait for their download. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`, which also deletes exports that wait for their download. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. A copy that is open in a bigjson is deleted by no other one, neither for its age nor with `--clear-cache`: it has a lock as that of standard input does (below). The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
 
 The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
 

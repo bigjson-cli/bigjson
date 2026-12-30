@@ -15,7 +15,6 @@ use bigjson_core::container::Container;
 use bigjson_core::error::Error;
 use bigjson_core::kind;
 use bigjson_core::limits::{CURRENT_SPLICES_MAX, PENDING_MAX_BYTES, TOUCHED_IDS_MAX};
-use bigjson_core::overlay::Laid;
 use bigjson_core::overlay::changes::{Applied, Changes, Overlay, Place, Refused, Step};
 use bigjson_text::{Text, editing};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -216,13 +215,6 @@ impl File {
         let mut now = lock(&self.pending.now);
         now.rev = now.rev.max(rev);
         now.first_rev = now.rev;
-    }
-
-    /// The changes over a container of this file, and the `rev` that they belong to.
-    #[allow(dead_code, reason = "a seam: package p can call it")]
-    pub(crate) fn laid(&self, track: &Arc<Track>) -> (Arc<dyn Laid>, u64) {
-        let PendingNow { overlay, rev, .. } = self.pending_now();
-        (overlay.over(&Self::place(track)), rev)
     }
 
     /// The container as the core names it.
@@ -725,9 +717,9 @@ mod tests {
         let now = file.pending_now();
         assert_eq!((now.count, now.rev), (0, 0));
         assert!(!now.is_undoable && !now.is_redoable && now.saving.is_none());
-        let (laid, rev) = file.laid(&file.root);
-        assert!(laid.is_empty());
-        assert_eq!(rev, 0);
+        let moment = place.files.moment(&file, &file.root);
+        assert!(moment.laid.is_empty());
+        assert_eq!(moment.rev, 0);
     }
 
     /// The old state goes on while the file is read again.

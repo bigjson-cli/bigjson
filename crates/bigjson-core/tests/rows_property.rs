@@ -310,8 +310,8 @@ fn search(
     inclusive: bool,
     parts: &[usize],
 ) -> Result<(), TestCaseError> {
-    let mut search =
-        RowSearch::new(view, from, direction(is_forward), inclusive).expect("the row is there");
+    let mut search = RowSearch::new(view, from, direction(is_forward), inclusive, &Cancel::new())
+        .expect("the row is there");
     for most in parts.iter().cycle().take(200) {
         let found = search.next(*most, &Cancel::new()).expect("it reads");
         border = check(expected, border, (is_forward, *most, inclusive), &found)?;

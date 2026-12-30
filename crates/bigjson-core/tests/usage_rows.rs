@@ -152,7 +152,8 @@ impl View {
         way: (Direction, bool),
         most: usize,
     ) -> Vec<String> {
-        let mut search = RowSearch::new(filtered, from, way.0, way.1).expect("a place");
+        let mut search =
+            RowSearch::new(filtered, from, way.0, way.1, &Cancel::new()).expect("a place");
         let rows = in_windows(from, way, |_, _| {
             let found = search.next(most, &Cancel::new()).expect("it reads");
             assert!(found.rows.len() <= most);
@@ -553,13 +554,21 @@ fn a_search_gives_what_is_listed() {
         after: Some(0),
         sequence: 99,
     };
-    let error = RowSearch::new(&filtered, RowPlace::New(gone), Forward, true).err();
+    let error = RowSearch::new(
+        &filtered,
+        RowPlace::New(gone),
+        Forward,
+        true,
+        &Cancel::new(),
+    )
+    .err();
     assert_eq!(error.expect("it is gone").code(), ErrorCode::BadId);
-    let mut search = RowSearch::new(&filtered, TOP, Forward, true).expect("a place");
+    let mut search =
+        RowSearch::new(&filtered, TOP, Forward, true, &Cancel::new()).expect("a place");
     let none = search.next(0, &Cancel::new()).expect("nothing is asked");
     assert_eq!((none.rows.len(), none.end), (0, End::More));
     let number = RowPlace::File(At::Number(1));
-    let error = RowSearch::new(&filtered, number, Forward, true).err();
+    let error = RowSearch::new(&filtered, number, Forward, true, &Cancel::new()).err();
     assert_eq!(
         error.expect("it takes no number").code(),
         ErrorCode::Internal
@@ -605,7 +614,8 @@ fn a_search_finds_new_records_at_the_start() {
         );
         // Nothing of the file lies before them, so nothing is tested for it.
         let from = RowPlace::New(second);
-        let search = RowSearch::new(&filtered, from, Backward, true).expect("a place");
+        let search =
+            RowSearch::new(&filtered, from, Backward, true, &Cancel::new()).expect("a place");
         assert_eq!(search.checked(), 0);
     }
 }
@@ -678,7 +688,8 @@ fn a_new_row_waits_for_the_records_before_it() {
     }
     let opens = Opens(gate);
 
-    let mut search = RowSearch::new(&filtered, TOP, Forward, true).expect("a place");
+    let mut search =
+        RowSearch::new(&filtered, TOP, Forward, true, &Cancel::new()).expect("a place");
     let started = Instant::now();
     let mut found = Vec::new();
     let mut next = |search: &mut RowSearch, is_enough: &dyn Fn(&[String], End) -> bool| {
@@ -778,7 +789,8 @@ fn a_search_goes_on_after_an_error() {
                 failing.asked.store(0, Ordering::SeqCst);
                 failing.fails.store(fails, Ordering::SeqCst);
                 let mut errors = 0;
-                let mut search = RowSearch::new(&filtered, from, direction, true).expect("a place");
+                let mut search = RowSearch::new(&filtered, from, direction, true, &Cancel::new())
+                    .expect("a place");
                 let rows = in_windows(from, (direction, true), |_, _| {
                     search.next(most, &Cancel::new()).unwrap_or_else(|error| {
                         assert_eq!(error.code(), ErrorCode::Changed);
@@ -936,6 +948,28 @@ fn new_records_that_cannot_be_read_are_an_error() {
     );
 }
 
+/// Testing the new records can take more than a second. Whoever has asked may be gone.
+#[test]
+fn a_search_ends_before_it_has_tested_the_new_records() {
+    let mut open = overlay_support::lines_of(Arc::new(b"{\"n\":1}\n".to_vec()));
+    let root = open.root();
+    open.new_record(&root, None, insert("0"));
+    let view = View::of(&open, &root);
+    // Nobody works for it, so they are tested on this thread.
+    let passes = Passes::new();
+    let filtered = view.filter(&passes, b'0');
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let begun = RowSearch::new(&filtered, TOP, Forward, true, &cancel);
+    let code = begun.err().map(|error| error.code());
+    assert_eq!(code, Some(ErrorCode::Cancelled));
+    // The next one is not stopped with it.
+    let mut search = RowSearch::new(&filtered, TOP, Forward, true, &Cancel::new());
+    let search = search.as_mut().expect("a place");
+    let found = search.next(1, &Cancel::new()).expect("it reads");
+    assert_eq!(found.rows.len(), 1);
+}
+
 /// A pass that cannot read whether there are new records ends, and does not count without them.
 #[test]
 fn a_pass_needs_the_new_records() {
@@ -951,7 +985,7 @@ fn a_pass_needs_the_new_records() {
     let filtered = view.filter(&passes, b'0');
     for _ in 0..2 {
         bytes.1.store(true, Ordering::SeqCst);
-        let begun = RowSearch::new(&filtered, TOP, Forward, true);
+        let begun = RowSearch::new(&filtered, TOP, Forward, true, &Cancel::new());
         assert_eq!(
             begun.err().map(|error| error.code()),
             Some(ErrorCode::Changed)
