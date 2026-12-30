@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::board::{Board, Checked, Said, Seen};
 use super::matches::Collector;
 use super::new::New;
+use super::notes::Notes;
 use super::past::{History, Past, PastNew};
 use super::{Answered, Candidate, RecordTest};
 use crate::cancel::Cancel;
@@ -102,6 +103,14 @@ struct Apart {
     differ: Collector,
 }
 
+/// What a thread needs for each record, kept for the next one.
+#[derive(Default)]
+struct Scratch {
+    text: Vec<u8>,
+    /// Those of the record that was looked at last. Empty when it does not count.
+    notes: Notes,
+}
+
 impl Apart {
     fn has(&self, position: u32) -> bool {
         self.touched.has(position) || self.differ.has(position)
@@ -192,6 +201,8 @@ impl Job {
             return Ok(Outcome::Same);
         }
         let mut board = Board::of(old);
+        // Without any, no old text is asked again.
+        let has_kinds = !old.kinds.is_empty();
         // Of these it is not known yet whether they matched.
         let mut asked = Collector::default();
         if !goes_on {
@@ -199,19 +210,26 @@ impl Job {
             asked = self.history.since(past.since, chunk, &self.cancel)?;
             asked.keep_only(&all);
         }
-        let mut buffer = Vec::new();
+        let mut scratch = Scratch::default();
         let mut one = |record: &Record, position: u32, given: Given<'_>| {
             if goes_on && board.has_matched(position) {
                 board.once.add(position);
             }
             let was_broken = board.asks_if_broken(position)
-                && self.was_broken(past.at, record, given, how, &mut buffer)?;
+                && self.was_broken(past.at, record, given, how, &mut scratch)?;
             board.take_out(position, record.start, was_broken);
-            let seen = self.look(&*self.laid, record, given, how, &mut buffer)?;
+            if has_kinds {
+                // Only its text tells which of the kinds are those of this record.
+                let laid = self.history.laid(past.at).ok_or(Error::Fault)?;
+                self.look(&**laid, record, given, how, &mut scratch)?;
+                board.kinds.take_out(&scratch.notes)?;
+            }
+            let seen = self.look(&*self.laid, record, given, how, &mut scratch)?;
             board.put(position, record.start, seen);
+            board.kinds.add(&scratch.notes);
             if asked.has(position)
                 && !seen.matches()
-                && self.matched_at(past.since, record, given, how, &mut buffer)?
+                && self.matched_at(past.since, record, given, how, &mut scratch)?
             {
                 board.once.add(position);
             }
@@ -288,7 +306,7 @@ impl Job {
         let mut last_end = None;
         // Most chunks have none, and this is asked for each record.
         let has_apart = apart.touched.count() > 0 || apart.differ.count() > 0;
-        let mut buffer = Vec::new();
+        let mut scratch = Scratch::default();
         let mut later = Vec::new();
         let records = self.container.walk(chunk, how, &mut |walked| {
             last_end = walked.record.text_end;
@@ -305,22 +323,20 @@ impl Job {
                     text: walked.text,
                 };
                 let record = (&walked.record, walked.position, given);
-                return self.look_apart(record, past, &apart, &mut board, how, &mut buffer);
+                return self.look_apart(record, past, &apart, &mut board, how, &mut scratch);
             }
             if self.is_passed_over(walked.text)? {
                 return Ok(());
             }
-            let said = self.ask(&candidate(
-                &walked.record,
-                walked.key.as_deref(),
-                walked.text,
-            ))?;
+            let candidate = candidate(&walked.record, walked.key.as_deref(), walked.text);
+            let said = self.ask(&candidate, &mut scratch.notes)?;
             board.add(walked.position, walked.record.start, said);
+            board.kinds.add(&scratch.notes);
             Ok(())
         })?;
         for (record, position) in later {
             let record = (&record, position, Given::Picked);
-            self.look_apart(record, past, &apart, &mut board, how, &mut buffer)?;
+            self.look_apart(record, past, &apart, &mut board, how, &mut scratch)?;
         }
         let is_open_ended = last_end.is_some_and(|last| last >= end);
         Ok(Checked {
@@ -366,17 +382,18 @@ impl Job {
         apart: &Apart,
         board: &mut Board,
         how: Walk<'_>,
-        buffer: &mut Vec<u8>,
+        scratch: &mut Scratch,
     ) -> Result<(), Error> {
         let seen = if apart.touched.has(position) {
-            self.look(&*self.laid, record, given, how, buffer)?
+            self.look(&*self.laid, record, given, how, scratch)?
         } else {
-            self.look_at_file(record, given, how, buffer)?
+            self.look_at_file(record, given, how, scratch)?
         };
         board.put(position, record.start, seen);
+        board.kinds.add(&scratch.notes);
         if !seen.matches()
             && apart.differ.has(position)
-            && self.matched_at(past.since, record, given, how, buffer)?
+            && self.matched_at(past.since, record, given, how, scratch)?
         {
             board.once.add(position);
         }
@@ -390,13 +407,13 @@ impl Job {
         record: &Record,
         given: Given<'_>,
         how: Walk<'_>,
-        buffer: &mut Vec<u8>,
+        scratch: &mut Scratch,
     ) -> Result<bool, Error> {
         // Without an entry it is the moment of the pass, and nothing differs then.
         let Some(laid) = self.history.laid(moment) else {
             return Err(Error::Fault);
         };
-        Ok(self.look(&**laid, record, given, how, buffer)?.matches())
+        Ok(self.look(&**laid, record, given, how, scratch)?.matches())
     }
 
     /// Whether the text that was counted is no valid JSON.
@@ -406,10 +423,11 @@ impl Job {
         record: &Record,
         given: Given<'_>,
         how: Walk<'_>,
-        buffer: &mut Vec<u8>,
+        scratch: &mut Scratch,
     ) -> Result<bool, Error> {
         let laid = self.history.laid(moment).ok_or(Error::Fault)?;
-        self.read(&**laid, record, given, how, buffer, |candidate, _| {
+        let text = &mut scratch.text;
+        self.read(&**laid, record, given, how, text, |candidate, _| {
             // One that was not read does not count as broken.
             let Some(text) = candidate.text else {
                 return Ok(false);
@@ -419,26 +437,31 @@ impl Job {
         })
     }
 
-    /// Tests a record as it looks with some pending changes.
+    /// Tests a record as it looks with some pending changes. What it notes is in `scratch`
+    /// afterwards.
     fn look(
         &self,
         laid: &dyn Laid,
         record: &Record,
         given: Given<'_>,
         how: Walk<'_>,
-        buffer: &mut Vec<u8>,
+        scratch: &mut Scratch,
     ) -> Result<Seen, Error> {
-        self.read(laid, record, given, how, buffer, |candidate, mark| {
+        let Scratch { text, notes } = scratch;
+        self.read(laid, record, given, how, text, |candidate, mark| {
+            let is_deleted = mark == Some(Mark::Deleted);
             // A text that a change has brought is never passed over.
             let said = if mark.is_none() && self.is_passed_over(candidate.text)? {
+                notes.clear();
                 Said::No
             } else {
-                self.ask(candidate)?
+                self.ask(candidate, notes)?
             };
-            Ok(Seen {
-                said,
-                is_deleted: mark == Some(Mark::Deleted),
-            })
+            if is_deleted {
+                // It is on the screen when it matches, and it does not count.
+                notes.clear();
+            }
+            Ok(Seen { said, is_deleted })
         })
     }
 
@@ -448,9 +471,9 @@ impl Job {
         record: &Record,
         given: Given<'_>,
         how: Walk<'_>,
-        buffer: &mut Vec<u8>,
+        scratch: &mut Scratch,
     ) -> Result<Seen, Error> {
-        self.look(&crate::overlay::Untouched, record, given, how, buffer)
+        self.look(&crate::overlay::Untouched, record, given, how, scratch)
     }
 
     /// Reads a record as it looks with some pending changes, and hands it on with its mark.
@@ -543,9 +566,16 @@ impl Job {
     /// Tests one record that is not passed over. All go through here: those of a chunk,
     /// those with changes, and those that are not in the file. Inlined, because a call for
     /// each record costs a pass with many matches about 3 in 100.
+    ///
+    /// `notes` are those of this record afterwards, whatever was in them.
     #[inline(always)]
-    pub(super) fn ask(&self, candidate: &Candidate<'_>) -> Result<Said, Error> {
-        let verdict = self.test.test(candidate, &self.cancel)?;
+    pub(super) fn ask(&self, candidate: &Candidate<'_>, notes: &mut Notes) -> Result<Said, Error> {
+        notes.clear();
+        let verdict = self.test.test_noting(candidate, &self.cancel, notes)?;
+        if notes.says_untested() {
+            notes.clear();
+            return Ok(Said::TooLarge);
+        }
         Ok(match (verdict.truth, candidate.text) {
             (Truth::True, text) => {
                 let is_valid = match (verdict.valid, text) {
@@ -599,7 +629,7 @@ impl Job {
             let start = answered.starts[in_memory(position)];
             board.add_match(position, start, !has_bit(&answered.valid, position));
         };
-        let mut buffer = Vec::new();
+        let mut scratch = Scratch::default();
         self.test_open(
             chunk,
             answered,
@@ -611,7 +641,7 @@ impl Job {
                     add(&mut board, position);
                 }
                 let record = (record, position, given);
-                self.look_apart(record, past, &apart, &mut board, how, &mut buffer)
+                self.look_apart(record, past, &apart, &mut board, how, &mut scratch)
             },
         )?;
         for position in known {

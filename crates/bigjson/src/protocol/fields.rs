@@ -272,4 +272,8 @@ pub struct SchemaInfer {
 pub struct SchemaInferAnswer {
     /// The text of the schema, indented.
     pub schema: String,
+    /// Fields were left out, because the text would be too long. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub partly: bool,
 }
