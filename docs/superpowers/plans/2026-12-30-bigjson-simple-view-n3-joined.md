@@ -41,3 +41,6 @@
 - `Cancel` stops the windows of all files that search, and calls `stopSeek` when the search waits for a view: there is no source then that says `stopped`. `Search on` calls `moved`.
 - A view is closed only when `needs` says no: the one that was used longest ago, never that of the open editor.
 - `End` in a document that is still being indexed waits, as `fraction` 1 does. The data view of one file goes to the last record that is known, and has to do so for the last file.
+- `isCounting` is true only for a file whose count will come. `Tallies.of` says "counting, 0" for ever for files behind the first 500 and when a tally is refused: these are not counting, or the list waits for good.
+- `Scroller.show` takes an id or a fraction. It needs a way to call `seekFile`, for when the file of the first row is taken out.
+- When every file has failed, scrolling brings nothing back, and a jump does. The message needs `Try again`, with the words that exist.

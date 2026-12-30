@@ -941,6 +941,28 @@ describe('jumps', () => {
     expect(found).toEqual(['f1/2']);
   });
 
+  it('of two answers to one search only the first counts', () => {
+    for (const isAtOnce of [true, false]) {
+      const list = listOf([0, 2, 2], (files) => {
+        for (const one of files) one.open();
+      });
+      list.world.run();
+      const first = source(list, 0);
+      const answers: (() => void)[] = [];
+      first.seek = (_from, _dir, found) => {
+        if (isAtOnce) found(null);
+        else answers.push(() => found(null));
+        answers.push(() => found(null));
+      };
+      const found: (string | null)[] = [];
+      list.joined.seek(TOP, 1, (key) => found.push(key));
+      for (const answer of answers) answer();
+      list.world.run();
+      expect(found).toEqual(['f1/0']);
+      expect(file(list, 1).seeks).toBe(1);
+    }
+  });
+
   it('nor does one to an old look ahead', () => {
     const list = listOf([3, 3]);
     list.find(TOP);

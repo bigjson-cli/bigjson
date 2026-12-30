@@ -122,7 +122,10 @@ class FailedRow implements Source {
   digits = (): number => 0;
 }
 
-/** Asks a source. Gives its answer when it comes at once; otherwise `later` gets it. */
+/**
+ * Asks a source. Gives its answer when it comes at once; otherwise `later` gets it. Only the first
+ * one counts: a second one would be taken for that of the next file.
+ */
 function ask(
   source: Source,
   from: WindowFrom,
@@ -132,8 +135,9 @@ function ask(
   let isNow = true;
   let answer: { id: RecordId | null } | undefined;
   source.seek(from, dir, (id) => {
-    if (isNow) answer = { id };
-    else later(id);
+    if (answer) return;
+    answer = { id };
+    if (!isNow) later(id);
   });
   isNow = false;
   return answer ? answer.id : 'later';
