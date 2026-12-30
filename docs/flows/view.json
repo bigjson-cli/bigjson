@@ -110,7 +110,7 @@
     {"from": "go-bad", "to": "go", "label": "Type again"},
     {"from": "go-wait", "to": "there", "label": "The index has reached it"},
     {"from": "go-wait", "to": "records", "label": "@common.cancel"},
-    {"from": "go-wait", "to": "records", "label": "Scroll, with one file in view"},
+    {"from": "go-wait", "to": "records", "label": "Scroll"},
     {"from": "look", "to": "levels", "label": "@view_bar.expand_levels"},
     {"from": "levels", "to": "records", "label": "@view_bar.collapse_all"},
     {"from": "phone", "to": "records", "label": "The name of a file closes the sidebar"}
