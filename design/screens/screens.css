@@ -378,16 +378,6 @@ kbd {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.files {
-  flex: none;
-  max-height: 45%;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
-}
 .close-listed {
   flex: none;
   margin: 6px 12px 0;
@@ -849,77 +839,6 @@ mark {
   display: none;
 }
 /* panels */
-.file {
-  position: relative;
-  height: 42px;
-}
-.file > .open {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0 12px;
-  text-align: left;
-}
-.file > .open:is(:focus-visible, [data-focus=visible]) {
-  outline-offset: -2px;
-}
-.file:is(:hover, [data-hover]) {
-  background: var(--bg-hover);
-}
-.file.active {
-  background: var(--bg-active);
-}
-.file.active::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--accent);
-}
-.file .name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.file .name span,
-.file .info {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file .info {
-  display: block;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.file:is(:hover, [data-hover]) .info,
-.file:is(:focus-within, :has([data-focus])) .info,
-.file:is(:hover, [data-hover]) .name,
-.file:is(:focus-within, :has([data-focus])) .name {
-  padding-right: 48px;
-}
-.file .row-button {
-  position: absolute;
-  top: 8px;
-  opacity: 0;
-}
-.file .more {
-  right: 32px;
-}
-.file .close {
-  right: 6px;
-}
-.file:is(:hover, [data-hover]) .row-button,
-.file:is(:focus-within, :has([data-focus])) .row-button {
-  opacity: 1;
-}
-.file .progress {
-  position: absolute;
-  inset: auto auto 0 0;
-  height: 2px;
-  background: var(--accent);
-}
 .field {
   display: flex;
   align-items: center;
@@ -1064,6 +983,223 @@ mark {
   border: 1px solid var(--warn);
   border-radius: 0 0 8px 8px;
   box-shadow: var(--shadow-float);
+}
+/* filelist */
+.file-list {
+  position: relative;
+  flex: none;
+  max-height: 55%;
+  padding-bottom: 6px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.file-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.file-list.one .file-head {
+  border-bottom: 0;
+}
+.head-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 6px;
+}
+.file-head h2 {
+  margin: 0;
+  padding: 10px 12px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.file-head .field-search {
+  display: block;
+  width: calc(100% - 24px);
+}
+.listed {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+.file-list li.listed {
+  scroll-margin-top: 96px;
+  content-visibility: auto;
+  contain-intrinsic-height: auto 58px;
+}
+.listed.missing,
+.file-list.one .listed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.listed:is(:hover, [data-hover]) {
+  background: var(--bg-hover);
+}
+.file-list li.listed.on {
+  background: var(--bg-active);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.tickbox {
+  display: grid;
+  place-items: center end;
+  padding-right: 6px;
+}
+.tick {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--border-field);
+  border-radius: 4px;
+  background: var(--bg-input);
+}
+.tick .i {
+  display: none;
+  width: 11px;
+  height: 11px;
+  color: var(--accent-fg);
+}
+.tickbox:is(:hover, [data-hover]) .tick {
+  border-color: var(--text);
+}
+.tickbox:is([aria-checked="true"], [aria-checked="mixed"]) .tick {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.tickbox[aria-checked="true"] .i {
+  display: block;
+}
+.tickbox[aria-checked="mixed"] .tick::after {
+  content: "";
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-fg);
+}
+.tickbox[aria-disabled="true"] {
+  cursor: default;
+}
+.tickbox[aria-disabled="true"][aria-checked="false"] .tick {
+  border-color: var(--border-strong);
+  background: none;
+}
+.pick {
+  min-width: 0;
+  min-height: 42px;
+  padding: 4px 10px 4px 4px;
+  color: var(--text-muted);
+  text-align: left;
+}
+.listed.missing .pick,
+.file-list.one .pick {
+  padding-left: 12px;
+}
+.all-files .tickbox,
+.all-files .pick {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+.all-files .pick {
+  color: var(--text);
+  font-weight: 600;
+}
+.listed.on:not(.nil) .pick {
+  color: var(--text);
+}
+.pick .name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pick .of-file,
+.pick small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pick small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+.listed:not(.nil) .matches {
+  color: var(--text);
+}
+.tickbox:is(:focus-visible, [data-focus=visible]),
+.pick:is(:focus-visible, [data-focus=visible]) {
+  outline-offset: -2px;
+}
+.missing .reason {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.missing .name,
+.missing .reason {
+  padding-right: 24px;
+}
+.pick .changed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 3px solid var(--modified);
+  border-radius: 50%;
+}
+.listed .row-button {
+  position: absolute;
+  top: 8px;
+  clip-path: inset(50%);
+}
+.listed .more {
+  right: 32px;
+}
+.listed .close {
+  right: 6px;
+}
+.listed.missing .row-button {
+  clip-path: none;
+}
+.listed.missing .more {
+  right: 6px;
+}
+.listed:is(:hover, [data-hover]) .row-button,
+.listed:is(:focus-within, :has([data-focus])) .row-button {
+  clip-path: none;
+}
+.file-list li.listed:is(:hover, [data-hover]) .pick,
+.file-list li.listed:is(:focus-within, :has([data-focus])) .pick {
+  padding-right: 58px;
+}
+.listed .progress {
+  position: absolute;
+  inset: auto auto 0 0;
+  height: 2px;
+  background: var(--accent);
+}
+@media (pointer: coarse) {
+  .listed {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .tickbox {
+    place-items: center;
+    padding-right: 0;
+  }
+  .listed .row-button {
+    clip-path: none;
+  }
+  .file-list li.listed .pick {
+    padding-right: 58px;
+  }
 }
 /* filter */
 .t-field,
@@ -1445,38 +1581,6 @@ button.example:is(:focus-visible, [data-focus=visible]) {
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
-}
-.file.missing {
-  height: auto;
-  min-height: 42px;
-}
-.file.missing .missing-open {
-  display: block;
-  width: 100%;
-  min-height: 42px;
-  padding: 3px 12px;
-  color: var(--text-muted);
-  text-align: left;
-}
-.file.missing .missing-open:is(:focus-visible, [data-focus=visible]) {
-  outline-offset: -2px;
-}
-.file.missing .name,
-.file.missing .reason {
-  display: block;
-  padding-right: 24px;
-}
-.file.missing .name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file.missing .reason {
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.file.missing .more {
-  opacity: 1;
 }
 .go-on {
   display: grid;
@@ -2205,13 +2309,6 @@ code.after {
   margin: 0;
   padding-left: 18px;
   overflow-wrap: anywhere;
-}
-.file .changed {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border: 3px solid var(--modified);
-  border-radius: 50%;
 }
 /* bulkedit */
 .bulk-form h3 {
