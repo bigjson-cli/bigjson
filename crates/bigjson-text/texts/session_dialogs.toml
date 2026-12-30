@@ -138,11 +138,6 @@ where = "before a session is deleted"
 one = "It also deletes {count:number} copy of piped data. There is no other copy."
 other = "It also deletes {count:number} copies of piped data. There is no other copy."
 
-[copies_maybe_of_pipe]
-kind = "warning"
-where = "the same"
-text = "It also deletes its copies. For piped data there is no other copy."
-
 [delete_title]
 kind = "question"
 text = "Delete {name}?"

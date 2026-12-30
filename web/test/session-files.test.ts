@@ -9,7 +9,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
-import { buildingText, indexEntry } from '../src/indexpanel.ts';
+import { buildingOf, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
 import * as indexPanelTexts from '../src/texts/index_panel.ts';
@@ -23,7 +23,7 @@ const openIndexes = vi.hoisted(() => vi.fn());
 vi.mock(import('../src/indexpanel.ts'), async (original) => ({
   ...(await original()),
   mountIndexes: () => ({ open: openIndexes, add: () => {} }),
-  buildingText: vi.fn(() => null),
+  buildingOf: vi.fn(() => null),
   indexEntry: vi.fn(() => null),
 }));
 
@@ -31,7 +31,7 @@ const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleF
 const pathOf = (sample: SampleFile) => sample.dir + sample.name;
 
 beforeEach(() => {
-  vi.mocked(buildingText).mockReturnValue(null);
+  vi.mocked(buildingOf).mockReturnValue(null);
   vi.mocked(indexEntry).mockReturnValue(null);
 });
 afterEach(() => {
@@ -769,21 +769,27 @@ describe.each([
   it('the row tells of an index', async () => {
     const { session } = await open({ samples: [events, orders] });
     // What is being built changes later: the rows are drawn again on the topic.
-    vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
+    vi.mocked(buildingOf).mockImplementation((file) =>
+      file.info.name === events.name
+        ? { text: indexPanelTexts.indexingPath('level', 40), percent: 40 }
+        : null,
     );
     session.emit('indexes');
     const row = rowOf(events.name);
     const info = () => row.querySelector('.info')?.textContent;
     expect(info()).toBe('JSONL · indexing level 40%');
     // Also on `index`, which is told of files that are not on the screen.
-    vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 70) : null,
+    vi.mocked(buildingOf).mockImplementation((file) =>
+      file.info.name === events.name
+        ? { text: indexPanelTexts.indexingPath('level', 70), percent: 70 }
+        : null,
     );
     session.emit('index');
     expect(info()).toBe('JSONL · indexing level 70%');
-    vi.mocked(buildingText).mockImplementation((_, file) =>
-      file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
+    vi.mocked(buildingOf).mockImplementation((file) =>
+      file.info.name === events.name
+        ? { text: indexPanelTexts.indexingPath('level', 40), percent: 40 }
+        : null,
     );
     session.emit('index');
     expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');

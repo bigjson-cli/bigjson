@@ -961,8 +961,8 @@ mod tests {
                 "The list orders in a.json was not found in time, so its place is not restored",
             ),
             (
-                sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),
-                "One, and the two. Switch, and lose both?",
+                sessions::and_unsaved("One", "s", &sessions::LOSE_BOTH, "Full"),
+                "One, and the session s cannot be saved: Full. Switch, and lose both?",
             ),
             (
                 sessions::same_name(1_000, "work"),

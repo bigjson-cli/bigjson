@@ -1559,6 +1559,10 @@ files: number,
  */
 first: Array<string>, 
 /**
+ * How many of its files came through a pipe: there is no other copy of these.
+ */
+piped: number, 
+/**
  * Everything in its folder, in bytes.
  */
 bytes: number, 

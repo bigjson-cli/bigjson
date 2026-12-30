@@ -38,8 +38,8 @@ use crate::protocol::{
     Stage, StageId,
 };
 use crate::saved_sessions::{
-    FileKey, FilePlace, Locked, NamedContainer, SavedFile, State, check_with_room, hold_view,
-    length_of,
+    FileKey, FilePlace, Locked, NamedContainer, NotSaved, SavedFile, State, check_with_room,
+    hold_view, length_of,
 };
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
@@ -703,7 +703,11 @@ impl Current {
     /// and that the state cannot be written, once until it can be again.
     pub fn write(&self) -> Vec<Failure> {
         let (mut told, failure) = self.write_now();
-        told.extend(failure.filter(|(_, is_new)| *is_new).map(|(it, _)| it));
+        told.extend(
+            failure
+                .filter(|(_, is_new)| *is_new)
+                .map(|(it, _)| it.into()),
+        );
         told
     }
 
@@ -712,8 +716,8 @@ impl Current {
     ///
     /// # Errors
     ///
-    /// `write_failed`, also when that was told before. It counts as told.
-    pub fn write_to_leave(&self, files: &Files) -> Result<(), Failure> {
+    /// Also when that was told before. It counts as told.
+    pub fn write_to_leave(&self, files: &Files) -> Result<(), NotSaved> {
         let (told, failure) = self.write_now();
         self.tell(files, &told);
         failure.map_or(Ok(()), |(failure, _)| Err(failure))
@@ -787,7 +791,7 @@ impl Current {
 
     /// What the user has to hear of, and why the state cannot be written, with whether
     /// that is new.
-    fn write_now(&self) -> (Vec<Failure>, Option<(Failure, bool)>) {
+    fn write_now(&self) -> (Vec<Failure>, Option<(NotSaved, bool)>) {
         let mut has_failed = lock(&self.writing);
         // Before the writing: a change that comes from here on is due anew.
         self.due.send_replace(None);

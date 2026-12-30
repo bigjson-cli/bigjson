@@ -170,14 +170,17 @@ export function indexEntry(session: Session, path: string): HTMLElement | null {
   );
 }
 
-/** `indexing level 40%` for the row of a file. `null` when nothing is being built. */
-export function buildingText(_session: Session, file: FileTab): Text | null {
+/** `indexing level 40%` for the row of a file, and the 40. `null` when nothing is being built. */
+export function buildingOf(file: FileTab): { text: Text; percent: number } | null {
   // The index of the records comes first.
   if (file.indexed < 1) return null;
   const places: Place[] = [file.place, ...file.places];
   for (const place of places) {
     const field = place.indexes?.fields.find(({ state }) => state === 'building');
-    if (field) return texts.indexingPath(field.path, percent(field.share));
+    if (field) {
+      const built = percent(field.share);
+      return { text: texts.indexingPath(field.path, built), percent: built };
+    }
   }
   return null;
 }

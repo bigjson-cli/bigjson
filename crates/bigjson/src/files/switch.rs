@@ -30,11 +30,13 @@ use crate::pipe::Place;
 use crate::protocol::{
     ErrorCode, HistoryEntry, MissingFile, OpenSession, SessionPlace, SessionView,
 };
-use crate::saved_sessions::{FileKey, FilePlace, NamedContainer, Origin, SavedFile, State};
+use crate::saved_sessions::{
+    FileKey, FilePlace, NamedContainer, NotSaved, Origin, SavedFile, State,
+};
 use crate::session::saved::Current;
 pub(crate) use loss::{Changed, Loss, NotLeft};
 
-use loss::OpenNow;
+use loss::{OpenNow, Unsaved};
 
 mod loss;
 
@@ -239,14 +241,12 @@ impl Files {
     }
 
     /// Writes the open session, as long as it is still open and the user can say no, and says
-    /// why that fails: "session a cannot be saved: …". What has changed since it was written
-    /// last would be lost.
-    fn unsaved(&self) -> Option<String> {
+    /// why that fails. What has changed since it was written last would be lost.
+    fn unsaved(&self) -> Option<Unsaved> {
         let current = self.current()?;
-        let failure = current.write_to_leave(self).err()?;
-        let this = sessions::the_session_named(&current.locked().state().name);
-        let begins = sessions::THE_SESSION.as_str();
-        Some(failure.message.replacen(begins, this.as_str(), 1))
+        let NotSaved { reason } = current.write_to_leave(self).err()?;
+        let name = current.locked().state().name;
+        Some(Unsaved { name, reason })
     }
 
     /// The last of a session: its state is written, and then what has grown is saved. Its
@@ -332,7 +332,7 @@ impl Files {
             }
             // On the disk before the one of before is let go.
             making.fill(next, &plan);
-            next.locked().write()?;
+            next.locked().write().map_err(Failure::from)?;
             // What has no room is told when it is the last word.
             next.locked().refused();
             if let Some(left) = self.current() {

@@ -41,7 +41,7 @@ use bigjson_text::{Text, sessions};
 use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
-pub(crate) use self::content::{check_with_room, hold_view, length_of};
+pub(crate) use self::content::{NotSaved, check_with_room, hold_view, length_of};
 use self::disk::Disk;
 use self::lock::{Lock, Share, TryLock};
 pub(crate) use self::locked::Locked;
@@ -311,7 +311,8 @@ impl SavedSessions {
         let max = self.settings.state_max;
         let fitted = content.fitted(self.context(&copies), max)?;
         let line = fitted.with_all_files()?.line;
-        write_state(&self.settings, &folder, &line, &session_seal(&secret, id))
+        let written = write_state(&self.settings, &folder, &line, &session_seal(&secret, id));
+        Ok(written?)
     }
 
     /// Makes a session with the same files, filters, places, copies and indexed fields,
@@ -797,11 +798,13 @@ impl SavedSessions {
                 let files = &content.state.files;
                 let copies = folder.join(COPIES);
                 let first = files.iter().take(FIRST_FILES);
+                let piped = files.iter().filter(|file| file.origin == Origin::Pipe);
                 SessionInfo {
                     name: content.state.name,
                     state,
                     files: files.len() as u64,
                     first: first.map(|file| shown_name(file, &copies)).collect(),
+                    piped: piped.count() as u64,
                     bytes: 0,
                     used_at: content.used_at,
                     id,
@@ -818,6 +821,7 @@ impl SavedSessions {
                     state: SessionState::Damaged,
                     files: 0,
                     first: Vec::new(),
+                    piped: 0,
                     bytes: 0,
                     used_at,
                     id,

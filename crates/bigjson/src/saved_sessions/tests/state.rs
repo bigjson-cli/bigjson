@@ -800,7 +800,10 @@ fn a_full_state_drops_the_oldest() {
     });
     let full = locked.state();
     assert_eq!((full.files.len(), full.view.places.is_empty()), (1, false));
-    assert_eq!(code(locked.write()), Some(ErrorCode::WriteFailed));
+    assert_eq!(
+        code(locked.write().map_err(Failure::from)),
+        Some(ErrorCode::WriteFailed)
+    );
     // Nothing is lost in memory either: the user can take the star away.
     assert_eq!(locked.state(), full);
     assert_eq!(locked.refused(), []);
@@ -877,7 +880,7 @@ fn queries_go_before_files_when_the_state_is_full() {
     // Queries with a star alone: nothing is written, and nothing is lost in memory.
     locked.change(|state| state.queries = vec![filter("s".repeat(20_000), true)]);
     let full = locked.state();
-    let failure = locked.write().expect_err("it has no room");
+    let failure = Failure::from(locked.write().expect_err("it has no room"));
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,
@@ -1501,7 +1504,7 @@ fn a_state_that_cannot_be_written_is_tried_again() {
     let locked = sessions.create("a", State::default()).expect("a session");
     locked.change(|state| state.history.push(filter("a", false)));
     works.store(false, std::sync::atomic::Ordering::Relaxed);
-    let failure = locked.write().expect_err("it cannot be written");
+    let failure = Failure::from(locked.write().expect_err("it cannot be written"));
     assert_eq!(failure.code, ErrorCode::WriteFailed);
     assert_eq!(
         failure.message,

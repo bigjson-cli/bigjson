@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// reason: an object
 pub static AN_OBJECT: Text = Text::fixed("an object");
 
-/// warning: {first}, and the {unsaved}. {question:text}
-pub fn and_unsaved(first: impl Display, question: &Text, unsaved: impl Display) -> Text { Text::made(format!("{first}, and the {unsaved}. {question}")) }
+/// warning: {first}, and the session {name} cannot be saved: {reason:system}. {question:text}
+pub fn and_unsaved(first: impl Display, name: impl Display, question: &Text, reason: impl Display) -> Text { Text::made(format!("{first}, and the session {name} cannot be saved: {reason}. {question}")) }
 
 /// error: Another session was opened
 pub static ANOTHER_OPENED: Text = Text::fixed("Another session was opened");
@@ -218,12 +218,6 @@ pub fn state_too_large(max: u64) -> Text { let max = format::bytes(max); Text::m
 /// error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.
 pub static STILL_HELD: Text = Text::fixed("This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.");
 
-/// label: The session
-pub static THE_SESSION: Text = Text::fixed("The session");
-
-/// part: session {name}
-pub fn the_session_named(name: impl Display) -> Text { Text::made(format!("session {name}")) }
-
 /// reason: a session has at most {max:file}
 pub fn too_many_files(max: u64) -> Text { let max = format::counted(max, "file", "files"); Text::made(format!("a session has at most {max}")) }
 
@@ -233,8 +227,8 @@ pub static TOO_MANY_REQUESTS: Text = Text::fixed("Too many requests of this tab 
 /// reason: it has more than {max:number} values
 pub fn too_many_values(max: u64) -> Text { let max = format::number(max); Text::made(format!("it has more than {max} values")) }
 
-/// question: The {unsaved}. Switch and lose what changed?
-pub fn unsaved_switch(unsaved: impl Display) -> Text { Text::made(format!("The {unsaved}. Switch and lose what changed?")) }
+/// question: The session {name} cannot be saved: {reason:system}. Switch and lose what changed?
+pub fn unsaved_switch(name: impl Display, reason: impl Display) -> Text { Text::made(format!("The session {name} cannot be saved: {reason}. Switch and lose what changed?")) }
 
 /// part: now
 pub static USED_NOW: Text = Text::fixed("now");

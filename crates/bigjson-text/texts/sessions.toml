@@ -275,11 +275,11 @@ text = "Continue without it, and lose what changed?"
 [and_unsaved]
 kind = "warning"
 where = "the question before a switch when the open session cannot be written either"
-text = "{first}, and the {unsaved}. {question:text}"
+text = "{first}, and the session {name} cannot be saved: {reason:system}. {question:text}"
 
 [unsaved_switch]
 kind = "question"
-text = "The {unsaved}. Switch and lose what changed?"
+text = "The session {name} cannot be saved: {reason:system}. Switch and lose what changed?"
 
 [export_running]
 kind = "question"
@@ -296,16 +296,6 @@ text = "The piped data is in no session. Delete it and switch?"
 [data_still_coming]
 kind = "question"
 text = "Piped data is still arriving. Save without it?"
-
-[the_session]
-kind = "label"
-where = "how the sentence of a session that cannot be saved begins"
-text = "The session"
-
-[the_session_named]
-kind = "part"
-where = "in the question before a switch, in the place of `The session`"
-text = "session {name}"
 
 [no_folder_for_copies]
 kind = "error"

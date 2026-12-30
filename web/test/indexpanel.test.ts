@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
+import { buildingOf, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import { data, type Text } from '../src/text.ts';
@@ -871,14 +871,15 @@ describe.each([
     // The index of the records comes first.
     await until(() => session.indexes !== null, 'the indexes');
     expect(file.indexed).toBeLessThan(1);
-    expect(buildingText(session, file)).toBeNull();
+    expect(buildingOf(file)).toBeNull();
     while (file.indexed < 1) {
       step.next();
       await settle();
     }
     push([field('level', 'building'), field('user', 'building', { share: 0.9 })]);
-    await until(() => buildingText(session, file) === texts.indexingPath('level', 40), 'the text');
+    await until(() => buildingOf(file) !== null, 'the text');
+    expect(buildingOf(file)).toEqual({ text: texts.indexingPath('level', 40), percent: 40 });
     push([field('level', 'ready')]);
-    await until(() => buildingText(session, file) === null, 'none');
+    await until(() => buildingOf(file) === null, 'none');
   });
 });

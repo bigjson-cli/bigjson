@@ -7,8 +7,8 @@ import { made, type Text } from '../text.ts';
 /** reason: an object */
 export const anObject: Text = /* @__PURE__ */ made(`an object`);
 
-/** warning: {first}, and the {unsaved}. {question:text} */
-export const andUnsaved = (first: string, question: Text, unsaved: string): Text => made(`${first}, and the ${unsaved}. ${question}`);
+/** warning: {first}, and the session {name} cannot be saved: {reason:system}. {question:text} */
+export const andUnsaved = (first: string, name: string, question: Text, reason: string): Text => made(`${first}, and the session ${name} cannot be saved: ${reason}. ${question}`);
 
 /** error: Another session was opened */
 export const anotherOpened: Text = /* @__PURE__ */ made(`Another session was opened`);
@@ -214,12 +214,6 @@ export const stateTooLarge = (max: number): Text => made(`its state has more tha
 /** error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment. */
 export const stillHeld: Text = /* @__PURE__ */ made(`This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.`);
 
-/** label: The session */
-export const theSession: Text = /* @__PURE__ */ made(`The session`);
-
-/** part: session {name} */
-export const theSessionNamed = (name: string): Text => made(`session ${name}`);
-
 /** reason: a session has at most {max:file} */
 export const tooManyFiles = (max: number): Text => made(`a session has at most ${plural(max, 'file', 'files')}`);
 
@@ -229,8 +223,8 @@ export const tooManyRequests: Text = /* @__PURE__ */ made(`Too many requests of 
 /** reason: it has more than {max:number} values */
 export const tooManyValues = (max: number): Text => made(`it has more than ${formatCount(max)} values`);
 
-/** question: The {unsaved}. Switch and lose what changed? */
-export const unsavedSwitch = (unsaved: string): Text => made(`The ${unsaved}. Switch and lose what changed?`);
+/** question: The session {name} cannot be saved: {reason:system}. Switch and lose what changed? */
+export const unsavedSwitch = (name: string, reason: string): Text => made(`The session ${name} cannot be saved: ${reason}. Switch and lose what changed?`);
 
 /** part: now */
 export const usedNow: Text = /* @__PURE__ */ made(`now`);
