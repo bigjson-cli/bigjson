@@ -398,9 +398,9 @@ fn a_list_inside_a_document() {
     );
     place.write("a.jsonl", "{\"orders\":[1]}\n");
     for (path, expected, said) in [
-        ("orders", "{\"id\": 1}\n", "Wrote 1 record."),
-        ("data.orders", "2\n3\n", "Wrote 2 records."),
-        (".\"a.b\"", "4\n", "Wrote 1 record."),
+        ("orders", "{\"id\": 1}\n", "Exported 1 record"),
+        ("data.orders", "2\n3\n", "Exported 2 records"),
+        (".\"a.b\"", "4\n", "Exported 1 record"),
     ] {
         let ended = export(&place, &["a.json", "--in", path]);
         assert_eq!(ended.done(said), expected, "{path}");
@@ -1216,18 +1216,18 @@ fn standard_input_is_exported() {
     let place = Place::new();
     let copies = place.folders().copies;
     for (input, args, expected, said) in [
-        ("1\n[2]\n", &[][..], "1\n[2]\n", "Wrote 2 records."),
-        ("[1,\n2]", &[], "1\n2\n", "Wrote 2 records."),
-        ("[1,2]\n[3]", &[], "[1,2]\n[3]\n", "Wrote 2 records."),
-        ("[1,2]", &["--as", "jsonl"], "[1,2]\n", "Wrote 1 record."),
+        ("1\n[2]\n", &[][..], "1\n[2]\n", "Exported 2 records"),
+        ("[1,\n2]", &[], "1\n2\n", "Exported 2 records"),
+        ("[1,2]\n[3]", &[], "[1,2]\n[3]\n", "Exported 2 records"),
+        ("[1,2]", &["--as", "jsonl"], "[1,2]\n", "Exported 1 record"),
         (
             "{\"a\":[1,2]}",
             &["--in", "a", "--filter", ". > 1"],
             "2\n",
             exporting::wrote(1).as_str(),
         ),
-        ("", &[], "", "Wrote 0 records."),
-        ("", &["--format", "json"], "[]\n", "Wrote 0 records."),
+        ("", &[], "", "Exported 0 records"),
+        ("", &["--format", "json"], "[]\n", "Exported 0 records"),
         (
             "",
             &["--query", "$.map(r => ({a: r.a}))", "--format", "csv"],
@@ -1581,14 +1581,14 @@ fn progress_on_a_terminal() {
     let said = ended.out();
     assert_eq!(ended.code, Some(0));
     assert!(said.starts_with("\rExporting "), "{said:?}");
-    let wiped = format!("\r{}\rWrote 300,000 records.\r\n", " ".repeat(14));
+    let wiped = format!("\r{}\rExported 300,000 records\r\n", " ".repeat(14));
     assert!(said.ends_with(&wiped), "{said:?}");
     // The records would stand between the numbers.
     let line = "exec \"$BIGJSON\" export a.jsonl --filter 'n < 3'";
     let ended = on_a_terminal(&place, line).expect("it was there").end();
     assert_eq!(
         ended.out(),
-        "{\"n\":1}\r\n{\"n\":2}\r\nWrote 2 records.\r\n"
+        "{\"n\":1}\r\n{\"n\":2}\r\nExported 2 records\r\n"
     );
 }
 

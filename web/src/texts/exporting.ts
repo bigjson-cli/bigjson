@@ -22,7 +22,7 @@ export const downloadNotOffered = (reason: string): Text => made(`The download c
 /** error: The download cannot be written: {error:system} */
 export const downloadNotWritten = (error: string): Text => made(`The download cannot be written: ${error}`);
 
-/** label: download */
+/** part: download */
 export const fileName: Text = /* @__PURE__ */ made(`download`);
 
 /** reason: its folder is a link */
@@ -37,14 +37,14 @@ export const inName: Text = /* @__PURE__ */ made(`--in: name the list by the way
 /** error: --in: {given} leads to no list and no object in {name} */
 export const inNothing = (given: string, name: string): Text => made(`--in: ${given} leads to no list and no object in ${name}`);
 
-/** part: {count:number} broken one | {count:number} broken ones */
-export const leftBroken = (count: number): Text => count === 1 ? made(`${formatCount(count)} broken one`) : made(`${formatCount(count)} broken ones`);
+/** part: {count:number} broken record | {count:number} broken records */
+export const leftBroken = (count: number): Text => count === 1 ? made(`${formatCount(count)} broken record`) : made(`${formatCount(count)} broken records`);
 
-/** part: {count:number} that is too large or took too much work | {count:number} that are too large or took too much work */
-export const leftLarge = (count: number): Text => count === 1 ? made(`${formatCount(count)} that is too large or took too much work`) : made(`${formatCount(count)} that are too large or took too much work`);
+/** part: {count:record} that is too large or took too much work | {count:record} that are too large or took too much work */
+export const leftLarge = (count: number): Text => count === 1 ? made(`${plural(count, 'record', 'records')} that is too large or took too much work`) : made(`${plural(count, 'record', 'records')} that are too large or took too much work`);
 
-/** part: {count:number} that is too large or took too much work: it is record {first:number} | {count:number} that are too large or took too much work: the first is record {first:number} */
-export const leftLargeFrom = (count: number, first: number): Text => count === 1 ? made(`${formatCount(count)} that is too large or took too much work: it is record ${formatCount(first)}`) : made(`${formatCount(count)} that are too large or took too much work: the first is record ${formatCount(first)}`);
+/** part: {count:record} that is too large or took too much work: it is record {first:number} | {count:record} that are too large or took too much work: the first is record {first:number} */
+export const leftLargeFrom = (count: number, first: number): Text => count === 1 ? made(`${plural(count, 'record', 'records')} that is too large or took too much work: it is record ${formatCount(first)}`) : made(`${plural(count, 'record', 'records')} that are too large or took too much work: the first is record ${formatCount(first)}`);
 
 /** label: {name}.changes.json */
 export const nameChanges = (name: string): Text => made(`${name}.changes.json`);
@@ -67,20 +67,20 @@ export const notInFolder: Text = /* @__PURE__ */ made(`the file is not in its fo
 /** error: {option}: {name} is not UTF-8 text */
 export const notUtf8File = (name: string, option: string): Text => made(`${option}: ${name} is not UTF-8 text`);
 
-/** error: --out: the export goes to standard output without --out. A file of this name is given as ./- */
-export const outDash: Text = /* @__PURE__ */ made(`--out: the export goes to standard output without --out. A file of this name is given as ./-`);
+/** error: --out: leave it away to write to standard output, or give ./- for a file of this name */
+export const outDash: Text = /* @__PURE__ */ made(`--out: leave it away to write to standard output, or give ./- for a file of this name`);
 
 /** error: {name} is the file that is read. Choose another name. */
 export const outIsInput = (name: string): Text => made(`${name} is the file that is read. Choose another name.`);
 
-/** error: {name} leads to a file that has no name any more, so it cannot be replaced. */
-export const outNameless = (name: string): Text => made(`${name} leads to a file that has no name any more, so it cannot be replaced.`);
+/** error: {name} leads to a file that has no name any more, so it cannot be replaced */
+export const outNameless = (name: string): Text => made(`${name} leads to a file that has no name any more, so it cannot be replaced`);
 
 /** error: {name} leads to a file that has no name any more, so it cannot be replaced. To write to standard output, leave --out away. */
 export const outNamelessStdout = (name: string): Text => made(`${name} leads to a file that has no name any more, so it cannot be replaced. To write to standard output, leave --out away.`);
 
-/** error: {name} is not a regular file, so it cannot be replaced. */
-export const outNotRegular = (name: string): Text => made(`${name} is not a regular file, so it cannot be replaced.`);
+/** error: {name} is not a regular file, so it cannot be replaced */
+export const outNotRegular = (name: string): Text => made(`${name} is not a regular file, so it cannot be replaced`);
 
 /** error: {name} is not a regular file, so it cannot be replaced. To write to standard output, leave --out away. */
 export const outNotRegularStdout = (name: string): Text => made(`${name} is not a regular file, so it cannot be replaced. To write to standard output, leave --out away.`);
@@ -97,14 +97,14 @@ export const stdoutIsInput = (name: string): Text => made(`Standard output goes 
 /** reason: bigjson has stopped */
 export const stopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);
 
-/** status: Stopped, but the new file is complete. */
-export const stoppedComplete: Text = /* @__PURE__ */ made(`Stopped, but the new file is complete.`);
+/** status: Stopped, but the new file is complete */
+export const stoppedComplete: Text = /* @__PURE__ */ made(`Stopped, but the new file is complete`);
 
 /** status: Stopped. Nothing was written. */
 export const stoppedNothing: Text = /* @__PURE__ */ made(`Stopped. Nothing was written.`);
 
-/** status: Stopped. */
-export const stoppedUnsaid: Text = /* @__PURE__ */ made(`Stopped.`);
+/** status: Stopped */
+export const stoppedUnsaid: Text = /* @__PURE__ */ made(`Stopped`);
 
 /** error: {option}: This query is too long */
 export const tooLongQuery = (option: string): Text => made(`${option}: This query is too long`);
@@ -121,11 +121,11 @@ export const unreadableFile = (error: string, name: string, option: string): Tex
 /** error: This value is too long */
 export const valueTooLong: Text = /* @__PURE__ */ made(`This value is too long`);
 
-/** notification: Wrote {count:record}. */
-export const wrote = (count: number): Text => made(`Wrote ${plural(count, 'record', 'records')}.`);
+/** notification: Exported {count:record} */
+export const wrote = (count: number): Text => made(`Exported ${plural(count, 'record', 'records')}`);
 
-/** notification: Wrote {count:record}. Left out {left:text}. */
-export const wroteLeftOut = (count: number, left: Text): Text => made(`Wrote ${plural(count, 'record', 'records')}. Left out ${left}.`);
+/** notification: Exported {count:record}. Left out {left:text}. */
+export const wroteLeftOut = (count: number, left: Text): Text => made(`Exported ${plural(count, 'record', 'records')}. Left out ${left}.`);
 
-/** notification: Wrote {count:record}. Left out {broken:text} and {large:text}. */
-export const wroteLeftOutBoth = (broken: Text, count: number, large: Text): Text => made(`Wrote ${plural(count, 'record', 'records')}. Left out ${broken} and ${large}.`);
+/** notification: Exported {count:record}. Left out {broken:text} and {large:text}. */
+export const wroteLeftOutBoth = (broken: Text, count: number, large: Text): Text => made(`Exported ${plural(count, 'record', 'records')}. Left out ${broken} and ${large}.`);
