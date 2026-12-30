@@ -65,6 +65,22 @@ pub(crate) fn filter_bytes(text: &str, threads: usize) -> u64 {
     patterns.fold(own, u64::saturating_add)
 }
 
+/// The same for the search of the page: the core makes an expression of it, in any letter
+/// case, in which each character stands for itself.
+pub(crate) fn search_bytes(text: &str, threads: usize) -> u64 {
+    let mut pattern = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_ascii_punctuation() {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    if is_too_long(&pattern) {
+        return 0;
+    }
+    pattern_bytes(&pattern, "i", threads)
+}
+
 /// What stands before a place in the text of a condition, as far as it says what a
 /// `/` or a word at that place is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -785,6 +801,19 @@ mod tests {
         let words = vec!["a"; 20_000].join(" or ");
         let guessed = filter_bytes(&words, 4);
         assert!((20 * MIB..100 * MIB).contains(&guessed), "{guessed}");
+    }
+
+    #[test]
+    fn a_search_counts_as_its_characters() {
+        // As a filter it would be a heavy one.
+        let heavy = r"a matches /(\w{20}){20}/";
+        assert!(filter_bytes(heavy, 4) > 2 * search_bytes(heavy, 4));
+        assert_eq!(search_bytes("ab", 4), pattern_bytes("ab", "i", 4));
+        assert_eq!(search_bytes("a.*", 4), pattern_bytes(r"a\.\*", "i", 4));
+        let longer = search_bytes(&"x".repeat(1_000), 4) - search_bytes("x", 4);
+        assert!(longer >= 999 * CHARACTER_BYTES, "{longer}");
+        // The core refuses it before it reads it.
+        assert_eq!(search_bytes(&"x".repeat(MIB as usize), 4), 0);
     }
 
     #[test]
