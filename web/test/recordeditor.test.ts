@@ -248,7 +248,7 @@ describe('the status says what is wrong', () => {
     expect(page.apply().disabled).toBe(false);
   });
 
-  it('the first line of the message, 90 characters, without marks that turn the text', async () => {
+  it('the message on one line, 90 characters, without marks that turn the text', async () => {
     const page = await show();
     await page.openOn(0);
     vi.spyOn(JSON, 'parse').mockImplementation(() => {
@@ -259,12 +259,35 @@ describe('the status says what is wrong', () => {
     expect(message.length).toBe(91); // 90 and `…`
     expect(message.startsWith('\ufffd')).toBe(true);
     vi.mocked(JSON.parse).mockImplementation(() => {
-      throw new SyntaxError('first line\nsecond line');
+      throw new SyntaxError('"{\n  "a": x"... is no JSON');
     });
     await page.type('{{');
-    expect(page.status()).toBe('Not valid JSON: first line');
+    expect(page.status()).toBe('Not valid JSON: "{ "a": x"... is no JSON');
     vi.restoreAllMocks();
   });
+});
+
+it('it tells whether it has a text that was not applied', async () => {
+  const page = await show();
+  const file = page.session.active as FileTab;
+  const hasDraft = () => page.editor.hasDraft(file);
+  expect(hasDraft()).toBe(false);
+  await page.openOn(0);
+  const text = page.area().value;
+  expect(hasDraft()).toBe(false);
+  await page.type('{"n":7}');
+  expect(hasDraft()).toBe(true);
+  await page.type(text);
+  expect(hasDraft()).toBe(false);
+  // Another tab saves: the ids are others, and the draft is the same one.
+  await page.type('{"n":8}');
+  await page.fromOther({ kind: 'insert', container: [], after: null, text: '{"first":1}' });
+  await page.other.ask('save', { file: page.file });
+  await until(() => page.session.active?.pending.count === 0, 'the save');
+  await settle();
+  expect([page.area().value, hasDraft()]).toEqual(['{"n":8}', true]);
+  await page.type(text);
+  expect(hasDraft()).toBe(false);
 });
 
 describe('Esc and Cancel drop it', () => {
@@ -1279,6 +1302,59 @@ describe('a key gets a new name', () => {
     page.backend.release();
     await settle();
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('in an unfolded record it is told whether the member is still there', async () => {
+    for (const [text, said] of [
+      ['{"other":1}', editing.valueGone],
+      ['{"id":8}', recordEditor.nameLost],
+    ] as const) {
+      const page = await show();
+      page.session.foldAll(true, 9);
+      await until(() => page.rows().length > 5, 'the lines');
+      await settle();
+      const row = page.rows().findIndex((one) => one.textContent?.includes('"id": 7'));
+      const id = page.id(0);
+      await rename(page, 0, ['user', 'id'], row);
+      await page.fromOther({ kind: 'set', container: [], id, path: ['user'], text });
+      await until(() => popover() === null, 'no field');
+      expect(page.notices).toEqual([said]);
+    }
+  });
+
+  it('a long record that is short now is looked at as it is, and not as it was opened', async () => {
+    const page = await show([`{"level":"error","pad":"${'x'.repeat(20_000)}"}`, '{"n":1}']);
+    page.session.foldAll(true, 9);
+    await until(() => page.rows().length > 3, 'the lines');
+    await settle();
+    const id = page.id(0);
+    expect(page.session.place?.windows?.record(id)?.cut).toBe(true);
+    await rename(page, 0, ['level'], 1);
+    await page.fromOther({ kind: 'replace', container: [], id, text: '{"short":1}' });
+    await until(() => popover() === null, 'no field');
+    expect(page.notices).toEqual([editing.valueGone]);
+  });
+
+  it('a name that waits for the record says so', async () => {
+    const page = await show();
+    await rename(page, 0, ['level']);
+    const confirm = page.button('Rename', popover() as HTMLElement);
+    const isWaiting = () => [confirm.disabled, input().getAttribute('aria-busy')];
+    // Another tab has changed the file, and the record is not here again.
+    page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    await page.fromOther({ kind: 'set', container: [], id: page.id(1), path: ['n'], text: '500' });
+    await page.fromOther({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '12' });
+    const { rev } = page.session.active?.pending ?? { rev: 0 };
+    page.backend.push({
+      ...{ ev: 'changes.updated', file: page.file, rev: rev + 1, count: 1, undoable: true, redoable: false },
+      touched: [page.id(0)],
+    });
+    await enter(page, 'severity');
+    expect(isWaiting()).toEqual([true, 'true']);
+    expect(page.changes()).toEqual([]);
+    // Whoever types on has not confirmed that name.
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    expect(isWaiting()).toEqual([false, 'false']);
   });
 
   it('a refusal that nothing tells has a sentence of its own, never an older one', async () => {

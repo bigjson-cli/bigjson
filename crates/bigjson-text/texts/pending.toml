@@ -51,6 +51,16 @@ text = "Writing a new copy… {share:percent0}"
 kind = "notification"
 text = "Saved"
 
+[saved_without_draft]
+kind = "notification"
+where = "a save while the JSON editor has a text that was not applied"
+text = "Saved, but not the record that you are editing. Apply it and save again."
+
+[draft_not_saved]
+kind = "notification"
+where = "the same, when nothing else is pending"
+text = "Nothing is saved yet. First apply the record that you are editing."
+
 [saved_as]
 kind = "notification"
 text = "Saved as {file:apart}"
