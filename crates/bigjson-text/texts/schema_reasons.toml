@@ -1,0 +1,133 @@
+# What breaks the schema at one place of a record (Schema reference, section 8). It stands
+# beside the line of that place, so it does not name the place. `value`, `key` and the like
+# come cut, with their quotes and escapes, as the reference says.
+
+[nothing_allowed]
+kind = "reason"
+where = "beside a value under `false`, or under an empty `enum`"
+text = "nothing is allowed here"
+
+[wrong_type]
+kind = "reason"
+text = "expected {types}, got {actual}"
+
+# Between the types of the message above.
+[either]
+kind = "part"
+text = "{one} or {other}"
+
+[none_of]
+kind = "reason"
+where = "`enum`"
+text = "not one of {values}"
+
+[other_value]
+kind = "reason"
+where = "`const`"
+text = "expected {value}"
+
+[wrong_format]
+kind = "reason"
+text = "does not fit the format {name}"
+
+[too_short]
+kind = "reason"
+text = "shorter than {count:character}"
+
+[too_long]
+kind = "reason"
+text = "longer than {count:character}"
+
+[no_match]
+kind = "reason"
+text = "does not match the regular expression {expression}"
+
+[below_minimum]
+kind = "reason"
+text = "less than {number}"
+
+[at_most_minimum]
+kind = "reason"
+where = "`exclusiveMinimum`"
+text = "not more than {number}"
+
+[above_maximum]
+kind = "reason"
+text = "more than {number}"
+
+[at_least_maximum]
+kind = "reason"
+where = "`exclusiveMaximum`"
+text = "not less than {number}"
+
+[no_multiple]
+kind = "reason"
+text = "not a multiple of {number}"
+
+[too_few_items]
+kind = "reason"
+text = "fewer than {count:item}"
+
+[too_many_items]
+kind = "reason"
+text = "more than {count:item}"
+
+[same_items]
+kind = "reason"
+text = "two items are the same"
+
+[too_few_fit]
+kind = "reason"
+one = 'fewer than {count:item} fits "contains"'
+other = 'fewer than {count:item} fit "contains"'
+
+[too_many_fit]
+kind = "reason"
+one = 'more than {count:item} fits "contains"'
+other = 'more than {count:item} fit "contains"'
+
+[too_few_keys]
+kind = "reason"
+text = "fewer than {count:key}"
+
+[too_many_keys]
+kind = "reason"
+text = "more than {count:key}"
+
+[missing_key]
+kind = "reason"
+text = "missing key {key}"
+
+[missing_key_beside]
+kind = "reason"
+where = "`dependentRequired`"
+text = "missing key {key}, because there is the key {other}"
+
+[unexpected_key]
+kind = "reason"
+text = "unexpected key {key}"
+
+[unexpected_item]
+kind = "reason"
+text = "unexpected item"
+
+[key_not_allowed]
+kind = "reason"
+where = "`propertyNames`"
+text = "the key {key} is not allowed"
+
+[fits_none_of_any]
+kind = "reason"
+text = 'fits none of the schemas in "anyOf"'
+
+[fits_none_of_one]
+kind = "reason"
+text = 'fits none of the schemas in "oneOf"'
+
+[fits_several]
+kind = "reason"
+text = 'fits more than one of the schemas in "oneOf"'
+
+[fits_not]
+kind = "reason"
+text = 'fits the schema in "not"'

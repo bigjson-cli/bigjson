@@ -127,6 +127,17 @@ impl<'c> Watch<'c> {
     }
 }
 
+impl Watch<'_> {
+    /// How many units are left before a limit: 0 when they are spent, and `u64::MAX` when
+    /// there is no limit.
+    pub(crate) fn units_left(&self) -> u64 {
+        match self.kept_back.get() {
+            Some(kept_back) => self.left.get() as u64 + kept_back,
+            None => u64::MAX,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +219,28 @@ mod tests {
         assert!(super::super::equal(&text("a"), &text("a"), &watch));
         assert!(!super::super::equal(&text("a"), &text("a"), &watch));
         assert!(watch.is_spent());
+    }
+
+    #[test]
+    fn it_tells_how_much_is_left() {
+        let cancel = Cancel::new();
+        let units = 3 * UNITS as u64 + 5;
+        let watch = Watch::limited(&cancel, units);
+        assert_eq!(watch.units_left(), units);
+        for done in 1..=units {
+            assert!(watch.go_on(1));
+            assert_eq!(watch.units_left(), units - done);
+        }
+        assert!(!watch.go_on(1) && watch.is_spent());
+        assert_eq!(watch.units_left(), 0);
+
+        // Work that did not fit takes all that was left with it.
+        let watch = Watch::limited(&cancel, units);
+        assert!(!watch.go_on(units as usize + 1));
+        assert_eq!(watch.units_left(), 0);
+
+        let plain = Watch::new(&cancel);
+        assert!(plain.go_on(7));
+        assert_eq!(plain.units_left(), u64::MAX);
     }
 }
