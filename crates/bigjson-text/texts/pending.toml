@@ -298,6 +298,11 @@ kind = "warning"
 where = "above the records, when another program has changed the file"
 text = "This file changed on disk. Its pending changes cannot be applied to it."
 
+[dialog_closed]
+kind = "notification"
+where = "the dialog of a bulk change or an export was open while another tab saved the file"
+text = "The file was saved or read again. Open the dialog again."
+
 [late_changes]
 kind = "warning"
 where = "above the records, after a save"

@@ -220,6 +220,16 @@ const LABEL_SHOWN = 200;
  * The lines at the top of a dialog that say which records it is about: the stage, the filter of
  * the bar, or all records.
  */
+/**
+ * Says whether a place shows what it shows now, also in a view that was opened again: the file was
+ * saved or read again, and nobody has chosen another filter, stage or file.
+ */
+export function sameChoice(session: Session, place: Place): () => boolean {
+  const chosen = () => JSON.stringify([place.stage, place.filter?.text ?? null]);
+  const before = chosen();
+  return () => session.place === place && chosen() === before;
+}
+
 export function viewLines(place: Place): (HTMLElement | null)[] {
   const filter = place.filter?.text ?? '';
   /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
@@ -265,6 +275,7 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const { windows } = place;
+  const isSameChoice = sameChoice(session, place);
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
     value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
@@ -735,10 +746,16 @@ function openExport(session: Session, place: Place): void {
         close();
         return;
       }
-      showState();
-      refresh();
       const refused =
         error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
+      if (!isCurrent()) {
+        close();
+        const reason = reasonOf(refused, to === null);
+        if (reason) session.tell(reason);
+        return;
+      }
+      showState();
+      refresh();
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();
@@ -808,9 +825,12 @@ function openExport(session: Session, place: Place): void {
       showState();
       if (isTable() && !hasQuery() && place.profile !== asked.profile) refresh(true);
     }),
-    // What the dialog speaks of is not on screen any more.
+    // What the dialog speaks of is not on screen any more. An export that runs goes on when the
+    // file is saved, with the state that it began with. Whatever else ends it, the server tells.
     session.on('filter place files', () => {
-      if (!isCurrent()) close();
+      if (isCurrent() || (running && isSameChoice())) return;
+      close();
+      if (isSameChoice()) session.tell(pending.dialogClosed);
     }),
   ];
   showControls();

@@ -44,6 +44,9 @@ pub static CLOSE_WITHOUT_SAVING: Text = Text::fixed("Close without saving");
 /// warning: After the save, bigjson deletes its copy of the piped data
 pub static DELETES_COPY: Text = Text::fixed("After the save, bigjson deletes its copy of the piped data");
 
+/// notification: The file was saved or read again. Open the dialog again.
+pub static DIALOG_CLOSED: Text = Text::fixed("The file was saved or read again. Open the dialog again.");
+
 /// action: Discard all
 pub static DISCARD_ALL: Text = Text::fixed("Discard all");
 

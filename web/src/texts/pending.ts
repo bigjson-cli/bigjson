@@ -40,6 +40,9 @@ export const closeWithoutSaving: Text = /* @__PURE__ */ made(`Close without savi
 /** warning: After the save, bigjson deletes its copy of the piped data */
 export const deletesCopy: Text = /* @__PURE__ */ made(`After the save, bigjson deletes its copy of the piped data`);
 
+/** notification: The file was saved or read again. Open the dialog again. */
+export const dialogClosed: Text = /* @__PURE__ */ made(`The file was saved or read again. Open the dialog again.`);
+
 /** action: Discard all */
 export const discardAll: Text = /* @__PURE__ */ made(`Discard all`);
 

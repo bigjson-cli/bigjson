@@ -274,6 +274,43 @@ it('the result is told after the dialog has closed', async () => {
   );
 });
 
+it('an export that runs goes on when the file is saved, and a dialog without one says why it goes', async () => {
+  const { backend, click, dialogs, session, toast } = await exporting();
+  const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
+  backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+  await click(exportTexts.doExport);
+  const saved = { ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] };
+  const before = session.place?.windows;
+  backend.push(saved);
+  await until(() => session.place?.windows !== before && session.place?.windows != null, 'the new view');
+  await settle();
+  expect(dialogs()).toHaveLength(1);
+  expect(backend.count('cancel')).toBe(0);
+  const [request] = backend.requests('export');
+  backend.push({ re: request?.id, ...written });
+  await until(() => dialogs().length === 0, 'the end');
+  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl'));
+
+  // What ends it is told, although the records in the dialog are others now.
+  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
+  $('bulk-edit').click();
+  await click(exportTexts.doExport);
+  backend.push(saved);
+  await settle();
+  expect(backend.requests('export')).toHaveLength(2);
+  const second = backend.requests('export')[1];
+  backend.push({ re: second?.id, ev: 'error', code: 'write_failed', message: 'The reason' });
+  await until(() => dialogs().length === 0, 'the end of it');
+  expect(session.notice).toBe('The reason');
+
+  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
+  $('bulk-edit').click();
+  expect(dialogs()).toHaveLength(1);
+  backend.push(saved);
+  await until(() => dialogs().length === 0, 'the end of the dialog');
+  expect(session.notice).toBe(pending.dialogClosed);
+});
+
 it('an export can be stopped', async () => {
   const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
   const cancelled = failure('cancelled', common.requestStopped);

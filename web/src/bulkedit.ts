@@ -1,5 +1,5 @@
 // The menu `Bulk edit` and its four dialogs. The export dialog is in `bulk.ts`.
-import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines } from './bulk.ts';
+import { PREVIEW_AGAIN, PREVIEW_PAUSE, sameChoice, viewLines } from './bulk.ts';
 import { RequestError } from './client.ts';
 import { $ } from './dom.ts';
 import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
@@ -12,6 +12,7 @@ import { data, type Text, told } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
+import * as pending from './texts/pending.ts';
 
 type Kind = BulkAction['op'];
 
@@ -118,6 +119,7 @@ function sampleOf(kind: Kind, action: BulkAction, sample: BulkSample): HTMLEleme
 
 function openBulk(session: Session, place: Place, kind: Kind): void {
   const { windows } = place;
+  const isSameChoice = sameChoice(session, place);
   let isClosed = false;
   let isAdding = false;
   /** The server has refused the change itself. */
@@ -375,8 +377,12 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     session.on('profile', fieldNames),
     // What the dialog speaks of is not on screen any more.
     session.on('filter place files', () => {
-      if (session.place !== place || place.windows !== windows) dialog.close();
-      else render(); // a count that fails tells only this
+      if (session.place === place && place.windows === windows) {
+        render(); // a count that fails tells only this
+        return;
+      }
+      dialog.close();
+      if (isSameChoice()) session.tell(pending.dialogClosed);
     }),
   ];
   fieldNames();
