@@ -1,6 +1,8 @@
 //! How numbers, sizes, shares and times are written. `web/src/format.ts` does the same:
 //! the tests of both sides read `tests/values.json`.
 
+use crate::Text;
+
 /// 1204 -> "1,204".
 #[must_use]
 pub fn number(value: u64) -> String {
@@ -21,19 +23,37 @@ pub fn counted(value: u64, one: &str, other: &str) -> String {
     format!("{} {}", number(value), if value == 1 { one } else { other })
 }
 
-/// 1 KB has 1,000 bytes.
+/// 3000000 -> "3 MB", 41300000 -> "41.3 MB". 1 KB has 1,000 bytes.
 #[must_use]
 #[expect(clippy::cast_precision_loss, reason = "sizes are below 2^53")]
 pub fn bytes(value: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut size = value as f64;
     let mut unit = 0;
-    while size >= 1_000.0 && unit < units.len() - 1 {
+    // What would be written as 1000 is 1 of the next unit.
+    while size >= 999.5 && unit < units.len() - 1 {
         size /= 1_000.0;
         unit += 1;
     }
     let digits = usize::from(size < 100.0 && unit > 0);
-    format!("{} {}", fixed(size, digits), units[unit])
+    let written = fixed(size, digits);
+    let short = written.strip_suffix(".0").unwrap_or(&written);
+    format!("{short} {}", units[unit])
+}
+
+/// A size and its limit for one sentence. When both would read the same, they are written
+/// to the byte: "1,048,577 B" and "1,048,576 B".
+#[must_use]
+pub fn bytes_apart(one: u64, other: u64) -> (Text, Text) {
+    let is_same = one != other && bytes(one) == bytes(other);
+    let write = |value| {
+        Text::made(if is_same {
+            format!("{} B", number(value))
+        } else {
+            bytes(value)
+        })
+    };
+    (write(one), write(other))
 }
 
 /// 0.0312 -> "3.1%". Never rounds a rare share down to 0 or up to 100.

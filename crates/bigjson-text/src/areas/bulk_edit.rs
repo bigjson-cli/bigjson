@@ -89,8 +89,8 @@ pub static SET_FIELD: Text = Text::fixed("Set a field…");
 /// title: Set a field
 pub static SET_TITLE: Text = Text::fixed("Set a field");
 
-/// status: {count:number} record above 64 MiB stays as it is | {count:number} records above 64 MiB stay as they are
-pub fn too_large_stay(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} record above 64 MiB stays as it is")) } else { Text::made(format!("{count} records above 64 MiB stay as they are")) } }
+/// status: {count:number} record above {limit:bytes} stays as it is | {count:number} records above {limit:bytes} stay as they are
+pub fn too_large_stay(count: u64, limit: u64) -> Text { let is_one = count == 1; let count = format::number(count); let limit = format::bytes(limit); if is_one { Text::made(format!("{count} record above {limit} stays as it is")) } else { Text::made(format!("{count} records above {limit} stay as they are")) } }
 
 /// label: Value as JSON
 pub static VALUE_AS_JSON: Text = Text::fixed("Value as JSON");

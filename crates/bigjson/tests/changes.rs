@@ -303,7 +303,6 @@ fn every_refusal_has_its_code() {
     page.add(delete("22"));
     let large = format!("\"{}\"", "x".repeat(CHANGE_TEXT_MAX_BYTES as usize - 2));
     let too_large = format!("{large} ");
-    let one_more = CHANGE_TEXT_MAX_BYTES + 1;
     let not_json = editing::not_json(&bigjson_text::json::INCOMPLETE);
     let bad_id = |place: &str| files::bad_id(place).as_str().to_owned();
     let cases = [
@@ -352,9 +351,7 @@ fn every_refusal_has_its_code() {
         (
             set("0", json!(["n"]), &too_large),
             "too_large",
-            files::too_large(one_more, CHANGE_TEXT_MAX_BYTES)
-                .as_str()
-                .to_owned(),
+            "This is too large: 1,048,577 B. The limit is 1,048,576 B.".to_owned(),
         ),
     ];
     page.events();
@@ -434,10 +431,10 @@ fn too_many_places_are_no_bytes() {
     let large = format!("\"{}\"", "x".repeat(DUPLICATE_MAX_BYTES as usize - 1));
     let mut page = Page::new(&server, "b.jsonl", large);
     let error = page.refused(json!({ "kind": "duplicate", "container": [], "id": "0" }));
-    let sentence = files::too_large(DUPLICATE_MAX_BYTES + 1, DUPLICATE_MAX_BYTES);
+    let sentence = "This is too large: 16,777,217 B. The limit is 16,777,216 B.";
     assert_eq!(
         (&error["code"], error["message"].as_str()),
-        (&json!("too_large"), Some(text_of(&sentence)))
+        (&json!("too_large"), Some(sentence))
     );
 }
 

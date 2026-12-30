@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatBytes } from '../format.ts';
+import { formatBytes, formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** error: The connection to bigjson was lost during the copy */
@@ -46,8 +46,8 @@ export const openFile: Text = /* @__PURE__ */ made(`Open`);
 /** title: Opening the dropped file */
 export const openingDroppedFile: Text = /* @__PURE__ */ made(`Opening the dropped file`);
 
-/** title: Opening {count:plain} dropped files */
-export const openingDroppedFiles = (count: number): Text => made(`Opening ${count} dropped files`);
+/** title: Opening {count:number} dropped files */
+export const openingDroppedFiles = (count: number): Text => made(`Opening ${formatCount(count)} dropped files`);
 
 /** status: Opening {path}… */
 export const openingPath = (path: string): Text => made(`Opening ${path}…`);

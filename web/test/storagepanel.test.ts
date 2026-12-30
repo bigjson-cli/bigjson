@@ -118,19 +118,19 @@ describe.each([
     // The largest first.
     expect(stored().map(parts)).toEqual([
       ['api errors', 'open', storage.rowIndexes('1.2 GB'), storage.rowCopies('–')],
-      ['march import', '', storage.rowIndexes('96.0 MB'), storage.rowCopies('–')],
-      ['old audit', 'open elsewhere', storage.rowIndexes('–'), storage.rowCopies('4.0 MB')],
+      ['march import', '', storage.rowIndexes('96 MB'), storage.rowCopies('–')],
+      ['old audit', 'open elsewhere', storage.rowIndexes('–'), storage.rowCopies('4 MB')],
     ]);
     expect(body().querySelector('h3')?.textContent).toBe(`${storage.sessions}1.3 GB`);
     expect(outside()).toEqual([
       storage.unusedIndexes,
-      '96.0 MB',
+      '96 MB',
       storage.clear,
       storage.cacheWithoutSession,
       '310 MB',
       storage.clear,
       storage.copiesOutside,
-      '12.0 MB',
+      '12 MB',
       storage.clear,
     ]);
     expect(body().textContent).toContain(storage.fieldIndexes(50_000_000_000, 1_200_000_000));
@@ -305,11 +305,11 @@ describe.each([
     };
     session.emit('session');
     session.emit('session');
-    await until(() => outside()[4] === '3.0 MB', 'the newer one');
+    await until(() => outside()[4] === '3 MB', 'the newer one');
     backend.reply = () => undefined;
     backend.release();
     await settle();
-    expect(outside()[4]).toBe('3.0 MB');
+    expect(outside()[4]).toBe('3 MB');
   });
 
   it('clearing by keyboard keeps the focus in the dialog', async () => {

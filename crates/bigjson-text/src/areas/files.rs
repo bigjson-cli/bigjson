@@ -44,8 +44,8 @@ pub fn is_folder(path: impl Display) -> Text { Text::made(format!("{path} is a f
 /// reason: it leads to something that has no name
 pub static LEADS_TO_NO_NAME: Text = Text::fixed("it leads to something that has no name");
 
-/// error: The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.
-pub fn left_out(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("The system lets bigjson open no more files, so {count} of them was left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } else { Text::made(format!("The system lets bigjson open no more files, so {count} of them were left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } }
+/// error: The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.
+pub fn left_out(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("The system lets bigjson open no more files, so {count} of them was left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } else { Text::made(format!("The system lets bigjson open no more files, so {count} of them were left out. On macOS and Linux, \"ulimit -n\" with a higher number before the start allows more.")) } }
 
 /// error: Not opened: a link leads out of the project now
 pub static LINK_LEADS_OUT: Text = Text::fixed("Not opened: a link leads out of the project now");
@@ -98,8 +98,8 @@ pub static STOPPED: Text = Text::fixed("The request was stopped");
 /// error: This tab is not open
 pub static TAB_NOT_OPEN: Text = Text::fixed("This tab is not open");
 
-/// error: This is too large: {bytes:bytes}. The limit is {limit:bytes}.
-pub fn too_large(bytes: u64, limit: u64) -> Text { let bytes = format::bytes(bytes); let limit = format::bytes(limit); Text::made(format!("This is too large: {bytes}. The limit is {limit}.")) }
+/// error: This is too large: {bytes:text}. The limit is {limit:text}.
+pub fn too_large(bytes: &Text, limit: &Text) -> Text { Text::made(format!("This is too large: {bytes}. The limit is {limit}.")) }
 
 /// error: Too many lists are open in this tab. Close some files.
 pub static TOO_MANY_VIEWS: Text = Text::fixed("Too many lists are open in this tab. Close some files.");

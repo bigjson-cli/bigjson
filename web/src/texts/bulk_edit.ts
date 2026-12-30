@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount, plural } from '../format.ts';
+import { formatBytes, formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** action: Add to pending changes */
@@ -85,8 +85,8 @@ export const setField: Text = /* @__PURE__ */ made(`Set a field…`);
 /** title: Set a field */
 export const setTitle: Text = /* @__PURE__ */ made(`Set a field`);
 
-/** status: {count:number} record above 64 MiB stays as it is | {count:number} records above 64 MiB stay as they are */
-export const tooLargeStay = (count: number): Text => count === 1 ? made(`${formatCount(count)} record above 64 MiB stays as it is`) : made(`${formatCount(count)} records above 64 MiB stay as they are`);
+/** status: {count:number} record above {limit:bytes} stays as it is | {count:number} records above {limit:bytes} stay as they are */
+export const tooLargeStay = (count: number, limit: number): Text => count === 1 ? made(`${formatCount(count)} record above ${formatBytes(limit)} stays as it is`) : made(`${formatCount(count)} records above ${formatBytes(limit)} stay as they are`);
 
 /** label: Value as JSON */
 export const valueAsJson: Text = /* @__PURE__ */ made(`Value as JSON`);

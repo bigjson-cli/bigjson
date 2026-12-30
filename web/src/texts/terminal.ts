@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** part: a link */
@@ -150,14 +151,14 @@ export const missingNone: Text = /* @__PURE__ */ made(`a value is required for '
 /** reason: give omit or JSON, such as null */
 export const missingWants: Text = /* @__PURE__ */ made(`give omit or JSON, such as null`);
 
-/** status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all. */
-export const moreProblems = (count: number): Text => count === 1 ? made(`${count} more problem. The terminal names them all.`) : made(`${count} more problems. The terminal names them all.`);
+/** status: {count:number} more problem. The terminal names them all. | {count:number} more problems. The terminal names them all. */
+export const moreProblems = (count: number): Text => count === 1 ? made(`${formatCount(count)} more problem. The terminal names them all.`) : made(`${formatCount(count)} more problems. The terminal names them all.`);
 
-/** status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all. */
-export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${count} more problem at the start. The terminal names them all.`) : made(`${count} more problems at the start. The terminal names them all.`);
+/** status: {count:number} more problem at the start. The terminal names them all. | {count:number} more problems at the start. The terminal names them all. */
+export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${formatCount(count)} more problem at the start. The terminal names them all.`) : made(`${formatCount(count)} more problems at the start. The terminal names them all.`);
 
-/** error: These are {count:plain} files. Add --yes to open more than {max:plain} at once. */
-export const needsYes = (count: number, max: number): Text => made(`These are ${count} files. Add --yes to open more than ${max} at once.`);
+/** error: These are {count:file}. Add --yes to open more than {max:number} at once. */
+export const needsYes = (count: number, max: number): Text => made(`These are ${plural(count, 'file', 'files')}. Add --yes to open more than ${formatCount(max)} at once.`);
 
 /** part: nothing in it is used or deleted, and dropped files cannot be copied */
 export const noCopies: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and dropped files cannot be copied`);
@@ -237,8 +238,8 @@ export const secretUnusable = (path: string, reason: string): Text => made(`The 
 /** error: bigjson has stopped */
 export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);
 
-/** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
-export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
+/** error: These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list. */
+export const tooManyFiles = (max: number): Text => made(`These are more than ${plural(max, 'file', 'files')}. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
 
 /** reason: "keep" has too many items */
 export const tooManyKeptIds: Text = /* @__PURE__ */ made(`"keep" has too many items`);

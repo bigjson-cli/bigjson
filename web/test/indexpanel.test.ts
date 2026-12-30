@@ -558,7 +558,7 @@ describe.each([
     const { panel, backend, session } = await page();
     panel.open();
     await until(() => inDrawer('.idx-usage').textContent !== '', 'the usage');
-    expect(inDrawer('.idx-usage').textContent).toMatch(new RegExp(`^${texts.used('50 GB', '.+')}$`));
+    expect(inDrawer('.idx-usage').textContent).toMatch(/^\S+ [KMG]?B of 50 GB used$/);
     const asked = backend.count('storage.get');
     typeField('level');
     press('Enter', input());
@@ -583,17 +583,17 @@ describe.each([
     const usage = () => inDrawer('.idx-usage').textContent;
     push([field('level', 'building', { bytes: 100_000_000 }), field('ts', 'building', { bytes: 0 })]);
     const asked = () => backend.count('storage.get');
-    await until(() => usage() === texts.used('50 GB', '2 GB'), 'the usage');
+    await until(() => usage() === texts.used(50e9, 2e9), 'the usage');
     const before = asked();
     push([
       field('level', 'building', { bytes: 400_000_000 }),
       field('ts', 'building', { bytes: 1_200_000_000 }),
     ]);
-    await until(() => usage() === texts.used('50 GB', '3.5 GB'), 'what was built since');
+    await until(() => usage() === texts.used(50e9, 3.5e9), 'what was built since');
     expect(asked()).toBe(before);
     // The end asks again, and that answer counts.
     push([field('level', 'ready', { bytes: 400_000_000 }), field('ts', 'ready', { bytes: 1_300_000_000 })]);
-    await until(() => asked() === before + 1 && usage() === texts.used('50 GB', '2 GB'), 'the answer');
+    await until(() => asked() === before + 1 && usage() === texts.used(50e9, 2e9), 'the answer');
   });
 
   it('every way leads on', async () => {
@@ -748,10 +748,10 @@ describe.each([
         ? { fieldIndexes: 2_000_000_000, fieldIndexesMax: 50_000_000_000 }
         : undefined;
     push([field('level', 'building')]);
-    await until(() => inDrawer('.idx-usage').textContent === texts.used('50 GB', '2 GB'), 'the newer one');
+    await until(() => inDrawer('.idx-usage').textContent === texts.used(50e9, 2e9), 'the newer one');
     backend.release();
     await settle();
-    expect(inDrawer('.idx-usage').textContent).toBe(texts.used('50 GB', '2 GB'));
+    expect(inDrawer('.idx-usage').textContent).toBe(texts.used(50e9, 2e9));
   });
 
   it('a narrow sidebar does not lie over the drawer', async () => {

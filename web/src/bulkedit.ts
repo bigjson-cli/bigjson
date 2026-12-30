@@ -5,6 +5,7 @@ import { $ } from './dom.ts';
 import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
 import type { Place } from './files.ts';
 import { togglePopover } from './layers.ts';
+import { TESTED_RECORD_MAX_BYTES } from './limits.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { noRepeats, shownText } from './stagebar.ts';
@@ -270,7 +271,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     if (stays > 0) say(broken, texts.brokenStay(stays));
     // The preview of a delete, which is shown until the fields are filled, does not tell them.
     large.hidden = stopped || tooLarge === 0;
-    if (tooLarge > 0) say(large, texts.tooLargeStay(tooLarge));
+    if (tooLarge > 0) say(large, texts.tooLargeStay(tooLarge, TESTED_RECORD_MAX_BYTES));
     const refusal = action && failure?.key === keyOf(action) ? failure : null;
     const refused = refusal?.message ?? null;
     const wrong = at ?? (refusal?.isOfPath ? path : null);

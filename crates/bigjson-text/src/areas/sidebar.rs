@@ -68,8 +68,8 @@ pub fn files_stay(sentence: &Text) -> Text { Text::made(format!("{sentence}. The
 /// action: Find it…
 pub static FIND_IT: Text = Text::fixed("Find it…");
 
-/// hint: Only the first {count:plain} files and folders are shown
-pub fn first_entries(count: u64) -> Text { Text::made(format!("Only the first {count} files and folders are shown")) }
+/// hint: Only the first {count:number} files and folders are shown
+pub fn first_entries(count: u64) -> Text { let count = format::number(count); Text::made(format!("Only the first {count} files and folders are shown")) }
 
 /// reader: Folder
 pub static FOLDER: Text = Text::fixed("Folder");
@@ -113,8 +113,8 @@ pub static NOT_FOUND: Text = Text::fixed("Not found");
 /// status: Not opened: somebody else made this session
 pub static NOT_OPENED: Text = Text::fixed("Not opened: somebody else made this session");
 
-/// action: Open {count:plain} files
-pub fn open_count(count: u64) -> Text { Text::made(format!("Open {count} files")) }
+/// action: Open {count:file}
+pub fn open_count(count: u64) -> Text { let count = format::counted(count, "file", "files"); Text::made(format!("Open {count}")) }
 
 /// action: Open file
 pub static OPEN_FILE: Text = Text::fixed("Open file");

@@ -64,8 +64,8 @@ export const filesStay = (sentence: Text): Text => made(`${sentence}. The files 
 /** action: Find it… */
 export const findIt: Text = /* @__PURE__ */ made(`Find it…`);
 
-/** hint: Only the first {count:plain} files and folders are shown */
-export const firstEntries = (count: number): Text => made(`Only the first ${count} files and folders are shown`);
+/** hint: Only the first {count:number} files and folders are shown */
+export const firstEntries = (count: number): Text => made(`Only the first ${formatCount(count)} files and folders are shown`);
 
 /** reader: Folder */
 export const folder: Text = /* @__PURE__ */ made(`Folder`);
@@ -109,8 +109,8 @@ export const notFound: Text = /* @__PURE__ */ made(`Not found`);
 /** status: Not opened: somebody else made this session */
 export const notOpened: Text = /* @__PURE__ */ made(`Not opened: somebody else made this session`);
 
-/** action: Open {count:plain} files */
-export const openCount = (count: number): Text => made(`Open ${count} files`);
+/** action: Open {count:file} */
+export const openCount = (count: number): Text => made(`Open ${plural(count, 'file', 'files')}`);
 
 /** action: Open file */
 export const openFile: Text = /* @__PURE__ */ made(`Open file`);

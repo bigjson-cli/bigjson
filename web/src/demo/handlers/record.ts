@@ -1,3 +1,4 @@
+import { bytesApart } from '../../format.ts';
 import type { Outline, OutlinePart, ValuePath } from '../../protocol/index.ts';
 import * as files from '../../texts/files.ts';
 import { type Container, type DemoRecord, openingOf } from '../containers.ts';
@@ -33,7 +34,7 @@ export default {
 
     if (full) {
       if (bytes > LIMITS.copy) {
-        throw new Refusal('too_large', files.tooLarge(bytes, LIMITS.copy));
+        throw new Refusal('too_large', files.tooLarge(...bytesApart(bytes, LIMITS.copy)));
       }
       return { ...facts, text: wholeText(value) };
     }

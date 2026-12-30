@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatBytes } from '../format.ts';
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reason: it is a folder */
@@ -40,8 +40,8 @@ export const isFolder = (path: string): Text => made(`${path} is a folder`);
 /** reason: it leads to something that has no name */
 export const leadsToNoName: Text = /* @__PURE__ */ made(`it leads to something that has no name`);
 
-/** error: The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. */
-export const leftOut = (count: number): Text => count === 1 ? made(`The system lets bigjson open no more files, so ${count} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`) : made(`The system lets bigjson open no more files, so ${count} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`);
+/** error: The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. | The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more. */
+export const leftOut = (count: number): Text => count === 1 ? made(`The system lets bigjson open no more files, so ${formatCount(count)} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`) : made(`The system lets bigjson open no more files, so ${formatCount(count)} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.`);
 
 /** error: Not opened: a link leads out of the project now */
 export const linkLeadsOut: Text = /* @__PURE__ */ made(`Not opened: a link leads out of the project now`);
@@ -94,8 +94,8 @@ export const stopped: Text = /* @__PURE__ */ made(`The request was stopped`);
 /** error: This tab is not open */
 export const tabNotOpen: Text = /* @__PURE__ */ made(`This tab is not open`);
 
-/** error: This is too large: {bytes:bytes}. The limit is {limit:bytes}. */
-export const tooLarge = (bytes: number, limit: number): Text => made(`This is too large: ${formatBytes(bytes)}. The limit is ${formatBytes(limit)}.`);
+/** error: This is too large: {bytes:text}. The limit is {limit:text}. */
+export const tooLarge = (bytes: Text, limit: Text): Text => made(`This is too large: ${bytes}. The limit is ${limit}.`);
 
 /** error: Too many lists are open in this tab. Close some files. */
 export const tooManyViews: Text = /* @__PURE__ */ made(`Too many lists are open in this tab. Close some files.`);

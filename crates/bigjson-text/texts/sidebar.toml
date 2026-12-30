@@ -244,7 +244,7 @@ text = "Open file"
 [open_count]
 kind = "action"
 where = "the button, when more than one file is chosen"
-text = "Open {count:plain} files"
+text = "Open {count:file}"
 
 [folder]
 kind = "reader"
@@ -273,4 +273,4 @@ text = "Recent"
 [first_entries]
 kind = "hint"
 where = "below a list that is cut"
-text = "Only the first {count:plain} files and folders are shown"
+text = "Only the first {count:number} files and folders are shown"

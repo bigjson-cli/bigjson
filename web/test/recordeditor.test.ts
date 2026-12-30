@@ -16,7 +16,6 @@ import type { Change, RecordId, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { Session } from '../src/session.ts';
 import * as editing from '../src/texts/editing.ts';
-import * as files from '../src/texts/files.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
@@ -224,7 +223,7 @@ describe('apply is one change', () => {
     expect(page.apply().disabled).toBe(false);
     await page.type(sized(LIMIT + 1));
     expect(page.apply().disabled).toBe(true);
-    expect(page.status()).toBe(files.tooLarge(LIMIT + 1, LIMIT));
+    expect(page.status()).toBe('This is too large: 1,048,577 B. The limit is 1,048,576 B.');
     await page.key('Enter', { ctrlKey: true });
     expect(page.changes()).toEqual([]);
     // Letters of more than one byte count with all of them.
@@ -410,8 +409,9 @@ describe('hostile and unusual texts', () => {
     await settle();
     expect(page.box()).toBeNull();
     expect(page.backend.requests('record.get').filter((one) => one.full)).toEqual([]);
-    expect(page.notices).toContain(recordEditor.tooLargeToEdit(LIMIT + 1, LIMIT));
-    expect(recordEditor.tooLargeToEdit(LIMIT + 1, LIMIT)).toContain('Edit single values.');
+    expect(page.notices).toContain(
+      'This record has 1,048,577 B, and the limit is 1,048,576 B. Edit single values.',
+    );
   });
 
   it('a text that would grow too much by its indent stays as it is', async () => {

@@ -12,7 +12,6 @@ use super::format::{
     ASKED, Draft, LIST_MAX_BYTES, List, Piece, What, data_head, open_piece, read_data_head, seal_of,
 };
 use super::part::{Step, lock};
-use super::room::in_short;
 use super::test_support::*;
 use super::{Room, indexed_field};
 use crate::cancel::Cancel;
@@ -85,21 +84,6 @@ fn the_indexed_field() {
     ] {
         let expected = is_field.then(|| path.clone());
         assert_eq!(indexed_field(&path), expected);
-    }
-}
-
-#[test]
-fn sizes_are_short() {
-    for (bytes, text) in [
-        (0, "0 B"),
-        (999, "999 B"),
-        (1_048_576, "1 MB"),
-        (1_299_999, "1.2 MB"),
-        (41_700_000, "41 MB"),
-        (49_999_999_999, "49 GB"),
-        (50_000_000_000, "50 GB"),
-    ] {
-        assert_eq!(in_short(bytes), text);
     }
 }
 

@@ -2,6 +2,7 @@
 // read, and a step is made in one go; `overlay.ts` says how a record looks after them. The
 // rules of the texts are those of the program, by the cases of
 // `crates/bigjson-core/tests/edits/cases.json`.
+import { bytesApart } from '../format.ts';
 import type {
   BulkAction,
   BulkPreviewAnswer,
@@ -126,7 +127,8 @@ export const IS_ID = /^(?:\d+|(?:\d+|start)\+\d+)$/;
 const badId = (place: string) => new Refusal('bad_id', files.badId(place));
 // not a text: only a page with a fault asks for a bulk change without a filter
 const noFilter = () => new Refusal('bad_request', terminal.messageUnreadable('no filter'));
-const tooLarge = (bytes: number, limit: number) => new Refusal('too_large', files.tooLarge(bytes, limit));
+const tooLarge = (bytes: number, limit: number) =>
+  new Refusal('too_large', files.tooLarge(...bytesApart(bytes, limit)));
 
 /** Without the white space around it. A value on one line stays as it was typed. */
 function trimmed(text: string): string {

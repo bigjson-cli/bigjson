@@ -9,6 +9,7 @@ import { h, openPopover, type Popover, say } from './doors.ts';
 import { type Held, isMoved, reasonOf } from './editing.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
+import { bytesApart } from './format.ts';
 import { tokensOf } from './jsontext.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import type { Change, RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
@@ -166,7 +167,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     // An escape is longer than what it stands for.
     if (fault === null && (isLong || text.search(LONE) >= 0)) {
       const bytes = bytesOf(compact(text));
-      if (bytes > limit()) fault = said = files.tooLarge(bytes, limit());
+      if (bytes > limit()) fault = said = files.tooLarge(...bytesApart(bytes, limit()));
     }
     if (status.textContent !== said) say(status, said);
     status.classList.toggle('bad', fault !== null);
@@ -321,7 +322,8 @@ export function mountRecordEditor(session: Session): RecordEditor {
     focusArea();
   }
 
-  const tooLarge = (bytes: number) => session.tell(recordEditor.tooLargeToEdit(bytes, limit()));
+  const tooLarge = (bytes: number) =>
+    session.tell(recordEditor.tooLargeToEdit(...bytesApart(bytes, limit())));
 
   async function open(line: LineRef): Promise<void> {
     const { place } = session;

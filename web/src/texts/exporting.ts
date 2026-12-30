@@ -112,8 +112,8 @@ export const tooLongQuery = (option: string): Text => made(`${option}: This quer
 /** error: A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export. */
 export const tooManyChanges = (limit: number): Text => made(`A record has changes at more than ${formatCount(limit)} places, so it cannot be exported. Save the changes, then export.`);
 
-/** error: {max:plain} downloads are waiting already. Try again in a minute. */
-export const tooManyDownloads = (max: number): Text => made(`${max} downloads are waiting already. Try again in a minute.`);
+/** error: {max:number} downloads are waiting already. Try again in a minute. */
+export const tooManyDownloads = (max: number): Text => made(`${formatCount(max)} downloads are waiting already. Try again in a minute.`);
 
 /** error: {option}: {name} cannot be read: {error:system} */
 export const unreadableFile = (error: string, name: string, option: string): Text => made(`${option}: ${name} cannot be read: ${error}`);

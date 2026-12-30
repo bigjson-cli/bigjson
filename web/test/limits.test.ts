@@ -42,6 +42,7 @@ import {
   STAGE_NAME_CHARS,
   STAGE_TEXTS_BYTES,
   STAGES,
+  TESTED_BYTES,
   TOUCHED_IDS,
   UNINDEXED_FIELDS,
   WINDOW_TEXT_BYTES,
@@ -99,6 +100,7 @@ it.each(Object.entries(NAMES))('`%s` of `hello` is %s', (key, name) => {
 });
 
 it.each([
+  ['TESTED_RECORD_MAX_BYTES', TESTED_BYTES],
   ['ONE_LINE_MAX_BYTES', ONE_LINE_BYTES],
   ['WINDOW_MAX_TEXT_BYTES', WINDOW_TEXT_BYTES],
   ['DRAW_CHECK_MAX_BYTES', DRAW_CHECK_BYTES],
@@ -157,8 +159,8 @@ it('the limits are those of the program', async () => {
 });
 
 describe('limits equal the Rust file', () => {
-  it('all fourteen are there', () => {
-    expect(Object.keys(ui)).toHaveLength(14);
+  it('all fifteen are there', () => {
+    expect(Object.keys(ui)).toHaveLength(15);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {

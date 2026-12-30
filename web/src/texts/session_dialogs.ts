@@ -7,8 +7,8 @@ import { made, type Text } from '../text.ts';
 /** warning: It also deletes its copies. For piped data there is no other copy. */
 export const copiesMaybeOfPipe: Text = /* @__PURE__ */ made(`It also deletes its copies. For piped data there is no other copy.`);
 
-/** warning: It also deletes {count:plain} copy of piped data. There is no other copy. | It also deletes {count:plain} copies of piped data. There is no other copy. */
-export const copiesOfPipe = (count: number): Text => count === 1 ? made(`It also deletes ${count} copy of piped data. There is no other copy.`) : made(`It also deletes ${count} copies of piped data. There is no other copy.`);
+/** warning: It also deletes {count:number} copy of piped data. There is no other copy. | It also deletes {count:number} copies of piped data. There is no other copy. */
+export const copiesOfPipe = (count: number): Text => count === 1 ? made(`It also deletes ${formatCount(count)} copy of piped data. There is no other copy.`) : made(`It also deletes ${formatCount(count)} copies of piped data. There is no other copy.`);
 
 /** label: {name} copy */
 export const copyName = (name: string): Text => made(`${name} copy`);

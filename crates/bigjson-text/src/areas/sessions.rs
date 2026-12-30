@@ -26,8 +26,8 @@ pub static COPIES_IS_NO_FOLDER: Text = Text::fixed("its folder for copies is a l
 /// question: Piped data is still arriving. Save without it?
 pub static DATA_STILL_COMING: Text = Text::fixed("Piped data is still arriving. Save without it?");
 
-/// part: {count:plain} day ago | {count:plain} days ago
-pub fn days_ago(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} day ago")) } else { Text::made(format!("{count} days ago")) } }
+/// part: {count:day} ago
+pub fn days_ago(count: u64) -> Text { let count = format::counted(count, "day", "days"); Text::made(format!("{count} ago")) }
 
 /// warning: The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing.
 pub static ENDS_WITHOUT_DISK: Text = Text::fixed("The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing.");
@@ -44,8 +44,8 @@ pub fn field_not_as_expected(error: impl Display, name: impl Display) -> Text { 
 /// reason: a field is there twice
 pub static FIELD_TWICE: Text = Text::fixed("a field is there twice");
 
-/// part: {count:plain} file | {count:plain} files
-pub fn file_count(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} file")) } else { Text::made(format!("{count} files")) } }
+/// part: {count:file}
+pub fn file_count(count: u64) -> Text { let count = format::counted(count, "file", "files"); Text::made(count) }
 
 /// error: The folder of sessions, {path}, cannot be used: {reason:system}
 pub fn folder_of_sessions_unusable(path: impl Display, reason: impl Display) -> Text { Text::made(format!("The folder of sessions, {path}, cannot be used: {reason}")) }
@@ -62,8 +62,8 @@ pub static FOREIGN_KEY: Text = Text::fixed("the key of a file is not one of bigj
 /// question: Continue without it, and lose what changed?
 pub static GO_ON_AND_LOSE: Text = Text::fixed("Continue without it, and lose what changed?");
 
-/// part: {count:plain} hour ago | {count:plain} hours ago
-pub fn hours_ago(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} hour ago")) } else { Text::made(format!("{count} hours ago")) } }
+/// part: {count:hour} ago
+pub fn hours_ago(count: u64) -> Text { let count = format::counted(count, "hour", "hours"); Text::made(format!("{count} ago")) }
 
 /// question: Piped data is still arriving. Stop reading it and switch?
 pub static INPUT_OPEN: Text = Text::fixed("Piped data is still arriving. Stop reading it and switch?");
@@ -92,17 +92,17 @@ pub static LOCK_IS_NO_FILE: Text = Text::fixed("its lock is a link or a folder")
 /// question: Switch, and lose both?
 pub static LOSE_BOTH: Text = Text::fixed("Switch, and lose both?");
 
-/// error: This needs a message of {bytes:plain} bytes. The limit is {max:plain} bytes.
-pub fn message_too_large(bytes: u64, max: u64) -> Text { Text::made(format!("This needs a message of {bytes} bytes. The limit is {max} bytes.")) }
+/// error: This needs a message of {bytes:text}. The limit is {max:text}.
+pub fn message_too_large(bytes: &Text, max: &Text) -> Text { Text::made(format!("This needs a message of {bytes}. The limit is {max}.")) }
 
-/// part: {count:plain} minute ago | {count:plain} minutes ago
-pub fn minutes_ago(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} minute ago")) } else { Text::made(format!("{count} minutes ago")) } }
+/// part: {count:minute} ago
+pub fn minutes_ago(count: u64) -> Text { let count = format::counted(count, "minute", "minutes"); Text::made(format!("{count} ago")) }
 
-/// reason: it has more than {max:plain} files
-pub fn more_files_than(max: u64) -> Text { Text::made(format!("it has more than {max} files")) }
+/// reason: it has more than {max:file}
+pub fn more_files_than(max: u64) -> Text { let max = format::counted(max, "file", "files"); Text::made(format!("it has more than {max}")) }
 
-/// error: A name has 1 to {max:plain} characters, without / and \
-pub fn name_length(max: u64) -> Text { Text::made(format!("A name has 1 to {max} characters, without / and \\")) }
+/// error: A name has 1 to {max:character}, without / and \
+pub fn name_length(max: u64) -> Text { let max = format::counted(max, "character", "characters"); Text::made(format!("A name has 1 to {max}, without / and \\")) }
 
 /// reason: its name is not allowed
 pub static NAME_NOT_ALLOWED: Text = Text::fixed("its name is not allowed");
@@ -134,8 +134,8 @@ pub static NO_PATH_OR_TWO: Text = Text::fixed("a file has no path, or two");
 /// error: The session has no room for this name. Remove a file or a starred filter first.
 pub static NO_ROOM_FOR_NAME: Text = Text::fixed("The session has no room for this name. Remove a file or a starred filter first.");
 
-/// error: The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson.
-pub fn no_room_for_stages(file: impl Display, lists: u64) -> Text { let is_one = lists == 1; if is_one { Text::made(format!("The session has no room for the stages of {lists} list in {file}. They are gone when you close the file, leave the session or end bigjson.")) } else { Text::made(format!("The session has no room for the stages of {lists} lists in {file}. They are gone when you close the file, leave the session or end bigjson.")) } }
+/// error: The session has no room for the stages of {lists:number} list in {file}. They are gone when you close the file, leave the session or end bigjson. | The session has no room for the stages of {lists:number} lists in {file}. They are gone when you close the file, leave the session or end bigjson.
+pub fn no_room_for_stages(file: impl Display, lists: u64) -> Text { let is_one = lists == 1; let lists = format::number(lists); if is_one { Text::made(format!("The session has no room for the stages of {lists} list in {file}. They are gone when you close the file, leave the session or end bigjson.")) } else { Text::made(format!("The session has no room for the stages of {lists} lists in {file}. They are gone when you close the file, leave the session or end bigjson.")) } }
 
 /// error: There is no such session
 pub static NO_SUCH_SESSION: Text = Text::fixed("There is no such session");
@@ -158,8 +158,8 @@ pub fn not_locked(error: impl Display, name: impl Display) -> Text { Text::made(
 /// error: One of these files is not a missing file of this session
 pub static NOT_MISSING: Text = Text::fixed("One of these files is not a missing file of this session");
 
-/// warning: {count:plain} file was not opened. {who:text}. | {count:plain} files were not opened. {who:text}.
-pub fn not_opened(count: u64, who: &Text) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} file was not opened. {who}.")) } else { Text::made(format!("{count} files were not opened. {who}.")) } }
+/// warning: {count:file} was not opened. {who:text}. | {count:file} were not opened. {who:text}.
+pub fn not_opened(count: u64, who: &Text) -> Text { let is_one = count == 1; let count = format::counted(count, "file", "files"); if is_one { Text::made(format!("{count} was not opened. {who}.")) } else { Text::made(format!("{count} were not opened. {who}.")) } }
 
 /// reason: it is not a copy of bigjson
 pub static NOT_OWN_COPY: Text = Text::fixed("it is not a copy of bigjson");
@@ -197,23 +197,23 @@ pub static PATH_ONLY_WITH_MOVE: Text = Text::fixed("\"path\" is there only with 
 /// question: The piped data is in no session. Delete it and switch?
 pub static PIPED_IN_NO_SESSION: Text = Text::fixed("The piped data is in no session. Delete it and switch?");
 
-/// reason: a session has room for {max:plain} MiB
-pub fn room_in_mib(max: u64) -> Text { Text::made(format!("a session has room for {max} MiB")) }
+/// reason: a session has room for {max:bytes}
+pub fn room_in_bytes(max: u64) -> Text { let max = format::bytes(max); Text::made(format!("a session has room for {max}")) }
 
-/// reason: a session has room for {max:plain} values
-pub fn room_in_values(max: u64) -> Text { Text::made(format!("a session has room for {max} values")) }
+/// reason: a session has room for {max:number} values
+pub fn room_in_values(max: u64) -> Text { let max = format::number(max); Text::made(format!("a session has room for {max} values")) }
 
 /// reason: two files have the same key
 pub static SAME_KEY: Text = Text::fixed("two files have the same key");
 
-/// notification: {count:plain} sessions have the name {name}. The one that was used last is open.
-pub fn same_name(count: u64, name: impl Display) -> Text { Text::made(format!("{count} sessions have the name {name}. The one that was used last is open.")) }
+/// notification: {count:number} sessions have the name {name}. The one that was used last is open.
+pub fn same_name(count: u64, name: impl Display) -> Text { let count = format::number(count); Text::made(format!("{count} sessions have the name {name}. The one that was used last is open.")) }
 
 /// reason: its filters and queries with a star take too much room
 pub static STARS_TOO_LARGE: Text = Text::fixed("its filters and queries with a star take too much room");
 
-/// reason: its state has more than {max:plain} MiB
-pub fn state_too_large(max: u64) -> Text { Text::made(format!("its state has more than {max} MiB")) }
+/// reason: its state has more than {max:bytes}
+pub fn state_too_large(max: u64) -> Text { let max = format::bytes(max); Text::made(format!("its state has more than {max}")) }
 
 /// error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.
 pub static STILL_HELD: Text = Text::fixed("This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.");
@@ -224,14 +224,14 @@ pub static THE_SESSION: Text = Text::fixed("The session");
 /// part: session {name}
 pub fn the_session_named(name: impl Display) -> Text { Text::made(format!("session {name}")) }
 
-/// reason: a session has at most {max:plain} files
-pub fn too_many_files(max: u64) -> Text { Text::made(format!("a session has at most {max} files")) }
+/// reason: a session has at most {max:file}
+pub fn too_many_files(max: u64) -> Text { let max = format::counted(max, "file", "files"); Text::made(format!("a session has at most {max}")) }
 
 /// error: Too many requests of this tab are waiting
 pub static TOO_MANY_REQUESTS: Text = Text::fixed("Too many requests of this tab are waiting");
 
-/// reason: it has more than {max:plain} values
-pub fn too_many_values(max: u64) -> Text { Text::made(format!("it has more than {max} values")) }
+/// reason: it has more than {max:number} values
+pub fn too_many_values(max: u64) -> Text { let max = format::number(max); Text::made(format!("it has more than {max} values")) }
 
 /// question: The {unsaved}. Switch and lose what changed?
 pub fn unsaved_switch(unsaved: impl Display) -> Text { Text::made(format!("The {unsaved}. Switch and lose what changed?")) }

@@ -32,7 +32,7 @@ impl Room {
             .used
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, more);
         taken.map(|_| ()).map_err(|used| Error::IndexRefused {
-            reason: indexes::no_room(in_short(self.max), in_short(used)),
+            reason: indexes::no_room(self.max, used),
         })
     }
 
@@ -66,26 +66,5 @@ impl Room {
         let _ = self
             .used
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, less);
-    }
-}
-
-/// A size as the page writes it: `50 GB`, `1.2 GB`, `41 MB`.
-pub(super) fn in_short(bytes: u64) -> String {
-    let units = [
-        (1_000_000_000, "GB"),
-        (1_000_000, "MB"),
-        (1_000, "kB"),
-        (1, "B"),
-    ];
-    let (unit, name) = units
-        .into_iter()
-        .find(|(unit, _)| bytes >= *unit)
-        .unwrap_or((1, "B"));
-    // Rounded down, so that it never says more than there is.
-    let (whole, tenth) = (bytes / unit, bytes % unit * 10 / unit);
-    if whole < 10 && tenth > 0 {
-        format!("{whole}.{tenth} {name}")
-    } else {
-        format!("{whole} {name}")
     }
 }

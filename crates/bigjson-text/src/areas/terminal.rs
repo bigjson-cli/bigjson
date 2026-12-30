@@ -155,14 +155,14 @@ pub static MISSING_NONE: Text = Text::fixed("a value is required for '--missing 
 /// reason: give omit or JSON, such as null
 pub static MISSING_WANTS: Text = Text::fixed("give omit or JSON, such as null");
 
-/// status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all.
-pub fn more_problems(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem. The terminal names them all.")) } else { Text::made(format!("{count} more problems. The terminal names them all.")) } }
+/// status: {count:number} more problem. The terminal names them all. | {count:number} more problems. The terminal names them all.
+pub fn more_problems(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more problem. The terminal names them all.")) } else { Text::made(format!("{count} more problems. The terminal names them all.")) } }
 
-/// status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all.
-pub fn more_problems_at_start(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem at the start. The terminal names them all.")) } else { Text::made(format!("{count} more problems at the start. The terminal names them all.")) } }
+/// status: {count:number} more problem at the start. The terminal names them all. | {count:number} more problems at the start. The terminal names them all.
+pub fn more_problems_at_start(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more problem at the start. The terminal names them all.")) } else { Text::made(format!("{count} more problems at the start. The terminal names them all.")) } }
 
-/// error: These are {count:plain} files. Add --yes to open more than {max:plain} at once.
-pub fn needs_yes(count: u64, max: u64) -> Text { Text::made(format!("These are {count} files. Add --yes to open more than {max} at once.")) }
+/// error: These are {count:file}. Add --yes to open more than {max:number} at once.
+pub fn needs_yes(count: u64, max: u64) -> Text { let count = format::counted(count, "file", "files"); let max = format::number(max); Text::made(format!("These are {count}. Add --yes to open more than {max} at once.")) }
 
 /// part: nothing in it is used or deleted, and dropped files cannot be copied
 pub static NO_COPIES: Text = Text::fixed("nothing in it is used or deleted, and dropped files cannot be copied");
@@ -242,8 +242,8 @@ pub fn secret_unusable(path: impl Display, reason: impl Display) -> Text { Text:
 /// error: bigjson has stopped
 pub static SERVER_STOPPED: Text = Text::fixed("bigjson has stopped");
 
-/// error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list.
-pub fn too_many_files(max: u64) -> Text { Text::made(format!("These are more than {max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
+/// error: These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list.
+pub fn too_many_files(max: u64) -> Text { let max = format::counted(max, "file", "files"); Text::made(format!("These are more than {max}. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
 
 /// reason: "keep" has too many items
 pub static TOO_MANY_KEPT_IDS: Text = Text::fixed("\"keep\" has too many items");

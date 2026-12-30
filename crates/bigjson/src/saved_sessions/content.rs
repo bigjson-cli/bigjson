@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{
-    FIELD_INDEXES_MAX, MIB, SCHEMA_MAX_BYTES, SESSION_FILES_MAX, SESSION_PLACES_MAX,
+    FIELD_INDEXES_MAX, SCHEMA_MAX_BYTES, SESSION_FILES_MAX, SESSION_PLACES_MAX,
     VIOLATION_KIND_ASKED_MAX_BYTES,
 };
 use bigjson_core::saved::Seal;
@@ -524,7 +524,7 @@ impl Content {
                 });
             }
             let room = if over.bytes > 0 {
-                sessions::room_in_mib(max as u64 / MIB)
+                sessions::room_in_bytes(max as u64)
             } else {
                 sessions::room_in_values(VALUES_MAX as u64)
             };

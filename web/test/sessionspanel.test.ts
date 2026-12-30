@@ -858,7 +858,7 @@ describe.each([
       '',
       topBar.sessionFiles(212),
       texts.namesAndMore('part-0001.jsonl, part-0002.jsonl, part-0003.jsonl'),
-      '96.0 MB',
+      '96 MB',
       texts.daysAgo(2),
     ]);
     expect(parts(2)).toEqual([
@@ -866,7 +866,7 @@ describe.each([
       texts.stateElsewhere,
       topBar.sessionFiles(1),
       'audit.json',
-      '4.0 MB',
+      '4 MB',
       texts.weeksAgo(3),
     ]);
     expect(parts(3)).toEqual(['broken-one-11aa22bb', texts.stateDamaged, '', '', '', '']);

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bigjson_core::limits::{MIB, SESSION_LEFTOVER_AGE, SESSION_STATE_MAX_BYTES};
+use bigjson_core::limits::{SESSION_LEFTOVER_AGE, SESSION_STATE_MAX_BYTES};
 use bigjson_core::saved::Seal;
 use bigjson_text::{Text, sessions};
 use directories::UserDirs;
@@ -534,7 +534,7 @@ impl SavedSessions {
         let bytes = match read_state(&folder.join(STATE_FILE), self.settings.state_max) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => {
-                let max = self.settings.state_max / MIB;
+                let max = self.settings.state_max;
                 return damaged(sessions::state_too_large(max).into());
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {

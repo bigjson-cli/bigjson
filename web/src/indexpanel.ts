@@ -110,9 +110,6 @@ export function mentions(filter: string, path: string): boolean {
 
 const percent = (share: number): number => Math.floor(share * 100);
 
-/** "3 MB": a whole number of them is written without a decimal. */
-const size = (bytes: number): string => formatBytes(bytes).replace(/\.0(?= )/, '');
-
 /** "today, 14:02", "yesterday, 09:30", or the date. */
 function when(time: number): Text {
   const date = new Date(time);
@@ -129,7 +126,7 @@ function when(time: number): Text {
 
 /** The second line of an index. `share` counts while it is being built. */
 function stateLine({ state, bytes, builtAt, message }: IndexInfo, share: number): Text {
-  const taken = bytes > 0 ? data(size(bytes)) : null;
+  const taken = bytes > 0 ? data(formatBytes(bytes)) : null;
   // The facts are whole texts; the dots only part them.
   const facts = (...parts: (Text | null)[]) => data(parts.filter((part) => part !== null).join(' · '));
   if (state === 'building') return facts(texts.building(percent(share)), taken);
@@ -565,7 +562,7 @@ export function mountIndexes(
   function writeUsage(): void {
     if (!used) return;
     const grown = Math.max(0, bytesHere() - used.here);
-    say(usage, texts.used(size(used.max), size(used.all + grown)));
+    say(usage, texts.used(used.max, used.all + grown));
   }
 
   /** Says once that an index is ready, whether the drawer is open or not. */
