@@ -92,6 +92,17 @@ where = "set, remove and rename leave broken records as they are"
 one = "{count:number} broken record stays as it is"
 other = "{count:number} broken records stay as they are"
 
+[too_large_stay]
+kind = "status"
+where = "set, remove and rename leave records above 64 MiB as they are"
+one = "{count:number} record above 64 MiB stays as it is"
+other = "{count:number} records above 64 MiB stay as they are"
+
+[same_name_goes]
+kind = "status"
+where = "the dialog `Rename a field`, below the new name"
+text = "Where a record has a field of the new name already, that field is removed"
+
 [one_sample]
 kind = "title"
 where = "above the preview of one record"
