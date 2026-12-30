@@ -1,5 +1,5 @@
 # map: server
-release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
+release bigjson=ab0ec8de8c799fa91ad24c7b27342a619c8a7382
 
 ## about
 server | the running program `bigjson`, which serves the page to browsers, from its start to its end
