@@ -2111,7 +2111,7 @@ fn the_real_edits_are_written() {
         .replacen("[ ]\n", "[ ]\n[ ]\n", 1)
         .replacen("{\"n\":7,", "{\"n\":70,", 1)
         .replacen("{\"n\":8,", "{\"\u{e9}\":8,", 1)
-        .replacen("null", "[true,1]", 1)
+        .replacen("null", "[true, 1]", 1)
         + "\n10";
     let new = read(&server.path("a.jsonl"));
     assert!(new == expected, "{:?}", new.replace('x', ""));

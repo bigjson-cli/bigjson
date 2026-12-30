@@ -17,17 +17,7 @@ import {
   startOfList,
   wholeText,
 } from './containers.ts';
-import {
-  type Act,
-  act,
-  applied,
-  nameText,
-  type Splice,
-  type Style,
-  styleOf,
-  takenOut,
-  valueIn,
-} from './edits.ts';
+import { type Act, act, applied, nameText, type Splice, takenOut, valueIn } from './edits.ts';
 import { Refusal } from './handler.ts';
 import { indexOfId, indexOfStep } from './handlers/view.ts';
 import { drained, type Layered, layered } from './layered.ts';
@@ -119,13 +109,9 @@ type Origin =
    */
   | { seq: number; key: Key | null; place: Origin | null; at: number };
 
-/**
- * The value that a change of one record is about. With a `name`: that new member of the object,
- * and not of one that takes its place.
- */
+/** The value that a change of one record is about. */
 export interface Target {
   origin: Origin;
-  name?: string;
 }
 
 /** What a change does to a record. */
@@ -153,8 +139,11 @@ export interface Effect {
 export interface Insert {
   do: 'insert';
   id: RecordId;
-  /** The record that it follows. `null`: it stands before all. */
-  after: Key | null;
+  /**
+   * All new records that there ever were at this place, in their order. One that is taken back
+   * leaves its place there, so what was put in behind it stays where it is.
+   */
+  siblings: readonly RecordId[];
   /** The record of the file that it follows, -1 at the start. */
   anchor: number;
   text: string;
@@ -200,7 +189,10 @@ export function joined(older: readonly Splice[], newer: readonly Splice[]): Spli
     return { ...splice, start, end: start + splice.text.length, shift };
   });
   const done: Splice[] = [];
-  const give = ({ from, to, text }: Splice) => done.push({ from, to, text });
+  // What came and went again leaves nothing.
+  const give = ({ from, to, text }: Splice) => {
+    if (from < to || text !== '') done.push({ from, to, text });
+  };
   for (const splice of newer.toReversed()) {
     let last = left.at(-1);
     for (; last && last.start >= splice.to; last = left.at(-1)) give(left.pop() as Splice);
@@ -227,61 +219,48 @@ export function joined(older: readonly Splice[], newer: readonly Splice[]): Spli
 
 const stepOf = (child: Child, at: number) => (child.name === undefined ? at : nameOf(child.name));
 
-/** The ways to what lies at some parts of a text. The same way once. */
-function pathsAt(text: string, ranges: readonly { from: number; to: number }[]): ValuePath[] {
-  const found = new Map<string, ValuePath>();
-  const visit = (start: number, end: number, path: ValuePath, inside: typeof ranges): void => {
-    if (found.size > CHANGED_PATHS) return;
-    const note = (one: ValuePath) => found.set(JSON.stringify(one), one);
-    const value = valueIn(text.slice(start, end));
-    const [from, to] = [start + value.from, start + value.to];
-    const parts = inside.filter((range) => range.from > from || range.to < to);
-    if (parts.length < inside.length) note(path);
-    const children = parts.length > 0 ? childrenOf(text.slice(from, to)) : null;
-    if (!children) {
-      if (parts.length > 0) note(path);
-      return;
+/** A part of a text, and a member with its name. */
+interface Range {
+  from: number;
+  to: number;
+}
+
+/**
+ * The ways to what lies at some parts of a text, as the program finds them: to the smallest value
+ * that holds each part, in the order in which the values end. So an item that was put in with its
+ * comma leads to its list.
+ */
+function pathsAt(text: string, parts: readonly Range[]): ValuePath[] {
+  const paths: ValuePath[] = [];
+  /** An empty one at the border belongs to what is around. */
+  const holds = (value: Range, { from, to }: Range) =>
+    from === to
+      ? (value.from === from && value.to === to) || (value.from < from && to < value.to)
+      : value.from <= from && to <= value.to;
+  /** `start`: where its name begins, if it has one. */
+  const visit = (start: number, value: Range, path: ValuePath, inside: readonly Range[]): void => {
+    if (paths.length > CHANGED_PATHS) return;
+    let left = inside;
+    for (const [at, child] of (childrenOf(text.slice(value.from, value.to)) ?? []).entries()) {
+      if (left.length === 0) break;
+      const whole = { from: value.from + child.start, to: value.from + child.end };
+      const own = left.filter((part) => holds(whole, part));
+      if (own.length === 0) continue;
+      left = left.filter((part) => !holds(whole, part));
+      visit(
+        whole.from,
+        { from: value.from + child.valueStart, to: whole.to },
+        [...path, stepOf(child, at)],
+        own,
+      );
     }
-    const below = new Map<number, { from: number; to: number }[]>();
-    // Of members with one name only the last can be named, so for another one it is the object.
-    const last = new Map(children.map((child, at) => [stepOf(child, at), at]));
-    const isNamed = (child: Child, at: number) => last.get(stepOf(child, at)) === at;
-    const noteChild = (child: Child, at: number) =>
-      note(isNamed(child, at) ? [...path, stepOf(child, at)] : path);
-    for (const range of parts) {
-      const [first, last] = [range.from - from, range.to - from];
-      // The first child that ends behind the start of the range.
-      let [low, high] = [0, children.length];
-      while (low < high) {
-        const middle = (low + high) >> 1;
-        if ((children[middle] as Child).end <= first) low = middle + 1;
-        else high = middle;
-      }
-      const child = children[low];
-      const isIn =
-        child && child.start <= first && last <= child.end && (first < last || child.start < first);
-      if (isIn && !isNamed(child, low)) {
-        note(path);
-      } else if (isIn && first >= child.valueStart) {
-        below.set(low, [...(below.get(low) ?? []), range]);
-      } else if (isIn) {
-        noteChild(child, low);
-      } else {
-        let at = low;
-        for (; at < children.length && (children[at] as Child).end <= last; at++) {
-          if (first === last) break;
-          noteChild(children[at] as Child, at);
-        }
-        if (at === low) note(path);
-      }
-    }
-    for (const [at, ranges] of below) {
-      const child = children[at] as Child;
-      visit(from + child.valueStart, from + child.end, [...path, stepOf(child, at)], ranges);
-    }
+    const isHere = left.some((part) => holds({ from: start, to: value.to }, part));
+    const isKnown = JSON.stringify(paths.at(-1)) === JSON.stringify(path);
+    if (isHere && !isKnown) paths.push(path);
   };
-  visit(0, text.length, [], ranges);
-  return found.size > CHANGED_PATHS ? [[]] : [...found.values()];
+  if (parts.length > 0) visit(0, valueIn(text), [], parts);
+  const rest = parts.length > 0 && paths.length === 0;
+  return rest || paths.length > CHANGED_PATHS ? [[]] : paths;
 }
 
 /**
@@ -355,6 +334,8 @@ export class Inner {
   readonly to: number;
   /** Its places count from the start of the record. */
   readonly children: readonly Child[];
+  /** The text of the record in the file. */
+  readonly text: string;
 
   constructor(record: DemoRecord, steps: ValuePath) {
     let container = record.inside();
@@ -366,6 +347,7 @@ export class Inner {
     if (!container || !place) throw gone();
     this.container = container;
     this.steps = steps;
+    this.text = record.text;
     ({ from: this.from, to: this.to } = place);
     const { from } = place;
     this.children = (childrenOf(record.text.slice(from, place.to)) ?? []).map((child) => ({
@@ -374,6 +356,35 @@ export class Inner {
       valueStart: child.valueStart + from,
       end: child.end + from,
     }));
+  }
+
+  /** The white space in a list that is empty in the file. */
+  get space(): string {
+    return this.children.length === 0 ? this.text.slice(this.from + 1, this.to - 1) : '';
+  }
+
+  /** What stands beside the brackets in the file. It comes back with the first record of a list that has lost all. */
+  get beside(): { lead: string; tail: string } {
+    const [first, last] = [this.children[0], this.children.at(-1)];
+    if (!first || !last) return { lead: this.space, tail: '' };
+    return {
+      lead: this.text.slice(this.from + 1, first.start),
+      tail: this.text.slice(last.end, this.to - 1),
+    };
+  }
+
+  /**
+   * What stands between a new record and the one beside it: in the file, behind the record that it
+   * follows, or else before that one. `anchor` -1: at the start.
+   */
+  separatorAt(anchor: number): string {
+    const at = Math.max(0, anchor);
+    const between = (one: number) => {
+      const [left, right] = [this.children[one], this.children[one + 1]];
+      return left && right ? this.text.slice(left.end, right.start) : null;
+    };
+    const [first] = this.children;
+    return between(at) ?? between(at - 1) ?? `,${first ? this.text.slice(this.from + 1, first.start) : ''}`;
   }
 }
 
@@ -417,12 +428,15 @@ function startIn({ from, to, text }: Splice, value: string): number {
 
 /** A record after some of its changes. */
 export class RecordNow {
-  readonly #origins: ReadonlyMap<RecordId, Insert>;
   text: string;
   key: string | undefined;
-  /** From the text in the file to that of now. */
+  /** The text in the file. */
+  readonly #before: string;
+  /** From that text to that of now. */
   splices: Splice[] = [];
   isDeleted = false;
+  /** Also when it has the name of the file again. */
+  isRenamed = false;
   /** A long list whose items are records of their own. It has no text here. */
   isList: boolean;
   isBroken: boolean;
@@ -432,10 +446,10 @@ export class RecordNow {
   /** Oldest first. */
   readonly #edits: Edit[] = [];
 
-  constructor(record: DemoRecord, origins: ReadonlyMap<RecordId, Insert>) {
-    this.#origins = origins;
+  constructor(record: DemoRecord) {
     this.isList = record.whole !== undefined;
     this.text = this.isList ? '' : record.text;
+    this.#before = this.text;
     this.key = record.key;
     this.isBroken = record.valid === false;
   }
@@ -462,6 +476,7 @@ export class RecordNow {
       this.isDeleted = true;
     } else if (what.do === 'key') {
       this.key = what.to;
+      this.isRenamed = true;
     } else if (what.do === 'replace') {
       const { from, to } = this.isBroken ? { from: 0, to: this.text.length } : valueIn(this.text);
       this.#edit([{ from, to, text: what.text }], { seq, key: null, value: what.text });
@@ -473,19 +488,14 @@ export class RecordNow {
   }
 
   /** The value to which a path leads now, in the record or in one of a container inside. */
-  originOf(
-    path: ValuePath,
-    inner: Inner | null,
-    key: Key,
-    { isOwner, nth }: { isOwner: boolean; nth?: number },
-  ): Origin | null {
+  originOf(path: ValuePath, inner: Inner | null, key: Key, nth?: number): Origin | null {
     const around = inner ? this.inside(inner, key) : { from: 0, to: this.text.length };
     const value = around && valueAt(this.text.slice(around.from, around.to), path, undefined, nth);
-    return value && this.#originAt(around.from + value.from, this.#edits.length, isOwner);
+    return value && this.#originAt(around.from + value.from, this.#edits.length);
   }
 
   /** Of the value that starts at a place of the text after so many edits. */
-  #originAt(place: number, count: number, isOwner: boolean): Origin {
+  #originAt(place: number, count: number): Origin {
     let at = place;
     for (let index = count - 1; index >= 0; index--) {
       const { seq, key, value, splices } = this.#edits[index] as Edit;
@@ -495,9 +505,9 @@ export class RecordNow {
         if (start > at) break;
         if (at < start + splice.text.length) {
           const inValue = at - start - (value === null ? 0 : startIn(splice, value));
-          if (inValue !== 0 || isOwner || !isInPlace(splice, value)) {
+          if (inValue !== 0 || !isInPlace(splice, value)) {
             const of = splice.owner ?? (isInPlace(splice, value) ? splice.from : null);
-            const place = of === null ? null : this.#originAt(of, index, false);
+            const place = of === null ? null : this.#originAt(of, index);
             return { seq, key, place, at: inValue };
           }
           // It took the place of the value that was there.
@@ -553,7 +563,6 @@ export class RecordNow {
   #actAt(target: Target, what: Act, seq: number): void {
     const found = this.#found(target);
     if (!found) return;
-    const { name } = target;
     if (what.do === 'rename') {
       // It rests, too, while another member has the name. Only a bulk change takes that one away.
       const { owner } = found;
@@ -565,11 +574,7 @@ export class RecordNow {
       }
     }
     const [around, path] =
-      name !== undefined
-        ? [found.value, [name]]
-        : what.do === 'set' || !found.owner
-          ? [found.value, []]
-          : [found.owner, [found.name?.text ?? '']];
+      what.do === 'set' || !found.owner ? [found.value, []] : [found.owner, [found.name?.text ?? '']];
     const splices = act(this.text.slice(around.from, around.to), path, what);
     this.#edit(shifted(splices, around.from), { seq, key: null, value: madeBy(what) });
   }
@@ -609,10 +614,27 @@ export class RecordNow {
       });
       const list = this.text.slice(around.from, around.to);
       const start = (name?.from ?? from) - around.from;
-      const splices = takenOut(list, childrenOf(list) ?? [], (child) => child.start === start);
+      const children = childrenOf(list) ?? [];
+      const isAlone = children.length === 1;
+      const at = children.findIndex((child) => child.start === start);
+      const [before, own] = [children[at - 1], children[at]];
+      // What still follows was brought by a bulk change, and has a comma of its own.
+      const isLastOfFile =
+        at < children.length - 1 &&
+        place.container.kind === 'object' &&
+        place.children.every((_, index) => index <= Number(key) || !this.inside(place, index));
+      const splices = isAlone
+        ? [{ from: 1, to: list.length - 1 - place.space.length, text: '' }]
+        : isLastOfFile && before && own
+          ? [{ from: before.end, to: own.end, text: '' }]
+          : takenOut(list, children, (child) => child.start === start);
       // Alone in its list it takes all between the brackets, and an empty place would be left of it.
       this.#news = this.#news.filter(({ id }) => id !== key);
       this.#edit(shifted(splices, around.from), { seq, key, value: null });
+      // A new one can take the comma behind it along, and leave its own: that is the one of the file.
+      const isAsBefore = ({ from, to, text }: Splice) =>
+        /^[\s,]*$/.test(text) && this.#before.slice(from, to) === text;
+      this.splices = this.splices.filter((splice) => !isAsBefore(splice));
     }
   }
 
@@ -627,9 +649,26 @@ export class RecordNow {
     return name && { ...range, name };
   }
 
-  /** The last text of a record of a container inside that was marked deleted. */
-  taken(place: Inner, key: Key) {
-    return this.#taken.get(`${place.from}:${key}`);
+  /** The last text of a record of a container inside that was marked deleted, or went in another way. */
+  taken(place: Inner, key: number): { text: string; key: string | undefined } | null {
+    const taken = this.#taken.get(`${place.from}:${key}`);
+    const child = place.children[key];
+    if (taken || !child) return taken ?? null;
+    let last = null;
+    let text = this.#before;
+    let all: Splice[] = [];
+    for (const { splices } of [{ splices: [] }, ...this.#edits]) {
+      text = applied(text, splices);
+      all = joined(all, splices);
+      const range = rangeNow(all, child.valueStart, child.end);
+      if (!range) return last;
+      const name = child.name && rangeNow(all, child.start, child.start + child.name.length);
+      last = {
+        text: text.slice(range.from, range.to),
+        key: name ? nameOf(text.slice(name.from, name.to)) : undefined,
+      };
+    }
+    return last;
   }
 
   /** The new records of a container inside that follow a record of the file. */
@@ -644,14 +683,14 @@ export class RecordNow {
     return !this.isDeleted && !isTaken && rangeNow(this.splices, place.from, place.to) !== null;
   }
 
-  #insert(place: Inner, { id, after, anchor, text }: Insert, seq: number): void {
+  #insert(place: Inner, insert: Insert, seq: number): void {
+    const { id, anchor, text } = insert;
     const around = this.has(place) ? rangeNow(this.splices, place.from, place.to) : null;
     if (!around) return;
     const own = this.#news.filter((one) => one.place === place.from);
-    const at = placeOfNew(
+    const at = placeAmong(
       own.filter((one) => one.anchor === anchor).map(({ id }) => id),
-      after,
-      this.#origins,
+      insert,
     );
     // What stands before it, from the nearest on.
     const before = [
@@ -671,22 +710,14 @@ export class RecordNow {
       previous = children.findIndex(({ valueStart }) => valueStart === found.from - around.from);
       break;
     }
-    const between = (one: number) => {
-      const [left, right] = [children[one], children[one + 1]];
-      return left && right ? list.slice(left.end, right.start) : null;
-    };
     const [first] = children;
-    const spaces = list.slice(1, first?.start);
-    const isWide = (style: Style) => 'isWide' in style && style.isWide;
-    const separator =
-      between(Math.max(0, previous)) ??
-      between(previous - 1) ??
-      `,${spaces.includes('\n') ? spaces : isWide(styleOf(this.text, null)) ? ' ' : ''}`;
+    const separator = place.separatorAt(anchor);
     const left = children[previous];
     const start = around.from + (left?.end ?? first?.start ?? 1);
-    const put = left ? separator + text : first ? text + separator : text;
+    const { lead, tail } = place.beside;
+    const put = left ? separator + text : first ? text + separator : lead + text + tail;
     this.#edit([{ from: start, to: start, text: put }], { seq, key: id, value: text });
-    const from = start + (left ? separator.length : 0);
+    const from = start + (left ? separator.length : first ? 0 : lead.length);
     const news = this.newInside(place, anchor);
     const follower = news[at];
     const index =
@@ -718,18 +749,13 @@ export class RecordNow {
   }
 }
 
-/** Where a new record goes among those that follow the same record of the file. */
-function placeOfNew(
-  news: readonly RecordId[],
-  after: Key | null,
-  origins: ReadonlyMap<RecordId, Insert>,
-): number {
-  let before = after;
-  while (typeof before === 'string') {
-    const at = news.indexOf(before);
-    if (at >= 0) return at + 1;
-    // It was taken back: the place is that of the one before it.
-    before = origins.get(before)?.after ?? null;
+/** Where a new record goes among those that are there at its place: behind the last one before it. */
+function placeAmong(news: readonly RecordId[], { id, siblings }: Insert): number {
+  if (news.length === 0) return 0;
+  const there = new Map(news.map((one, at) => [one, at]));
+  for (let at = siblings.indexOf(id) - 1; at >= 0; at--) {
+    const place = there.get(siblings[at] as RecordId);
+    if (place !== undefined) return place + 1;
   }
   return 0;
 }
@@ -773,6 +799,15 @@ export abstract class DemoRows {
         if (row) yield row;
       }
     }
+  }
+
+  /** Whether a member has this name now. */
+  hasMember(name: string): boolean {
+    for (let index = 0; index < this.container.count; index++) {
+      const { state, record } = this.at(index);
+      if (state !== 'deleted' && record.key === name) return true;
+    }
+    return false;
   }
 
   row(key: Key): DemoRow | null {
@@ -896,11 +931,14 @@ export class Unit extends DemoRows {
       const inserts = changed(old);
       if (inserts.length > 0) this.#inserts.set(what.anchor, inserts);
       else this.#inserts.delete(what.anchor);
-      // The newest one goes to its place among the others, or away from there; else all are placed anew.
+      const known = this.#news.get(what.anchor) ?? [];
       const isNewest = (isAdded ? inserts : old)?.at(-1) === effect;
-      const news = isNewest ? (this.#news.get(what.anchor) ?? []).filter((id) => id !== what.id) : [];
-      for (const { what: one } of isNewest ? (isAdded ? [effect] : []) : inserts) {
-        if (one.do === 'insert') news.splice(placeOfNew(news, one.after, this.#overlay.origins), 0, one.id);
+      let news = known.filter((id) => id !== what.id);
+      if (isAdded && isNewest) {
+        news.splice(placeAmong(news, what), 0, what.id);
+      } else if (isAdded) {
+        const there = new Set([...known, what.id]);
+        news = what.siblings.filter((id) => there.has(id));
       }
       if (news.length > 0) this.#news.set(what.anchor, news);
       else this.#news.delete(what.anchor);
@@ -937,7 +975,7 @@ export class Unit extends DemoRows {
       from = known.effects.length;
       now = known.now;
     } else {
-      now = new RecordNow(this.#recordOf(key), this.#overlay.origins);
+      now = new RecordNow(this.#recordOf(key));
     }
     for (const effect of effects.slice(from)) if (!this.#isInTheWay(effect, key)) now.take(effect);
     if (this.#folded.size >= FOLDED) this.#folded.clear();
@@ -967,16 +1005,10 @@ export class Unit extends DemoRows {
     return last?.what.do === 'key' ? last.what.to : this.container.record(index).key;
   }
 
-  /** The value to which a path leads now. `isOwner`: a new member is put into it. */
-  originOf(
-    path: ValuePath,
-    key: Key,
-    inner: Inner | null,
-    innerKey: Key,
-    of: { isOwner: boolean; nth?: number },
-  ): Origin | null {
-    const now = this.now(key) ?? new RecordNow(this.#recordOf(key), this.#overlay.origins);
-    return now.originOf(path, inner, innerKey, of);
+  /** The value to which a path leads now. */
+  originOf(path: ValuePath, key: Key, inner: Inner | null, innerKey: Key, nth?: number): Origin | null {
+    const now = this.now(key) ?? new RecordNow(this.#recordOf(key));
+    return now.originOf(path, inner, innerKey, nth);
   }
 
   /** The record before its changes. */
@@ -1036,7 +1068,7 @@ export class Unit extends DemoRows {
     const list = this.listNow(index);
     const plain: DemoRow = { id: record.id, key: index, record, changed: [] };
     if (list) return this.#listRow(plain, now, list);
-    if (!now || (!now.isTouched && now.key === record.key)) return plain;
+    if (!now || (!now.isTouched && !now.isRenamed)) return plain;
     const { text, key, isBroken } = now;
     return {
       ...plain,
@@ -1048,11 +1080,15 @@ export class Unit extends DemoRows {
 
   #listRow(plain: DemoRow, now: RecordNow | null, list: Unit): DemoRow {
     const key = now?.key ?? plain.record.key;
-    const isRenamed = key !== plain.record.key;
+    const isRenamed = now?.isRenamed ?? false;
     if (list.isEmpty && !isRenamed && !now?.isDeleted) return plain;
     const at = plain.record.at;
     const inside = () => list.layers(at + utf8Length(memberName(key)));
-    const isShort = [...take(list.touched(), CHANGED_PATHS + 1)].length <= CHANGED_PATHS;
+    const touched = [...take(list.touched(), CHANGED_PATHS + 1)];
+    const isShort = touched.length <= CHANGED_PATHS;
+    // A bulk change can do nothing to all of its records.
+    const isAsBefore = isShort && list.added === 0 && touched.every((index) => !list.at(index).state);
+    if (isAsBefore && !isRenamed && !now?.isDeleted) return plain;
     const record: DemoRecord = list.isEmpty
       ? { ...plain.record, ...(key !== undefined && { key }) }
       : isShort
@@ -1086,17 +1122,15 @@ export class Unit extends DemoRows {
   #changedItems(): ValuePath[] {
     const paths: ValuePath[] = [];
     const layers = this.#layers ?? this.layers(this.container.start);
-    const note = (row: DemoRow | null) => {
-      const position = row?.state && layers.positionOf(row.key);
-      if (!row || position == null || position === undefined) return;
-      const inside = row.changed.length > 0 && row.state === 'edited' ? row.changed : [[]];
-      paths.push(...inside.map((path) => [position, ...path]));
-    };
-    for (const id of this.newsAfter(-1)) note(this.newRow(id));
+    let isListChanged = this.newsAfter(-1).length > 0;
     for (const index of this.touched()) {
-      note(this.at(index));
-      for (const id of this.newsAfter(index)) note(this.newRow(id));
+      const { state, changed } = this.at(index);
+      const position = layers.positionOf(index);
+      if (state === 'edited' && position !== null) paths.push(...changed.map((path) => [position, ...path]));
+      isListChanged ||= state === 'deleted' || this.newsAfter(index).length > 0;
     }
+    // What comes or goes is a part of the list, with its comma.
+    if (isListChanged) paths.push([]);
     return paths.length > CHANGED_PATHS ? [[]] : paths;
   }
 
@@ -1195,11 +1229,19 @@ class InnerRows extends DemoRows {
     const { from, to, name } = found;
     const text = now.text.slice(from, to);
     const key = name && nameOf(now.text.slice(name.from, name.to));
-    const { valueStart, end } = this.#place.children[index] as Child;
+    const { start, valueStart, end, name: nameBefore = '' } = this.#place.children[index] as Child;
     const changed = now.changed({ from: valueStart, to: end });
-    if (changed.length === 0 && key === record.key) return plain;
+    const isNamed = (one: Splice) => one.from < start + nameBefore.length && start < one.to;
+    if (changed.length === 0 && !now.splices.some(isNamed)) return plain;
     const edited = { ...recordOf({ text, at: record.at, key }), id: record.id };
     return { ...plain, record: edited, state: 'edited', changed };
+  }
+
+  /** A bulk change can have brought one, too, which is no record here. */
+  override hasMember(name: string): boolean {
+    if (!this.#now?.isTouched) return super.hasMember(name);
+    const range = rangeNow(this.#now.splices, this.#place.from, this.#place.to);
+    return range !== null && valueAt(this.#now.text.slice(range.from, range.to), [name]) !== null;
   }
 
   newsAfter(index: number): readonly RecordId[] {
@@ -1243,6 +1285,8 @@ export class Overlay {
   readonly root: Unit;
   /** Every new record that there ever was. */
   readonly origins: Map<RecordId, Insert>;
+  /** For each place: see `Insert`. */
+  readonly #siblings = new Map<string, RecordId[]>();
 
   constructor(root: Container, origins = new Map<RecordId, Insert>()) {
     this.origins = origins;
@@ -1251,6 +1295,18 @@ export class Overlay {
 
   get isEmpty(): boolean {
     return this.root.isEmpty;
+  }
+
+  /** Gives a new record its place: right behind the new one `after`, or before all others there. */
+  placeNew(id: RecordId, container: ContainerPath, anchor: number, after: Key | null): readonly RecordId[] {
+    const place = JSON.stringify([container, anchor]);
+    const siblings = this.#siblings.get(place) ?? [];
+    this.#siblings.set(place, siblings);
+    // It was made once, and then there was no room for it.
+    const old = siblings.indexOf(id);
+    if (old >= 0) siblings.splice(old, 1);
+    siblings.splice(typeof after === 'string' ? siblings.indexOf(after) + 1 : 0, 0, id);
+    return siblings;
   }
 
   /** As it is now, for somebody who reads for a while. */
@@ -1295,14 +1351,15 @@ export class Overlay {
       const list = unit.listNow(key);
       if (list) {
         const [position, ...rest] = path;
-        if (position === undefined) return list.isGone ? null : list.path;
+        if (list.isGone) return null;
+        if (position === undefined) return list.path;
         const item = typeof position === 'number' ? list.keyAt(position) : null;
         return item === null ? null : this.pathInFile({ unit: list, index: null, inner: null }, item, rest);
       }
     }
     const at = index ?? key;
     const record = unit.container.record(at);
-    const now = unit.now(at) ?? new RecordNow(record, this.origins);
+    const now = unit.now(at) ?? new RecordNow(record);
     const start = inner ? now.inside(inner, key) : valueIn(now.text);
     const value = start && !now.isBroken && !now.isDeleted ? valueAt(now.text, path, start) : null;
     if (!value || !'[{'.includes(now.text[value.from] ?? ' ')) return null;

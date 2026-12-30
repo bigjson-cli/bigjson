@@ -973,6 +973,38 @@ fn a_record_ahead_of_the_index_is_waited_for() {
     assert_eq!(tab.refused("change.add", add("4")), "bad_id");
 }
 
+/// A new record at the start takes over what stands between the first two, and the way out of a
+/// list begins at a record of it.
+#[test]
+fn the_first_record_of_a_list_is_waited_for() {
+    let gate = Gate::new();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    let path = server.write("a.json", "[[7], 2, 3]");
+    let mut tab = server.tab();
+    let file = tab.open(&path);
+    tab.view(&file);
+    let way = json!({ "file": file["id"], "container": [], "record": "1", "path": [] });
+    let found = tab.send("container.find", way);
+    let change = json!({ "file": file["id"], "change": insert(None, "1") });
+    let added = tab.send("change.add", change);
+    tab.settle();
+    let is_answer = |message: &Value| [&found, &added].iter().any(|id| message["re"] == **id);
+    assert!(!tab.waiting.iter().any(is_answer));
+    gate.open();
+    assert_eq!(tab.answer(found)["container"], json!(["1"]));
+    assert_eq!(tab.answer(added)["seq"], 1);
+    tab.ask("save", json!({ "file": file["id"] }));
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("it is there"),
+        "[1, [7], 2, 3]"
+    );
+}
+
 #[test]
 fn a_value_that_is_not_in_the_file_has_no_way() {
     let server = Server::new();

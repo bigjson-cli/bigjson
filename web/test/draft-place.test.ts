@@ -126,7 +126,7 @@ it.each([
   // The rows above the draft are not on the screen of the next view.
   await show(280);
   // Each record behind the first one has another id then.
-  await change({ kind: 'set', container: [], id: await idOf(1), path: ['longer'], text: '1' });
+  await change({ kind: 'replace', container: [], id: await idOf(1), text: '{"n":1,"longer":1}' });
   await save();
   for (const name of gone) await change({ kind: 'delete', container: [], id: await idOf(name) });
   await save();

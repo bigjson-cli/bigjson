@@ -1,6 +1,7 @@
 // `export` and `export.preview`. Nothing is written in truth: an export only counts.
 import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protocol/index.ts';
 import * as files from '../../texts/files.ts';
+import * as paths from '../../texts/paths.ts';
 import * as saving from '../../texts/saving.ts';
 import { wholeText } from '../containers.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
@@ -12,12 +13,11 @@ import { queryFromFields } from '../queries/analysis.ts';
 import { QueryError } from '../queries/lexer.ts';
 import { isAll } from '../queries/parser.ts';
 import { type ExportSettings, type Outcome, openExport } from '../queries/run.ts';
+import { refuseOwnFolder } from '../saving.ts';
 import type { DemoServer, DemoView } from '../server.ts';
 import { cutToBytes, utf8Length } from '../text.ts';
+import { newFile, noteExport } from './fs.ts';
 import { profileOf } from './query.ts';
-
-/** The paths that were written. */
-const written = new WeakMap<DemoServer, Set<string>>();
 
 /** So long the records are worked on in one go, in milliseconds. A query can take long for each. */
 const WORK_MS = 50;
@@ -193,20 +193,28 @@ class Shown {
 
 // ------------------------------------------------------------------ the requests
 
+/** The whole path of the file to be written. */
+function targetOf(server: DemoServer, given: string, overwrite: boolean): string {
+  const { path, hasFolder, isFolder, exists } = newFile(server, given);
+  refuseOwnFolder(path);
+  if (!hasFolder) {
+    throw new Refusal('not_found', paths.notAFolder(given.slice(0, given.lastIndexOf('/')) || '/'));
+  }
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  if (server.files.some((open) => open.path === path)) {
+    throw new Refusal('write_failed', saving.targetIsOpen(name));
+  }
+  if (exists && !overwrite) throw new Refusal('exists', files.exists(name));
+  if (isFolder) throw new Refusal('write_failed', files.cannotBeWritten(path, files.aFolder));
+  return path;
+}
+
 export default {
   export: async ({ view: id, path, overwrite = false, ...settings }, call): Promise<ExportAnswer> => {
     const { server, tab, signal } = call;
     const source = sourceOf(server, tab.view(id));
     let plan = needsFields(settings) ? null : planOf(settings);
-    const paths = written.get(server) ?? new Set();
-    written.set(server, paths);
-    if (path !== undefined) {
-      const name = path.slice(path.lastIndexOf('/') + 1);
-      if (server.files.some((open) => open.path === path)) {
-        throw new Refusal('write_failed', saving.targetIsOpen(name));
-      }
-      if (paths.has(path) && !overwrite) throw new Refusal('exists', files.exists(name));
-    }
+    const target = path === undefined ? null : targetOf(server, path, overwrite);
     if (!plan) {
       // The columns are those of the best sample.
       const { index } = source;
@@ -229,9 +237,9 @@ export default {
       return true;
     });
     const counts = { records, skipped, failed, ...(firstFailed !== undefined && { firstFailed }) };
-    if (path === undefined) return { ...counts, download: 'demo' };
-    paths.add(path);
-    return { ...counts, path };
+    if (target === null) return { ...counts, download: 'demo' };
+    noteExport(server, target);
+    return { ...counts, path: target };
   },
 
   // A newer one ends the older ones of its tab: `DemoTab.receive`.

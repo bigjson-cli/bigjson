@@ -127,6 +127,13 @@ export function listRecordOf(list: Container, at: number, key: string | undefine
 
 function longList(list: SampleList, start: number, form: 'lines' | 'array'): Container {
   const { count } = list;
+  if (count === 0) {
+    const record = (): DemoRecord => {
+      throw new Error('a list without records'); // not a text: a fault of the demo
+    };
+    const nothing = { count, record, indexFrom: () => 0 };
+    return { kind: 'list', form, start, end: form === 'lines' ? start : start + 2, ...nothing };
+  }
   const blockBytes = Math.round(list.recordBytes * BLOCK_RECORDS);
   const first = start + FORMS[form].first;
   const blockStart = (block: number) => first + block * blockBytes;
@@ -207,9 +214,14 @@ export function wholeText(record: DemoRecord): string | null {
   return text;
 }
 
+/** The start of a long array. Without a line end when nothing of the file is left in it. */
+export function openingOf(list: Container): string {
+  return list.count > 0 && list.record(0).at > list.start + 1 ? '[\n    ' : '[';
+}
+
 /** The first records of a long array, as they are in the file. */
 function startOf(list: Container, most: number): string {
-  let text = '[\n    ';
+  let text = openingOf(list);
   let end = list.start + 6;
   for (let i = 0; i < Math.min(list.count, most); i++) {
     const record = list.record(i);
@@ -292,9 +304,11 @@ function shortList(records: DemoRecord[], kind: ViewKind, start: number, end: nu
 /** The text of a record in a window, and whether it was cut. */
 export function textToSend(record: DemoRecord, whole: boolean): { text: string; cut: boolean } {
   const isLarge = record.bytes > LIMITS.openWhole;
-  if (whole && !isLarge) return { text: record.text, cut: false };
+  // Of a long list the text is only the start.
+  const all = isLarge ? record.text : (wholeText(record) ?? record.text);
+  if (whole && !isLarge) return { text: all, cut: false };
   // In a broken line nobody can say what is outside the strings: it stays as it is.
-  const line = record.valid === false ? record.text : withoutSpace(record.text);
+  const line = record.valid === false ? all : withoutSpace(all);
   const text = cutToBytes(line, ONE_LINE_BYTES);
   return { text, cut: isLarge || text.length < line.length };
 }

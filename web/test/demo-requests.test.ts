@@ -41,18 +41,16 @@ it('a field with a wrong value', async () => {
   for (const [wrong, name] of [
     [{ dir: 5 }, 'dir'],
     [{ count: 1.5 }, 'count'],
-    [{ from: { fraction: 'a' } }, 'fraction'],
-    [{ from: { number: 1.5 } }, 'number'],
+    [{ from: { fraction: 'a' } }, 'from'],
+    [{ from: { number: -1 } }, 'from'],
   ] as const) {
     await expect(ask('view.window', { ...fields, ...wrong } as never)).rejects.toEqual(
       unreadable(`\`${name}\``),
     );
   }
-  await expect(ask('session.open', {} as never)).rejects.toEqual(unreadable('missing field `session`'));
+  await expect(ask('session.open', {} as never)).rejects.toEqual(unreadable('`session`'));
   for (const key of ['foo', 'history']) {
-    await expect(ask('prefs.set', { key, value: 1 } as never)).rejects.toEqual(
-      unreadable(`unknown variant \`${key}\``),
-    );
+    await expect(ask('prefs.set', { key, value: 1 } as never)).rejects.toEqual(unreadable('`key`'));
   }
 });
 
@@ -73,13 +71,16 @@ it('what only the demo refuses', async () => {
   await expect(ask('file.open', { path: pathOf(SAMPLE_FILES[0] as SampleFile), as: 'json' })).rejects.toEqual(
     only,
   );
-  await expect(ask('no.such' as never, {} as never)).rejects.toEqual(
-    refusal('internal', demo.noHandler('no.such')),
+  // A fault of the demo itself.
+  const server = new DemoServer();
+  server.openFile = () => {
+    throw new Error('a fault');
+  };
+  const broken = connect(server);
+  await broken.ask('file.close', { file: 1 });
+  await expect(broken.ask('file.open', { path: pathOf(SAMPLE_FILES[0] as SampleFile) })).rejects.toEqual(
+    refusal('internal', demo.failedOn('Error: a fault', 'file.open')),
   );
-  await expect(ask('file.open', { path: null } as never)).rejects.toMatchObject({
-    code: 'internal',
-    message: expect.stringContaining(demo.failedOn('', 'file.open')),
-  });
 });
 
 it('only the demo says it', () => {
