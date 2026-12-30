@@ -19,6 +19,9 @@ export const foldedItems = (count: number, name: Text): Text => made(`${name}, c
 /** reader: {name:text}, collapsed, {count:key} */
 export const foldedKeys = (count: number, name: Text): Text => made(`${name}, collapsed, ${plural(count, 'key', 'keys')}`);
 
+/** reader: {file:data}, {line:text} */
+export const inFile = (file: string, line: Text): Text => made(`${file}, ${line}`);
+
 /** reader: {name:text}, a text of {size:bytes} */
 export const longText = (name: Text, size: number): Text => made(`${name}, a text of ${formatBytes(size)}`);
 

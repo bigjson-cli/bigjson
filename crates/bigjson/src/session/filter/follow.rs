@@ -316,6 +316,8 @@ pub(in crate::session) struct Seen {
     pub(in crate::session) rev: u64,
     /// What differs from the state before is not looked at yet, and the count was done there.
     pub(in crate::session) is_quiet: bool,
+    /// The count has numbers from before the last step. News come when they are put right.
+    pub(in crate::session) is_late: bool,
 }
 
 impl Filter {
@@ -526,6 +528,8 @@ impl Filter {
             (Arc::clone(&at.held.pass), at.moment.rev, at.is_quiet())
         };
         let failure = pass.failure();
+        // Before the count, too: what is put right in between is no harm.
+        let is_late = pass.is_late();
         let count = pass.count();
         Ok(Seen {
             is_quiet: is_quiet && !count.done && failure.is_none(),
@@ -533,6 +537,7 @@ impl Filter {
             count: view_count(view, count),
             failure,
             rev,
+            is_late,
         })
     }
 

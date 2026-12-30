@@ -170,8 +170,8 @@ test('the help is right in the program', async ({ page, run }, testInfo) => {
       await popup(page).getByRole('button', { name: popupTexts.apply }).click();
       expect(await matches(page)).toBe(yes.length);
       await expect(applied(page)).toHaveText(usage);
-      if (yes.length > 0) await screen(page);
-      expect(await numbers(page)).toEqual(yes.map((_, n) => String(n + 1)));
+      // The count can be there before the rows of the new view.
+      await expect.poll(() => numbers(page)).toEqual(yes.map((_, n) => String(n + 1)));
     });
   }
 });

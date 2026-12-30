@@ -52,14 +52,14 @@ export const matches = (count: number, share: number): Text => made(`${plural(co
 /** error: The filter was not applied: the connection to bigjson was lost */
 export const notAppliedLost: Text = /* @__PURE__ */ made(`The filter was not applied: the connection to bigjson was lost`);
 
-/** error: The filter was not applied, because the records were opened again. Press Enter to apply it. */
-export const notAppliedReopened: Text = /* @__PURE__ */ made(`The filter was not applied, because the records were opened again. Press Enter to apply it.`);
+/** error: The filter was not applied, because the records were opened again. Apply it again. */
+export const notAppliedReopened: Text = /* @__PURE__ */ made(`The filter was not applied, because the records were opened again. Apply it again.`);
 
 /** error: The filter was not removed: the connection to bigjson was lost */
 export const notRemovedLost: Text = /* @__PURE__ */ made(`The filter was not removed: the connection to bigjson was lost`);
 
-/** error: The filter was not removed, because the records were opened again. Press Enter to remove it. */
-export const notRemovedReopened: Text = /* @__PURE__ */ made(`The filter was not removed, because the records were opened again. Press Enter to remove it.`);
+/** error: The filter was not removed, because the records were opened again. Remove it again. */
+export const notRemovedReopened: Text = /* @__PURE__ */ made(`The filter was not removed, because the records were opened again. Remove it again.`);
 
 /** placeholder: Filter records, such as level == "error" and latency_ms > 500 */
 export const placeholder: Text = /* @__PURE__ */ made(`Filter records, such as level == "error" and latency_ms > 500`);

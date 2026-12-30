@@ -74,3 +74,14 @@
 - **The count in the search field and in the status bar** is that of the tally, for the files in view. `Cancel` stops the search for records, and not this count: the list at the side needs it, too.
 - **The list stays where it was put until that is on the screen.** Before that `session.place` can be another file, whose view can open first.
 - **Measured** with the real program, 200 files of 2,000 records, against one file with all 400,000: the work of the page in a frame while the wheel turns is 7 ms against 5.7 ms in the median, 10 ms against 8.5 ms in the 95th percentile. With the thumb dragged to 200 places the right file was there after 38 ms in the median, 77 ms at most, and the page had at most 7.3 MB. A view that was read whole takes 0.85 MB for 2,000 records of 230 bytes, so 24 of them about 20 MB. Not measured: 24 views of large records.
+
+## After the last review
+
+- **A file whose far end cannot be read** keeps the records that are here, and the row with the reason stands behind the last of them. Before, that row stood for the whole file when one came from below, and whoever went past it met the first records from above, with all between left out unsaid.
+- **`Try again`** opens the view anew also when its file was replaced: the pass of the count has ended with the file of before.
+- **The levels and `Collapse all`** are for all files in view. A file that comes into view later is as one that is opened anew.
+- **`Export…`** is off with several files in view, as editing is: it would write the file of the first row, unsaid. n6 turns it on.
+- **A number in `Go to record`** is one of the file of the first row, the other places are those of the whole list, and the hint says so. It is a search of the scroller, so scrolling ends it.
+- **A reader** hears the file with its first line, and with the first line after one of another file.
+- **What says "all" or "every", with several files in view:** `Wrap long lines`, `Colours` and unfolding a whole record act on every file as they are. The levels, `Collapse all`, `Search on` and `Cancel` do now. `Bulk edit` and `Export…` are off and say why.
+- **Open:** once in some 24,000 random orders of faults a row with a reason stays for one more pass after the disk is mended. No record is missing then.

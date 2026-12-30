@@ -32,6 +32,12 @@ pub static GO_BAD: Text = Text::fixed("Enter a number, a percentage, first or la
 /// hint: A record number, a percentage, first or last
 pub static GO_HINT: Text = Text::fixed("A record number, a percentage, first or last");
 
+/// hint: A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files
+pub fn go_hint_in_files(count: u64, file: impl Display, files: u64) -> Text { let count = format::number(count); let files = format::number(files); Text::made(format!("A record number up to {count} in {file}, or a percentage, first or last of these {files} files")) }
+
+/// hint: A record number in {file:data}, or a percentage, first or last of these {files:number} files
+pub fn go_hint_in_files_unread(file: impl Display, files: u64) -> Text { let files = format::number(files); Text::made(format!("A record number in {file}, or a percentage, first or last of these {files} files")) }
+
 /// hint: A record number up to {count:number}, a percentage, first or last
 pub fn go_hint_up_to(count: u64) -> Text { let count = format::number(count); Text::made(format!("A record number up to {count}, a percentage, first or last")) }
 

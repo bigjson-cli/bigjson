@@ -18,6 +18,10 @@ use bigjson_core::query::{self, Outputs};
 use bigjson_core::save::{Made, Maker};
 use bigjson_core::scan::validate;
 use bigjson_core::table::{Form, Format, Missing};
+use bigjson_text::filters;
+
+/// The regular expressions of a condition, and of a chain (Conditions reference, 14.6).
+const PATTERNS_MAX: u64 = 100;
 
 /// A sentence of the oracle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,16 +251,16 @@ fn cannot_match(condition: &Condition, fault: Option<Conditions>) {
 /// Whether a chain was refused for the limit of its regular expressions, rightly: a
 /// regular expression stands between two `/`.
 fn is_of_too_many_patterns(text: &str, error: &ConditionError) -> bool {
-    error.to_string() == "These stages have more than 100 regular expressions"
+    error.to_string() == filters::too_many_stage_patterns(PATTERNS_MAX).as_str()
         && text.matches('/').count() > 200
 }
 
 /// Whether a joined text was refused for a limit that the links of its chain keep, each
-/// alone.
+/// alone. The dictionary has the words, so that they can change.
 fn is_a_limit_of_one_text(error: &ConditionError) -> bool {
     let message = error.to_string();
-    message == "This filter has too many levels"
-        || message.starts_with("This filter has more than ")
+    message == filters::NESTED_TOO_DEEPLY.as_str()
+        || message == filters::too_many_patterns(PATTERNS_MAX).as_str()
 }
 
 /// White space as the language has it (Conditions reference, section 2).

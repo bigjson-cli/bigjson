@@ -31,12 +31,20 @@ const STEPS: [&str; 17] = [
     "export with a query",
     "a session with field indexes",
     "50 stages, killed",
+    SAVES[0],
+    SAVES[1],
+    SAVES[2],
+    WITHOUT_ROOM,
+    "a document",
+    "long records",
+];
+
+/// The steps that save. bigjson does not save in place on Windows, so they are left out there.
+const SAVES: [&str; 4] = [
     "change one value and save",
     "save a bulk change",
     "save it again, killed five times",
     WITHOUT_ROOM,
-    "a document",
-    "long records",
 ];
 
 /// Only root can have the small disk that it needs.
@@ -72,10 +80,7 @@ fn xtask(folder: &Path, args: &[&str]) -> Ended {
     let (sender, ended) = channel();
     thread::spawn(move || sender.send(child.wait_with_output()));
     let Ok(output) = ended.recv_timeout(COMMAND_TIME_MAX) else {
-        // The minus names the group: the program that is measured is in it.
-        let _ = Command::new("sh")
-            .args(["-c", &format!("kill -s KILL -- -{id}")])
-            .status();
+        kill_all(id);
         panic!("xtask {args:?} did not end within {COMMAND_TIME_MAX:?}");
     };
     let output = output.expect("its output can be read");
@@ -93,6 +98,21 @@ fn xtask(folder: &Path, args: &[&str]) -> Ended {
         out: text(output.stdout),
         problems: text(output.stderr),
     }
+}
+
+/// Kills a command that [`xtask`] has started, and the program that it measures. One that goes
+/// on writes to the disk until that is full.
+fn kill_all(id: u32) {
+    let mut kill;
+    if cfg!(windows) {
+        kill = Command::new("taskkill");
+        kill.args(["/pid", &id.to_string(), "/t", "/f"]);
+    } else {
+        kill = Command::new("sh");
+        // The minus names the group: the program that is measured is in it.
+        kill.args(["-c", &format!("kill -s KILL -- -{id}")]);
+    }
+    let _ = kill.status();
 }
 
 /// The normal build, or `None` with a line that says so.
@@ -127,6 +147,18 @@ fn line<'a>(table: &'a str, step: &str) -> &'a str {
     let begins = format!("| {step} |");
     let line = table.lines().find(|line| line.starts_with(&begins));
     line.unwrap_or_else(|| panic!("no line for {step:?} in\n{table}"))
+}
+
+/// Whether a step is one that saves, where there is no Save. Its line must say so.
+fn has_no_save(table: &str, step: &str) -> bool {
+    if !cfg!(windows) || !SAVES.contains(&step) {
+        return false;
+    }
+    let line = line(table, step);
+    let words = format!("| {step} | left out: there is no Save on Windows |");
+    assert!(line.starts_with(&words), "{line}");
+    assert!(!line.contains("passed"), "{line}");
+    true
 }
 
 /// The names in a folder, in their order.
@@ -175,6 +207,8 @@ fn the_large_job_passes_on_a_small_file() {
     let left_out = line(&table, "a session with field indexes");
     assert!(left_out.contains("left out"), "{left_out}");
     assert!(!left_out.contains("passed"), "{left_out}");
+    let saves = SAVES.map(|step| has_no_save(&table, step));
+    assert_eq!(saves, [cfg!(windows); 4]);
     // Its own folder goes, and nothing else.
     assert!(!folder.path().join("bigjson-large").exists());
     assert!(folder.path().join("mine").exists());
@@ -333,6 +367,9 @@ fn every_look_of_the_large_job_can_fail() {
         ),
     ];
     for (step, faults) in looks {
+        if has_no_save(&table, step) {
+            continue;
+        }
         let line = line(&table, step);
         if step == WITHOUT_ROOM && line.contains("left out") {
             continue;
@@ -371,9 +408,6 @@ fn a_job_without_room_does_not_begin() {
     let Some((folder, ended)) = large_of("1000000GB", &[]) else {
         return;
     };
-    if cfg!(windows) {
-        return; // it does not tell
-    }
     assert_eq!(ended.code(), Some(1));
     let words = "this needs 3500000.0 GB of free disk";
     assert!(ended.problems.contains(words), "{}", ended.problems);

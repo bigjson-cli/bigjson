@@ -95,6 +95,8 @@ export interface ScrollerEvents {
   tip(fraction: number): Text;
   /** The rows are out of date, or something stands over them: nothing is said of them. */
   isOff(): boolean;
+  /** What a reader hears of a line, when it is not only the line. */
+  told?(line: Line, said: Text): Text;
 }
 
 interface Row {
@@ -1168,7 +1170,8 @@ export class Scroller {
       const line = this.#current;
       const source = this.#source;
       if (!line || !source) return null;
-      return lineText(line, source.lines(line.id), source.record(line.id));
+      const said = lineText(line, source.lines(line.id), source.record(line.id));
+      return said && (this.#on.told?.(line, said) ?? said);
     });
   }
 

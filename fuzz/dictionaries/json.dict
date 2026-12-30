@@ -27,3 +27,7 @@
 "\xff"
 "\"a\":"
 "$serde_json::private::Number"
+"\"n\":"
+"\"o\":"
+"~"
+"\x00"

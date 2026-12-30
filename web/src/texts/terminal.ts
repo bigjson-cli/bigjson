@@ -43,8 +43,8 @@ export const helpFile: Text = /* @__PURE__ */ made(`The file to read, or - for s
 /** help: Files to open. For a folder, the file dialog opens there */
 export const helpFiles: Text = /* @__PURE__ */ made(`Files to open. For a folder, the file dialog opens there`);
 
-/** help: Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT */
-export const helpFilter: Text = /* @__PURE__ */ made(`Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT`);
+/** help: Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT */
+export const helpFilter: Text = /* @__PURE__ */ made(`Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT`);
 
 /** help: Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl */
 export const helpFormat: Text = /* @__PURE__ */ made(`Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl`);
