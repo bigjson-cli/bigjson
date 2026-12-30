@@ -186,7 +186,8 @@ it('the banner names each file in view that was replaced on the disk', async () 
 });
 
 it('a record of each file opens, closes and opens to the end', async () => {
-  const texts = () => rows().map((row) => row.querySelector('.code')?.textContent?.replaceAll('\u00a0', ' ') ?? '');
+  const texts = () =>
+    rows().map((row) => row.querySelector('.code')?.textContent?.replaceAll('\u00a0', ' ') ?? '');
   const arrow = (row: number) => rows()[row]?.querySelector('.fold') as HTMLElement;
   const click = async (row: number, isFull = false) => {
     arrow(row).dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: isFull }));
