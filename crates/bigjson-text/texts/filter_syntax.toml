@@ -1,0 +1,293 @@
+# The syntax of the filter in the popup: a group is a title, a `word_…` says what one form does.
+
+[search]
+kind = "placeholder"
+text = "Search, e.g. date, list, missing"
+
+[search_name]
+kind = "reader"
+text = "Search the syntax"
+
+[go_to]
+kind = "reader"
+text = "Go to"
+
+[nothing]
+kind = "empty"
+text = "Nothing found for “{typed:data}”"
+
+[found]
+kind = "reader"
+text = "{count:number} found"
+
+[this_matches]
+kind = "label"
+text = "Matches"
+
+[this_does_not]
+kind = "label"
+text = "Does not match"
+
+[group_compare]
+kind = "title"
+text = "Compare"
+
+[group_text]
+kind = "title"
+text = "Text"
+
+[group_dates]
+kind = "title"
+text = "Dates"
+
+[group_missing_and_types]
+kind = "title"
+text = "Missing and types"
+
+[group_lists]
+kind = "title"
+text = "Lists"
+
+[group_combine]
+kind = "title"
+text = "Combine"
+
+[group_calculate]
+kind = "title"
+text = "Calculate"
+
+[group_the_record]
+kind = "title"
+text = "The record"
+
+[word_equal]
+kind = "help"
+text = "equals"
+
+[word_equal_note]
+kind = "help"
+text = "Upper and lower case count."
+
+[word_not_equal]
+kind = "help"
+text = "is not equal, or missing"
+
+[word_greater]
+kind = "help"
+text = "is larger"
+
+[word_greater_note]
+kind = "help"
+text = "Compares two numbers, two texts, or dates."
+
+[word_greater_or_equal]
+kind = "help"
+text = "is larger or equal"
+
+[word_less]
+kind = "help"
+text = "is smaller"
+
+[word_less_or_equal]
+kind = "help"
+text = "is smaller or equal"
+
+[word_one_of]
+kind = "help"
+text = "is one of these"
+
+[word_none_of]
+kind = "help"
+text = "is none of these, or missing"
+
+[word_contains]
+kind = "help"
+text = "has this text in it"
+
+[word_contains_note]
+kind = "help"
+text = "Upper and lower case count."
+
+[word_icontains]
+kind = "help"
+text = "the same, in any case"
+
+[word_startswith]
+kind = "help"
+text = "begins with"
+
+[word_endswith]
+kind = "help"
+text = "ends with"
+
+[word_matches]
+kind = "help"
+text = "fits a regular expression"
+
+[word_matches_note]
+kind = "help"
+text = "A regular expression. The i at the end means any case."
+
+[word_anywhere]
+kind = "help"
+text = "is anywhere in the record"
+
+[word_lower]
+kind = "help"
+text = "the text in lower case"
+
+[word_upper]
+kind = "help"
+text = "the text in upper case"
+
+[word_a_day]
+kind = "help"
+text = "a day, without quotes"
+
+[word_a_day_note]
+kind = "help"
+text = "This finds everything on that day."
+
+[word_a_time]
+kind = "help"
+text = "a time on a day"
+
+[word_a_time_note]
+kind = "help"
+text = "Without a zone at the end it is UTC."
+
+[word_missing]
+kind = "help"
+text = "the field is not there"
+
+[word_exists]
+kind = "help"
+text = "the field is there"
+
+[word_is_null]
+kind = "help"
+text = "the value is null"
+
+[word_has_type]
+kind = "help"
+text = "has this type or format"
+
+[word_has_other_type]
+kind = "help"
+text = "has another one, or is missing"
+
+[word_type_of]
+kind = "help"
+text = "the type as text"
+
+[word_contains_item]
+kind = "help"
+text = "has this value"
+
+[word_each_item]
+kind = "help"
+text = "at least one item"
+
+[word_item_at]
+kind = "help"
+text = "the item at this place"
+
+[word_item_at_note]
+kind = "help"
+text = "[0] is the first, [1] the second, [-1] the last."
+
+[word_any]
+kind = "help"
+text = "one item passes all of this"
+
+[word_all]
+kind = "help"
+text = "every item passes"
+
+[word_all_note]
+kind = "help"
+text = "An empty list passes, too."
+
+[word_count]
+kind = "help"
+text = "how many items pass"
+
+[word_len]
+kind = "help"
+text = "how long the list is"
+
+[word_len_note]
+kind = "help"
+text = "For a text it is the number of characters, for an object the number of fields."
+
+[word_both]
+kind = "help"
+text = "both must pass"
+
+[word_either]
+kind = "help"
+text = "one is enough"
+
+[word_either_note]
+kind = "help"
+text = "and goes before or."
+
+[word_opposite]
+kind = "help"
+text = "the opposite"
+
+[word_grouped]
+kind = "help"
+text = "this goes first"
+
+[word_calculate]
+kind = "help"
+text = "calculate with numbers"
+
+[word_calculate_note]
+kind = "help"
+text = "Put a space before and after the minus. % gives the rest."
+
+[word_sum]
+kind = "help"
+text = "adds up all items"
+
+[word_number]
+kind = "help"
+text = "a text as a number"
+
+[word_text]
+kind = "help"
+text = "a value as text"
+
+[word_json]
+kind = "help"
+text = "the JSON inside a text"
+
+[word_line]
+kind = "help"
+text = "its number in the file"
+
+[word_line_note]
+kind = "help"
+text = "Shows every record after number 1,000."
+
+[word_bytes]
+kind = "help"
+text = "its size in bytes"
+
+[word_bytes_note]
+kind = "help"
+text = "Shows the records that take more than 900 bytes in the file."
+
+[word_valid]
+kind = "help"
+text = "whether it is valid JSON"
+
+[word_raw]
+kind = "help"
+text = "its text as it is in the file"
+
+[word_record]
+kind = "help"
+text = "the whole record, inside any() and so on"
