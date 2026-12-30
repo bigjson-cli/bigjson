@@ -148,8 +148,8 @@ The step of today's `Esc` that brings the applied filter back into the input goe
 ## 10. Narrow windows
 
 - At 720px and less the lists stand below the editor, and both scroll together. Head and foot stay.
-- At 520px and less a row has two lines: the field with its buttons, then comparison and value.
-- For a finger, buttons are 36px wide and 40px high at least, and text in boxes is 16px, so that the page does not zoom.
+- **A row stays on one line (owner).** At 640px and less the boxes lose their arrows, the comparison is as wide as its word, the switch shows only `v` or `f`, with its whole word in the tooltip, and the field and the value share the rest by the length of their texts. The lists still open on a click and with `↓`.
+- For a finger, buttons are 36px wide and 40px high at least, and text in boxes is 16px, so that the page does not zoom. Only there, at 640px and less, a row has two lines: the field with its buttons, then comparison and value.
 
 ## 11. For screen readers
 
