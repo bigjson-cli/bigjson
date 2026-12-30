@@ -630,13 +630,18 @@ export class TabFile implements FileTab {
     const names = position < 0 ? inside : inside.slice(0, position);
     const to: ContainerPath = id === null ? [] : [id, ...names];
     if (id !== null && lost.name !== null) this.setLabel([id], lost.name);
-    // The user can have gone there meanwhile.
-    const known = this.knownPlace(to);
-    if (known || to.length < path.length) {
+    if (to.length < path.length) {
       this.forget(place);
-      if (this.#place === place) this.place = known ?? this.placeAt(to, depth);
-      return to.length === path.length;
+      if (this.#place === place) this.place = this.placeAt(to, depth);
+      return false;
     }
+    // The user can have gone there meanwhile. The one that was looked at last stays.
+    const known = this.knownPlace(to);
+    if (known && this.places.indexOf(known) > this.places.indexOf(place)) {
+      this.forget(place);
+      return true;
+    }
+    if (known) this.forget(known);
     const { places } = this;
     place.lost = null;
     place.path = to;

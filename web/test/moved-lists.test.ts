@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // A file that is another one after a reload: the lists in it are found again by their names.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
@@ -8,10 +8,11 @@ import type { TabFile, TabPlace } from '../src/files.ts';
 import type { FilterPopup } from '../src/filterpopup.ts';
 import { closePopover } from '../src/layers.ts';
 import { buildLayout } from '../src/layout.ts';
-import type { ContainerPath, RequestMessage } from '../src/protocol/index.ts';
+import type { ContainerPath, RequestMessage, SessionView } from '../src/protocol/index.ts';
 import { viewOf } from '../src/savestate.ts';
 import { mountSearchBar } from '../src/searchbar.ts';
 import { Session } from '../src/session.ts';
+import * as editing from '../src/texts/editing.ts';
 import * as records from '../src/texts/records.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -202,6 +203,7 @@ it('one that was opened again before it was found stays as it is', async () => {
   await settle();
   expect(session.place).toBe(now);
   expect(file.places).not.toContain(before);
+  expect(file.knownPlace(now.path)).toBe(now);
 });
 
 it('the file is read again while a list is being looked for', async () => {
@@ -252,7 +254,7 @@ it('up from a list that is being looked for leads to the file', async () => {
 });
 
 it('a list without a name is given up', async () => {
-  const { server, session, file, id, notices, shown } = await open();
+  const { server, backend, session, file, id, notices, shown } = await open();
   // As from a session, before its name was read.
   session.zoomTo([server.file(id).root.record(0).id]);
   file.setLabel(file.place.path, records.unnumbered, true);
@@ -260,6 +262,8 @@ it('a list without a name is given up', async () => {
   await session.reload(file);
   await until(() => notices.includes(records.partGone), 'the notice');
   expect((await shown()).crumbs).toEqual(['shop.json']);
+  // A number is no name to look for.
+  expect(backend.count('container.named')).toBe(0);
 });
 
 it('a name that comes too late is given to no other list', async () => {
@@ -374,4 +378,195 @@ describe('the menu with the lists', () => {
     expect(session.place?.path).toEqual([server.file(id).root.record(1).id]);
     expect(session.place?.crumbs.at(-1)?.label).toBe('orders');
   });
+});
+
+describe('while lists are looked for', () => {
+  /** Holds the questions where a list is, over a reload. */
+  const lost = async () => {
+    const shown = await open();
+    const orders = await shown.zoom('orders');
+    shown.server.rewrite(shown.id, documentOf(TURNED));
+    shown.backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+    await shown.session.reload(shown.file);
+    await settle();
+    expect(orders.lost).not.toBeNull();
+    return { ...shown, orders };
+  };
+
+  it.each(['this tab', 'another tab'])(
+    'an answer from before the next reload does not count: %s',
+    async (who) => {
+      const { server, backend, session, file, id, zoom, shown } = await open();
+      const reader = who === 'this tab' ? { session, file } : await tab(server);
+      const place = await zoom('orders');
+      let isFirst = true;
+      backend.keepsBack = (message) => {
+        const isKept = isFirst && 're' in message && 'container' in message;
+        if (isKept) isFirst = false;
+        return isKept;
+      };
+      const more: Members = [['more', [7, 8]]];
+      server.rewrite(id, documentOf([...TURNED, ...more]));
+      await reader.session.reload(reader.file);
+      await settle();
+      expect(isFirst).toBe(false);
+      // Now `users` stands where `orders` was in the file between them.
+      server.rewrite(id, documentOf([['a', 1], ['users', USERS], ...more, ...TURNED.slice(1)]));
+      await reader.session.reload(reader.file);
+      await settle();
+      expect(file.info.moved).toBe(2);
+      backend.letIn();
+      await settle();
+      expect(await shown()).toEqual({ crumbs: ['shop.json', 'orders'], name: 3, records: 4 });
+      expect([session.place, place.lost]).toEqual([place, null]);
+    },
+  );
+
+  it('nor does a fault from before the next reload', async () => {
+    const { server, backend, session, file, id, zoom, shown } = await open();
+    const place = await zoom('orders');
+    backend.reply = ({ op }) => (op === 'container.named' ? failure('read_failed') : undefined);
+    backend.keepsBack = (message) => 'code' in message && message.code === 'read_failed';
+    server.rewrite(id, documentOf(TURNED));
+    await session.reload(file);
+    await settle();
+    server.rewrite(id, documentOf([['a', 1], ...TURNED]));
+    await session.reload(file);
+    backend.reply = () => undefined;
+    let hasFailed = false;
+    session.on('place', () => {
+      hasFailed ||= place.failed !== null;
+    });
+    backend.letIn();
+    expect(await shown()).toEqual({ crumbs: ['shop.json', 'orders'], name: 2, records: 4 });
+    expect(hasFailed).toBe(false);
+  });
+
+  it('the breadcrumb has the names of before, and leads only to the file', async () => {
+    const { orders } = await lost();
+    expect(orders.crumbs).toEqual([
+      { label: 'shop.json', path: [] },
+      { label: 'orders', path: [] },
+    ]);
+  });
+
+  it('up leads to the file, also when another list stands there now', async () => {
+    const { server, backend, session, file, id, zoom, shown } = await open([['a', { of: { x: 1 } }]]);
+    await zoom('a', 'of');
+    server.rewrite(id, documentOf([['b', [1]]]));
+    backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+    await session.reload(file);
+    session.up();
+    expect(session.place?.path).toEqual([]);
+    expect((await shown()).crumbs).toEqual(['shop.json']);
+  });
+
+  it('a save leaves them alone, and is asked for no id of before', async () => {
+    const { file, orders } = await lost();
+    const old = String(orders.path[0]);
+    expect(file.placeAt([], 2).kept()).not.toContain(old);
+    const { gone } = file.moveTo([], 2);
+    expect(gone).not.toContain(orders);
+    expect([file.places.includes(orders), orders.lost?.name]).toEqual([true, 'orders']);
+  });
+
+  it('the fields that come late are not taken for those of now', async () => {
+    const { server, backend, session, file, id, zoom } = await open();
+    backend.keepsBack = (message) => 'fields' in message;
+    const place = await zoom('orders');
+    server.rewrite(id, documentOf(TURNED));
+    backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+    await session.reload(file);
+    await settle();
+    backend.letIn();
+    await settle();
+    expect([place.lost?.name, place.profile]).toEqual(['orders', null]);
+    backend.release();
+    await until(() => place.profile !== null, 'the fields of now');
+    expect(place.profile?.fields.map(({ path }) => path)).toContain('n');
+  });
+
+  it('a name of before stands on no list of now', async () => {
+    const { file, orders } = await lost();
+    expect(file.hasLabel(orders.path)).toBe(false);
+  });
+
+  it('of two places for one list the one that was looked at last stays', async () => {
+    const { server, backend, session, file, id, orders, zoom } = await lost();
+    const now = await zoom('orders');
+    server.rewrite(id, documentOf([['a', 1], ...TURNED]));
+    await session.reload(file);
+    const dropView = vi.spyOn(orders, 'dropView');
+    backend.release();
+    await until(() => Boolean(session.place?.windows), 'the list');
+    await settle();
+    expect(dropView).toHaveBeenCalled();
+    expect(session.place).toBe(now);
+    expect(file.places).not.toContain(orders);
+  });
+});
+
+it.each(['this tab', 'another tab'])('lists that nobody looks at are found at once: %s', async (who) => {
+  const { server, backend, session, file, id, zoom } = await open();
+  // As over a WebSocket: the answer to the reload is read before the list of the files comes.
+  backend.inTurns = true;
+  const reader = who === 'this tab' ? { session, file } : await tab(server);
+  const orders = await zoom('orders');
+  session.zoomTo([]);
+  await settle();
+  server.rewrite(id, documentOf(TURNED));
+  await reader.session.reload(reader.file);
+  await until(() => orders.lost === null, 'the list');
+  await until(() => orders.path[0] === server.file(id).root.record(1).id, 'its place');
+});
+
+it('another tab reads the file again: the view and the editor of before are gone at once', async () => {
+  const { server, session, file, id, notices } = await open();
+  const other = await tab(server);
+  const place = file.placeAt([], 2);
+  session.changes.openEditor(server.file(id).root.record(0).id, '[1]', false);
+  expect(place.editor).not.toBeNull();
+  const before = place.windows;
+  const seen: unknown[] = [];
+  session.on('disk', () => seen.push([place.windows === before, place.editor]));
+  server.rewrite(id, documentOf(TURNED));
+  await until(() => file.disk !== null, 'the banner');
+  seen.length = 0;
+  await other.session.reload(other.file);
+  await until(() => seen.length > 0, 'the news');
+  expect(seen[0]).toEqual([false, null]);
+  expect(notices).toContain(editing.draftLost);
+});
+
+it('the session is told where a list is that nobody looks at', async () => {
+  const state: SessionView = { active: '/shop.json', places: [] };
+  const work = { name: 'work', files: ['/shop.json'], view: state, state: 'open' as const };
+  const server = new DemoServer({ samples: [documentOf(BEFORE)], sessions: [work] });
+  const { backend, session, file, id, zoom } = await tab(server);
+  const orders = await zoom('orders');
+  await session.setFilter('n > 1');
+  session.zoomTo([]);
+  await settle();
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  /** Leaving the page sends what the session does not know yet. */
+  const leave = async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    return backend
+      .requests('session.save')
+      .at(-1)
+      ?.view.places.map(({ container }) => container);
+  };
+  expect(await leave()).toContainEqual(orders.path);
+  server.rewrite(id, documentOf(TURNED));
+  backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+  await session.reload(file);
+  await settle();
+  await leave();
+  const sent = backend.count('session.save');
+  backend.release();
+  await until(() => orders.lost === null, 'the list');
+  expect(await leave()).toContainEqual([server.file(id).root.record(1).id]);
+  expect(backend.count('session.save')).toBe(sent + 1);
+  visible.mockRestore();
 });
