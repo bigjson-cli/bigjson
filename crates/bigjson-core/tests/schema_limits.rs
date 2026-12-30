@@ -971,8 +971,8 @@ fn formats_are_counted_by_what_they_take() {
     let length = usize::try_from(TESTED_RECORD_MAX_BYTES / PART).unwrap();
     let text = json!(format!("a:{}", "b".repeat(length))).to_string();
     for (format, least) in [
-        ("uri", 2),
-        ("iri-reference", 2),
+        ("uri", 20),
+        ("iri-reference", 20),
         ("email", 20),
         ("time", 20),
     ] {

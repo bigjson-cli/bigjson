@@ -31,8 +31,8 @@
 - **`uniqueItems` counts its 20 steps for each item before it begins**, and beside them each KiB of the list. An array that is too long takes no table then.
 - **A text that is gone through is at least one step**, also a name. The reference says "1 KiB of text". With parts rounded down, 100,000 schemas could go through an object with a million short names and count nothing.
 - **Three walks that the reference does not count** are counted thinly, because a schema can repeat them without end: the items of an array that are counted for `minItems` and `maxItems` (one step for 8), the resources that a `$dynamicRef` goes through (one step for 8), and the values of a schema that are compared inside `enum` and `const` (one each).
-- **A format counts by what it takes**, beside the text itself: a step for 8 bytes for the four formats of addresses, for 64 bytes for the others. On 60 MiB the four take up to 4.5 s, so with one step for each KiB a schema with a hundred of them would run for minutes. One look at each text of the longest record always fits in.
-- **A record takes the same steps each time.** The first search with a regular expression makes ready what all searches need, and the filter counts that as 4,096 steps. A check does it before, without counting.
+- **A format counts by what it takes**, beside the text itself: a step for 64 bytes. The four formats of addresses ask `is_match` first, which made them 25 times as fast.
+- **Searches have an allowance of their own**, 100,000,000 units for each record (review, M1 and M2). The first 65,536 units are counted by the most that a search can take, and `regex` does them. Behind that the work is counted as it is done, in an automaton that is emptied before the first search of each record. So the same record takes the same each time. Filters search as before.
 - **A record above 64 MiB is untested here too**, though who calls does not hand one over.
 - **The room of a record is kept by the thread** when it had at most 16,384 values, which is less than 1 MiB.
 
@@ -61,6 +61,12 @@
 
 - [x] `benches/schema.rs`, the table for the report
 - [x] The table for c1 and c2: what they may count on
+
+## After the review
+
+- [x] M1, M2: the counted search; M3: `not` and what is left; S1: 64 bytes of a number and 8 powers of ten are a step; S2: the formats of addresses
+- [x] Section 10 of the reference says what counts
+- [x] added: `random_schemas_agree_with_a_plain_reader`, with numbers, half pairs and doubled keys that the oracle cannot read
 
 ## Then
 
