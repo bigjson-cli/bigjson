@@ -21,7 +21,7 @@ The command line has no search. A filter such as `/timed/i` finds a text whateve
 
 The button **Filter**, or the key `F`, opens the filter in a popup. So does a click on a field in the sidebar, which adds a line for that field, and a click on the filter that stands above the records.
 
-Nothing changes in the records until you choose **Apply**, or press Ctrl Enter (⌘ Enter on a Mac). Esc, the × of the popup or a click outside close it and keep what you typed. **Clear** empties it, without applying that. The foot says how the text stands: `Applied`, `No filter`, `Not applied yet`, or what is wrong. **Apply** is off while something is wrong or missing.
+Nothing changes in the records until you choose **Apply**, or press Ctrl Enter (⌘ Enter on a Mac). Esc, the × of the popup or a click outside close it and keep what you typed. **Clear** removes the text, without applying that. The foot says how the text stands: `Applied`, `No filter`, `Not applied yet`, or what is wrong. **Apply** is off while something is wrong or missing.
 
 The applied filter stands above the records. A click on it opens the popup, and the × beside it, **Remove the filter**, shows all records again. `Changes not applied` says that the popup holds another text.
 
@@ -32,7 +32,7 @@ The popup shows one filter in two ways. A change in one shows in the other, and 
 
 In Tree you type the value without quotes: `error` becomes `"error"`. Numbers, `true`, `false`, `null` and dates are read as they look, and in a field that holds only text, `200` is a text.
 
-Beside the two views stand three lists:
+Beside the text stand three lists:
 
 | List | What a click does |
 |---|---|

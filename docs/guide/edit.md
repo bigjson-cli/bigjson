@@ -37,7 +37,7 @@ A bulk change does one thing to every record that the filter lets through:
 | Rename a field | The field gets the new name. A field that has that name already is removed |
 | Delete the records | The record is marked deleted |
 
-Search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter the entry is off and says `search or filter first`.
+Search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter it is off and says `search or filter first`.
 
 The dialog names the search and the filter that choose the records.
 
