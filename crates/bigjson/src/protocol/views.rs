@@ -40,6 +40,11 @@ pub enum ViewSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         kind: Option<String>,
+        /// The chain of stages, as for a filter: only their records are checked. Absent:
+        /// all records are.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<StageFilter>>", optional)]
+        within: Vec<StageFilter>,
     },
 }
 

@@ -95,3 +95,6 @@ export const tabNotOpen: Text = /* @__PURE__ */ made(`This tab is not open`);
 
 /** error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes. */
 export const tooLarge = (bytes: number, limit: number): Text => made(`This has ${bytes} bytes. The limit is ${limit} bytes.`);
+
+/** error: Too many lists are open in this tab. Close some files. */
+export const tooManyViews: Text = /* @__PURE__ */ made(`Too many lists are open in this tab. Close some files.`);

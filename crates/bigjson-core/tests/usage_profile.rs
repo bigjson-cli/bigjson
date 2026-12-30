@@ -14,7 +14,7 @@ use bigjson_core::limits::{LISTED_MEMBERS_MAX, MIB, SAMPLE_AFTER_INDEX_UNDER_BYT
 use bigjson_core::overlay::Frozen;
 use bigjson_core::overlay::changes::{Action, NewChange};
 use bigjson_core::profile::{
-    Field, Member, Numbers, Profile, Scalar, SeenType, SeenValue, profile, profile_of_table,
+    Field, Member, Numbers, Profile, Scalar, SeenType, SeenValue, Shape, profile, profile_of_table,
     profile_over,
 };
 use bigjson_core::record::RecordId;
@@ -295,10 +295,28 @@ fn sorted(mut profile: Profile) -> Profile {
         field.numbers = None;
     }
     profile.suggestions.clear();
+    // Its order is that of the sample: see `unordered`.
+    profile.shape = Shape::default();
     for member in profile.members.iter_mut().flatten() {
         member.start = 0;
     }
     profile
+}
+
+/// The schema of a profile, its lists put in one order: the order of types, texts and names
+/// depends on that of the records, as above.
+fn unordered(profile: &Profile) -> serde_json::Value {
+    fn sort(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Array(list) => list.sort_by_key(ToString::to_string),
+            serde_json::Value::Object(members) => members.values_mut().for_each(sort),
+            _ => {}
+        }
+    }
+    let text = profile.shape.to_schema(1 << 20).text;
+    let mut schema = serde_json::from_str(&text).expect("JSON");
+    sort(&mut schema);
+    schema
 }
 
 proptest! {
@@ -342,6 +360,7 @@ proptest! {
             };
         }
         let (found, saved) = (now(&file), of_saved(&file, kind > 0));
+        prop_assert_eq!(unordered(&found), unordered(&saved));
         prop_assert_eq!(sorted(found), sorted(saved));
     }
 }

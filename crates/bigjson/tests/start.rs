@@ -13,6 +13,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use bigjson::browse::shown_path;
+use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Hooks};
 use bigjson_core::limits::{FIRST_PORT, LAST_PORT};
 use bigjson_text::{copies, sessions, terminal};
@@ -814,4 +815,10 @@ fn copies_that_nobody_names_go() {
     assert_eq!(left, [named.to_owned(), format!("{named}.name")]);
     assert!(Path::new(&outside).exists(), "a link was followed");
     drop(server);
+}
+
+#[test]
+fn no_free_port_names_the_first_and_the_last() {
+    let sentence = terminal::no_free_port(u64::from(FIRST_PORT), u64::from(LAST_PORT));
+    assert_eq!(StartError::NoFreePort.to_string(), sentence.as_str());
 }

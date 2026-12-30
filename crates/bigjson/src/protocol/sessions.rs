@@ -9,6 +9,7 @@ use ts_rs::TS;
 use super::common::{ContainerPath, RecordId, is_false, nullable};
 use super::events::ErrorCode;
 use super::stages::{Stage, StageId};
+use super::views::SchemaShow;
 
 /// The name of a session's folder. It stays when the session is renamed. Taken from
 /// the page only when it has the form of a folder name that bigjson makes; anything
@@ -224,6 +225,27 @@ pub struct SessionPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stage: Option<StageId>,
+    /// Its schema check. Absent: it was never used, or it is as it is at first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub check: Option<SessionCheck>,
+}
+
+/// The schema check of a container. `filter` is then the filter to which the user goes back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SessionCheck {
+    /// The check is on the screen, and not the filter.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub on: bool,
+    /// The text that the user has written. Absent: the inferred schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub schema: Option<String>,
+    pub show: SchemaShow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<String>,
 }
 
 /// A stage with the place at which it was left. The other fields are those of `Stage`.

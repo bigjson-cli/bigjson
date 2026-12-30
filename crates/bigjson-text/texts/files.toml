@@ -154,3 +154,8 @@ text = "it leads to something that has no name"
 kind = "reason"
 where = "behind `cannot be written:`"
 text = "another file took the place of the new one"
+
+[too_many_views]
+kind = "error"
+code = "internal"
+text = "Too many lists are open in this tab. Close some files."

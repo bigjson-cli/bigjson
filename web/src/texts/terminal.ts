@@ -138,6 +138,9 @@ export const joinedToOption = (option: string): Text => made(`a text that begins
 /** warning: {path} is {kind:text}, so {effect:text}. */
 export const leftAlone = (effect: Text, kind: Text, path: string): Text => made(`${path} is ${kind}, so ${effect}.`);
 
+/** reason: it is not text */
+export const messageNotText: Text = /* @__PURE__ */ made(`it is not text`);
+
 /** error: The message cannot be read: {reason:system} */
 export const messageUnreadable = (reason: string): Text => made(`The message cannot be read: ${reason}`);
 
@@ -236,6 +239,9 @@ export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped.`);
 
 /** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
 export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
+
+/** reason: `keep` has too many ids */
+export const tooManyKeptIds: Text = /* @__PURE__ */ made(`\`keep\` has too many ids`);
 
 /** part: an unknown place */
 export const unknownPlace: Text = /* @__PURE__ */ made(`an unknown place`);

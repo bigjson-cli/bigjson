@@ -87,7 +87,7 @@ A row shows a text without its quotes, except where these rules would then read 
 
 ### What is not one field and one value
 
-A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 100 and qty >= 2)`, a text that is searched in the whole record, and everything else that does not fit a row stands in the tree as **one row of code**: a box with its text, which can be edited there. Nothing of a filter is ever left out of the tree.
+A test such as `count(tags, . == "a") >= 2`, `price * qty > 100` or `any(items, price > 100 and qty >= 2)`, a text that is searched in the whole record, and everything else that does not fit a row stands in the tree as **one row of code**: a box with its text, which can be edited there. Nothing of a filter is ever left out of the tree.
 
 ### The tree never changes a meaning **[filled in]**
 
@@ -95,7 +95,7 @@ A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 10
 - An edit changes the words of the box that was edited. Every other box keeps its words, and a row of code keeps its whole text.
 - `not (tags[*] == "a")` is not made into `tags[*] != "a"`: the first asks that no item is `a`, the second that some item is not. So a `not` before a single test is shown with its comparison: `not ==`, `not contains`.
 - When the tree writes the text, parentheses that change nothing go, `&&`, `||`, `!` and `=` become `and`, `or`, `not` and `==`, and the layout is that of Code.
-- While the text has an error, Tree shows `The tree can show the filter once its text has no error.` and a button that leads to Code.
+- While the text has an error, Tree shows `The tree can show the filter once its text has no error` and a button that leads to Code.
 - A row without a field or without a value is not part of the filter yet. The foot says what is missing, such as `Choose a value for status`. A row that is wholly empty counts for nothing.
 - What is wrong in a row, such as a field name that cannot be read, is marked at that row.
 
@@ -118,7 +118,7 @@ It takes the place of today's cheat sheet. The owner asked for better groups, a 
 
 | Part | What it does |
 |---|---|
-| Search | Keeps the operators that have every typed word in their text, their explanation, their usage, their group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”.` |
+| Search | Keeps the operators that have every typed word in their text, their explanation, their usage, their group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”` |
 | Groups | `Compare`, `Text`, `Dates`, `Missing and types`, `Lists`, `Combine`, `Calculate`, `The record`. A button for each scrolls to it. The group at the top of the list is marked. A group without a result is off |
 | List | One line for each operator, function and special name of the language, with a short explanation, which stands behind the operator: dimmer, and brighter only on the line under the pointer or with the focus. It scrolls by itself, and the name of the group stays at its top |
 | Usage | A card beside the line, shown while the pointer is on the line or on the card, or the line has the focus: a filter that uses the operator, a note where one is needed, a record that matches and one that does not. `is` and `is not` list every type and format. `$line` and `$bytes` have no records |

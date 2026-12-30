@@ -1,17 +1,18 @@
 //! A pass over pending changes, and what the next one takes over: what only the inside
 //! tells. `tests/pass_changes.rs` has the rest.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 
 use super::property_tests::{conditions, document_file, lines_file, records_of_cases};
 use super::test_support::*;
-use super::{Filtered, Passes, Question, RecordTest};
+use super::{Answered, Candidate, Count, Filtered, Notes, Passes, Question, RecordTest, Verdict};
 use crate as base;
 use crate::cancel::Cancel;
-use crate::container::{Chunk, Container, Direction, End};
+use crate::container::{Chunk, Container, Direction, End, Walk};
 use crate::doc::Containers;
 use crate::doc::value::Sizes;
 use crate::error::Error;
@@ -19,12 +20,13 @@ use crate::jsonl::Lines;
 use crate::overlay::Differs;
 use crate::record::RecordId;
 use crate::save::Matching;
+use crate::span::Span;
 
 #[path = "../../tests/pass_support/changes.rs"]
 #[allow(dead_code, reason = "tests/pass_changes.rs uses the rest")]
 mod changes;
 
-use changes::{Act, Once, Shown, World, assert_counts, follow, follow_with, in_steps, plans};
+use changes::{Act, Odd, Once, Shown, World, assert_counts, follow, follow_with, in_steps, plans};
 
 /// What a view lists of the file, asked in steps of `most`.
 fn listed(filtered: &Filtered, direction: Direction, most: usize) -> Vec<(u64, bool)> {
@@ -718,5 +720,223 @@ proptest! {
         }
         let state = passes.state();
         prop_assert!(state.passes.len() <= views.len());
+    }
+}
+
+#[test]
+fn kinds_of_new_records_take_memory_too() {
+    const KINDS: u32 = 1_000;
+    let file = lines(numbered(1, |_| false));
+    let mut world = World::new(&dynamic(&file));
+    world.act((0..5).map(|_| Act::Insert(None, b"a".to_vec())));
+    let bytes_of = |kinds| {
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let test: Arc<dyn RecordTest> = Arc::new(ManyKinds(kinds));
+        let view = open_over(&passes, &world, &test);
+        assert_eq!(wait_until_done(&view).kinds.len(), kinds as usize);
+        passes.kept_bytes()
+    };
+    // Those of the chunk, and those of the new ones, which are one list.
+    assert_eq!(bytes_of(KINDS) - bytes_of(0), 2 * 8 * u64::from(KINDS));
+}
+
+/// Notes a kind of each record, and does not listen to the signal.
+struct Deaf {
+    gate: Gate,
+    calls: AtomicUsize,
+}
+
+impl RecordTest for Deaf {
+    fn test(&self, _: &Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.gate.pass();
+        verdict(true)
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        notes.add_kind(1);
+        self.test(record, cancel)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+/// Between two new records the signal is asked for, also between those that are gone and
+/// whose kinds are taken off.
+#[test]
+fn a_look_at_new_records_stops_at_the_signal() {
+    let file = lines(b"a\n".to_vec());
+    let mut world = World::new(&dynamic(&file));
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let deaf = Arc::new(Deaf {
+        gate: Gate::open(),
+        calls: AtomicUsize::new(0),
+    });
+    let test: Arc<dyn RecordTest> = Arc::clone(&deaf) as Arc<dyn RecordTest>;
+    let empty = open_over(&passes, &world, &test);
+    assert_eq!(wait_until_done(&empty).kinds, [(1, 1)]);
+    let stops_at_the_first = |before: &Filtered, change: &changes::Change| {
+        settle(&passes, 1);
+        deaf.gate.shut_again();
+        deaf.calls.store(0, Ordering::SeqCst);
+        let view = follow(before, change);
+        wait_for("one at the gate", || deaf.gate.waiting() == 1);
+        drop(view);
+        deaf.gate.let_through(usize::MAX);
+        settle(&passes, 1);
+        assert_eq!(deaf.calls.load(Ordering::SeqCst), 1);
+    };
+    let change = world.act((0..10).map(|_| Act::Insert(None, b"a".to_vec())));
+    stops_at_the_first(&empty, &change);
+    let ten = follow(&empty, &change);
+    assert_eq!(wait_until_done(&ten).kinds, [(1, 11)]);
+    // One stays as it is, and nine are gone.
+    let change = world.act((0..9).map(|_| Act::DropNew(0)));
+    stops_at_the_first(&ten, &change);
+    assert_eq!(wait_until_done(&follow(&ten, &change)).kinds, [(1, 2)]);
+}
+
+/// [`Odd`] with an index, which leaves open what it notes something about.
+struct Indexed {
+    seed: u64,
+}
+
+impl RecordTest for Indexed {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        Odd.test(record, cancel)
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        Odd.test_noting(record, cancel, notes)
+    }
+
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        Odd.cannot_match(text)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        if (self.seed ^ chunk.index).is_multiple_of(4) {
+            return Ok(None);
+        }
+        let mut noted = BTreeSet::new();
+        container.walk(chunk, how, &mut |walked| {
+            let said = Odd::of(&Candidate {
+                text: walked.text,
+                bytes: walked.record.text().map_or(0, Span::len),
+                number: None,
+                key: walked.key.as_deref(),
+            });
+            if said.is_untested || !said.kinds.is_empty() {
+                noted.insert(walked.position);
+            }
+            Ok(())
+        })?;
+        let is_open = |position| noted.contains(&position);
+        answer(container, chunk, how, &Odd, &is_open).map(Some)
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(96))]
+
+    /// The kinds that a view has noted are those of a loop over all records, and of a pass
+    /// from the start, whatever was taken over, was grown or was cancelled on the way.
+    #[test]
+    fn kinds_equal_those_of_a_plain_loop(
+        file in prop_oneof![lines_file(), document_file()],
+        chunk_bytes in prop_oneof![1..200_u64, 1..20_000_u64],
+        steps in plans(prop::sample::select(records_of_cases()).prop_map(String::into_bytes), 1..8),
+        threads in prop::sample::select(vec![1_usize, 4]),
+        index in prop::option::of(any::<u64>()),
+        grows_at in prop::option::of(0..8_usize),
+        // The view is closed and opened again there, and its work is cancelled.
+        cancels_at in prop::option::of(0..8_usize),
+        waits_first in any::<bool>(),
+        names_too_much in any::<bool>(),
+    ) {
+        let bytes = file.bytes;
+        let mut size = bytes.len();
+        let (container, lines) = if file.is_document {
+            let sizes = Sizes { chunk_bytes, read_bytes: 40 };
+            let root = Containers::with_sizes(sizes).document(Arc::new(bytes.clone()), 0);
+            (root.expect("it opens"), None)
+        } else {
+            if grows_at.is_some() {
+                let half = &bytes[..size / 2];
+                size = half.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+            }
+            let source = Arc::new(bytes[..size].to_vec());
+            let lines = Arc::new(Lines::with_chunks(source, 0, chunk_bytes, 40));
+            (dynamic(&lines), Some(lines))
+        };
+        container.index(&Cancel::new()).expect("it reads");
+        let test: Arc<dyn RecordTest> = match index {
+            Some(seed) => Arc::new(Indexed { seed }),
+            None => Arc::new(Odd),
+        };
+        let mut world = World::new(&container);
+        if names_too_much {
+            world.named_too = world.starts.iter().copied().step_by(3).collect();
+        }
+        let passes = Passes::new();
+        let _workers = workers(&passes, threads);
+        let mut view = open_over(&passes, &world, &test);
+        if waits_first {
+            prop_assert_eq!(wait_until_done(&view).kinds, world.kinds(Odd::counted));
+        }
+        let mut earlier = vec![world.state.clone()];
+        for (at, step) in steps.iter().enumerate() {
+            if grows_at == Some(at) && let Some(lines) = &lines {
+                size = bytes.len();
+                grow(lines, &bytes[..size]);
+                passes.grown(&container);
+                container.index(&Cancel::new()).expect("it reads");
+                world.look_again();
+            }
+            if cancels_at == Some(at) {
+                drop(view);
+                view = open_over(&passes, &world, &test);
+            }
+            let (change, is_settled) = world.follow_plan(step, &earlier);
+            earlier.push(world.state.clone());
+            view = follow_with(&view, &change, is_settled, no_news());
+            // The sums are those of the chunks that are counted, also in the middle.
+            assert_sound(&passes);
+            if !step.waits && at + 1 < steps.len() {
+                continue;
+            }
+            let count = wait_until_done(&view);
+            assert_sound(&passes);
+            prop_assert_eq!(&count.kinds, &world.kinds(Odd::counted));
+            let fresh = Passes::new();
+            let _workers = workers(&fresh, threads);
+            let from_start = wait_until_done(&open_over(&fresh, &world, &test));
+            prop_assert_eq!(&count.kinds, &from_start.kinds);
+            let numbers = |count: &Count| (count.matched, count.too_large, count.checked);
+            prop_assert_eq!(numbers(&count), numbers(&from_start));
+        }
     }
 }
