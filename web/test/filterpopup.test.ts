@@ -312,6 +312,63 @@ it('apply closes the popup', async () => {
   expect(await session.history()).toHaveLength(1);
 });
 
+it('a second apply counts while the first still waits for its answer', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  backend.release();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('n > 50');
+});
+
+it('a second apply counts while the view of the first is on its way', async () => {
+  const opened = await page();
+  const { backend, session, popup, draft } = opened;
+  await session.setFilter('n < 100');
+  await openCode(opened);
+  await says(filterPopup.applied);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  key('z', { ctrlKey: true });
+  key('Enter', { ctrlKey: true });
+  await until(() => !popup.isOpen, 'the popup to close');
+  backend.release();
+  await settle();
+  expect(session.place?.filter?.text).toBe('n < 100');
+  expect(draft().text).toBe('n < 100');
+});
+
+it('a tree that nobody has read yet is not applied', async () => {
+  const { backend, session, popup, draft } = await page();
+  popup.open();
+  const set = vi.spyOn(session, 'setFilter');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const turns = async () => {
+    for (let turn = 0; turn < 40; turn++) await vi.advanceTimersByTimeAsync(0);
+  };
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  // A filter, but another one than the tree shows.
+  void draft().setTree(level(row('n == 1 or level', '==', '"x"')));
+  apply().click();
+  await vi.advanceTimersByTimeAsync(800);
+  await turns();
+  expect(state()).toBe(filterPopup.reading);
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+  backend.release();
+  for (let turn = 0; turn < 20; turn++) await vi.advanceTimersByTimeAsync(10);
+  expect(state()).toBe(filterPopup.noFieldName);
+  expect(apply().disabled).toBe(true);
+  expect(set).not.toHaveBeenCalled();
+});
+
 it('a filter that is not whole is not applied', async () => {
   const opened = await page();
   const { session, popup } = opened;
