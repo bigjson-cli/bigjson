@@ -93,10 +93,20 @@ function entriesOf(disk: Disk, folder: string): FsEntry[] {
   return [...folders.sort((a, b) => byName(a.name, b.name)), ...files.sort((a, b) => byName(a.name, b.name))];
 }
 
+/** The whole path, as the program works it out. Another one than `/…` begins in its folder. */
+export function absolute(path: string): string {
+  const steps: string[] = [];
+  for (const step of (path.startsWith('/') ? path : `${START}/${path}`).split('/')) {
+    if (step === '..') steps.pop();
+    else if (step !== '' && step !== '.') steps.push(step);
+  }
+  return `/${steps.join('/')}`;
+}
+
 export default {
   'fs.list': ({ path, all }, { server }): FsListAnswer => {
     const disk = diskOf(server);
-    const folder = path === '' ? START : path.replace(/(.)\/+$/, '$1');
+    const folder = absolute(path);
     if (!disk.folders.has(folder)) {
       // As it was asked for: a file has no slash at its end.
       if (disk.files.has(path)) throw new Refusal('not_found', paths.notAFolder(path));

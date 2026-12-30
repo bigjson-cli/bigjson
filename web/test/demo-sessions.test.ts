@@ -133,6 +133,12 @@ it('what cannot be opened says why', async () => {
   await expect(tab.ask('session.open', { session: damaged?.id ?? '' })).rejects.toEqual(
     refusal('session_damaged'),
   );
+  // The new name is looked at before the state.
+  for (const { id: session } of sessions) {
+    for (const op of ['session.rename', 'session.duplicate'] as const) {
+      await expect(tab.ask(op, { session, name: 'a/b' })).rejects.toEqual(refusal('bad_name'));
+    }
+  }
   await expect(tab.ask('session.open', { session: '../..' })).rejects.toEqual(
     refusal('not_found', sessionTexts.noSuchSession),
   );

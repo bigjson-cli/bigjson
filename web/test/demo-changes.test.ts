@@ -1618,6 +1618,8 @@ describe('drop is asked for', () => {
     // Nothing is closed for a session of the files that are open.
     await tab.ask('session.create', { name: 'x', files: 'current' });
     expect((await tab.ask('hello', {})).files.map(({ pending }) => pending)).toEqual([2, 1]);
+    // The question was about the session before.
+    await expect(leave(tab, true)).rejects.toEqual(BOTH);
     expect((await leave(tab, true)).session).toBeNull();
     expect((await tab.ask('hello', {})).files).toEqual([]);
   });
@@ -1635,6 +1637,33 @@ describe('drop is asked for', () => {
     await add(tab, { kind: 'insert', container: [], after: null, text: '2' });
     await expect(leave(true)).rejects.toEqual(BOTH);
     expect((await tab.ask('hello', {})).files[0]?.pending).toBe(2);
+    expect((await leave(true)).session).toBeNull();
+  });
+
+  it('a question from before a switch says yes to nothing after it', async () => {
+    const { server, tab } = start([lines()], { sessions: [SESSION] });
+    const make = (name: string, force = false) => tab.ask('session.create', { name, files: 'none', force });
+    await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
+    await expect(make('a')).rejects.toEqual(refusal('busy', expect.stringContaining('pending changes')));
+    await make('a', true);
+    server.sessions.isExporting = true;
+    await expect(make('b', true)).rejects.toEqual(
+      refusal('busy', expect.stringContaining('export is running')),
+    );
+    await make('b', true);
+  });
+
+  it('a yes to stopping a save is a yes to losing its changes', async () => {
+    const step = new Stepper();
+    const { tab } = start([lines()], { sessions: [SESSION], saving: { steps: 2, step } });
+    const leave = (force = false) => tab.ask('session.open', { session: null, force });
+    await add(tab, { kind: 'insert', container: [], after: null, text: '1' });
+    const saving = tab.ask('save', { file: 1 });
+    const target = tab.lastId();
+    const stopped = expect(saving).rejects.toEqual(refusal('cancelled'));
+    await expect(leave()).rejects.toEqual(refusal('busy', expect.stringContaining('is being saved')));
+    await tab.ask('cancel', { target });
+    await stopped;
     expect((await leave(true)).session).toBeNull();
   });
 

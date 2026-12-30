@@ -8,7 +8,7 @@ import * as paths from '../texts/paths.ts';
 import * as saving from '../texts/saving.ts';
 import type { Container } from './containers.ts';
 import { type Call, Refusal, TAB_CLOSED } from './handler.ts';
-import { diskOf, START } from './handlers/fs.ts';
+import { absolute, diskOf } from './handlers/fs.ts';
 import { follow } from './handlers/view.ts';
 import { type IndexingOptions, nextStep } from './indexing.ts';
 import { type Layered, layered } from './layered.ts';
@@ -85,15 +85,9 @@ function mayTake(server: DemoServer, { info, onDisk }: DemoFile, path: string): 
 
 /** The full path of a target, as the program works it out. */
 function pathOfTarget(server: DemoServer, given: string): string {
-  const path = given.startsWith('/') ? given : `${START}/${given}`;
   if (/(?:^|\/)\.{0,2}$/.test(given)) throw new Refusal('not_found', paths.noFileName);
-  const steps: string[] = [];
-  for (const step of path.split('/')) {
-    if (step === '..') steps.pop();
-    else if (step !== '' && step !== '.') steps.push(step);
-  }
-  const full = `/${steps.join('/')}`;
-  const folder = `/${steps.slice(0, -1).join('/')}`;
+  const full = absolute(given);
+  const folder = full.slice(0, full.lastIndexOf('/')) || '/';
   if (`${full}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
   // not a text: the words of a system
   const noFolder = 'No such file or directory (os error 2)';

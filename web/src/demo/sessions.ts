@@ -120,6 +120,7 @@ export class DemoSessions {
   #all: Stored[] = [];
   #current: Stored | null = null;
   #made = 0;
+  #switches = 0;
   #lastUse = 0;
 
   constructor(server: DemoServer, sessions: readonly DemoSession[], isExporting: boolean) {
@@ -170,6 +171,11 @@ export class DemoSessions {
     const missing = files.flatMap((file) => (file.missing ? [file.missing] : []));
     const changed = files.filter((file) => file.isChanged && !file.missing).map(({ path }) => path);
     return { id, name, view, missing, ...(changed.length > 0 && { changed }) };
+  }
+
+  /** Another one after each switch: what is asked before one is about what was open then. */
+  get openNow(): string {
+    return `${this.#switches} ${this.#current?.id}`;
   }
 
   /** What the open session keeps about a file. */
@@ -309,6 +315,7 @@ export class DemoSessions {
 
   #switchTo(next: Stored | null): void {
     if (this.#current) this.#current.usedAt = this.#now();
+    this.#switches += 1;
     // Without a session, so that closing a file takes it out of none.
     this.#current = null;
     for (const { id } of this.#server.files) this.#server.closeFile(id);
@@ -391,14 +398,16 @@ export class DemoSessions {
 
   /** Says whether it is the open one. */
   rename(id: SessionId, given: string): boolean {
+    const name = this.#freeName(given, this.#find(id));
     const session = this.#usable(id);
-    session.name = this.#freeName(given, session);
+    session.name = name;
     return session === this.#current;
   }
 
   duplicate(id: SessionId, given: string): SessionId {
-    const session = this.#usable(id);
+    this.#find(id);
     const name = this.#freeName(given);
+    const session = this.#usable(id);
     const { view, history, queries, copies } = session;
     const made: Stored = {
       ...{ id: this.#newId(name), name, state: 'free', view, copies, leftover: 0 },

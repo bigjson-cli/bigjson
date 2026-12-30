@@ -166,12 +166,18 @@ function checkJson(text: string): void {
 
 /** What a tab was asked before the files were to be closed. */
 interface Asked {
+  /** `null`: a yes without a question before it. */
+  openNow: string | null;
   /** The `rev` of each file with changes. */
-  files: Map<FileId, number>;
-  saves: Set<FileId>;
+  files: ReadonlyMap<FileId, number>;
+  /** The same of those that are being saved. */
+  saves: ReadonlyMap<FileId, number>;
   /** It was asked about the export that runs, too. */
-  isExport?: boolean;
+  isExport: boolean;
 }
+
+/** The yes of a page that was asked nothing. */
+const YES: Asked = { openNow: null, files: new Map(), saves: new Map(), isExport: true };
 
 /** Why the user is asked before all files are closed. */
 interface Reason {
@@ -330,13 +336,13 @@ export class DemoPending {
    * page can only be for the export.
    */
   mayLeave(tab: DemoTab, force: boolean, isExporting: boolean): void {
-    const asked = this.#asked.get(tab);
-    const known = force ? asked : undefined;
+    const { openNow } = this.#server.sessions;
+    const known = force ? (this.#asked.get(tab) ?? YES) : null;
+    const isAbout = known !== null && (known.openNow === null || known.openNow === openNow);
     const open = this.#server.files.map(({ id }) => this.#server.file(id));
     const saves = open.filter(({ saving }) => saving);
     const unsaved = open.filter((file) => !file.saving && this.count(file) > 0);
     const reasons: Reason[] = [];
-    let isNew = false;
     const [save, ...otherSaves] = saves;
     if (save) {
       const { name } = save.info;
@@ -347,7 +353,6 @@ export class DemoPending {
       // A save as can be under way without any change.
       const isChanged = saves.some((file) => this.count(file) > 0);
       reasons.push({ alone: isChanged ? withChanges : quitting.asked(fact, quitting.stopAndSwitch), fact });
-      isNew = !saves.every(({ info }) => known?.saves.has(info.id));
     }
     const [first, ...others] = unsaved;
     if (first) {
@@ -360,21 +365,20 @@ export class DemoPending {
             }
           : { alone: editing.discardAndSwitch(name), fact: quitting.hasChanges(name) },
       );
-      isNew ||= !unsaved.every(({ info, rev }) => known?.files.get(info.id) === rev);
     }
     if (isExporting) {
       reasons.push({ alone: sessionTexts.exportRunning, fact: quitting.anExportRuns });
-      isNew ||= !(force && (!asked || asked.isExport));
     }
-    if (isNew) {
-      this.#asked.set(tab, {
-        files: new Map(unsaved.map(({ info, rev }) => [info.id, rev])),
-        saves: new Set(saves.map(({ info }) => info.id)),
-        isExport: isExporting,
-      });
-      throw new Refusal('busy', questionAbout(reasons));
+    if (reasons.length === 0) return;
+    // Who wants a save to be stopped knows that its changes are lost.
+    const isSaveKnown = ({ info, rev }: DemoFile) => known?.saves.get(info.id) === rev;
+    const isKnown = (file: DemoFile) => isSaveKnown(file) || known?.files.get(file.info.id) === file.rev;
+    if (isAbout && saves.every(isSaveKnown) && unsaved.every(isKnown) && (known.isExport || !isExporting)) {
+      return;
     }
-    this.#asked.delete(tab);
+    const revs = (all: DemoFile[]) => new Map(all.map(({ info, rev }) => [info.id, rev]));
+    this.#asked.set(tab, { openNow, files: revs(unsaved), saves: revs(saves), isExport: isExporting });
+    throw new Refusal('busy', questionAbout(reasons));
   }
 
   stopSaves(): void {
