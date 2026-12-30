@@ -6,7 +6,7 @@
 - [x] 2. The program: common profiles in `files/profiles.rs`, with tests
 - [x] 3. `profile.get` and `analyze` with `more`, when the messages are there
 - [x] 4. The page and the demo: `commonfields.ts`, the session, `Suggested`, the field boxes, Code, the sidebar, `contract/common.test.ts`
-- [ ] 5. `claude/simple` merged, all checks
+- [x] 5. `claude/simple` merged, all checks
 
 ## Decisions
 
