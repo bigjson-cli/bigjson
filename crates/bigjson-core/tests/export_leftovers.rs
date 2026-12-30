@@ -7,7 +7,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Container, Record};
@@ -482,10 +482,16 @@ fn a_leftover_that_is_read_stays() {
     export_over(&path);
     assert_eq!(names(folder.path()), [OURS, "a.jsonl"]);
 
-    // Nobody reads it any more.
+    // Nobody reads it any more. A child that another test starts right now has all files of
+    // this process, and with them the lock, until its own program begins.
     drop(source);
+    let begun = Instant::now();
     export_over(&path);
-    assert_eq!(names(folder.path()), ["a.jsonl"]);
+    while names(folder.path()) != ["a.jsonl"] {
+        assert!(begun.elapsed() < PATIENCE, "{:?}", names(folder.path()));
+        std::thread::sleep(Duration::from_millis(5));
+        export_over(&path);
+    }
 }
 
 #[test]
