@@ -250,10 +250,13 @@ impl Bench {
     ) -> Result<Vec<f64>, NoRows> {
         let mut places = Places::new(7);
         let mut runs = Vec::new();
-        for round in 0..ROUNDS_MAX {
+        for _ in 0..ROUNDS_MAX {
+            // Its own count is not one with the change.
             let next = page.next_count(counting);
-            let op = ["change.undo", "change.redo"][round % 2];
-            page.step(op, file)?;
+            page.step("change.undo", file)?;
+            page.finish(&next)?;
+            let next = page.next_count(counting);
+            page.step("change.redo", file)?;
             while runs.len() < WINDOWS {
                 let from = json!({ "fraction": places.next() });
                 let (answer, took) = page.window(all, from)?;
