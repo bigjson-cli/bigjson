@@ -421,7 +421,7 @@ for (const theme of ['dark', 'light'] as const) {
     await close(page.getByRole('menu'));
     await boxOf(page, 'c.jsonl').click();
     await applyFilter(page, 'rare');
-    const others = page.locator('#viewport .nothing').getByRole('button');
+    const others = button(page, viewBar.lookInAll(1));
     await expect(others).toBeVisible();
     await look('nothing matches in the files in view');
 
@@ -434,6 +434,9 @@ for (const theme of ['dark', 'light'] as const) {
 
     // Every stop can be seen, and each has a name.
     await page.setViewportSize({ width: 1280, height: 720 });
+    await others.click();
+    await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    await expect(rows(page)).toHaveCount(1);
     await allFiles(page).focus();
     const stops = await walker(page)(30);
     expect(stops.filter((stop) => stop.endsWith(' ""'))).toEqual([]);
@@ -1648,7 +1651,7 @@ const FILES_IN_VIEW: Action[] = [
       const { page, use, press } = hands;
       await use(listedFile(page, 'a.jsonl').locator('.open'));
       await applyKeys(hands, 'rare', 'rare');
-      const others = page.locator('#viewport .nothing').getByRole('button');
+      const others = button(page, viewBar.lookInAll(1));
       await use(others);
       await expect(titleOf(page)).toHaveText(inView.allTitle(3));
       await expect(rows(page)).toHaveCount(1);
