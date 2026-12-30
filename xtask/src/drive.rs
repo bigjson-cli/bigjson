@@ -495,20 +495,25 @@ impl Drop for Process {
 }
 
 /// What the process runs when that is not this very file. For a script it is the shell.
-/// `None` where the system does not tell, and for one that has ended already.
+/// `None` where the system does not tell, and for one that had ended before the first look.
 ///
 /// One look is not enough: on one of the machines of GitHub the first one found something
-/// else once. A script stays one, however often it is looked at.
+/// else once. A script stays one, however often it is looked at, and it was one when it ends
+/// meanwhile: what it has started in the background goes on.
 fn runs_instead(program: &Path, process: u32) -> Option<PathBuf> {
     let begun = Instant::now();
+    let mut seen = None;
     loop {
-        let runs = fs::read_link(format!("/proc/{process}/exe")).ok()?;
+        let Ok(runs) = fs::read_link(format!("/proc/{process}/exe")) else {
+            return seen;
+        };
         if fs::canonicalize(program).is_ok_and(|program| program == runs) {
             return None;
         }
         if begun.elapsed() > SETTLE_TIME_MAX {
             return Some(runs);
         }
+        seen = Some(runs);
         thread::sleep(LOOK_AGAIN);
     }
 }

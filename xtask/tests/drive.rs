@@ -377,6 +377,25 @@ fn a_script_around_it_is_refused() {
     });
 }
 
+/// It ends before the last look, and what it has started goes on.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_script_that_ends_is_refused() {
+    // The file names what stays, so that it can be ended here. The script lives long enough to
+    // be seen once.
+    let lines = r#"sleep 600 & echo $! > "${0%/*}/pid"; sleep 0.3"#;
+    with_script(lines, |stage| {
+        let program = stage.path("program");
+        let refused = Driven::start(&program, &[], &stage.path("data"));
+        // Before anything here can fail: nothing is left behind.
+        assert!(stage.signal("KILL"), "it was not running");
+        let Err(Failed(why)) = refused else {
+            panic!("it was started");
+        };
+        assert!(why.contains("something that starts it: /"), "{why}");
+    });
+}
+
 #[test]
 fn nothing_stays_behind() {
     with_program(|stage| {
