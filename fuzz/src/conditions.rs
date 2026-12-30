@@ -93,10 +93,12 @@ pub fn conditions_with(data: &[u8], fault: Option<Conditions>) {
             Some(text) => Link {
                 text,
                 is_rest: true,
+                is_search: false,
             },
             None => Link {
                 text,
                 is_rest: false,
+                is_search: false,
             },
         })
         .collect();

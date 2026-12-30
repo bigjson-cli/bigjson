@@ -339,6 +339,7 @@ fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
     let links = within.iter().map(|link| Link {
         text: &link.text,
         is_rest: link.rest,
+        is_search: false,
     });
     let links: Vec<_> = links.collect();
     let text = joined_text(&links).map_err(|ChainError { link, error }| Failure {

@@ -31,15 +31,21 @@ use proptest::sample::select;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
-/// A link with a text of its own.
+/// A link with a text of its own. One that begins with [`SEARCH`] is a search.
 type Stage = (String, bool);
+
+const SEARCH: char = '\u{1}';
 
 fn links(stages: &[Stage]) -> Vec<Link<'_>> {
     stages
         .iter()
-        .map(|(text, is_rest)| Link {
-            text,
-            is_rest: *is_rest,
+        .map(|(text, is_rest)| {
+            let search = text.strip_prefix(SEARCH);
+            Link {
+                text: search.unwrap_or(text),
+                is_rest: *is_rest,
+                is_search: search.is_some(),
+            }
         })
         .collect()
 }
@@ -52,8 +58,14 @@ struct Chain {
 
 impl Chain {
     fn of(stages: &[Stage]) -> Self {
-        let alone = stages.iter().map(|(text, is_rest)| {
-            let condition = compile(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+        let alone = stages.iter().map(|stage| {
+            let (text, is_rest) = stage;
+            let condition = if text.starts_with(SEARCH) {
+                compile_chain(&links(std::slice::from_ref(stage))).map_err(|refused| refused.error)
+            } else {
+                compile(text)
+            };
+            let condition = condition.unwrap_or_else(|error| panic!("{text}: {error}"));
             (condition, *is_rest)
         });
         Self {
@@ -174,6 +186,16 @@ fn stages(count: std::ops::Range<usize>) -> BoxedStrategy<Vec<Stage>> {
     prop::collection::vec((words::conditions(literals), any::<bool>()), count).boxed()
 }
 
+/// What the page looks for, in the records here.
+fn searches() -> impl Strategy<Value = Stage> {
+    let text = select(
+        &[
+            "a", "A", "É\n", "x AND", "1", "{\"", "zz", "9007", "\\u0061",
+        ][..],
+    );
+    text.prop_map(|text| (format!("{SEARCH}{text}"), false))
+}
+
 fn many_records() -> impl Strategy<Value = Vec<Record>> {
     prop::collection::vec(records(), 1..12)
 }
@@ -200,6 +222,25 @@ proptest! {
             let subject = record.subject();
             let expected = chain.lets_through(&subject);
             prop_assert_eq!(chain.whole.test(&subject).is_true(), expected, "{:?}", record);
+        }
+    }
+
+    #[test]
+    fn a_chain_with_a_search_is_its_links(
+        search in searches(),
+        at in any::<prop::sample::Index>(),
+        mut stages in stages(0..3),
+        records in many_records(),
+    ) {
+        stages.insert(at.index(stages.len() + 1), search);
+        let chain = Chain::of(&stages);
+        for record in &records {
+            let subject = record.subject();
+            let expected = chain.lets_through(&subject);
+            prop_assert_eq!(chain.whole.test(&subject).is_true(), expected, "{:?}", record);
+            if let Body::Text(text) = &record.body {
+                prop_assert!(!(expected && chain.whole.cannot_match(text)), "{:?}", record);
+            }
         }
     }
 
@@ -551,6 +592,39 @@ proptest! {
     }
 }
 
+/// The filter is answered from the index, and the search beside it from the records.
+#[test]
+fn an_index_does_not_answer_a_search() {
+    let records = [
+        br#"{"a":1,"b":"Timed out"}"#.to_vec(),
+        br#"{"a":1,"b":"\u0074imed out"}"#.to_vec(),
+        br#"{"a":1,"b":"ok"}"#.to_vec(),
+        br#"{"a":2,"b":"timed out"}"#.to_vec(),
+        br#"{"a":1,"b":"timed"#.to_vec(),
+    ];
+    let passes = Passes::new();
+    let _workers = workers(&passes, 3);
+    let file = File::new(file_of(&records), &["a"], &passes);
+    let stage = |text: &str| (text.to_owned(), false);
+    let search = |text: &str| stage(&format!("{SEARCH}{text}"));
+    let count = |stages: &[Stage]| {
+        let count = file.check(&passes, stages);
+        count.unwrap_or_else(|error| panic!("{stages:?}: {error}"))
+    };
+    let filter = count(&[stage("a == 1")]);
+    assert!(filter.from_index > 0.7, "{}", filter.from_index);
+    let both = count(&[search("TIMED"), stage("a == 1")]);
+    assert!(both.matched > 0 && both.matched < filter.matched);
+    assert_eq!(
+        both.matched,
+        count(&[stage("a == 1"), search("TIMED")]).matched
+    );
+    let alone = count(&[search("TIMED")]);
+    assert!(alone.matched > both.matched && alone.from_index.abs() < 1e-9);
+    // The index alone says that nothing is there.
+    assert_eq!(count(&[search("TIMED"), stage("a == 9")]).matched, 0);
+}
+
 /// A line that no filter can read is in a rest, and does not count as too large there.
 /// Below that rest it does, as soon as a filter reads a field.
 #[test]
@@ -596,6 +670,13 @@ fn a_pass_counts_what_is_too_large() {
             false,
         ),
         (&[stage("$bytes < 100 and a == 1", true)], 0, true),
+        // A search cannot say anything of it.
+        (&[stage("\u{1}x", false)], 1, false),
+        (
+            &[stage("\u{1}x", false), stage("$bytes < 100", false)],
+            0,
+            false,
+        ),
     ] {
         let count = file
             .check(&passes, stages)

@@ -474,6 +474,7 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
             }),
             TestKind::Search(needle) => self.finds::<O>(needle),
             TestKind::SearchPattern(search) => self.finds_pattern::<O>(search),
+            TestKind::Seen(search) => self.sees(search),
             TestKind::Bare(value) => self
                 .operand::<O>(value)
                 .some::<O>(self.watch(), Val::is_true),
@@ -537,6 +538,18 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
             Some(item) => item_text::<O>(item.value, self.watch())
                 .is_some_and(|text| search.is_match(&text, self.watch())),
         }
+    }
+
+    /// The search of the page: in the text as it is written, and with its escapes read.
+    fn sees(self, search: &Search) -> bool {
+        if !self.record.is_worked_on() {
+            return false;
+        }
+        let (text, watch) = (self.record.readable(), self.watch());
+        search.is_match(text, watch)
+            || (memchr::memchr(b'\\', text.as_bytes()).is_some()
+                && watch.scans(text.as_bytes())
+                && search.is_match(&with_escapes_read(text), watch))
     }
 
     /// The value of an operand, read from its JSON.
@@ -856,6 +869,58 @@ fn compare<O: Outside>(
     }
 }
 
+/// A text with every escape of JSON read, inside of strings or not, because the text need not
+/// be JSON. Half of a surrogate pair is U+FFFD. Of a `\` before another character only that
+/// character is left, and a `\u` without four digits stays as it is.
+fn with_escapes_read(text: &str) -> String {
+    let mut read = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = memchr::memchr(b'\\', rest.as_bytes()) {
+        read.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if unit(rest).is_some() {
+            // All that touch, because two can be one character.
+            let units = std::iter::from_fn(|| {
+                let unit = unit(rest)?;
+                rest = &rest[UNIT_BYTES..];
+                Some(unit)
+            });
+            let characters = char::decode_utf16(units);
+            read.extend(characters.map(|one| one.unwrap_or(char::REPLACEMENT_CHARACTER)));
+            continue;
+        }
+        rest = &rest[1..];
+        let character = match rest.chars().next() {
+            None | Some('u') => {
+                read.push('\\');
+                continue;
+            }
+            Some(character) => character,
+        };
+        read.push(match character {
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            other => other,
+        });
+        rest = &rest[character.len_utf8()..];
+    }
+    read.push_str(rest);
+    read
+}
+
+/// The length of `\u00e9`.
+const UNIT_BYTES: usize = 6;
+
+/// The code unit of the escape at the start of a text.
+fn unit(text: &str) -> Option<u16> {
+    let digits = text.strip_prefix("\\u")?.get(..4)?;
+    let are_digits = digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+    are_digits.then(|| u16::from_str_radix(digits, 16).ok())?
+}
+
 /// Both values have been read.
 fn test_text<'a, O: Outside>(
     test: TextTest,
@@ -1019,11 +1084,11 @@ mod tests {
     use super::*;
     use crate::cond::moment::DayExists;
     use crate::cond::outside::Core;
-    use crate::cond::parse;
     use crate::cond::program::program;
     use crate::cond::stand_in::StandIn;
     use crate::cond::tree::Tree;
     use crate::cond::watch::ASKED;
+    use crate::cond::{Link, compile, compile_chain, parse};
     use crate::formats::Format;
     use crate::limits::CHUNK_BYTES;
     use crate::scan::Child;
@@ -1823,6 +1888,37 @@ mod tests {
                 "{condition}: asked {asked} times"
             );
         }
+    }
+
+    /// The search goes through the text and, when it has an escape, reads it and goes through
+    /// what comes of it. Each of these asks by itself, beside what the expression asks.
+    #[test]
+    fn a_search_of_long_texts_asks_the_signal() {
+        let long = "x".repeat(usize::try_from(CHUNK_BYTES).expect("it is small"));
+        let link = Link {
+            text: "q",
+            is_rest: false,
+            is_search: true,
+        };
+        let condition = compile_chain(&[link]).expect("it compiles");
+        let asked = |record: &str| {
+            let before = ASKED.get();
+            let truth = condition.test(&subject(record.as_bytes()));
+            assert_eq!(truth, Truth::False);
+            ASKED.get() - before
+        };
+        // The first search makes its automaton, which asks too.
+        asked("x");
+        let pattern = compile("/q/i").expect("it compiles");
+        let mut alone = 0;
+        for record in ["x", &long] {
+            let before = ASKED.get();
+            let truth = pattern.test(&subject(record.as_bytes()));
+            assert_eq!(truth, Truth::False);
+            alone = ASKED.get() - before;
+        }
+        assert_eq!(asked(&long), alone, "a scan, and the expression");
+        assert_eq!(asked(&format!("{long}\\n")), 2 * alone, "the same twice");
     }
 
     /// The fields of each item are cleared before it is read, which is work too.

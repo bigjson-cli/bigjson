@@ -76,6 +76,7 @@ impl Chain {
         let links = self.links.iter().map(|link| Link {
             text: &link.text,
             is_rest: link.rest,
+            is_search: false,
         });
         let links: Vec<_> = links.collect();
         compile_chain(&links).map_err(|ChainError { link, error }| Failure {

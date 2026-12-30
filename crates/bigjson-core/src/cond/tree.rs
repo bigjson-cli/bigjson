@@ -41,6 +41,9 @@ pub(super) enum Tree {
 
     Literal(Literal),
     Regex(Box<Pattern>),
+    /// The search of the page, in any letter case: its text, and what finds it. No text
+    /// gives it; only `compile_chain` makes it.
+    Seen(String, Box<Pattern>),
     Meta(MetaField),
     Item(ItemField),
     Path(Origin, Vec<FieldStep>),
