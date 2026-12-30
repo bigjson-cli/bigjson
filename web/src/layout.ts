@@ -80,10 +80,6 @@ const MARKUP = `
     <ul class="files" id="files"></ul>
     <button class="btn close-listed" id="close-listed" type="button" hidden></button>
     <div class="drop-hint">${text(layout.dropHint)}</div>
-    <section class="stages-panel" id="stages-panel" hidden>
-      <div class="side-head"><h2 id="stages-title">${text(layout.stages)}</h2><span class="count" id="stage-count"></span></div>
-      <ul class="stage-tree" id="stage-tree" role="tree" aria-labelledby="stages-title"></ul>
-    </section>
     <div class="side-head fields-head"><h2>${text(layout.fields)}</h2><span class="count" id="field-count"></span></div>
     <input class="field-search" id="field-search" type="search" placeholder="${text(layout.findField)}" aria-label="${text(layout.findField)}" autocomplete="off" spellcheck="false">
     <ul class="fields" id="fields"></ul>
@@ -91,7 +87,6 @@ const MARKUP = `
 
   <main class="content" id="content">
     <div class="search-bar" id="search-bar" role="search"></div>
-    <nav class="stage-chain" id="stage-chain" aria-label="${text(layout.stages)}" hidden></nav>
     <div class="lines" id="lines"></div>
     <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="${text(layout.records)}"></div>
     <div class="pending" id="pending" role="group" aria-label="${text(pending.bar)}" hidden>

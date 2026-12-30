@@ -14,13 +14,10 @@ import type {
   RecordId,
   Anchor as SavedAnchor,
   SessionPlace,
-  SessionStage,
-  Stage,
   StageId,
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
-import type { Left, Shown } from './stages.ts';
 import * as records from './texts/records.ts';
 import { NOTHING, type Wanted } from './wanted.ts';
 import type { Windows } from './windows.ts';
@@ -69,9 +66,9 @@ export interface Crumb {
   path: ContainerPath;
 }
 
-/** What narrows the view on screen: the filter, the search, and the stage below which it is. */
+/** What narrows the view on screen: the filter and the search. */
 export interface AppliedFilter {
-  /** What was applied in the bar, trimmed. Empty: only the search and the stage count. */
+  /** What was applied in the bar, trimmed. Empty: only the search counts. */
   readonly text: string;
   /** The search, as it was typed. Absent: none. */
   readonly search?: string;
@@ -113,12 +110,6 @@ export interface Place {
   readonly indexes: ContainerIndexes | null;
   /** `null`: all records of the container are shown. */
   readonly filter: AppliedFilter | null;
-  /** The tree of the container. Empty: there is none, or it is not known yet. */
-  readonly stages: readonly Stage[];
-  /** The stage on the screen. `null`: the top. */
-  readonly stage: Shown;
-  /** The stage whose filter stands in the bar. It is `stage` then. */
-  readonly editing: StageId | null;
   /** What stands in the search field. It is applied 300 ms after the last key. */
   readonly search: string;
   /** The draft of the filter popup. Made when it is opened for the first time. */
@@ -262,15 +253,12 @@ function followed(path: ContainerPath, ids: ReadonlyMap<RecordId, RecordId>): Co
 /** A view that was asked for. */
 interface Asked {
   readonly wanted: Wanted;
-  readonly stage: Shown;
 }
 
 /** A view that is on its way. */
 export interface Opening extends Asked {
   /** The line that is to keep its place, for "Show in context". */
   readonly held?: LineRef;
-  /** What stood in the bar when it was asked for, and how often that had been written. */
-  readonly bar: { readonly draft: string; readonly writes: number };
   /** Whether it is there in the end. */
   isOpen: Promise<boolean>;
   /** A key in the search has made it old: the view that goes on with its filter. */
@@ -300,33 +288,17 @@ export class TabPlace implements Place {
   indexes: ContainerIndexes | null = null;
   found = 0;
   filter: AppliedFilter | null = null;
-  stages: readonly Stage[] = [];
-  stage: Shown = null;
   /**
    * The stage that a session has shown here. The first view is one filter for the way to it and
    * for the filter that stood below it: until then the session keeps both. `null`: none.
    */
   joins: StageId | null = null;
-  editing: StageId | null = null;
-  /**
-   * The stages as the session told them, when a message had no room for their filters: only where
-   * each was left. The tree is asked for before the first view is opened. `null`: it is `stages`.
-   */
-  outline: readonly SessionStage[] | null = null;
   /** What became of its stages, until somebody looks at the place. */
   untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
   waiting: Asked | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */
   wasReached = false;
-  /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
-  areStagesKnown = false;
-  /** Counts the changes that this tab has made to the tree, so that they are saved. */
-  stageChanges = 0;
-  /** Where each stage, and the top, was left. That of the stage on the screen is old. */
-  readonly left = new Map<Shown, Left>();
-  /** The records of stages that were counted to the end. */
-  readonly stageCounts = new Map<StageId, number>();
   search = '';
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
@@ -349,8 +321,7 @@ export class TabPlace implements Place {
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
   /**
-   * The view that is being opened: what narrows it, and its stage. An answer to an older request
-   * is dropped.
+   * The view that is being opened, and what narrows it. An answer to an older request is dropped.
    */
   opening: Opening | null = null;
   /** The last view that was let go: the server can still speak of it after a save. */
@@ -379,7 +350,7 @@ export class TabPlace implements Place {
     return this.opening?.wanted.filter ?? null;
   }
 
-  /** What narrows the records on the screen. Its stage is `stage`. */
+  /** What narrows the records on the screen. */
   get applied(): Wanted {
     return { ...NOTHING, search: this.filter?.search ?? '', filter: this.filter?.text ?? '' };
   }
@@ -415,13 +386,6 @@ export class TabPlace implements Place {
   #forgetCount(): void {
     this.count = null;
     this.isBroken = false;
-  }
-
-  /** Goes to another stage. The view that shows it is there already. */
-  goTo(stage: Shown): void {
-    this.left.set(this.stage, { anchor: this.anchor, fraction: this.fraction });
-    const { anchor, fraction } = this.left.get(stage) ?? { anchor: null, fraction: 0 };
-    Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
   }
 
   /**
@@ -494,7 +458,6 @@ export class TabPlace implements Place {
       if (id) this.#above = { of: id, ids: left, isAll: above.isAll };
     }
     this.editor = editor && id !== undefined ? { ...editor, id } : null;
-    for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });
   }
 
   /** Lets go of the view. The place itself stays, with its filter. */
@@ -692,13 +655,8 @@ export class TabFile implements FileTab {
       const { container, filter, search, query, anchor, fraction, stages = [], stage } = one;
       const place = this.placeAt(container, depth);
       this.place = place;
-      place.outline = stages.some(({ text }) => text === '') ? stages : null;
-      place.stages = place.outline ? [] : stages.map(({ anchor: _, fraction: __, ...one }) => one);
       // Anybody can have written the state: a stage that is not there is none.
       place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
-      for (const one of stages) {
-        place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
-      }
       const isFiltered = Boolean(filter) || Boolean(search?.trim());
       place.filter = isFiltered
         ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }

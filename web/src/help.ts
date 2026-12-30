@@ -23,7 +23,6 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [data('↓'), helpDialog.openCompletion], // not a text: the name of a key
       [data('Ctrl Space'), helpDialog.openCompletion], // not a text: the name of a key
       [data('↑ ↓ Enter'), helpDialog.moveInCompletions], // not a text: the names of keys
-      [data('N'), helpDialog.makeStage], // not a text: the name of a key
     ],
   ],
   [
@@ -36,7 +35,6 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [data('Home End'), helpDialog.firstLast], // not a text: the names of keys
       [data('G'), helpDialog.goTo], // not a text: the name of a key
       [data('Backspace'), helpDialog.backToParent], // not a text: the name of a key
-      [data('T'), helpDialog.treeOfStages], // not a text: the name of a key
     ],
   ],
   [
@@ -116,15 +114,13 @@ export interface Actions {
 }
 
 /**
- * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `I`, `N`, `T`, `⌘S`,
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `I`, `⌘S`,
  * `⌘Z` and `⇧⌘Z`.
  */
 export interface HelpActions {
   openFilter(): void;
   openSessions(): void;
   openIndexes(): void;
-  nextStage(): void;
-  focusStages(): void;
   /** `⌘S` / `Ctrl S`, also while typing and without a file. Never where the page offers no editing. */
   save(): void;
   undo(): void;
@@ -170,10 +166,6 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     if (event.key === '/') return session.active ? focusSearch : null;
     if (event.key === 'f' || event.key === 'F') return session.active ? actions.openFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
-    if (event.key === 'n' || event.key === 'N') return session.active ? actions.nextStage : null;
-    if (event.key === 't' || event.key === 'T') {
-      return session.place?.stages.length ? actions.focusStages : null;
-    }
     const isZoomed = (session.place?.path.length ?? 0) > 0;
     return event.key === 'Backspace' && isZoomed ? () => session.up() : null;
   }

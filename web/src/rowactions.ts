@@ -522,10 +522,7 @@ export function mountRowActions(session: Session): void {
         session.view.focus();
         void session.showInContext(line);
       };
-      const { text, search } = session.place.filter;
-      // Without a search and a filter it is the stage that hides the neighbours.
-      const hint = !text && !search ? records.stageAbove : records.clearsFilter;
-      views.push({ label: records.showInContext, hint, run: show });
+      views.push({ label: records.showInContext, hint: records.clearsFilter, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
     const menu = openMenu(more, items, { align: 'right', label: common.more });

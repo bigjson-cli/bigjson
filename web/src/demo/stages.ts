@@ -3,6 +3,7 @@
 import type {
   ContainerPath,
   FileId,
+  OpenFile,
   SessionPlace,
   SessionStage,
   SessionView,
@@ -66,7 +67,7 @@ export class DemoStages {
 
   /** Takes the tree of the open session at the first question. It is another list after each change. */
   get(file: DemoFile, container: ContainerPath): readonly Stage[] {
-    return this.#treeOf(file, container).stages;
+    return this.#treeOf(file.info, container).stages;
   }
 
   /** Throws a `Refusal`. `lookForList` throws one when the file has no such list. */
@@ -76,7 +77,7 @@ export class DemoStages {
     change: StageChange,
     lookForList: () => void = () => {},
   ): StagesAnswer {
-    const tree = this.#treeOf(file, container);
+    const tree = this.#treeOf(file.info, container);
     // A filter that cannot be read is refused before anybody looks at the file or the tree.
     if ('text' in change) check(change.text);
     // Stages that are there can always be deleted.
@@ -119,9 +120,15 @@ export class DemoStages {
 
   /** As `KnownTrees::put_into`, for a place of the state that stays. */
   putInto(place: SessionPlace): SessionPlace {
-    const id = this.#server.files.find(({ path }) => path === place.file)?.id;
-    const known = id === undefined ? undefined : this.#files.get(id)?.get(keyOf(place.container));
+    const info = this.#server.files.find(({ path }) => path === place.file);
     const { stages: named = [], stage, ...rest } = place;
+    const isNew = info && !this.#files.get(info.id)?.has(keyOf(place.container));
+    // Also a tree that nobody has asked for yet: a page does not name it.
+    const known = info && this.#treeOf(info, place.container);
+    if (known && isNew && known.stages.length === 0) {
+      known.stages = makeSound(named).map(({ anchor: _, fraction: __, ...one }): Stage => one);
+      known.last = Math.max(0, ...known.stages.map(({ id }) => id));
+    }
     const places = new Map(named.map((one) => [one.id, one]));
     const stages = known
       ? known.stages.map((one): SessionStage => {
@@ -155,7 +162,7 @@ export class DemoStages {
     return all;
   }
 
-  #treeOf({ info }: DemoFile, container: ContainerPath): Tree {
+  #treeOf(info: OpenFile, container: ContainerPath): Tree {
     let trees = this.#files.get(info.id);
     if (!trees) {
       trees = new Map();

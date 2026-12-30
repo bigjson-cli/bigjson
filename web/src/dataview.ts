@@ -13,11 +13,9 @@ import { reloadFile } from './saveas.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
-import { shownLabel } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as files from './texts/files.ts';
-import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
@@ -30,8 +28,6 @@ const KEPT_RECORDS = 1_000;
 const KEPT_LINES = 200_000;
 /** So many records are kept in any case. It is more than fit on a screen. */
 const KEPT_ALWAYS = 100;
-/** So much of the label of a stage stands on a button. */
-const LABEL_SHOWN = 60;
 
 /** How far a container is indexed. */
 type Reached = Pick<IndexProgress, 'bytes' | 'records'>;
@@ -481,29 +477,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
     } else if (place && place === session.place && hasNoMatch()) {
-      // Without a search and a filter it is the stage that has nothing, not a filter.
-      const { text, search } = place.filter ?? {};
-      if (place.stage === null || text || search) {
-        tellInstead(viewBar.noMatchIn(place.file.info.name), viewBar.showAll, () => {
-          void session.setSearch('', { isNow: true });
-          void session.setFilter('');
-        });
-      } else if (rows?.windows === place.windows && rows?.isCountedEmpty) {
-        tellEmptyStage(place);
-      } else {
-        hideMessage(); // its records are not counted yet
-      }
+      tellInstead(viewBar.noMatchIn(place.file.info.name), viewBar.showAll, () => {
+        void session.setSearch('', { isNow: true });
+        void session.setFilter('');
+      });
     } else {
       hideMessage();
     }
-  }
-
-  function tellEmptyStage({ stages, stage }: Place): void {
-    const above = stages.find(({ id }) => id === stage)?.parent ?? null;
-    const parent = stages.find(({ id }) => id === above);
-    const name = parent ? data(shownLabel(stages, parent, LABEL_SHOWN)) : filterBar.allRecords;
-    const back = [records.backTo, h('bdi', {}, name)];
-    tellInstead(records.noRecordsLeft, back, () => session.stages.show(above));
   }
 
   function hideMessage(): void {
@@ -574,7 +554,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.changed(); // the file grew, and now there is a match
     }
   });
-  session.on('frame filter count place stages', tellState);
+  session.on('frame filter count place', tellState);
   session.on('filter place', () => host.classList.toggle('stale', Boolean(session.place?.refused)));
   session.on('place', () => {
     if (session.place) return;

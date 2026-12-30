@@ -24,8 +24,6 @@ import { mountSearchBar } from './searchbar.ts';
 import type { Session } from './session.ts';
 import { mountSessions } from './sessionspanel.ts';
 import { mountSidebar } from './sidebar.ts';
-import { mountStageBar } from './stagebar.ts';
-import { mountStagesPanel } from './stagespanel.ts';
 import { mountStatusBar } from './statusbar.ts';
 import { mountStorage } from './storagepanel.ts';
 import { told } from './text.ts';
@@ -52,7 +50,6 @@ export function mountPanels(session: Session): void {
   const popup = mountFilterPopup(session, { tree: filterTree, lists: filterLists });
   const openFilter = (field?: string) => popup.open(field === undefined ? {} : { field });
   mountSearchBar(session, popup);
-  mountStageBar(session, signal);
   const exports = mountExport(session);
   const bulk = mountBulkEdit(session);
   mountViewMenu(session, { exportRecords: () => exports.open(), bulkEdit: (what) => bulk.open(what) });
@@ -69,7 +66,6 @@ export function mountPanels(session: Session): void {
     hasDraft: (file) => editor.hasDraft(file),
   });
   mountSidebar(session, { openIndexes, openFilter });
-  const { focus: focusStages } = mountStagesPanel(session);
   const { goTo } = mountStatusBar(session, { openIndexes, addIndexes });
   const { open: openFiles } = mountOpenFiles(session);
   mountDrop(session, signal);
@@ -79,8 +75,7 @@ export function mountPanels(session: Session): void {
   const openStorage = () => storage.open();
   const sessions = mountSessions(session, { openStorage }, signal);
   const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs(), drawers });
-  const nextStage = () => void session.stages.next();
   const open = { openFilter: () => openFilter(), openSessions, openIndexes };
-  const others = { ...open, nextStage, focusStages, ...pending, editing };
+  const others = { ...open, ...pending, editing };
   mountHelp(session, { openFiles, goTo, ...others }, signal);
 }

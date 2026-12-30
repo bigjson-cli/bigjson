@@ -3,9 +3,9 @@ import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines, whyClosed } from './bulk.ts';
 import { RequestError } from './client.ts';
 import { h, openDialog, say, toast } from './doors.ts';
 import type { Place } from './files.ts';
+import { shownText } from './format.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { noRepeats, shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
@@ -43,6 +43,13 @@ export function mountBulkEdit(session: Session): { open(kind: Kind): void } {
       if (place.file.pending.saving === null) openBulk(session, place, kind);
     },
   };
+}
+
+/** A key that is held presses nothing here again: what it presses changes something. */
+function noRepeats(element: HTMLElement): void {
+  element.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  });
 }
 
 /** What a dialog shows of one record, before and after. */
@@ -345,7 +352,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   });
   const [cancel, add] = dialog.buttons;
   // The key that chose the item of the menu may still be held.
-  noRepeats(dialog.el, ['Enter']);
+  noRepeats(dialog.el);
   for (const input of [path, value, to]) input?.addEventListener('input', typed);
 
   const stops = [

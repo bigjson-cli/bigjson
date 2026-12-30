@@ -7,6 +7,7 @@ import { cut } from './completion.ts';
 import { icon } from './dom.ts';
 import { h, openDialog, openPopover, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
+import { shownText } from './format.ts';
 import { arrowKeys, closePopover, type Dialog, togglePopover } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type {
@@ -20,8 +21,6 @@ import type {
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
-import { shownLabel, shownText } from './stagebar.ts';
-import { wayTo } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/export_dialog.ts';
@@ -210,10 +209,7 @@ async function openQueries(
   openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: texts.recentQueries });
 }
 
-// not a text: the sign between two stages
-const SEPARATOR = ' › ';
-
-/** So much of the label of a stage, and of the filter of the bar, stands at the top, as in the chain. */
+/** So much of the search and of the filter stands at the top. */
 const LABEL_SHOWN = 200;
 
 /**
@@ -230,18 +226,12 @@ export function whyClosed(session: Session, place: Place): () => Text | null {
 }
 
 /**
- * The lines at the top of a dialog that say which records it is about: the stage, the search and
- * the filter, or all records.
+ * The lines at the top of a dialog that say which records it is about: the search and the filter,
+ * or all records.
  */
 export function viewLines(place: Place): (HTMLElement | null)[] {
   const { text: filter = '', search = '' } = place.filter ?? {};
-  /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
-  const way = [
-    filterBar.allRecords,
-    ...wayTo(place.stages, place.stage).map((one) => data(shownLabel(place.stages, one, LABEL_SHOWN))),
-  ].flatMap((label, at) => [...(at > 0 ? [data(SEPARATOR)] : []), h('bdi', {}, label)]);
   return [
-    place.stage !== null ? h('p.where-line.stage-line', {}, texts.inStage, h('strong', {}, ...way)) : null,
     search ? h('p.where-line', {}, viewBar.wasSearched(shownText(search, LABEL_SHOWN))) : null,
     filter
       ? h(

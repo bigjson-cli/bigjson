@@ -105,7 +105,7 @@ it('a way becomes one filter', async () => {
   // The odd ones from 101 to 499.
   expect(session.place?.count).toMatchObject({ matched: 200, checked: 1_000 });
   expect(tab).toMatchObject({
-    ...{ stage: null, joins: null, draft: JOINED_WITH_BAR, isDraft: false, search: 'odd' },
+    ...{ joins: null, draft: JOINED_WITH_BAR, isDraft: false, search: 'odd' },
     ...{ filter: { text: JOINED_WITH_BAR, search: 'odd' }, fraction: expect.any(Number) },
   });
   expect(session.notice).toBe(viewBar.stagesJoined);
@@ -230,7 +230,7 @@ it('a stage that is not in the tree is none', async () => {
   expect(session.notice).toBeNull();
 });
 
-it('the last stage is deleted by another tab before the list is shown', async () => {
+it('the stage is gone before the list is shown', async () => {
   const { session, tab, specs, backend } = await show(placeOf({ filter: 'n > 100' }), {
     active: '/other.jsonl',
   });
@@ -246,7 +246,7 @@ it('the last stage is deleted by another tab before the list is shown', async ()
   // It was a filter in the stage. Without that it would show other records.
   expect(specs().at(-1)).toBeNull();
   expect(tab).toMatchObject({ filter: null, draft: 'n > 100', joins: null });
-  expect(session.notice).toBe(stageTexts.shownGone);
+  expect(session.notice).toBe(stageTexts.fileChanged);
 });
 
 it('a filter that is entered before the view is there is one in the stage', async () => {
@@ -321,20 +321,6 @@ it('an export starts from the filter', async () => {
   const chain = await other.ask('export.preview', { view: view.id, ...settings });
   expect(own).toMatchObject({ text: expect.stringContaining('101') });
   expect({ ...own, re: 0 }).toEqual({ ...chain, re: 0 });
-});
-
-it('a stage that is chosen before the view is there is shown alone', async () => {
-  const { session, backend, tab, specs } = await show(placeOf({ filter: 'n > 100' }), {
-    prepare: (backend) => {
-      backend.reply = ({ op }) => (op === 'stages.text' ? 'hold' : undefined);
-    },
-  });
-  await session.stages.show(1);
-  expect(specs()).toEqual([{ mode: 'filter', text: '', within: [{ text: 'odd == true' }] }]);
-  expect(tab).toMatchObject({ stage: 1, joins: null });
-  backend.release();
-  await session.stages.show(null);
-  expect(specs().at(-1)).toBeNull();
 });
 
 it('a draft in the popup stays when the way is too long', async () => {
