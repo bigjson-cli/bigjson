@@ -1,7 +1,4 @@
 copies.stdin_name
-indexes.file_is_small
-indexes.file_not_in_session
-indexes.not_in_a_session
 launcher.install_again
 launcher.no_program
 launcher.report_it
