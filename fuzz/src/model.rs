@@ -9,6 +9,8 @@
 //! A change belongs to a value and not to the way to it. So each value has [`Name`]s, and a
 //! change that is made again on another state looks for them.
 
+use std::rc::Rc;
+
 use bigjson_core::scan::{decode_string, validate};
 
 /// Where a value was born, and in whose place it stands.
@@ -43,6 +45,48 @@ fn mark(name: Name) -> u64 {
                 .wrapping_mul(0x9e37_79b9_7f4a_7c15)
                 .rotate_left(29)
         })
+}
+
+/// The value with which a value began. Two values with one name are the same one only when
+/// they can have begun as one.
+#[derive(Debug)]
+pub(crate) enum Start {
+    /// In the file, or in the text of a change of one value.
+    Own(Name),
+    /// In the text of a bulk change, which took the place of the first value, or was put into
+    /// the object as a new member.
+    Brought {
+        instead: Option<Rc<Start>>,
+        owner: Rc<Start>,
+    },
+}
+
+impl Start {
+    /// "An edit never goes to another value": two that were there before are two. A text of a
+    /// bulk change can come back as a new member and is still the same.
+    fn can_be(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Own(own), Self::Own(other)) => own == other,
+            (
+                Self::Brought { instead, owner },
+                Self::Brought {
+                    instead: other,
+                    owner: of_other,
+                },
+            ) => match (instead, other) {
+                (Some(own), Some(other)) => own.can_be(other),
+                _ => owner.can_be(of_other),
+            },
+            _ => true,
+        }
+    }
+}
+
+/// The value that a change belongs to: its names, the newest one last.
+#[derive(Clone, Debug)]
+pub(crate) struct Who {
+    names: Vec<Name>,
+    start: Rc<Start>,
 }
 
 /// The id of a record on the screen.
@@ -107,6 +151,7 @@ pub(crate) enum Body {
 pub(crate) struct Value {
     /// The first one is where it was born.
     names: Vec<Name>,
+    start: Rc<Start>,
     pub(crate) body: Body,
     /// White space between its parts is not known.
     is_loose: bool,
@@ -140,6 +185,8 @@ struct Reader<'a> {
     at: usize,
     base: u64,
     origins: &'a [Origin],
+    /// That of all values in the text of a bulk change.
+    start: Option<Rc<Start>>,
 }
 
 impl Reader<'_> {
@@ -163,7 +210,9 @@ impl Reader<'_> {
 
     fn value(&mut self) -> Value {
         let at = self.base + self.at as u64;
-        let names = self.origins.iter().map(|origin| origin.name(at)).collect();
+        let names: Vec<Name> = self.origins.iter().map(|origin| origin.name(at)).collect();
+        let own = || Rc::new(Start::Own(names[0]));
+        let start = self.start.clone().unwrap_or_else(own);
         let is_of_file = matches!(self.origins, [Origin::File]);
         let body = match self.text[self.at] {
             b'"' => Body::Plain(self.string()),
@@ -179,6 +228,7 @@ impl Reader<'_> {
         };
         Value {
             names,
+            start,
             body,
             is_loose: !is_of_file,
             is_of_file,
@@ -236,12 +286,22 @@ impl Reader<'_> {
 
 /// The value of a text, `None` when it is not one valid JSON value.
 pub(crate) fn read(text: &[u8], base: u64, origins: &[Origin]) -> Option<Value> {
+    read_from(text, base, origins, None)
+}
+
+fn read_from(
+    text: &[u8],
+    base: u64,
+    origins: &[Origin],
+    start: Option<Rc<Start>>,
+) -> Option<Value> {
     validate(text).ok()?;
     let mut reader = Reader {
         text,
         at: 0,
         base,
         origins,
+        start,
     };
     let before = reader.space().len();
     if !matches!(origins, [Origin::File]) {
@@ -257,6 +317,7 @@ impl Value {
     pub(crate) fn of_record(text: &[u8], start: u64) -> Self {
         read(text, start, &[Origin::File]).unwrap_or_else(|| Self {
             names: vec![Name::File(start)],
+            start: Rc::new(Start::Own(Name::File(start))),
             body: Body::Broken(text.to_vec()),
             is_loose: false,
             is_of_file: true,
@@ -267,6 +328,7 @@ impl Value {
     pub(crate) fn of_records(is_object: bool, slots: Vec<Slot>) -> Self {
         Self {
             names: vec![Name::Root],
+            start: Rc::new(Start::Own(Name::Root)),
             body: Body::Holder {
                 is_object,
                 slots,
@@ -407,9 +469,10 @@ impl Value {
     }
 }
 
-/// Whether a value with this name is in `value`, and the rest of the way to it.
-fn go(value: &Value, name: Name, way: &mut Vec<usize>) -> bool {
-    if value.names.contains(&name) {
+/// Whether a value with this name is in `value`, and the rest of the way to it. With `start`
+/// it is one that can be the value that began there.
+fn go(value: &Value, name: Name, start: Option<&Start>, way: &mut Vec<usize>) -> bool {
+    if value.names.contains(&name) && start.is_none_or(|start| start.can_be(&value.start)) {
         return true;
     }
     for (at, slot) in value.slots().iter().enumerate() {
@@ -417,7 +480,7 @@ fn go(value: &Value, name: Name, way: &mut Vec<usize>) -> bool {
             continue;
         }
         way.push(at);
-        if go(&slot.value, name, way) {
+        if go(&slot.value, name, start, way) {
             return true;
         }
         way.pop();
@@ -450,22 +513,22 @@ pub(crate) enum Act {
     Delete,
 }
 
-/// A change in the list. `on` has the names of the value that it belongs to.
+/// A change in the list. `on` is the value that it belongs to.
 #[derive(Clone, Debug)]
 pub(crate) enum Does {
     /// Puts the text in the place of the value. A raw edit of a record is that, too.
     Set {
-        on: Vec<Name>,
+        on: Who,
         text: String,
     },
     /// Gives the member another name, and all with the same name when `is_all`.
     Rename {
-        on: Vec<Name>,
+        on: Who,
         to: &'static str,
         is_all: bool,
     },
     Delete {
-        on: Vec<Name>,
+        on: Who,
     },
     Insert {
         /// The list.
@@ -506,33 +569,21 @@ pub(crate) enum Not {
     Same,
 }
 
-/// Which value a change belongs to when several have one of its names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Belongs {
-    /// The one that it was made in.
-    WhereMade,
-    /// The one in the same record with the newest of its names. This is not right: it is the fault that
-    /// `docs/HANDOFF.md` holds first, "a wrong value in the saved file", so that a run can
-    /// look for others.
-    Newest,
-}
-
 /// The file with all changes of a list.
 #[derive(Clone, Debug)]
 pub(crate) struct Model {
     pub(crate) root: Value,
-    belongs: Belongs,
 }
 
 impl Model {
-    pub(crate) fn new(root: Value, belongs: Belongs) -> Self {
-        Self { root, belongs }
+    pub(crate) fn new(root: Value) -> Self {
+        Self { root }
     }
 
     /// The places on the way to a value, and whether one of them is deleted.
     fn find_name(&self, name: Name) -> Option<(Vec<usize>, bool)> {
         let mut way = Vec::new();
-        go(&self.root, name, &mut way).then(|| {
+        go(&self.root, name, None, &mut way).then(|| {
             let is_deleted = self.is_deleted(&way);
             (way, is_deleted)
         })
@@ -552,38 +603,27 @@ impl Model {
         })
     }
 
-    /// The value that a change belongs to.
+    /// The list or the object with one of the names.
     pub(crate) fn find(&self, names: &[Name]) -> Result<Vec<usize>, Not> {
-        let mut found = None;
-        for name in names {
-            if let Some(there) = self.find_name(*name) {
-                found = Some(there);
-                break;
-            }
-            // The value in whose place it stood is there, and it is another one now.
-            if let Name::Instead { of, .. } = *name
-                && self.has_mark(of)
-            {
-                break;
-            }
-        }
-        match found {
+        match names.iter().find_map(|name| self.find_name(*name)) {
             Some((way, false)) => Ok(way),
             Some((_, true)) => Err(Not::Deleted),
             None => Err(Not::Gone),
         }
     }
 
-    /// The value on which a change is made again.
-    fn find_for(&self, change: &Change, names: &[Name]) -> Result<Vec<usize>, Not> {
-        let (Belongs::Newest, Some(record)) = (self.belongs, change.record) else {
-            return self.find(names);
+    /// The value on which a change is made again, in the record in which it was made: the one
+    /// with the newest name, since the text of a bulk change goes on being the value that was
+    /// edited, and never one that is another value.
+    fn find_for(&self, change: &Change, on: &Who) -> Result<Vec<usize>, Not> {
+        let (way, is_deleted) = match change.record {
+            Some(record) => self.find_name(record).ok_or(Not::Gone)?,
+            None => (Vec::new(), false),
         };
-        let (way, is_deleted) = self.find_name(record).ok_or(Not::Gone)?;
         // One that is deleted counts only when no other is there.
-        let inside = names.iter().rev().filter_map(|name| {
+        let inside = on.names.iter().rev().filter_map(|name| {
             let mut way = way.clone();
-            go(self.at(&way), *name, &mut way).then_some(way)
+            go(self.at(&way), *name, Some(&on.start), &mut way).then_some(way)
         });
         let (gone, there): (Vec<_>, Vec<_>) = inside.partition(|way| self.is_deleted(way));
         match there.into_iter().next() {
@@ -591,17 +631,6 @@ impl Model {
             None if gone.is_empty() => Err(Not::Gone),
             _ => Err(Not::Deleted),
         }
-    }
-
-    fn has_mark(&self, of: u64) -> bool {
-        fn go(value: &Value, of: u64) -> bool {
-            mark(value.names[0]) == of
-                || value
-                    .slots()
-                    .iter()
-                    .any(|slot| !slot.is_ghost && go(&slot.value, of))
-        }
-        go(&self.root, of)
     }
 
     pub(crate) fn at(&self, way: &[usize]) -> &Value {
@@ -623,6 +652,14 @@ impl Model {
 
     pub(crate) fn names(&self, way: &[usize]) -> Vec<Name> {
         self.at(way).names.clone()
+    }
+
+    pub(crate) fn who(&self, way: &[usize]) -> Who {
+        let value = self.at(way);
+        Who {
+            names: value.names.clone(),
+            start: Rc::clone(&value.start),
+        }
     }
 
     /// Makes a change, and says why it does nothing.
@@ -719,7 +756,7 @@ impl Model {
     pub(crate) fn rests(&self, change: &Change) -> bool {
         match &change.does {
             Does::Set { on, .. } | Does::Rename { on, .. } => self.find_for(change, on).is_err(),
-            Does::Delete { on } => match self.find_name(on[0]) {
+            Does::Delete { on } => match self.find_name(on.names[0]) {
                 // The record itself is the one that is deleted.
                 Some((way, _)) => self.is_deleted(&way[..way.len() - 1]),
                 None => true,
@@ -751,6 +788,7 @@ fn put(value: &mut Value, mut new: Value) {
     let mut names = std::mem::take(&mut value.names);
     names.append(&mut new.names);
     new.names = names;
+    new.start = Rc::clone(&value.start);
     *value = new;
 }
 
@@ -839,6 +877,11 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
             return;
         }
         let object = marks(owner);
+        let start = Rc::clone(&owner.start);
+        let brought = |instead| {
+            let owner = Rc::clone(&start);
+            Some(Rc::new(Start::Brought { instead, owner }))
+        };
         let is_object = owner.is_object();
         let found = places(owner.slots(), last);
         for at in &found {
@@ -847,7 +890,8 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
             let instead = instead.iter().map(|of| Origin::Instead { seq, of: *of });
             let member = object.iter().map(|of| Origin::Member { seq, of: *of });
             let origins: Vec<Origin> = instead.chain(member.filter(|_| is_object)).collect();
-            let new = read(text.as_bytes(), 0, &origins).expect("it is JSON");
+            let start = brought(Some(Rc::clone(&value.start)));
+            let new = read_from(text.as_bytes(), 0, &origins, start).expect("it is JSON");
             if new.text() != value.text() {
                 put(value, new);
             }
@@ -855,7 +899,8 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
         if let ([], Step::Key(name)) = (&*found, last) {
             let origins = object.iter().map(|of| Origin::Member { seq, of: *of });
             let origins: Vec<Origin> = origins.collect();
-            let value = read(text.as_bytes(), 0, &origins).expect("it is JSON");
+            let start = brought(None);
+            let value = read_from(text.as_bytes(), 0, &origins, start).expect("it is JSON");
             owner.is_loose = true;
             owner.slots_mut().push(Slot {
                 id: Id::None,

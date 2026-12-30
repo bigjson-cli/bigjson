@@ -23,8 +23,7 @@ use bigjson_core::source::{ReadAt, first_record_offset};
 use bigjson_core::span::Span;
 
 use crate::model::{
-    Act, Belongs, Change, Differs, Does, Id, Model, Name, Not, Origin, Step, Value, last_named,
-    read, record,
+    Act, Change, Differs, Does, Id, Model, Name, Not, Origin, Step, Value, last_named, read, record,
 };
 use crate::pieces::{Pieces, records};
 
@@ -206,7 +205,7 @@ fn open(
 
 impl Play {
     /// `None` when the program would not open the file.
-    pub(crate) fn new(input: Input, belongs: Belongs, changed: Option<Changed>) -> Option<Self> {
+    pub(crate) fn new(input: Input, changed: Option<Changed>) -> Option<Self> {
         let bytes = Arc::new(input.file.clone());
         let containers = Containers::new();
         let (inner, first) = open(input.kind, &bytes, &containers)?;
@@ -218,7 +217,7 @@ impl Play {
             record(one.start, key, &bytes[text.range()], text.start)
         });
         let is_object = file.kind() == ContainerKind::Object;
-        let base = Model::new(Value::of_records(is_object, slots.collect()), belongs);
+        let base = Model::new(Value::of_records(is_object, slots.collect()));
         let first_byte = bytes[first as usize..]
             .iter()
             .find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
@@ -454,7 +453,7 @@ impl Play {
                         return Err(Not::Same);
                     }
                     Ok(Some(Does::Set {
-                        on: model.names(&way),
+                        on: model.who(&way),
                         text: text.to_owned(),
                     }))
                 });
@@ -487,7 +486,7 @@ impl Play {
                         is_all = false;
                     }
                     Some(Does::Rename {
-                        on: model.names(&way),
+                        on: model.who(&way),
                         to,
                         is_all,
                     })
@@ -513,7 +512,7 @@ impl Play {
         };
         let expected = self.way_to(place, id).map(|way| {
             Some(Does::Delete {
-                on: self.state().model.names(&way),
+                on: self.state().model.who(&way),
             })
         });
         self.add(place, Some(id), in_new, expected, NewChange::Delete)

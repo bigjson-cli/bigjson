@@ -18,7 +18,7 @@ use bigjson_core::kind::FileKind;
 use bigjson_core::save::{NewContent, SaveHow, SaveStep, SaveWatch, save as in_place, save_as};
 use bigjson_core::source::{SourceFile, first_record_offset};
 
-use crate::changes::held;
+use crate::changes::played;
 use crate::model::Id;
 use crate::pieces::records;
 use crate::play::{Checked, Play, ensure};
@@ -41,12 +41,11 @@ pub enum Save {
 }
 
 pub fn save(data: &[u8]) {
-    save_with(data, None, false);
+    save_with(data, None);
 }
 
-/// `is_strict`: as for `changes`.
-pub fn save_with(data: &[u8], fault: Option<Save>, is_strict: bool) {
-    held(data, None, is_strict, |play| {
+pub fn save_with(data: &[u8], fault: Option<Save>) {
+    played(data, None, |play| {
         play.make_all()?;
         written(play, fault)
     });

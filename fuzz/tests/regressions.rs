@@ -191,9 +191,9 @@ fn the_oracles_can_fail() {
             ("what stands between the records stays", Changed::Between),
             ("after undo of everything", Changed::Undone),
         ] {
-            bigjson_fuzz::changes_with(EDITED, None, true);
+            bigjson_fuzz::changes_with(EDITED, None);
             fails(sentence, || {
-                bigjson_fuzz::changes_with(EDITED, Some(fault), true);
+                bigjson_fuzz::changes_with(EDITED, Some(fault));
             });
         }
         for (sentence, fault) in [
@@ -204,9 +204,9 @@ fn the_oracles_can_fail() {
             ("the place of each new record", Save::New),
             ("the lines are counted on the way", Save::Lines),
         ] {
-            bigjson_fuzz::save_with(EDITED, None, true);
+            bigjson_fuzz::save_with(EDITED, None);
             fails(sentence, || {
-                bigjson_fuzz::save_with(EDITED, Some(fault), true);
+                bigjson_fuzz::save_with(EDITED, Some(fault));
             });
         }
         let raw = b"\0{\"a\": [1, 2]}\0{\"a\":[1,3]}";
@@ -249,25 +249,11 @@ fn the_oracles_can_fail() {
 const EDITED: &[u8] =
     b"\x04\0{\"n\":1, \"o\":{}}\n[2]\n\0\x00\x00\x01\x02\x06\x00\x00\x00\x05\x08\x00\x01";
 
-/// The first fault in "Held faults" of `docs/HANDOFF.md`: an edit that moves to another
-/// member. The target knows it, and goes on to look for others.
-#[test]
-fn the_held_fault_is_told_apart() {
-    // Delete `n`, rename `o` to `n`, set `n` with a bulk change, edit it.
-    let steps: [[u8; 4]; 4] = [[7, 4, 0, 0], [4, 12, 0, 0], [8, 0, 0, 0], [0, 0, 1, 1]];
-    let mut input = b"\x0e\0{\"n\":1,\"o\":{}}\n\0".to_vec();
-    input.extend(steps.concat());
-    bigjson_fuzz::changes_with(&input, None, true);
-    // Take back the first of the four.
-    input.extend([12, 0, 0, 0]);
-    bigjson_fuzz::changes(&input);
-}
-
 /// Run by the next test, in a process of its own.
 #[test]
 #[ignore = "a_save_leaves_nothing_behind runs it"]
 fn one_save() {
-    bigjson_fuzz::save_with(EDITED, None, true);
+    bigjson_fuzz::save_with(EDITED, None);
 }
 
 #[test]
