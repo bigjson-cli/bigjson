@@ -3,6 +3,7 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as banners from '../src/texts/banners.ts';
+import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as inViewTexts from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
@@ -98,4 +99,65 @@ test('counts the matches of the files in view, as the command line does', async 
   await says([0, 1, 2], 2_440);
   await page.getByRole('checkbox', { name: inViewTexts.inViewName('b.jsonl') }).click();
   await says([0, 2], 940);
+});
+
+test('unfolds the records of all files in view', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const files = NAMES.map((name) => {
+    const path = join(folder, name);
+    writeFileSync(path, textOf(name, name === 'c.jsonl' ? 500 : 3));
+    return path;
+  });
+  await page.goto((await run({ files })).url);
+  await page.locator('.all-files .open').click();
+  const rows = page.locator('#viewport .flow .row');
+  await expect(rows.filter({ hasText: 'c.jsonl' }).first()).toBeVisible();
+  const level = page.locator('.view-menu').getByRole('menuitemradio', { name: '2' });
+  const collapse = page.locator('.view-menu').getByRole('menuitem', { name: viewBar.collapseAll });
+  await page.locator('#view-menu').click();
+  await expect(collapse).toHaveAttribute('aria-disabled', 'true');
+  await level.click();
+  await expect(level).toHaveAttribute('aria-checked', 'true');
+  for (const name of NAMES) await expect(rows.filter({ hasText: `"of": "${name}"` }).first()).toBeVisible();
+  // Also what is read later, and `Collapse all` is there wherever one stands.
+  await page.keyboard.press('Escape');
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('End');
+  await expect(rows.filter({ hasText: /"n":\s*499/ })).toBeVisible();
+  await expect(rows.last()).toHaveText(/\}$/);
+  await page.locator('#view-menu').click();
+  await collapse.click();
+  await expect(rows.last()).toContainText('{"n":499,"of":"c.jsonl"}');
+  await expect(collapse).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('Try again reads a file anew that was replaced after the count', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const counts = [30, 40_000, 30];
+  const files = NAMES.map((name, at) => {
+    const path = join(folder, name);
+    writeFileSync(path, textOf(name, counts[at] as number));
+    return path;
+  });
+  await page.goto((await run({ files })).url);
+  await page.locator('.all-files .open').click();
+  await applyFilter(page, 'n >= 0');
+  await expect(page.locator('#search-count')).toHaveText(viewBar.matched(40_060, 1));
+  const next = join(folder, 'next');
+  writeFileSync(next, textOf('new', 40_000));
+  renameSync(next, files[1] as string);
+  await expect(page.locator('.banner.disk')).toBeVisible();
+  // From the last file up to the end of the second one, which nobody has read yet.
+  const viewport = page.locator('#viewport');
+  await viewport.focus();
+  await page.keyboard.press('End');
+  await expect(viewport.locator('.row').last()).toContainText('{"n":29,"of":"c.jsonl"}');
+  const again = viewport.getByRole('button', { name: common.tryAgain });
+  await expect(async () => {
+    await page.keyboard.press('PageUp');
+    await expect(again).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await again.click();
+  await expect(again).toHaveCount(0);
+  await expect(viewport.locator('.row').filter({ hasText: '{"n":39999,"of":"b.jsonl"}' })).toBeVisible();
 });

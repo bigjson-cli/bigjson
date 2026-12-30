@@ -193,3 +193,19 @@ it('a syntax error stands behind the records of its file, and the next file foll
     });
   }
 });
+
+it('Try again opens the view of a replaced file anew, also after a finished count', async () => {
+  const shown = await show();
+  await chooseAll(shown);
+  await shown.session.setFilter('n < 2');
+  await settle();
+  const second = file(shown, 1).info.id;
+  const before = opened(shown).length;
+  shown.session.tryAgain();
+  await settle();
+  expect(opened(shown).slice(before)).toEqual([]);
+  shown.backend.push({ ev: 'file.changed', file: second, what: 'changed', canSaveAs: true });
+  shown.session.tryAgain();
+  await settle();
+  expect(opened(shown).slice(before)).toEqual([second]);
+});

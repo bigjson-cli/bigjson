@@ -253,7 +253,7 @@ export function mountExport(session: Session): { open(): void } {
   // A filter that matches nothing has nothing to write; all records of a list always have.
   const canExport = () => {
     const { place } = session;
-    return Boolean(place?.windows && (!place.filter || place.count?.matched));
+    return Boolean(!session.isOneOfSeveral && place?.windows && (!place.filter || place.count?.matched));
   };
 
   const open = () => {

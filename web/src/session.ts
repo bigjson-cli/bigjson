@@ -581,6 +581,10 @@ export class Session {
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
   }
+  /** What the menu and the bars speak of: the list on the screen, or that of each file in view. */
+  get placesInView(): readonly Place[] {
+    return this.#shownPlaces;
+  }
   /** The matches of all files in view. `null`: nothing narrows them, or they cannot be counted. */
   get countInView(): Sum | null {
     return this.tallies.sum(this.#choice.files, (id) => {
@@ -2337,11 +2341,14 @@ export class Session {
     }
   }
 
-  /** Opens the view again, after a fault or a stopped count. */
+  /** Opens the view again, after a fault or a stopped count, or when its file is another one now. */
   tryAgain(): void {
     for (const place of this.#shownPlaces) {
-      if (place.opening) continue; // a newer view is on its way
-      if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+      const { opening, windows, isBroken, count, failed, file } = place;
+      if (opening) continue; // a newer view is on its way
+      // Its pass has ended with the file of before, and answers nothing more.
+      const isReplaced = windows !== null && file.rewrites !== this.#askedAt.get(windows);
+      if (isBroken || count?.cancelled || failed || isReplaced) void this.#open(place);
     }
   }
 
@@ -2808,11 +2815,13 @@ export class Session {
   }
 
   foldAll(expanded: boolean, depth?: number): void {
-    const { place } = this;
-    if (!place) return;
+    const places = this.#shownPlaces;
+    if (places.length === 0) return;
     this.#view.update(() => {
-      place.folds.setAll(expanded, depth);
-      place.windows?.setWhole(expanded);
+      for (const { folds, windows } of places) {
+        folds.setAll(expanded, depth);
+        windows?.setWhole(expanded);
+      }
     });
     this.emit('look');
     if (depth === undefined) return;

@@ -105,3 +105,19 @@ it('when another file comes into view, and its view is open before anything is d
   await go();
   expect(rowsOf(shown)[0]).toBe('b5');
 });
+
+it('when all records unfold, and fold again', async () => {
+  const shown = await atB5();
+  shown.session.foldAll(true, 1);
+  await settle();
+  expect(shown.line(0)).toMatchObject({ kind: 'open', file: file(shown, 'b').info.id });
+  expect(shown.texts()[1]).toContain('"b"');
+  expect(shown.texts()[2]).toContain('5');
+  // The list is read on into the next file, and its records are open, too.
+  shown.key('End');
+  await settle();
+  expect(shown.texts().slice(-4).join('')).toMatch(/^\{.*"c".*29.*\}$/);
+  shown.session.foldAll(false);
+  await settle();
+  expect(rowsOf(shown).at(-1)).toBe('c29');
+});

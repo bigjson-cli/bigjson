@@ -189,7 +189,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   function showSum(): void {
     const sum = session.countInView;
     // The files are counted for the list at the side, too, and go on. A search for records can be stopped.
-    stop.hidden = !session.inView.some(({ place }) => place.windows?.searching);
+    stop.hidden = !session.placesInView.some(({ windows }) => windows?.searching);
     progress.hidden = !sum?.isCounting;
     let text: Text | '' = '';
     if (sum?.isWhole) {
@@ -273,8 +273,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   }
 
   function showUnmarked(): void {
-    const places = session.isOneOfSeveral ? session.inView.map(({ place }) => place) : [session.place];
-    unmarked.hidden = !places.some((place) => place?.filter && isGivenUp(place.filter));
+    unmarked.hidden = !session.placesInView.some(({ filter }) => filter && isGivenUp(filter));
   }
 
   function openGoTo(): void {

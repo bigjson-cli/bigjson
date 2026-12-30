@@ -20,7 +20,7 @@ let backend: TestBackend;
 beforeEach(async () => {
   giveSizes();
   document.body.replaceChildren();
-  const samples = ['a', 'b'].map((name) => ({
+  const samples = ['a', 'b', 'c'].map((name) => ({
     ...fileOf([0, 1, 2].map((n) => `{"f":"${name}","n":${n}}`)),
     name: `${name}.jsonl`,
   }));
@@ -123,17 +123,22 @@ it('no other way leads to a change either', async () => {
   expect(session.changes.edited).toBeNull();
 });
 
-it('the menu of the bar says why all matches cannot be changed', async () => {
+it('the menu of the bar says why all matches cannot be changed, and nothing exported', async () => {
   await show(0, 1);
   await session.setFilter('n = 1');
   await settle();
   $('view-menu').click();
   const bulk = () =>
     itemsOf(document.querySelector('.view-menu')).find(({ text }) => text?.startsWith('Bulk'));
+  // It would write the file of the first row alone.
+  const exports = () =>
+    itemsOf(document.querySelector('.view-menu')).find(({ text }) => text?.startsWith('Export'));
+  expect(exports()).toEqual({ text: 'Export…', hint: 'show one file first', isOff: true });
   expect(bulk()).toEqual({ text: 'Bulk edit', hint: 'show one file first', isOff: true });
   session.choose({ files: [file(1).info.id], before: null, last: null });
   await settle();
   expect(bulk()).toMatchObject({ hint: '', isOff: false });
+  expect(exports()).toEqual({ text: 'Export 1 record…', hint: '', isOff: false });
 });
 
 it('the bar and the drawer name the file they speak of', async () => {
@@ -195,4 +200,42 @@ it('the banner names the file also when its pending changes are in the way', asy
   expect(said()).toBe(TEXT);
   await show(0, 1);
   expect(said()).toBe(`b.jsonl · ${TEXT}`);
+});
+
+/** Of each record on the screen: its file and whether it is open. */
+const opened = () =>
+  rows().flatMap((_, at) => {
+    const { file: of, kind, path } = line(at);
+    const name = session.files.find(({ info }) => info.id === of)?.info.name[0];
+    return path.length === 0 && (kind === 'open' || kind === 'compact') ? [`${name}:${kind}`] : [];
+  });
+const level = (text: string) =>
+  [...document.querySelectorAll<HTMLElement>('.view-menu .levels button')].find(
+    ({ textContent }) => textContent === text,
+  ) as HTMLElement;
+const pressed = () =>
+  [...document.querySelectorAll('.view-menu .levels [aria-checked="true"]')].map((it) => it.textContent);
+const collapse = () =>
+  itemsOf(document.querySelector('.view-menu')).find(({ text }) => text === 'Collapse all');
+
+it('the levels and `Collapse all` are for the records of all files in view', async () => {
+  await show(0, 1);
+  const all = (kind: string) => ['a', 'b'].flatMap((name) => Array(3).fill(`${name}:${kind}`));
+  $('view-menu').click();
+  expect([pressed(), collapse()?.isOff]).toEqual([[], true]);
+  level('2').click();
+  await settle();
+  expect(opened()).toEqual(all('open'));
+  expect([pressed(), collapse()?.isOff]).toEqual([['2'], false]);
+  // The third file was not in view: it is as a file that is opened anew, and one level is not that of all.
+  session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null });
+  await settle();
+  expect([pressed(), collapse()?.isOff]).toEqual([[], false]);
+  // Records of the first file are open, while another one stands at the top.
+  session.standAt(file(2));
+  expect(collapse()?.isOff).toBe(false);
+  session.foldAll(false);
+  await settle();
+  expect(opened()).toEqual([...all('compact'), ...Array(3).fill('c:compact')]);
+  expect(collapse()?.isOff).toBe(true);
 });

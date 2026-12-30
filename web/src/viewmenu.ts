@@ -109,6 +109,7 @@ function buildMenu(
   const exportLabel = label();
   const exports = entry('menuitem', leaveFor(actions.exportRecords));
   exports.append(exportLabel);
+  const oneFileFirst = h('span.hint', {}, editing.oneFileFirst);
 
   let areChangesShown = false;
   const bulkLabel = label();
@@ -160,8 +161,13 @@ function buildMenu(
     const isWhole = count?.done && !count.cancelled;
 
     // A filter that matches nothing has nothing to write; all records of a list always have.
-    turn(exports, Boolean(place?.windows && (!isNarrowed || found > 0)));
-    say(exportLabel, isNarrowed && isWhole && found ? viewBar.exportRecords(found) : viewBar.exportDialog);
+    // One export writes one file: of several in view it would be that of the first row, unsaid.
+    const isSeveral = session.isOneOfSeveral;
+    turn(exports, Boolean(!isSeveral && place?.windows && (!isNarrowed || found > 0)));
+    const hasNumber = !isSeveral && isNarrowed && isWhole && found > 0;
+    say(exportLabel, hasNumber ? viewBar.exportRecords(found) : viewBar.exportDialog);
+    if (isSeveral) exports.append(oneFileFirst);
+    else oneFileFirst.remove();
 
     const isSaving = Boolean(place && place.file.pending.saving !== null);
     const canChange = Boolean(canEditBulk && place?.windows && isNarrowed && found > 0 && !isSaving);
@@ -175,11 +181,15 @@ function buildMenu(
     changes.hidden = !areChangesShown;
     if (hadFocus && changes.hidden) bulk.focus();
 
+    const folds = session.placesInView.map((one) => one.folds);
     for (const { depth, level } of levels) {
-      const isPressed = Boolean(place?.folds.expanded && place.folds.depth === depth);
+      const isPressed = folds.length > 0 && folds.every((one) => one.expanded && one.depth === depth);
       level.setAttribute('aria-checked', String(isPressed));
     }
-    turn(collapse, Boolean(place?.folds.isAnyOpen));
+    turn(
+      collapse,
+      folds.some((one) => one.isAnyOpen),
+    );
     for (const { name, it } of looks) it.setAttribute('aria-checked', String(look[name]));
   }
 
