@@ -802,23 +802,37 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** These lead to a place of their own, whatever was looked for before. */
   const JUMPS = ['Home', 'End'];
+  /** `rowactions.ts` knows these: they pick a value, and open the menu of the line. */
+  const isOfRow = ({ key, shiftKey }: KeyboardEvent): boolean =>
+    key === '.' || key === ',' || key === 'ContextMenu' || (key === 'F10' && shiftKey);
+  /** A key for the menu waits, and the browser may tell of it once more to open one of its own. */
+  let isMenuHeld = false;
   host.addEventListener(
     'keydown',
     (event) => {
       const { key, shiftKey, repeat } = event;
       if (!isForRecords(event)) return;
-      if (JUMPS.includes(key) || !(Object.hasOwn(keys, key) || key === '.' || key === ',')) return;
+      if (JUMPS.includes(key) || !(Object.hasOwn(keys, key) || isOfRow(event))) return;
       const again = () => {
         if (document.activeElement !== host) return;
         const init = { key, shiftKey, repeat, bubbles: true, cancelable: true };
         host.dispatchEvent(new KeyboardEvent('keydown', init));
       };
       if (!scroller.hold(again)) return;
+      isMenuHeld = key === 'ContextMenu' || key === 'F10';
       event.preventDefault();
       event.stopImmediatePropagation(); // `rowactions.ts` hears of it when it comes again
     },
     true,
   );
+
+  host.addEventListener('contextmenu', (event) => {
+    if (isMenuHeld) event.preventDefault();
+    isMenuHeld = false;
+  });
+  host.addEventListener('pointerdown', () => {
+    isMenuHeld = false;
+  });
 
   host.addEventListener('keydown', (event) => {
     if (!isForRecords(event)) return;

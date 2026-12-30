@@ -1247,6 +1247,32 @@ describe('keys', () => {
       expect(shown.current()).toBe(701);
     });
 
+    it('is the same key again, also held, and none for another part of the page', async () => {
+      const shown = await far();
+      const heard: [string, boolean, boolean][] = [];
+      shown.host.addEventListener('keydown', ({ key, shiftKey, repeat }) => {
+        heard.push([key, shiftKey, repeat]);
+      });
+      const inner = shown.host.appendChild(document.createElement('button'));
+      shown.key('Home');
+      heard.length = 0;
+      shown.key('Enter', { repeat: true });
+      shown.key('F10', { shiftKey: true });
+      expect(heard).toEqual([]);
+      // These are for others, who get them at once.
+      expect(shown.key('ArrowDown', { ctrlKey: true }).defaultPrevented).toBe(false);
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+      inner.dispatchEvent(event);
+      shown.key('F10');
+      expect(event.defaultPrevented).toBe(false);
+      expect(heard.splice(0).map(([key]) => key)).toEqual(['ArrowDown', 'ArrowUp', 'F10']);
+      await answer(shown);
+      expect(heard).toEqual([
+        ['Enter', false, true],
+        ['F10', true, false],
+      ]);
+    });
+
     it('is not kept when a pointer has made the jump', async () => {
       const shown = await far();
       document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));

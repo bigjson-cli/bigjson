@@ -638,6 +638,36 @@ it('a value of a record that Home has just brought is picked', async () => {
   expect(picked()).toEqual([['["n"]', '0']]);
 });
 
+it.each([
+  ['F10', { shiftKey: true }],
+  ['ContextMenu', {}],
+])('the menu that is asked for right after Home is that of the first record: %s', async (name, init) => {
+  const lines = Array.from({ length: 1_000 }, (_, n) => `{"n":${n}}`);
+  const { session, key, items, viewport } = await withKeys(lines);
+  const isOpen = () => items().length > 0;
+  session.goTo('last');
+  await until(() => viewport.textContent.includes('{"n":999}'), 'the end');
+  viewport.focus();
+  const native = () => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    viewport.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  void key('Home');
+  void key('ArrowDown');
+  void key(name, init);
+  // The browser tells of the key once more, and opens no menu of its own.
+  expect([isOpen(), native()]).toEqual([false, true]);
+  await until(isOpen, 'the menu');
+  expect(session.place?.windows?.record(session.place.current?.id ?? '')?.number).toBe(2);
+  await key('Escape', {}, document.activeElement as Element);
+  // One by the pointer is left to the browser.
+  void key('Home');
+  void key(name, init);
+  viewport.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(native()).toBe(false);
+});
+
 it('the picked value is said', async () => {
   const long = 'é'.repeat(200);
   const { key } = await withKeys([`{"a":1,"b":{"c":2},"d":[3,[]],"<i>":"${long}"}`]);
