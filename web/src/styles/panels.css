@@ -130,6 +130,9 @@
 .row-actions [aria-disabled="true"] {
   color: var(--text-faint);
 }
+.row-actions [aria-disabled="true"] .i {
+  stroke: var(--border-field);
+}
 /* The conditions for a value: a long one is cut, and its tooltip has it whole. */
 .conditions {
   max-width: min(420px, calc(100vw - 16px));

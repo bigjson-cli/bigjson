@@ -35,6 +35,19 @@ export type Says =
   | { readonly is: 'known'; readonly matched: number; readonly bytes: number }
   | { readonly is: 'failed' };
 
+/** What some files say together. */
+export interface Sum {
+  readonly matched: number;
+  /** The records that were tested. */
+  readonly checked: number;
+  /** All of them are counted, but for those that cannot be. */
+  readonly isWhole: boolean;
+  /** One cannot be counted: its row says why, and nobody knows a share. */
+  readonly hasFailed: boolean;
+  /** More comes. */
+  readonly isCounting: boolean;
+}
+
 /** A count, and of which state of the file it is. */
 interface Kept {
   readonly count: FileCount;
@@ -232,5 +245,37 @@ export class Tallies {
       matched,
       bytes: counted.reduce((sum, one) => sum + ('bytes' in one ? one.bytes : 0), 0),
     };
+  }
+
+  /**
+   * Some files together. `null`: nothing narrows the list, or none of them can be counted. `own`: what
+   * the view of a file has counted to its end. It stands in for a tally that does not come.
+   */
+  sum(
+    files: readonly FileId[],
+    own: (id: FileId) => Pick<Sum, 'matched' | 'checked'> | null = () => null,
+  ): Sum | null {
+    const sum = { matched: 0, checked: 0, isWhole: true, hasFailed: false, isCounting: false };
+    let isAny = false;
+    for (const id of files) {
+      const says = this.of(id);
+      if (!says) continue;
+      const isLost = says.is === 'failed' || says.is === 'unknown';
+      const counted = isLost ? own(id) : null;
+      if (counted) {
+        sum.matched += counted.matched;
+        sum.checked += counted.checked;
+      } else if (says.is === 'failed') {
+        sum.hasFailed = true;
+        continue;
+      } else {
+        sum.matched += says.matched;
+        sum.checked += this.#count(id)?.checked ?? 0;
+        if (says.is !== 'known') sum.isWhole = false;
+        if (says.is === 'counting') sum.isCounting = true;
+      }
+      isAny = true;
+    }
+    return isAny ? sum : null;
   }
 }
