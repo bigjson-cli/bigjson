@@ -774,6 +774,7 @@ describe('a place in a session', () => {
     const later = async (view: SessionView, held = ['a.jsonl', 'b.jsonl']) => {
       const names = ['a.jsonl', 'b.jsonl', 'c.jsonl'].map((name) => `/${name}`);
       const shown = await show({
+        samples: [...SAMPLES, lines('d.jsonl', 30)],
         sessions: [{ name: 'work', state: 'open', files: names, held: held.map((name) => `/${name}`), view }],
       });
       const mend = async (...files: string[]) => {
@@ -873,6 +874,19 @@ describe('a place in a session', () => {
       await session.openFiles(['/c.jsonl']);
       await settle();
       expect([inView(), session.place?.filter]).toEqual([['c.jsonl'], null]);
+    });
+
+    it('that is found at another place comes into view, too', async () => {
+      for (const held of [['a.jsonl'], ['a.jsonl', 'b.jsonl', 'c.jsonl']]) {
+        const { session, inView } = await later(NOW, held);
+        const isAll = held.length === 3;
+        await session.mendFiles(['/a.jsonl'], 'move', '/d.jsonl');
+        await settle();
+        expect(session.files.map(({ info }) => info.name)).toContain('d.jsonl');
+        if (isAll) await session.mendFiles(['/b.jsonl'], 'open');
+        await settle();
+        expect([inView(), session.place?.filter?.text]).toEqual([['b.jsonl', 'd.jsonl'], 'n >= 5']);
+      }
     });
 
     it('an object comes beside no other file', async () => {

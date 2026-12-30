@@ -1128,7 +1128,7 @@ export class Session {
       const first = wanted || active || this.#files[0] || null;
       const isAll = isSwitch && !active?.isOwn;
       this.#takeWanted(saved, isAll, restored, first);
-      if (!isAll) this.#joinView(this.#arrived);
+      if (!isAll) this.#joinView(this.#arrived, saved);
       if (!this.#isReady) this.#first = first;
       else if (first && first !== active) this.#activate(first);
       else if (first && restored.has(first)) this.#show();
@@ -1190,8 +1190,10 @@ export class Session {
   }
 
   /** Files that were missing are open now: those that a session had in view come beside the others. */
-  #joinView(files: ReadonlySet<TabFile>): void {
-    const { files: given, shown } = this.#given;
+  #joinView(files: ReadonlySet<TabFile>, saved: OpenSession | null): void {
+    const { shown } = this.#given;
+    // One that was found at another place has its new path in the state.
+    const given = new Set([...this.#given.files, ...(saved?.view.chosen ?? [])]);
     const isIn = (path: string | undefined) => path !== undefined && given.has(path);
     const come = [...files].filter(({ info }) => isIn(info.path));
     // Whoever has chosen other files stays with them.
