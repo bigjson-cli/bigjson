@@ -171,6 +171,29 @@ export interface DialogOptions {
 
 const dialogs = new Set<Dialog>();
 
+/** Gives each sentence that describes a dialog an id of its own. */
+let described = 0;
+
+/**
+ * The ids of the sentences with which a dialog begins: a reader says them behind its title. What
+ * comes after the first field, or a list, is read on the way. A message that is told when it comes
+ * is none of them.
+ */
+function describedBy(body: Node): string | null {
+  const ids: string[] = [];
+  if (!(body instanceof Element)) return null;
+  for (const part of body.matches('p') ? [body] : body.children) {
+    if (part.getAttribute('role') === 'alert') continue;
+    if (!part.matches('p')) break;
+    if (part.id === '') {
+      described += 1;
+      part.id = `dialog-says-${described}`;
+    }
+    ids.push(part.id);
+  }
+  return ids.length > 0 ? ids.join(' ') : null;
+}
+
 export function openDialog({ title, body, actions, cls, onClose }: DialogOptions): Dialog {
   // A popover gives the focus back first. When that leads nowhere, the button
   // that opened it is the place to come back to.
@@ -178,7 +201,7 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
   closePopover();
   const active = document.activeElement as HTMLElement | null;
   const before = active === document.body ? (anchor ?? active) : active;
-  const el = h('dialog.dialog', { 'aria-label': title });
+  const el = h('dialog.dialog', { 'aria-label': title, 'aria-describedby': describedBy(body) });
   if (cls) el.classList.add(cls);
   // A browser tells of a close only later. What has to happen then happens at
   // once, so that it cannot hit what is opened after it.
