@@ -84,12 +84,12 @@ export class CompletionList {
     sayAs(this.#list, 'aria-label', layout.completions);
     document.getElementById(id)?.remove();
     host.append(this.#list);
-    input.setAttribute('aria-controls', id);
-    input.setAttribute('aria-autocomplete', 'list');
     // ARIA has no `combobox` with several lines. A field of that kind says that it has a list, and
     // the active completion says that the list is open.
     if (this.#isLong) input.setAttribute('aria-haspopup', 'listbox');
     else input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-controls', id);
+    input.setAttribute('aria-autocomplete', 'list');
     this.#tellOpen(false);
 
     const listen = (type: string, run: (event: Event) => void) =>
