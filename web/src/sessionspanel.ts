@@ -114,8 +114,7 @@ const isQuestion = ({ code }: RequestError): boolean => code === 'busy' || code 
  * Whether changes are pending in any file. The events of other tabs can be on their way, and a
  * question about something else would lose the changes. So where the page knows of none it asks.
  */
-async function hasPendingChanges({ client, files, canEdit }: Session): Promise<boolean> {
-  if (!canEdit) return false;
+async function hasPendingChanges({ client, files }: Session): Promise<boolean> {
   if (files.some(({ pending: { count } }) => count > 0)) return true;
   for (const { info } of files) {
     const listed = await client.request('change.list', { file: info.id }).catch(() => null);

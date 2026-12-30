@@ -2,8 +2,7 @@ banner#mendOnce 4a027e0c79e66bcc
 banner#mountHeldBanner caf06ad8662c6330
 banner#mountSinceBanner d1977dffbe026100
 banner#startCommand a4979ba31d63a5f3
-browse::access::Access::new 9a9d3ba3340ddd8f
-browse::access::Access::resolve 0bedaccd8ebc4485
+browse::access::Access::resolve 8ab24379d50c44e8
 browse::access::check_length 1a9323116e804bf0
 browse::upload::Upload::look_at_session 33fe649f8863101a
 browse::upload::copy_into 3372e63b6ed2ecd7
@@ -66,7 +65,7 @@ files::switch::loss::Loss::covers fd7ac354f3ca0b48
 files::switch::loss::Loss::question 9ff58164a65910f5
 files::switch::loss::Loss::reasons dc2e3a1939465aea
 files::switch::loss::Loss::text 737f950e17ec12bc
-filterlists#filterLists 523a5c28cf38e891
+filterlists#filterLists 3a7a3819782f653b
 filterstages#stagesBefore da7a709392ca6b0a
 folders::Folders::seal 78c421c8756dba64
 indexpanel#mountIndexes 521e8be01e034c3f
@@ -131,12 +130,12 @@ server::line_of 039e821e26c6171b
 server::list_sessions e6cbaa70202fc8a5
 server::open_session a04bcfe8b6957ccc
 server::open_sessions 193599993e8ea1a5
-server::prepare 058987d870c5e6c1
+server::prepare 20ac6b81f5b24202
 server::program::Ending::hear 17be4080b19ea1bb
 server::program::question_about 0cc63b80ff1d84cb
 server::program::serve bc04124da696d937
 server::restore b9125fbfd51b52f4
-server::start_with 90cc05f4d02ded0b
+server::start_with 8295c8e439df247b
 server::stop_files abc69b4224a3746c
 session#Session.#connectionChanged a3a36d516d0a49e5
 session#Session.#join 8704e5fca4295213
@@ -151,7 +150,6 @@ session#Session.#switch 0e6b5da625f19b8a
 session#Session.#takeSession deec5e81650e8ece
 session#Session.#takeWanted 58275653020114bd
 session#Session.#zoomChoice cf83d3945ddd0a73
-session#Session.canEdit 6ffc891893d14a6a
 session::saved::Current::change_history f676e83aa4850dea
 session::saved::Current::has_changed 40bf1d943df1d7ca
 session::saved::Current::is_missing 5ded5793fc8ee2f7
@@ -191,7 +189,7 @@ session::tab::Tab::stop_steps 5ba218c410b19eca
 sessionspanel#askBusy db9be2cde9c5117d
 sessionspanel#canOpen bc7becd2bc55a0bb
 sessionspanel#confirmDelete 328a4f1d83729150
-sessionspanel#hasPendingChanges b66a7aeec1b6003e
+sessionspanel#hasPendingChanges 037c146163f452c3
 sessionspanel#mountSessions 15140174d91ccec2
 sessionspanel#nameField cc81f2e3e6bc8de9
 sessionspanel#openList c8932cebfd1c68e6
@@ -199,7 +197,7 @@ sessionspanel#openNewSession 4f31a3299b807c68
 sessionspanel#openSaveAs 543dcfcf3d0321dd
 sessionspanel#switchTo 0e7a8d4f3f0af741
 sessionspanel#tellRefusal 16afaaf16aa7b457
-sidebar#mountFiles 9c9c143bb2562200
-sidebar#reasonOf 86d1844be0ca7942
+sidebar#mountFiles 0688bc36b18a01bf
+sidebar#reasonOf 423faace81b882e2
 storagepanel#showStorage ef53fe69bd971118
 topbar#mountGoOn b97898a02e7a8891

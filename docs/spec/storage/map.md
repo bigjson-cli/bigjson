@@ -15,8 +15,6 @@ command line | --clear-cache, --no-cache, --session-dir; the variable BIGJSON_DA
 --session-dir | moves only the sessions; a relative folder counts from the folder of the start; index cache, copies, preferences and secret stay where they are
 --no-cache | a file without a session: no saved index is read or written; the indexes of a session are saved as without it; also for `bigjson export`
 --clear-cache | empties the index cache, the copies outside of sessions and the downloads; without files, --session and --sessions it then ends the program
---read-only | forbids nothing here: preferences are saved and the dialog clears as without it
---root | does not move any folder of bigjson; the copies can be opened whatever it names
 --from-pipe | data is stored as a copy: in the open session, else with the copies, where it is deleted at the end; a list of paths is not stored
 --sessions | lists the sessions of the folder; before that, leftovers in that folder are deleted
 

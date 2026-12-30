@@ -19,10 +19,6 @@ pub struct HelloAnswer {
     pub version: String,
     /// A random name for this run of the server.
     pub run: String,
-    /// Started with `--read-only`.
-    pub read_only: bool,
-    /// The folders given with `--root`. Empty when there is no such limit.
-    pub roots: Vec<String>,
     pub limits: Limits,
     /// The files that are open already, in the order they were opened.
     pub files: Vec<OpenFile>,

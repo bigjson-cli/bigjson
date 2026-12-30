@@ -222,34 +222,6 @@ describe('a value becomes a field', () => {
     page.type('1'.repeat(79));
     expect(width()).toBe(80);
   });
-
-  it('not with --read-only', async () => {
-    const page = await show(TEXTS, {}, (backend) => {
-      const connected = backend.connect.bind(backend);
-      vi.spyOn(backend, 'connect').mockImplementation(() => {
-        const transport = connected();
-        const listen = transport.onMessage.bind(transport);
-        transport.onMessage = (listener) =>
-          listen((message) => listener('limits' in message ? { ...message, readOnly: true } : message));
-        return transport;
-      });
-    });
-    expect(page.session.readOnly).toBe(true);
-    // The word that a double-click selects stays selected.
-    const unselect = vi.spyOn(Selection.prototype, 'removeAllRanges');
-    await page.edit(['n']);
-    expect(unselect).not.toHaveBeenCalled();
-    page.viewport.focus();
-    await page.key('ArrowDown');
-    await page.key('Enter');
-    expect(page.input()).toBeNull();
-    const open = vi.spyOn(page.editor, 'open');
-    page.editing.edit(page.line(0), []);
-    page.editing.edit(page.line(0), ['n']);
-    await settle();
-    expect([page.input(), open.mock.calls, page.notices]).toEqual([null, [], []]);
-    expect(document.querySelector<HTMLElement>('.row-actions [aria-label="Edit"]')?.hidden).toBe(true);
-  });
 });
 
 it('Enter commits, Esc does not', async () => {
