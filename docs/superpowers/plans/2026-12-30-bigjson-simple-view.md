@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in phase 4. No new crate and no new npm package.
 
-**The designs** are the authority: [simple view](../specs/2026-12-30-bigjson-simple-view-design.md) and [filter popup](../specs/2026-12-30-bigjson-filter-popup-design.md), both approved by the owner. One detail came later: `Collapse all` does not close the menu, just as the levels, `Colours` and `Wrap long lines` do not.
+**The designs** are the authority: [simple view](../specs/2026-12-30-bigjson-simple-view-design.md) and [filter popup](../specs/2026-12-30-bigjson-filter-popup-design.md), both approved by the owner. The preview is older than one point: `Collapse all` does not close the menu, as Simple, 6 says.
 
 ## In short
 
