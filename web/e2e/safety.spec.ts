@@ -44,7 +44,7 @@ test('shows HTML as text', async ({ page, run }, testInfo) => {
   await expect(rows(page).filter({ hasText: IMAGE }).first()).toBeVisible();
   // The field list, and the card of a field.
   const field = page.locator('#fields .field').filter({ hasText: 'script' }).first();
-  await field.click();
+  await field.focus();
   await expect(page.locator('.field-card')).toContainText(IMAGE);
   await page.keyboard.press('Escape');
   // The menu of a row, which shows the path of its value.

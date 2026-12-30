@@ -18,6 +18,7 @@ import {
   applyFilter,
   count,
   expect,
+  goTo,
   hasMarks,
   matches,
   numbers,
@@ -313,13 +314,15 @@ test('uses a suggestion and adds another', async ({ page, run }) => {
 
 test('filters by a value and shows it in context', async ({ page, run }) => {
   await openPage(page, await run({ files: [hundredThousand()] }));
-  await record(page, '20').hover();
+  // Not near the start: there is no room above to keep a record in its place.
+  await goTo(page, '200');
+  await record(page, '205').hover();
   const group = page.getByRole('group', { name: records.lineActions });
-  await record(page, '20').locator('.gut').click();
+  await record(page, '205').locator('.gut').click();
   await group.getByRole('button', { name: records.filterByThis }).click();
   // Without a picked value the menu says so; a click on a value picks it.
   await page.keyboard.press('Escape');
-  await record(page, '20')
+  await record(page, '205')
     .locator('[data-path]', { hasText: /^"(info|warn|error|debug)"$/ })
     .first()
     .click();
@@ -331,7 +334,7 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
   await expect(applied(page)).toHaveText(text);
   await matches(page);
 
-  const row = record(page, '20');
+  const row = record(page, '205');
   await expect(row).toBeVisible();
   const before = (await row.boundingBox())?.y ?? 0;
   await row.hover();
@@ -339,7 +342,7 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
   await page.getByRole('menuitem', { name: /Show in context/ }).click();
   await expect(count(page)).toBeHidden();
   await expect(applied(page)).toBeHidden();
-  await expect(record(page, '19')).toBeVisible();
+  await expect(record(page, '204')).toBeVisible();
   await screen(page);
   const after = (await row.boundingBox())?.y ?? 0;
   expect(Math.abs(after - before), `from ${before} to ${after}`).toBeLessThanOrEqual(1);

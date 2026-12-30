@@ -174,6 +174,14 @@ export async function menuEntry(page: Page, name: string | RegExp): Promise<Loca
   return page.locator('.view-menu').getByRole('menuitem', { name });
 }
 
+/** Turns `Wrap long lines`, or `Colors`, on or off, and goes to the records. */
+export async function toggleLook(page: Page, name: string = viewBar.wrapLines): Promise<void> {
+  await page.locator('#view-menu').click();
+  await page.getByRole('menuitemcheckbox', { name }).click();
+  await page.keyboard.press('Escape');
+  await page.locator('#viewport').focus();
+}
+
 /** Opens one of the four dialogs of a bulk change. */
 export async function openBulkChange(page: Page, name: string): Promise<void> {
   await (await menuEntry(page, /^Bulk edit/)).click();

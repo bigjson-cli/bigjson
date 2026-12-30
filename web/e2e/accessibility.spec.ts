@@ -1600,7 +1600,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Enter');
     await expect(popup(page)).toBeVisible();
     const beside = (await walk(40)).join();
-    for (const name of [filterPopup.recent, filterPopup.addFilter]) expect(beside).toContain(name);
+    for (const name of [filterPopup.suggested, filterPopup.apply]) expect(beside).toContain(name);
     await page.locator('#viewport').focus();
     await page.locator('#filter-button').click();
     await expect(popup(page)).toHaveCount(0);

@@ -27,6 +27,7 @@ import {
   rows,
   screen,
   test,
+  toggleLook,
   wheel,
   zoomIntoOrders,
 } from './page.ts';
@@ -345,7 +346,7 @@ test('every shortcut', async ({ page, run }) => {
   }
 
   await test.step('↑ ↓ Enter move in the list and accept', async () => {
-    await press('ArrowDown');
+    await press('Control+Space');
     const options = list.getByRole('option');
     await expect(options.first()).toHaveAttribute('aria-selected', 'true');
     await press('ArrowDown');
@@ -507,7 +508,7 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   await page.keyboard.press('.');
   expect(await box(name)).not.toEqual(start);
   // With `Wrap` everything is on the screen anyway.
-  await page.getByRole('button', { name: layout.wrap }).click();
+  await toggleLook(page);
   await expect(picked(page)).toHaveText(['2']);
   await expect(code).not.toHaveAttribute('style', /text-indent/);
   await page.locator('#viewport').focus();
@@ -515,7 +516,7 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   await expect(picked(page)).toHaveText([/^"x/]);
   await expect(code).not.toHaveAttribute('style', /text-indent/);
   await page.keyboard.press('.');
-  await page.getByRole('button', { name: layout.wrap }).click();
+  await toggleLook(page);
   await expect(code).toHaveAttribute('style', /text-indent: -/);
   await expect.poll(() => picked(page).evaluate(isPainted)).toBe(true);
   // The start of the line is there again when the pick is gone.
@@ -537,16 +538,12 @@ test.describe('a picked value is brought into the view', () => {
     await openPage(page, await program);
     await page.locator('#viewport').focus();
   };
-  const toggle = async (page: Page, name: string) => {
-    await page.getByRole('button', { name }).click();
-    await page.locator('#viewport').focus();
-  };
 
   test('in a record that is higher than the view', async ({ page, run }, testInfo) => {
     const vals = Array.from({ length: 10_000 }, (_, n) => n);
     const path = linesOf(testInfo.outputPath('tall.jsonl'), [JSON.stringify({ vals, end: 1 })]);
     await open(page, run({ files: [path] }));
-    await toggle(page, layout.wrap);
+    await toggleLook(page);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press(',');
     await isSeen(page);
@@ -564,7 +561,7 @@ test.describe('a picked value is brought into the view', () => {
     const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
     const lines = Array.from({ length: 60 }, () => many);
     await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
-    await toggle(page, layout.wrap);
+    await toggleLook(page);
     for (const width of [1_280, 1_000, 700]) {
       await page.setViewportSize({ width, height: 720 });
       await page.keyboard.press('Home');
@@ -585,7 +582,7 @@ test.describe('a picked value is brought into the view', () => {
     const many = JSON.stringify(Object.fromEntries(Array.from({ length: 80 }, (_, n) => [`k${n}`, n])));
     const lines = Array.from({ length: 60 }, () => many);
     await open(page, run({ files: [linesOf(testInfo.outputPath('many.jsonl'), lines)] }));
-    await toggle(page, layout.wrap);
+    await toggleLook(page);
     await goTo(page, '30');
     await expect(current(page).locator('.num')).toHaveText('30');
     await screen(page);
@@ -649,7 +646,7 @@ test.describe('a picked value is brought into the view', () => {
     await expect(picked(page)).toHaveText([String(98 + onScreen)]);
     await isSeen(page);
     // Above it: the row has several lines, and the first has gone.
-    await toggle(page, layout.wrap);
+    await toggleLook(page);
     await goTo(page, '50');
     await expect(current(page)).toContainText('{"n":49,');
     await screen(page);
@@ -668,7 +665,7 @@ test.describe('a picked value is brought into the view', () => {
     await isSeen(page);
     await picked(page).click();
     // The row is drawn anew.
-    await toggle(page, 'Colors');
+    await toggleLook(page, 'Colors');
     await isSeen(page);
     for (const width of [700, 560, 1280]) {
       await page.setViewportSize({ width, height: 720 });
