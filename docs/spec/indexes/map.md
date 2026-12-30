@@ -253,8 +253,8 @@ ev: index.updated
 
 ### T-11 ready>building
 actor: system
-when: fields: a filter has ended, and the index has fewer chunks than before; once
-fn: files::indexes::File::look_for_damage; files::indexes::Files::look_for_lost_chunks
+when: fields: a filter has ended, and the index has fewer chunks than before; or the pass over the new part of a file is done, and the index has lost chunks; once
+fn: files::indexes::File::look_for_damage; files::indexes::Files::look_for_lost_chunks; files::indexes::Files::build_is_done; files::indexes::Files::has_lost_chunks
 look: "building {percent:plain}%" in the row
 ev: index.updated
 
@@ -430,6 +430,7 @@ R-54 | when a file is gone from its path, its indexes go on answering; only anot
 R-55 | an open file is not in the open session when that names 500 files already, when its path cannot be written as text, or when it was still arriving through the pipe as the session was made | fn files::restore::Files::seat_for_new; files::switch::Making::plan | at T-1
 R-56 | a build on a full disk fails with "There is not enough space for the index", and one that cannot write with "The index cannot be written: {reason:system}"; what is built stays and is used, the field stays in the session, and `Continue` reads only what is missing | fn files::indexes::failure_of_build; files::indexes::Files::give_up | at T-3; T-12
 R-57 | with pending changes a filter goes on reading the indexes, which are of the file on the disk; records that were changed, added or deleted are looked at one by one as they are now | fn core::pass::chunk::Job::whole
+R-58 | chunks that an index on a field has lost are built again, once until the file is opened or read again or a session is made: after a filter has met damage in them, or when the file has grown after somebody deleted the data file, which is then made again; a field that is building meanwhile is ready only with them | fn files::indexes::Files::look_for_lost_chunks; files::indexes::Files::has_lost_chunks; files::indexes::File::want_indexes; core::fields::part::Part::append | at T-9; T-10; T-11
 
 ## effects
 E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}." with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14

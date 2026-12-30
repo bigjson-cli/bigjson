@@ -13,6 +13,7 @@ core::fields::build::Build::do_chunk f714bedc27dccbf6
 core::fields::build::Build::write e90b4e3c3fe3e8ed
 core::fields::build::can_be_final eb0c79649b286332
 core::fields::indexed_field 374270bcf8f88634
+core::fields::part::Part::append 08c90b5ab1e0cf82
 core::fields::part::Part::is_too_large d1c6ee78a4df5060
 core::fields::room::Room::take b86d7486b5515102
 core::jsonl::Kept::takes 3ca6cd2ad7810bef
@@ -22,7 +23,7 @@ core::jsonl::cache::load af07c997cd85ae48
 core::jsonl::cache::read d729e3cbaf93ce5c
 core::jsonl::cache::save_in_cache 6da674a45e2fbf50
 core::pass::chunk::Job::whole 09d95321729e40fd
-files::File::track 3996590300c71867
+files::File::track 5b3ec4d709e2f03d
 files::Files::put_back bbda6c2362107606
 files::Files::read 2747895011ec2a64
 files::Files::read_again_with 38af571b627ecfd1
@@ -37,17 +38,18 @@ files::indexes::File::want_indexes 661f1eb62d9b7f0d
 files::indexes::Files::are_proven 443012a8977997c2
 files::indexes::Files::begin_to_build aef778f1a02add30
 files::indexes::Files::build_has_failed b08b5d8970df6451
-files::indexes::Files::build_is_done ed7066573d74f38d
+files::indexes::Files::build_is_done 50ff02cc844c9f13
 files::indexes::Files::delete_indexes b5d92674c486b51d
 files::indexes::Files::follow_indexes 42e6199f00ddfe67
 files::indexes::Files::give_up c69e23fdb02f9c8a
+files::indexes::Files::has_lost_chunks 893bb32466d9011e
 files::indexes::Files::index_fields 6b45575ef3e7a445
 files::indexes::Files::indexes_of bd6e7d9f27953083
 files::indexes::Files::is_refused 9a6a9da9a53fdea3
 files::indexes::Files::is_small fadda10061324b9c
 files::indexes::Files::is_too_small 9a37fe31fa0dbc15
 files::indexes::Files::look_at_build ed90ef0d225a9bf1
-files::indexes::Files::look_for_lost_chunks a9c95e79a0b01b9d
+files::indexes::Files::look_for_lost_chunks 547fc87a3e4da403
 files::indexes::Files::records_are_kept 20248012def6cf21
 files::indexes::Files::refusal 3a249b1a29b66952
 files::indexes::Files::send_indexes bb99e7f542608cc7

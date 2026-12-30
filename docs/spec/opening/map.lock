@@ -41,7 +41,7 @@ files::File::info bc40130e23442335
 files::Files::add 73b0d67c8d10cc63
 files::Files::closed 0f6ef790ac20cce7
 files::Files::copy_of_copy e707fca9da17a45b
-files::Files::file_of a4df0adcc23c14a3
+files::Files::file_of dd4cc11ec51b0ad8
 files::Files::open_from a04d1f4fc33f37dc
 files::Files::own_copy_is_complete a769e7cc02121f9d
 files::Files::put_back bbda6c2362107606
@@ -64,6 +64,7 @@ files::switch::Files::switch_to 6745baf4d33f4324
 files::switch::Making::copy fe46e221a32baf84
 files::switch::Making::plan 4cc8fd1e995bfe76
 folders::Folders::clear_cache 28e4646ac01e467b
+folders::Folders::hold_copy 2c19781c45eb6b44
 folders::Folders::left_alone 583f59210666fd01
 folders::Folders::own_copies 2fb77c984755462d
 folders::Folders::remove_old 79dc7a834436d884
@@ -117,7 +118,7 @@ session::requests::Context::reload fa944ad672e8909c
 session::saved::Current::remove_unnamed_copies 5d6448c67b0af78d
 session::saved::Current::take_out 250fcb50d11c54f5
 session::storage::Copies::clear 7ca1429e8c790b39
-session::storage::Copies::look 7498f17239cf2d25
+session::storage::Copies::look abeabb124cebbf77
 sidebar#closeFiles 0dce407b702d9f31
 sidebar#questionOf ea2ad34602e03005
 sources::Names::is_new 6ee5475ed70c389d
