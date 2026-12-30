@@ -287,7 +287,7 @@ w: index=<the indexes used longest ago are deleted until all take at most 1 GiB,
 actor: system
 when: `bigjson export` is about to read standard input
 fn: export::command::open; folders::Folders::remove_old_pipes
-w: copies=<copies of standard input that are 7 days old or older and that nobody has locked are deleted>
+w: copies=<copies with a lock file, of standard input or of a dropped file that was open, that are 7 days old or older and that nobody has locked are deleted>
 
 ### A-19 none
 actor: system
@@ -311,10 +311,10 @@ R-6 | an index goes to the index cache only for a JSON Lines file of 256 MiB or 
 R-7 | the index cache holds at most 1 GiB of indexes; an index that is larger alone is not saved | fn core::jsonl::cache::save_in_cache
 R-8 | a cached index that is read is marked as used now, so the trimming takes it last; a damaged one is deleted | fn core::jsonl::cache::load
 R-9 | a saved index in the cache that cannot be written, and a cache folder that cannot be used, are no error: the index is built again | fn core::jsonl::cache::save_in_cache
-R-10 | the copy of a dropped file outside of sessions has no limit of size or number, and stays when the file is closed and when bigjson ends; its age ends it at a start, or somebody clears it | fn folders::Folders::remove_old_copies | at A-4; A-5; A-14
+R-10 | the copy of a dropped file outside of sessions has no limit of size or number, and stays when the file is closed and when bigjson ends; its age ends it at a start or, when it was open once, at `bigjson export -`, or somebody clears it | fn folders::Folders::remove_old_copies; folders::Folders::remove_old_pipes | at A-4; A-5; A-14; A-18
 R-11 | nothing is used or deleted in a folder of copies or of downloads that is a link or a file; the terminal says so at the start | fn folders::Folders::left_alone | at A-4; A-5; A-14; A-15
 R-12 | the size of the copies counts also those that are needed and that `Clear` keeps, but not those that another bigjson has locked | fn session::storage::get; session::storage::Copies::clear | at A-1; A-4
-R-13 | a copy of a dropped file that another bigjson has open is not locked, so `Clear`, --clear-cache and, after 7 days, a start delete it | fn session::storage::Copies::look; folders::is_in_use | at A-4; A-5; A-14
+R-13 | a bigjson that has a copy of a dropped file open without a session keeps its lock file locked, and several can do so at once; `Clear`, --clear-cache and, after 7 days, a start of another bigjson leave the copy; on a drive that knows no locks they delete it | fn folders::Folders::hold_copy; session::storage::Copies::look; folders::is_in_use | at A-4; A-5; A-14; A-18
 R-14 | the indexes of a session are deleted only for the open one and for free ones, a free one under its lock | fn session::storage::clear_unused | at A-2
 R-15 | the dialog shows "Adding up…" until the sizes are there; `storage.get` and `storage.clear` have no time limit, and one such job runs at a time | fn session::storage::in_background | at A-1; A-2; A-3; A-4
 R-16 | the dialog reads the sizes again after a clear, and when the session, the files or the connection change; a clear in another tab is not told | fn storagepanel#showStorage | at A-1; A-2; A-3; A-4
