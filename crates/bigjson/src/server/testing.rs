@@ -234,6 +234,13 @@ pub fn running_previews(server: &Running) -> usize {
     server.app.work.previewing()
 }
 
+/// How many previews have a place, those that wait for their turn in the tab included. Each has
+/// taken the state that it is about.
+#[must_use]
+pub fn placed_previews(server: &Running) -> usize {
+    server.app.work.placed_previews()
+}
+
 /// How many previews were asked for and have not ended, in all tabs. The time of each has
 /// begun.
 #[must_use]

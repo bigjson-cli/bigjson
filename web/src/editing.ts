@@ -30,7 +30,8 @@ export interface Editing {
   edit(line: LineRef, path: ValuePath): void;
   editRecord(line: LineRef): void;
   insertBelow(line: LineRef): void;
-  insertAbove(line: LineRef): void;
+  /** `null`: into a list without a record. */
+  insertAbove(line: LineRef | null): void;
   duplicate(line: LineRef): void;
   rename(line: LineRef, path: ValuePath): void;
   remove(line: LineRef): void;
@@ -469,10 +470,13 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     }
   }
 
-  /** The file was read again or saved since the line was seen: its id can be that of another record. */
+  /**
+   * The file was read again or saved since the line was seen: its id can be that of another record,
+   * or of none. That was told. To be asked first: nobody finds such a record to tell more of it.
+   */
   function isOld({ rev }: LineRef): boolean {
     if (rev === undefined || session.place?.windows?.isOfThis(rev)) return false;
-    session.tell(editing.recordsNotOpen);
+    session.tell(editing.menuOutdated);
     return true;
   }
 
@@ -556,13 +560,19 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (mayChange() && !isOld(line)) editor.insert(changes.seen(line), false);
     },
     insertAbove(line) {
-      if (mayChange() && !isOld(line)) editor.insert(changes.seen(line), true);
+      if (mayChange() && !(line && isOld(line))) editor.insert(line && changes.seen(line), true);
     },
     rename(line, path) {
-      if (changes.mayEdit(line.id)) rename(changes.seen(line), path);
+      if (!isOld(line) && changes.mayEdit(line.id)) rename(changes.seen(line), path);
     },
-    duplicate: (line) => void duplicate(changes.seen(line)),
-    remove: (line) => void remove(changes.seen(line)),
-    restore: (line) => void restore(changes.seen(line)),
+    duplicate(line) {
+      if (!isOld(line)) void duplicate(changes.seen(line));
+    },
+    remove(line) {
+      if (!isOld(line)) void remove(changes.seen(line));
+    },
+    restore(line) {
+      if (!isOld(line)) void restore(changes.seen(line));
+    },
   };
 }

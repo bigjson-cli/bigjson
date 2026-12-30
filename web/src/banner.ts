@@ -10,6 +10,7 @@ import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
+import * as editing from './texts/editing.ts';
 import * as pending from './texts/pending.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
@@ -333,14 +334,22 @@ function mountConnectionBanner(session: Session): void {
 
 function mountNothing(session: Session): void {
   const viewport = $('viewport');
-  const message = h('div.nothing', { hidden: true });
+  const said = h('span');
+  const insert = h(
+    'button.btn',
+    { type: 'button', hidden: true, onclick: () => session.editors?.editing.insertAbove(null) },
+    editing.insertRecord,
+  );
+  const message = h('div.nothing', { hidden: true }, said, insert);
 
   /** The message stands where the records would be, when there are none. */
   function showNothing(): void {
     const { place } = session;
     const reason = place ? session.view.nothing : null;
     const text = place && reason ? reasonText(session, reason) : '';
-    say(message, text);
+    say(said, text);
+    // Without a record there is no line whose menu could offer it.
+    insert.hidden = !session.canEdit || reason !== 'empty' || place?.windows?.view.kind === 'object';
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);

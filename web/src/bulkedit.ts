@@ -141,6 +141,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   const problem = h('p.dialog-error', { id: 'bulk-problem', role: 'alert', hidden: true });
   const amount = h('p.affected.count-line');
   const broken = h('p.form-note.broken-stay', { hidden: true });
+  const large = h('p.form-note.large-stay', { hidden: true });
+  const replaced = kind === 'rename' ? h('p.form-note', {}, texts.sameNameGoes) : null;
   const heading = h('h3', { hidden: true });
   const samples = h('div.bulk-samples');
   const preview = h('div.bulk-preview', {}, heading, samples);
@@ -179,6 +181,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   let answered = '';
   /** The state of the file for which what is shown was asked. */
   let shownRev = -1;
+  /** So many are too large to be changed. Known once the count is complete. */
+  let tooLarge = 0;
   let failure: { key: string; message: Text; isOfPath: boolean } | null = null;
 
   const state = () => ({
@@ -217,6 +221,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     failure = null;
     answered = key;
     shownRev = rev;
+    tooLarge = answer.tooLarge ?? 0;
     const { length } = answer.samples;
     heading.hidden = length === 0;
     say(heading, length === 1 ? texts.oneSample : texts.firstSamples(length));
@@ -264,6 +269,9 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
     broken.hidden = stays === 0;
     if (stays > 0) say(broken, texts.brokenStay(stays));
+    // The preview of a delete, which is shown until the fields are filled, does not tell them.
+    large.hidden = stopped || tooLarge === 0;
+    if (tooLarge > 0) say(large, texts.tooLargeStay(tooLarge));
     const refusal = action && failure?.key === keyOf(action) ? failure : null;
     const refused = refusal?.message ?? null;
     const wrong = at ?? (refusal?.isOfPath ? path : null);
@@ -337,7 +345,8 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     label(texts.field, path),
     label(texts.valueAsJson, value),
     label(texts.newName, to),
-    ...[names, problem, amount, broken, preview],
+    // The list of names last: nobody sees it, and the sentences describe the dialog of a delete.
+    ...[replaced, problem, amount, broken, large, preview, names],
   );
   const dialog = openDialog({
     title: TITLES[kind],

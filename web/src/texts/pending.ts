@@ -58,6 +58,9 @@ export const discardText = (count: number, file: string): Text => made(`This dis
 /** question: Discard all changes? */
 export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
 
+/** notification: Nothing was saved. First apply the record that you are editing. */
+export const draftNotSaved: Text = /* @__PURE__ */ made(`Nothing was saved. First apply the record that you are editing.`);
+
 /** warning: After the save, bigjson stops reading the piped data. What is added after that is lost. */
 export const endsReading: Text = /* @__PURE__ */ made(`After the save, bigjson stops reading the piped data. What is added after that is lost.`);
 
@@ -165,6 +168,9 @@ export const saved: Text = /* @__PURE__ */ made(`Saved`);
 
 /** notification: Saved as {file:apart} */
 export const savedAs = (file: string): Text => made(`Saved as ${`\u2068${file}\u2069`}`);
+
+/** notification: Saved, but not the record that you are editing. Apply it and save again. */
+export const savedWithoutDraft: Text = /* @__PURE__ */ made(`Saved, but not the record that you are editing. Apply it and save again.`);
 
 /** action: Show older */
 export const showOlder: Text = /* @__PURE__ */ made(`Show older`);

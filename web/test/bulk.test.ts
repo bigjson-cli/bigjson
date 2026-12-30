@@ -381,12 +381,15 @@ it('a failed download shows no path', async () => {
   const path = '/internal/downloads/6b1f';
   const answers: [ErrorCode, string, string][] = [
     ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
-    ['write_failed', `${path} cannot be written: full`, exportTexts.notWritten],
     ['exists', `${path} exists`, exportTexts.notWritten],
     ['outside_root', `${path} is outside`, exportTexts.notWritten],
-    ['write_failed', 'C:\\downloads\\6b1f is gone', exportTexts.notWritten],
-    // The program names no path, and says what to do.
-    ['write_failed', '8 downloads are waiting already.', '8 downloads are waiting already.'],
+    // Of these the program names no path, and says why, or what to do.
+    [
+      'write_failed',
+      'The download cannot be written: disk quota exceeded',
+      'The download cannot be written: disk quota exceeded',
+    ],
+    ['busy', '8 downloads are waiting already.', '8 downloads are waiting already.'],
   ];
   for (const [code, message, shown] of answers) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, message) : undefined);

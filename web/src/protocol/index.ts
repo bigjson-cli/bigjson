@@ -417,7 +417,8 @@ export type Empty = Record<symbol, never>;
  * - `session_busy`: another bigjson has the session open.
  * - `session_damaged`: the state of the session cannot be read.
  * - `no_session`: the request needs an open session.
- * - `busy`: something runs that the request would stop, or the session is open.
+ * - `busy`: something runs that the request would stop, or the session is open; for a
+ *   download, too many of them wait already.
  * - `bad_name`: a session cannot have this name.
  * - `index_refused`: an index cannot be made or kept.
  * - `change_refused`: a change cannot be made: the new text is not JSON, the record is

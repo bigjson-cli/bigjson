@@ -62,6 +62,9 @@ pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format
 /// question: Discard all changes?
 pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
 
+/// notification: Nothing was saved. First apply the record that you are editing.
+pub static DRAFT_NOT_SAVED: Text = Text::fixed("Nothing was saved. First apply the record that you are editing.");
+
 /// warning: After the save, bigjson stops reading the piped data. What is added after that is lost.
 pub static ENDS_READING: Text = Text::fixed("After the save, bigjson stops reading the piped data. What is added after that is lost.");
 
@@ -169,6 +172,9 @@ pub static SAVED: Text = Text::fixed("Saved");
 
 /// notification: Saved as {file:apart}
 pub fn saved_as(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Saved as {file}")) }
+
+/// notification: Saved, but not the record that you are editing. Apply it and save again.
+pub static SAVED_WITHOUT_DRAFT: Text = Text::fixed("Saved, but not the record that you are editing. Apply it and save again.");
 
 /// action: Show older
 pub static SHOW_OLDER: Text = Text::fixed("Show older");
