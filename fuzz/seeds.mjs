@@ -1,4 +1,4 @@
-// Writes the first corpus of the fuzz targets from the two case files of the references.
+// Writes the first corpus of the fuzz targets from the three case files of the references.
 //
 //   node fuzz/seeds.mjs [folder]     the folder is fuzz/corpus when it is left out
 //
@@ -15,6 +15,7 @@ const specs = join(here, '..', 'docs', 'superpowers', 'specs');
 const cases = (name) => JSON.parse(readFileSync(join(specs, name), 'utf8'));
 const conditions = cases('2026-12-23-bigjson-conditions-cases.json');
 const queries = cases('2026-12-25-bigjson-queries-cases.json');
+const schemas = cases('2026-12-26-bigjson-schema-cases.json');
 
 function seed(target, data) {
   const bytes = Buffer.from(data);
@@ -106,4 +107,66 @@ for (const one of queries) {
   for (const record of texts(one.records)) {
     seed('query_run', `${one.query}\0${record}`);
   }
+}
+
+// A schema with its record, and each record as an old and a new text.
+for (const { schema, record } of schemas) {
+  if (typeof schema === 'string' && typeof record === 'string') {
+    seed('schema', `${schema}\0${record}`);
+  }
+}
+const formats = ['ada@example.com', '123e4567-e89b-12d3-a456-426614174000', '127.0.0.1'];
+for (const text of [...formats, '2026-12-15', '2028-02-29T23:59:60Z', 'a', '']) {
+  seed('schema', `{"format":"email"}\0"${text}"`);
+}
+const pretty = '{\n  "a": [\n    1,\n    {}\n  ],\n  "b": "x: ,"\n}';
+const spaced = [...edges, pretty, pretty.replaceAll('\n', '\r\n'), '{"a": 1, "b":[ ]}', ' [1, 2] '];
+const some = [...records.filter((_, at) => at % 5 === 0), ...spaced];
+some.forEach((record, at) => {
+  const next = some[(at * 7 + 3) % some.length];
+  seed('raw_edit', `${String.fromCharCode(at % 16)}${record}\0${next}`);
+  // The same but for its spaces.
+  seed('raw_edit', `${String.fromCharCode(at % 16)}${record}\0 ${record}\n`);
+});
+
+// Files whose members have few names, and random steps: two bytes for the sizes, the file,
+// byte 0, and four bytes for each step. The numbers are always the same ones.
+let state = 1n;
+function below(count) {
+  state = (state * 6364136223846793005n + 1442695040888963407n) & 0xffffffffffffffffn;
+  return Number((state >> 33n) % BigInt(count));
+}
+const of = (list) => list[below(list.length)];
+const space = () => of(['', '', '', '', ' ', '\t', '  ']);
+function value(depth) {
+  const kind = below(depth === 0 ? 5 : 11);
+  // What `~` stands for makes a record long, and each look at it slow.
+  if (kind === 4 && below(40) === 0) return '"~"';
+  if (kind < 5) return ['1', 'null', '"x"', '2.50', '""'][kind];
+  const parts = Array.from({ length: below(4) }, () => {
+    const name = kind < 9 ? `"${of(['n', 'o', 'a', 'b'])}"${space()}:${space()}` : '';
+    return `${space()}${name}${value(depth - 1)}${space()}`;
+  });
+  return kind < 9 ? `{${parts.join(',')}}` : `[${parts.join(',')}]`;
+}
+for (let at = 0; at < 400; at += 1) {
+  const isDocument = below(2);
+  let file = value(4);
+  if (isDocument === 0) {
+    file = Array.from({ length: below(5) }, () => value(3))
+      .map((line) => line + of(['\n', '\n', '\r\n']))
+      .join('');
+    file += of(['', '', value(2), '{"n":']);
+  } else {
+    file = of(['', '', ' ', '\ufeff']) + file + of(['', '\n', '\n', ' ', ',']);
+  }
+  const sizes = [isDocument + 2 * below(32), below(256)];
+  const steps = Array.from({ length: 4 * (1 + below(16)) }, () => below(256));
+  const input = Buffer.concat([
+    Buffer.from(sizes),
+    Buffer.from(file),
+    Buffer.from([0, ...steps]),
+  ]);
+  seed('changes', input);
+  seed('save', input);
 }

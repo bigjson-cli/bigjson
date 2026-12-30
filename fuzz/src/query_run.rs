@@ -66,6 +66,13 @@ pub fn query_run_with(data: &[u8], fault: Option<QueryRun>) {
         .filter(|_| fault != Some(QueryRun::Longer))
         .expect("the longer query compiles");
     let (made_longer, mut out_longer) = run(&longer, record);
+    if made_longer == Made::Failed
+        && matches!(made, Made::Outputs(_))
+        && is_near_limit(text, record)
+    {
+        // One more map is more work, and there is a limit for that.
+        return;
+    }
     if fault == Some(QueryRun::Map) {
         out_longer.push(b' ');
     }
@@ -73,6 +80,15 @@ pub fn query_run_with(data: &[u8], fault: Option<QueryRun>) {
         made == made_longer && out == out_longer,
         "one more map changes nothing: {made:?} and {made_longer:?}"
     );
+}
+
+/// Whether the work of a query is near the limit for one record: sixteen times as much is
+/// above it.
+fn is_near_limit(text: &str, record: &[u8]) -> bool {
+    let copies = vec!["r"; 16].join(", ");
+    let more = text.replacen('$', &format!("$.flatMap(r => [{copies}])"), 1);
+    // Such a text can be none, when the first `$` stands in a comment.
+    maker(&more).is_none_or(|more| run(&more, record).0 == Made::Failed)
 }
 
 fn maker(text: &str) -> Option<Outputs> {
