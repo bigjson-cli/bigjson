@@ -353,9 +353,9 @@ api: view.open
 perm: any
 who: any tab
 screen: the button below "Something went wrong while filtering", in the place of the records of one file; with several files in view in the row of a file that cannot be shown
-fn: dataview#mountDataView; session#Session.tryAgain
+fn: dataview#mountDataView; session#Session.tryAgain; joined#Joined.retry
 look: the message in the place of the records, or the row
-fx: the records are opened again with the same search and filter, in each file in view that has failed, whose count was stopped or has failed, or that is another file now
+fx: the records are opened again with the same search and filter, in each file in view that has failed, whose count was stopped or has failed, or that is another file now; in the others only the records that could not be read are asked for again
 
 ### A-21 none
 actor: system
