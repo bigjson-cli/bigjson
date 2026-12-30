@@ -280,6 +280,58 @@ it('a name that comes too late is given to no other list', async () => {
   expect(file.hasLabel([at])).toBe(false);
 });
 
+describe('what is asked about a list for a filter or a query', () => {
+  const questions = ['analyze', 'query.analyze', 'stages.get'] as const;
+  type Answered = { completions?: readonly { label: string }[] } | null;
+  const asks: [string, (session: Session) => Promise<unknown>][] = [
+    ['the words of a filter', (session) => session.analyze('n', 1)],
+    ['a list under a box', (session) => session.complete('', 0)],
+    ['a query', (session) => session.analyzeQuery('', 0, 'jsonl')],
+  ];
+
+  it.each(asks)('waits until the list is found: %s', async (_, ask) => {
+    const { server, backend, session, file, id, zoom } = await open();
+    const place = await zoom('orders');
+    server.rewrite(id, documentOf(TURNED));
+    backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+    await session.reload(file);
+    const sent = backend.sent.length;
+    const answer = ask(session);
+    await settle();
+    expect(askedAt(backend.sent.slice(sent))).toEqual([]);
+    backend.release();
+    expect(await answer).not.toBeNull();
+    const now = server.file(id).root.record(1).id;
+    expect(place.path).toEqual([now]);
+    for (const path of askedAt(backend.sent.slice(sent))) expect(path).toEqual([now]);
+  });
+
+  it.each(asks)('is asked once more when the file was read again before the answer: %s', async (_, ask) => {
+    const { server, backend, session, file, id, zoom } = await open();
+    await zoom('orders');
+    backend.reply = ({ op }) => (questions.some((one) => one === op) ? 'hold' : undefined);
+    const answer = ask(session) as Promise<Answered>;
+    server.rewrite(id, documentOf(TURNED));
+    await session.reload(file);
+    await settle();
+    backend.release();
+    expect(await answer).not.toBeNull();
+    const asked = backend.sent.filter(({ op }) => questions.some((one) => one === op));
+    expect(askedAt(asked).at(-1)).toEqual([server.file(id).root.record(1).id]);
+  });
+
+  it('has no answer when the list is given up', async () => {
+    const { server, backend, session, file, id, zoom } = await open();
+    await zoom('orders');
+    server.rewrite(id, documentOf([['users', USERS]]));
+    backend.reply = ({ op }) => (op === 'container.named' ? 'hold' : undefined);
+    await session.reload(file);
+    const answer = session.analyze('n', 1);
+    backend.release();
+    expect(await answer).toBeNull();
+  });
+});
+
 describe('the menu with the lists', () => {
   const items = () => [...document.querySelectorAll<HTMLElement>('.zoom-lists .item')];
   const names = () => items().map((item) => item.querySelector('.text')?.textContent);

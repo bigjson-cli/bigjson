@@ -222,11 +222,15 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   async function ask(wanted: NonNullable<typeof read>): Promise<void> {
     const { place, text } = wanted;
-    const fields = { file: place.file.info.id, container: place.path, text, cursor: 0 };
+    const fields = { file: place.file.info.id, text, cursor: 0 };
     try {
-      const { tokens } = await session.client.request('analyze', fields);
-      wanted.tokens = tokens;
-      showFilter();
+      const answer = await session.ofList(place, (container) =>
+        session.client.request('analyze', { ...fields, container }),
+      );
+      if (answer) {
+        wanted.tokens = answer.tokens;
+        showFilter();
+      } else if (read === wanted) read = null;
     } catch (error) {
       if (read !== wanted) return;
       // The server answers only the newest question of its kind, and the lists of the popup ask too.

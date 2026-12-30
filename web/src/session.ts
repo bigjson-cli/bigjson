@@ -1007,6 +1007,34 @@ export class Session {
     return finding;
   }
 
+  /**
+   * Asks something about a list by where it is. While that is not known it waits, and it asks once
+   * more when the file was read again before the answer: this can be about another list. `null`: the
+   * list is given up, or nobody can say where it is.
+   */
+  async ofList<T>(place: Place, ask: (container: ContainerPath) => Promise<T>): Promise<T | null> {
+    const own = place as TabPlace;
+    const { file } = own;
+    for (;;) {
+      if (own.lost) {
+        const isKnown = await this.#findAgain(own).then(
+          () => file.places.includes(own),
+          () => false,
+        );
+        if (!isKnown) return null;
+      }
+      const { readings } = file;
+      const isOld = () => own.path.length > 0 && file.readings !== readings;
+      try {
+        const answer = await ask(own.path);
+        if (!isOld()) return answer;
+      } catch (error) {
+        if (!isOld()) throw error;
+      }
+      if (!file.places.includes(own)) return null;
+    }
+  }
+
   async #find(place: TabPlace): Promise<void> {
     const { file } = place;
     // The file can be closed meanwhile, or be read again.
@@ -1036,6 +1064,7 @@ export class Session {
       if (isOnScreen) {
         this.#loadProfile(place);
         this.#loadIndexes(place);
+        this.#askForDraft(place);
       }
       // The session keeps its own places of the file until all of them are known here.
       this.#saveSoon();
@@ -2545,12 +2574,15 @@ export class Session {
     if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed.set(whose, newest);
-    const answer = await this.client
-      .request('analyze', { ...this.#whoseFields(place), ...asked })
-      .catch((error) => {
-        if (this.#analyzed.get(whose) === newest) refused(asError(error));
-        return null;
-      });
+    // An old question that is asked once more would end the newest one.
+    const ask = async () =>
+      this.#analyzed.get(whose) === newest
+        ? this.client.request('analyze', { ...this.#whoseFields(place), ...asked })
+        : null;
+    const answer = await this.ofList(place, ask).catch((error) => {
+      if (this.#analyzed.get(whose) === newest) refused(asError(error));
+      return null;
+    });
     return this.#analyzed.get(whose) === newest ? answer : null;
   }
 
@@ -2560,8 +2592,10 @@ export class Session {
     if (!place) return null;
     const newest = Symbol('query.analyze');
     this.#analyzedQuery = newest;
-    const fields = { file: place.file.info.id, container: place.path, text, cursor, format };
-    const answer = await this.client.request('query.analyze', fields).catch(() => null);
+    const fields = { file: place.file.info.id, text, cursor, format };
+    const ask = async (container: ContainerPath) =>
+      this.#analyzedQuery === newest ? this.client.request('query.analyze', { ...fields, container }) : null;
+    const answer = await this.ofList(place, ask).catch(() => null);
     return this.#analyzedQuery === newest ? answer : null;
   }
 
