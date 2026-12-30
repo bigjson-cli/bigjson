@@ -2,7 +2,7 @@
 release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
-session | a named piece of work: files, places in them, filters, queries, stages, indexes and copies
+session | a named piece of work: files, those in view, places in them, search, filters, queries, stages, indexes and copies
 session button | in the top bar, beside the name bigjson; its menu has the actions, and the five other sessions used last
 dialog "Sessions" | `All sessions…` in the menu of the session button and on the empty screen, or the keys Shift S
 empty screen | the five sessions used last, below "Continue with", only without a session and without a file
@@ -25,7 +25,7 @@ command line | --session, --session-dir, --sessions
 file | a session names at most 500; each has a key in it, and an open one belongs to at most one session
 index | the indexes of a file lie in the folder of the session, below the key of the file
 filter | the history of filters and of queries is that of the open session, else that of the user
-stage | the trees of stages of a list are kept with its place
+stage | the trees of stages that an older bigjson has made are kept with the place of their list; the page makes none
 copy | data of a pipe, and dropped files, lie in the folder of the open session
 export | one that runs is a reason to ask before all files are closed
 
@@ -106,10 +106,15 @@ busy | "{file} has pending changes" | text quitting.has_changes
 busy | "{files:text} have pending changes" | text quitting.have_changes
 busy | "{file} and {others:number} other file" | text quitting.name_and_others
 busy | "{file} and {others:number} other files" | text quitting.name_and_others
+busy | "A change is being made" | text quitting.change_runs
 busy | "a change is being made" | text quitting.a_change_runs
+busy | "An export is running" | text quitting.export_runs
 busy | "an export is running" | text quitting.an_export_runs
+busy | "Piped data is still arriving" | text quitting.data_comes
 busy | "piped data is still arriving" | text quitting.data_still_comes
+busy | "The piped data is in no session" | text quitting.data_in_no_session
 busy | "the piped data is in no session" | text quitting.piped_in_no_session
+busy | "it is in no session" | text quitting.it_in_no_session
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
 saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "An export is running. Stop it and switch?" | text sessions.export_running
@@ -219,7 +224,7 @@ g10 * no_space | the disk has room for the copies | copies | text copies.no_spac
 g11 * write_failed | the copies can be copied | copies | text copies.copy_not_saved | fn browse::upload::copy_into
 g12 * write_failed | the state of the new session can be written | state | text sessions.not_saved | fn saved_sessions::locked::Locked::write
 g13 * cancelled | the tab is still there, and bigjson does not end | - | text files.stopped | fn files::switch::Files::make_from_open
-w: new=<made, then renamed to session>; state=<name, the open files, those that the session before misses, its places, the starred filters and queries of the session that is open, else those of the user>; lock=<empty file>; copies=<copies of the open copies, with their names and times>; indexes=<follow for the files that are open>; ignore=<made with is_given, when nothing has its name>
+w: new=<made, then renamed to session>; state=<name, the open files, those that the session before misses, its places, its files in view with their search and filter, the starred filters and queries of the session that is open, else those of the user>; lock=<empty file>; copies=<copies of the open copies, with their names and times>; indexes=<follow for the files that are open>; ignore=<made with is_given, when nothing has its name>
 ev: files.updated; session.updated
 fx: after `Save as session…` the page says "Session {name} was saved" (sessions); no file is closed (files); pending changes stay pending in the open files and are not asked about, and saves go on (file-changes); after `Save without it` the piped data goes on arriving in its open file, which is in no session (files); indexes on fields are built again (indexes); the session that was open becomes free (sessions)
 
@@ -238,7 +243,7 @@ g5 * cli | they name at most 100 files, or --yes is there | the sources of the c
 g6 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g7 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
 g8 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
-w: new=<made, then renamed to session>; state=<name, the files of the command line, the last one that opened on the screen, the starred filters and queries of the user>; lock=<empty file>; ignore=<made with is_given, when nothing has its name>
+w: new=<made, then renamed to session>; state=<name, the files of the command line, the last one that opened on the screen and in view alone, the starred filters and queries of the user>; lock=<empty file>; ignore=<made with is_given, when nothing has its name>
 fx: files of the command line that cannot be opened belong to the session and are missing (files)
 
 ### T-4 none>free "Duplicate"
@@ -264,7 +269,7 @@ g11 * session_damaged | unless it is open here: its state can be read | state | 
 g12 * too_large | the state has room for the new name without losing a file | state | text sessions.no_room_for_name | fn saved_sessions::content::Fitted::with_all_files
 g13 * write_failed | the new session and its copies can be written | new; copies | text sessions.not_saved | fn saved_sessions::SavedSessions::build
 g14 * exists | nobody has taken the name during the copying | SessionInfo.name | text sessions.name_taken | fn saved_sessions::SavedSessions::check_free
-w: new=<made, then renamed to session>; lock=<empty file>; state=<the same files, places, filters, queries and indexed fields, with new keys and now as usedAt>; copies=<the copies that the state names>; ignore=<made with is_given, when nothing has its name>
+w: new=<made, then renamed to session>; lock=<empty file>; state=<the same files, places, files in view with their search and filter, filters, queries and indexed fields, with new keys and now as usedAt>; copies=<the copies that the state names>; ignore=<made with is_given, when nothing has its name>
 fx: pending changes of the open session are not in the copy (file-changes); no index is copied; they are built when it is opened (indexes)
 
 ### T-5 free>open "Open"
@@ -316,7 +321,7 @@ g7 * internal | the secret of the user can be read, or made | secret | text term
 g8 * session_damaged | its state can be read | state | text sessions.cannot_be_read | fn saved_sessions::SavedSessions::load
 g9 * write_failed | its lock can be opened, or made | lock | text sessions.not_locked | fn saved_sessions::SavedSessions::lock
 g10 * session_busy | no other bigjson has it open | lock | text sessions.open_elsewhere | fn saved_sessions::SavedSessions::lock
-w: lock=<held>; state.usedAt=<now>; state.files=<with those of the command line>; state.view=<the last file of the command line that opened is on the screen>; ignore=<made with is_given, when nothing has its name>
+w: lock=<held>; state.usedAt=<now>; state.files=<with those of the command line>; state.view=<the last file of the command line that opened is on the screen and in view alone, with the search and the filter that the files in view had>; ignore=<made with is_given, when nothing has its name>
 fx: files of the command line that the session knows are allowed, and opened as the kind of --as (files); those that cannot be opened belong to the session and are missing (files)
 
 ### T-7 open>free "Leave the session"
@@ -517,10 +522,10 @@ fx: the page says "Renamed to {name}" (sessions)
 
 ### A-5 open
 actor: system
-when: the page sends session.save: 2 seconds after the last change of what a used tab shows, at the latest 5 seconds after the first one, sooner for a new stage, at once when the tab is hidden, and before it opens, leaves or makes a session
+when: the page sends session.save: 2 seconds after the last change of what a used tab shows, at the latest 5 seconds after the first one, and not sooner than 5 seconds after the last save; at once when the tab is hidden, and before it opens, leaves or makes a session
 fn: session#Session.#planSave; session#Session.#sendView; session::saved::save; session::saved::keep_view; session::saved::Current::show
 g1 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
-w: state.view=<the file on the screen, the files in view, their search and filter, the places, the stages>, in memory
+w: state.view=<the file on the screen, the files in view, their search and filter, the places, the stages as bigjson has them>, in memory
 
 ### A-6 open
 actor: system
@@ -584,7 +589,7 @@ g1 * page | no request of this tab for this file is out | MissingFile.path | tex
 g2 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
 g3 * bad_request | the message has a path, and one file | SessionMend.path; SessionMend.files | text sessions.path_only_with_move | fn session::saved::mend
 g4 * not_found | the file is one that the session misses | MissingFile.path | text sessions.not_missing | fn session::saved::Current::missing_at
-w: state.files.path=<the other place>; state.view=<the places of the file with its new path>
+w: state.files.path=<the other place>; state.view=<the new path in the places of the file, and where it was on the screen or in view>
 ev: files.updated; session.updated
 fx: the file is open, and the first one in the list of recent files (files)
 
@@ -601,7 +606,7 @@ g1 * page | no request of this tab for this file is out | MissingFile.path | tex
 g2 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
 g3 * bad_request | the message has no path | SessionMend.path | text sessions.path_only_with_move | fn session::saved::mend
 g4 * not_found | each file is one that the session misses | MissingFile.path | text sessions.not_missing | fn session::saved::Current::missing_at
-w: state.files=<without the file and its places>; indexes=<deleted after that>; copies=<the same>
+w: state.files=<without the file>; state.view=<without its places, and the file is not in view any more>; indexes=<deleted after that>; copies=<the same>
 ev: files.updated; session.updated
 fx: the file of the user stays on the disk (files); a copy of what was piped in cannot be opened again (files)
 
@@ -623,7 +628,7 @@ when: a file of the session is closed
 fn: files::Files::take_out_now; files::restore::Files::forget; session::saved::Current::take_out
 g1 * saving | no save of the file runs | the file | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g2 * busy | it has no pending changes, or the user was asked about just these | the file | text editing.would_be_lost | fn files::pending::File::may_be_dropped
-w: state.files=<without the file and its places>; indexes=<deleted after that>; copies=<the same>
+w: state.files=<without the file>; state.view=<without its places, and the file is not in view any more>; indexes=<deleted after that>; copies=<the same>
 ev: files.updated
 fx: the file of the user stays on the disk (files); a copy of what was piped in cannot be opened again (files)
 
@@ -655,7 +660,7 @@ fn: files::save::Files::take_saved_in; files::restore::Files::remember_again; fi
 look: the list of open files
 g1 * write_failed | after a save as another file: the new path is valid UTF-8; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.path_not_utf8 | fn saved_sessions::content::tidy
 g2 * too_large | after a save as another file, of a file that was not in the session: it has fewer than 500 files; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.too_many_files | fn saved_sessions::content::tidy
-w: state.view=<the places of the file, with the lists where they are now, without the record at the top>; state.files=<after a save as: the new path under a new key, with the places, stages and indexed fields; one that was missing at this path goes out>; indexes=<after a save in its place, those of the file are deleted and built again; after a save as, those of the old key are deleted>
+w: state.view=<the places of the file, with the lists where they are now, without the record at the top; after a save as, the new path there, and where the file was on the screen or in view>; state.files=<after a save as: the new path under a new key, with the places, stages and indexed fields; one that was missing at this path goes out>; indexes=<after a save in its place, those of the file are deleted and built again; after a save as, those of the old key are deleted>
 ev: files.updated; session.updated
 fx: the saved changes are in the file, and no pending change was ever in the session (file-changes); the old file of a save as stays on the disk (files)
 
@@ -688,8 +693,8 @@ R-25 | the user who opens a missing file by hand is not asked about links out of
 R-26 | a file that cannot be opened again is no refusal of session.mend: it stays missing, with the new reason | fn files::restore::Files::take_in | at A-8; A-9
 R-27 | a missing file that is moved to the place of a file that is open leaves the session, and gives that one its places if it has none | fn files::restore::hand_over | at A-9
 R-28 | with is_given, the path of a file below the folder around the folder of sessions is stored relative to it | fn saved_sessions::project::Place::text_of | at A-6; A-7
-R-29 | when the state is too large, these go one after the other: filters and queries without a star, places without stages and without a schema of the user, other places, the files that were added last | fn saved_sessions::content::Content::fitted | at T-4; A-3; A-4; A-6
-R-30 | of each file at most 20 places are kept: the first one, and of the others those with stages or a schema of the user first | fn saved_sessions::content::cut | at A-5; A-6
+R-29 | when the state is too large, these go one after the other: filters and queries without a star, places without stages and without a schema of the user, the other places, those of the file on the screen last, then the files that were added last | fn saved_sessions::content::Content::fitted; saved_sessions::content::drop_oldest_places | at T-4; A-3; A-4; A-6
+R-30 | of each file at most 20 places are kept: the first one, and of the others those with stages or a schema of the user first; the place with the filter of the files in view stays beside them | fn saved_sessions::content::cut | at A-5; A-6
 R-31 | only a tab in which the user did something since the session was opened saves what it shows | fn session#Session.#saveSoon | at A-5
 R-32 | session.save for another session than the open one is answered, and does nothing | fn session::saved::keep_view | at A-5
 R-33 | a tab has at most 256 requests at once; one more is refused with "Too many requests of this tab are waiting" | fn session::tab::Tab::begin
@@ -734,11 +739,16 @@ R-71 | when a tab with pending changes is closed or loaded again, the browser as
 R-72 | before Ctrl+C ends bigjson while something is being saved, pending or on its way, the terminal asks: "Press Ctrl+C again to end bigjson without saving them", "Press Ctrl+C again to stop the save and end bigjson", "Press Ctrl+C again to end bigjson without it" or "Press Ctrl+C again to end bigjson and lose all of it"; an export or a session that cannot be written is no reason, a signal of the system or a closed terminal ends without asking, a Ctrl+C within half a second of the question is not taken for a yes, and one for something that the question did not name brings a new question | fn server::program::Ending::hear; server::program::question_about; files::switch::loss::Loss::covers | at T-9
 R-73 | a file that is opened while a save is giving its path a new file waits for that | fn files::Files::try_to_add | at A-11
 R-74 | a file that was saved and cannot be read again is closed, and stays in the session | fn files::save::Files::close_saved | at A-15
-R-75 | a query of a place that is too long, and a schema check that is too long, are not kept | fn session::saved::keep_view; saved_sessions::content::view_of | at A-5; A-7
+R-75 | a query, a search or a schema check of a place that is too long is not kept; when the search or the filter of the files in view is too long, neither of the two is | fn session::saved::keep_view; saved_sessions::content::view_of; saved_sessions::content::wanted_with_room | at A-5; A-7
 R-76 | without a connection, or when it is lost before the answer, the page says "The connection to bigjson was lost"; what was asked goes on in bigjson, but a session that is being made from the open files, and is not open yet, is given up and deleted again; once connected again, the page shows the session that is open then | fn client#ProtocolClient.#send; client#ProtocolClient.#failAll; session#Session.#connectionChanged; files::switch::Files::make_from_open | at T-1; T-2; T-4; T-5; T-7; T-17; A-1; A-3; A-4; A-8; A-9; A-10
 R-77 | a session that is not open and is deleted, duplicated or renamed in one tab is told to no other tab: their lists show it when they are read again | fn session::switch::delete; session::switch::duplicate; session::switch::rename | at T-4; T-17; A-1; A-3
 R-78 | with or without a session, a save writes the whole new file under a temporary name beside the old one, brings it to the disk, and only then gives it the name of the file: when the power fails or bigjson is killed in the middle, the file is the old one or the complete new one | fn core::save::replace::save; core::save::replace::content::NewFile::bring_to_disk; core::save::replace::Work::write | at T-10
 R-79 | a save, a save as or an export to a file that was cut off like that can leave a file `.<name>.bigjson-<16 hex digits>.tmp` in the folder of its target; the next one to the same target deletes it, unless a program still has it locked or open | fn core::save::into_file; core::save::target::clear; core::save::target::beginning_of | at T-10
+R-80 | a session that is opened has the same files in view as before, with their search and filter; missing files are left out; when the file on the screen is none of them, it is in view alone | fn session#Session.#takeSession; session#Session.#takeWanted | at T-5; T-6
+R-81 | the files in view, their search and their filter are read from a state only when the file on the screen is one of them and has the same filter at its place; else an older bigjson has changed the state, and they are forgotten | fn saved_sessions::content::view_of; saved_sessions::content::is_of_one_time | at T-5; T-6
+R-82 | when the file on the screen leaves the session, the first of the files in view takes its place in the state, with the filter of the files in view | fn saved_sessions::content::bring_together | at A-10; A-12
+R-83 | a missing file that is opened again gets its places back, and the search and the filter of the files in view hold for it when it is a list; it comes into view only when no file is on the screen | fn session#Session.#takeSession; session#Session.#restore; files#TabFile.restore | at A-8; A-9
+R-84 | a stage that the session names for a list waits until that list is shown; when the files in view get another filter before, it is named no more | fn session#Session.#takeWanted; session#Session.#leaveOld; session#Session.#opened | at T-5; T-6; A-5
 
 ## effects
 E-1 | an export runs, and the user says yes to a switch | it ends with "Another session was opened" (exports) | fn session::tab::Tab::stop_exports | at T-1; T-5; T-7
@@ -754,8 +764,8 @@ E-10 | a dropped file is being copied while another session is opened | the copy
 E-11 | another session is being opened, or an empty one made | the tab that asked for it shows "Opening {name}…" (sessions) | fn sessionspanel#mountSessions | at T-1; T-5
 E-12 | another tab says yes to a switch while a save of this tab runs | when the switch ends the save, this tab says "{file:apart} is no longer open. Check whether it was saved."; the tab that said yes, and one that had stopped its save itself, do not say it; a save that is giving its file the name comes to its end first, and is told as every save (file-changes) | fn files::hub::Hub::begin_switch; files::switch::Files::alone; session::tab::Tab::stop_steps; saveas#runSave; session#Session.#switch; changes#Changes.leaveSaves; changes#Changes.hasStopped | at T-1; T-5; T-7
 E-13 | bigjson is ended while a save of a tab runs | when the answer that the save was stopped still reaches the tab, it says "{file:apart} is no longer open. Check whether it was saved.", but not when it had stopped the save itself; when no answer reaches it, it says "The connection to bigjson was lost" (file-changes) | fn server::Running::stop_within; files::hub::Hub::stop; saveas#runSave; saveas#saveFailed | at T-9
-E-14 | the file on the screen, or a list inside of a file, is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter the list has none, the filter stays as a draft, and the page says "The stages of this file are too long for one filter. They are in Recent."; the session keeps the stages, and names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; savestate#saved | at T-5; T-6
-E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen, or of the one that is shown because that one is missing, are those of all files that are lists, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more; a file that is one object keeps its filter and its stage, and gives them to no other (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; session#Session.#restore; savestate#wantedOf | at T-5; T-6
+E-14 | the file on the screen, or a list inside of a file, is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter, it says "The stages of this file are too long for one filter. They are in Recent.", and when the stages are gone, "The stages of this list are gone: the file has changed"; in these two cases the list has no filter, and the one below the stage stays as a draft and goes into the history; stages that are there stay in the session, which names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; session#Session.#keepFilters; savestate#saved | at T-5; T-6
+E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen, or of the one that is shown because that one is missing, are those of all files that are lists, that file is in view alone, the filters of the other files, also of missing ones, go into the history unless they are there, and their stages are named no more; a file that is one object keeps its filter and its stage, and gives them to no other (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; session#Session.#restore; savestate#wantedOf | at T-5; T-6
 
 ## fields
 SessionInfo.id | string | the name of the folder
@@ -796,10 +806,16 @@ MissingFile.name | string | the name for the user
 MissingFile.why | error code or held | why it is not open
 MissingFile.message | string | the sentence
 SessionView.active | string or null | the file on the screen
-SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`, and each file that is one object has its own; while an object is on the screen its place has the one of `wanted`, too, and its own is not kept
+SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`, and each file that is one object has its own; while an object is on the screen and `wanted` is there, its place has the one of `wanted`, and its own is not kept
 SessionView.chosen | list of strings | the files in view
 SessionView.wanted | SessionWanted | search and filter of the files that are lists; the page leaves it and `chosen` out while a file that is one object is on the screen with a filter of its own and the lists have neither
+SessionPlace.filter | string | the filter of the list
+SessionPlace.search | string | the search of a list inside of a file; the page names none for a whole file
 SessionPlace.query | string | the query of the last export of the list
+SessionPlace.stages | list of SessionStage | its tree of stages
+SessionPlace.stage | number | the stage that waits until the list is shown; `filter` is the one below it
+SessionWanted.search | string | what stands in the search
+SessionWanted.filter | string | the filter
 state.format | number | 1
 state.name | string | the name
 state.usedAt | number | when it was used last

@@ -198,7 +198,7 @@ actor: person
 api: prefs.set
 perm: any
 who: any tab
-screen: the tabs `Tree` and `Code` of the filter popup; choosing the other one stores it
+screen: the tabs `Tree` and `Code` of the filter popup; choosing the other one stores it, and so does a click on a field in the list of fields, which opens `Tree`
 fn: filterpopup#mountFilterPopup; session#Session.setFilterView; session::requests::set_pref; prefs::Store::set
 read: prefs.get [filterView]
 look: the filter in the popup
@@ -208,11 +208,11 @@ w: prefs.filterView=<code or tree>
 
 ### A-10 none
 actor: system
-when: a filter was applied, or a query was exported
+when: a filter was applied, a query was exported, or a session had a filter that has no other place any more (sessions)
 api: prefs.set
 perm: any
 who: any tab
-fn: session#Session.#remember; session::requests::set_pref; prefs::Store::set; session::saved::Current::change_history
+fn: session#Session.#remember; session#Session.#keepFilters; session::requests::set_pref; prefs::Store::set; session::saved::Current::change_history
 read: prefs.get [history, queries]
 look: the lists of recent filters and queries
 g1 * filter | a filter has at most 1 MiB | - | text filters.too_long | fn prefs::check_length
