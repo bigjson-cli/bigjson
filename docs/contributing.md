@@ -1,0 +1,96 @@
+# Contributing to bigjson
+
+[What bigjson is](../README.md) · [the user guide](guide/files.md) · [design spec](superpowers/specs/2026-12-23-bigjson-design.md) · [plans](superpowers/plans/)
+
+## Layout
+
+| Folder | What it holds |
+|---|---|
+| `crates/bigjson-core` | Everything about files and records. No network, no async. |
+| `crates/bigjson` | Command line, HTTP and WebSocket server, file browsing, preferences, embedded UI |
+| `web/` | The UI, in TypeScript |
+| `npm/` | Launcher, package names and the smoke test of the npm packages |
+| `xtask/` | Developer commands |
+| `design/` | The design system and every screen; how they stay up to date: [`design/README.md`](../design/README.md) |
+| `design/mockup/` | The first approved preview of the UI |
+| `docs/` | The design spec and the plans |
+
+## For contributors
+
+You need [rustup](https://rustup.rs) and Node 22.12 or later. `rustup toolchain install`
+installs the Rust version that `rust-toolchain.toml` pins.
+
+The program holds the page of `web/`, so build the page first and the program
+second:
+
+```sh
+(cd web && npm ci && npm run build)
+cargo build --release
+```
+
+Without the page the program still builds, and says so in the browser. Tests that
+need the page are then left out; with `BIGJSON_REQUIRE_PAGE=1` they fail instead.
+
+Rust checks, in the repository root:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+`cargo protocol-types` writes the TypeScript protocol types to `web/src/protocol/`.
+`cargo test` fails when they are out of date. Commit them with the Rust change.
+Do not edit them by hand.
+
+UI, in `web/`:
+
+```sh
+npm ci
+npm run check
+npm run typecheck
+npm test
+npm run build
+```
+
+The design in `design/` is always that of the page. `npm test` compares its style
+sheets, and this compares every screen:
+
+```sh
+npm run design
+```
+
+A change of the look, or of what a screen shows, changes the design in the same pull
+request: `npm test -- test/design.test.ts -u` and `npm run design -- -u` write it
+again. [`design/README.md`](../design/README.md) has the rest.
+
+The program and the page together are tested in `web/`, after `npm run build`
+and `cargo build --release -p bigjson`:
+
+```sh
+npm run contract   # the demo server, a JavaScript engine and Python agree with the program
+npm run e2e        # in Chromium, Firefox and WebKit
+```
+
+The browsers come from `npx playwright install`; one is chosen with
+`npm run e2e -- --project=chromium`.
+Where the installed Chromium is another build than the one Playwright asks for,
+name its program: `BIGJSON_CHROMIUM=<path to chrome> npm run e2e -- --project=chromium`.
+
+Test files are written by a developer command:
+
+```sh
+cargo xtask gen --dataset events --size 1GiB
+```
+
+It prints where it wrote the file and what is in it. `cargo xtask gen --help`
+lists the options.
+
+## The pictures of the README
+
+`docs/images/view-light.png` and `view-dark.png` are taken by hand; no script makes them. Take
+them again when the page changes: open `events.jsonl` of
+`cargo xtask gen --records 20000 --out events.jsonl` in Chromium, in a window of 1000 by 560 at
+twice the size (`deviceScaleFactor: 2`), once for each color scheme, with the filter
+`level == "error" and latency_ms > 500` applied. When you make the files smaller, compare the
+colors with those of the page.

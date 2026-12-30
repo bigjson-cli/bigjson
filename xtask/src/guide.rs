@@ -5,6 +5,7 @@
 //! - **languages**: every `filter` and `query` block is read by the program, and every row
 //!   of a marked table gives a record.
 //! - **options**: the long options of `--help` and those of the guide are the same.
+//! - **keys**: `keyboard.md` has the keys of the shortcuts dialog of the page.
 //! - **links**: every link to a file or a heading of the repository leads somewhere. Links
 //!   to the web are listed and not opened.
 //!
@@ -49,6 +50,7 @@ pub enum Check {
     Examples,
     Languages,
     Options,
+    Keys,
     Links,
 }
 
@@ -97,7 +99,9 @@ fn check(args: &Args) -> Result<Vec<String>, String> {
 
     if let Some(program) = &program {
         if wanted(Check::Examples) || wanted(Check::Languages) {
-            for file in &files {
+            // The README has examples too.
+            let readme = Some(root.join("README.md")).filter(|readme| readme.is_file());
+            for file in files.iter().chain(&readme) {
                 let text = read(file)?;
                 let name = shown(root, file);
                 let mut run = Run::new(program)?;
@@ -114,6 +118,9 @@ fn check(args: &Args) -> Result<Vec<String>, String> {
         if wanted(Check::Options) {
             options(program, root, &files, &mut found)?;
         }
+    }
+    if wanted(Check::Keys) {
+        keys(root, &mut found)?;
     }
     if wanted(Check::Links) {
         let mut all = files.clone();
@@ -994,6 +1001,95 @@ fn long_options(line: &str) -> Vec<String> {
         }
     }
     options
+}
+
+// ---------------------------------------------------------------------------------- keys
+
+/// The keys that the shortcuts dialog lists, against those of the first column of the tables
+/// of `keyboard.md`.
+fn keys(root: &Path, found: &mut Vec<String>) -> Result<(), String> {
+    let code = read(&root.join("web/src/help.ts"))?;
+    let texts = read(&root.join("crates/bigjson-text/texts/help_dialog.toml"))?;
+    let page = keys_of_the_page(&code, &texts);
+    if page.is_empty() {
+        return Err("web/src/help.ts: no keys were found".to_owned());
+    }
+    let file = root.join("docs/guide/keyboard.md");
+    let mut guide = BTreeSet::new();
+    for line in read(&file)?.lines().filter(|line| line.starts_with('|')) {
+        if let Some(cell) = cells(line).first() {
+            // The code of the cell is every other part of it.
+            let code = cell.split('`').skip(1).step_by(2);
+            guide.extend(code.map(str::to_owned));
+        }
+    }
+    for key in page.difference(&guide) {
+        found.push(format!(
+            "docs/guide/keyboard.md: the key `{key}` of the page is missing"
+        ));
+    }
+    for key in guide.difference(&page) {
+        found.push(format!(
+            "docs/guide/keyboard.md: the page has no key `{key}`"
+        ));
+    }
+    Ok(())
+}
+
+/// What `help.ts` lists: `data('X')`, `keyLabel('X')`, which is `Ctrl X`, and the texts of
+/// the kind `label`, which stand in the place of a key.
+fn keys_of_the_page(code: &str, texts: &str) -> BTreeSet<String> {
+    let from = code.find("const shortcuts").unwrap_or(0);
+    let to = code.find("function openHelp").unwrap_or(code.len());
+    let listed = &code[from..to];
+    let quoted = |start: &str| {
+        listed
+            .split(start)
+            .skip(1)
+            .filter_map(|rest| rest.split_once('\''))
+            .collect::<Vec<_>>()
+    };
+    let mut keys: BTreeSet<String> = quoted("data('")
+        .into_iter()
+        .map(|(key, _)| key.to_owned())
+        .collect();
+    for (key, rest) in quoted("keyLabel('") {
+        let shift = if rest.starts_with(", true") {
+            "Shift "
+        } else {
+            ""
+        };
+        keys.insert(format!("Ctrl {shift}{key}"));
+    }
+    let used: BTreeSet<String> = listed
+        .split("helpDialog.")
+        .skip(1)
+        .map(|rest| {
+            let name = rest.chars().take_while(char::is_ascii_alphanumeric);
+            // `doubleClick` is `double_click` in the catalogue.
+            name.fold(String::new(), |mut id, char| {
+                if char.is_ascii_uppercase() {
+                    id.push('_');
+                }
+                id.push(char.to_ascii_lowercase());
+                id
+            })
+        })
+        .collect();
+    let (mut id, mut is_label) = ("", false);
+    for line in texts.lines() {
+        if let Some(name) = line.strip_prefix('[') {
+            (id, is_label) = (name.trim_end_matches(']'), false);
+        } else if line == "kind = \"label\"" {
+            is_label = true;
+        } else if is_label
+            && used.contains(id)
+            && let Some(text) = line.strip_prefix("text = \"")
+        {
+            keys.insert(text.trim_end_matches('"').to_owned());
+        }
+    }
+    keys
 }
 
 // --------------------------------------------------------------------------------- links
