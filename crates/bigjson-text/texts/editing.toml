@@ -87,6 +87,12 @@ kind = "notification"
 where = "an entry of the menu of a line that was opened before the file was read again"
 text = "This menu is out of date. Open it again."
 
+[nothing_changed]
+kind = "error"
+code = "not_open"
+where = "a change, or a zoom, that another tab was faster than: it has saved the file or read it again"
+text = "The file was saved or read again, so nothing was changed. Try again."
+
 [deleted_in_bulk]
 kind = "error"
 where = "`Restore` on a record that a bulk change has deleted"

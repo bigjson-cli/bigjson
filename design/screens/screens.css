@@ -2903,6 +2903,22 @@ select.text-input {
 .browser-row .hint {
   text-align: right;
 }
+@media (max-width: 600px) {
+  .browser-main {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    height: 420px;
+  }
+  .browser-recent {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .browser-row {
+    grid-template-columns: 16px minmax(0, 1fr) 56px;
+  }
+  .browser-row > :last-child {
+    display: none;
+  }
+}
 .drop-file {
   display: grid;
   gap: 4px;
