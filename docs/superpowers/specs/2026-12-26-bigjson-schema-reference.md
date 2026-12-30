@@ -506,8 +506,8 @@ REFERENCE is the text of the reference as it is meant, after the escapes of JSON
 | `PLACE leads to nothing` | `$ref`, `$dynamicRef`: nothing in the text has this name or stands at this place |
 | `PLACE leads back to itself` | A schema of section 3.6 |
 | `PLACE is not a valid regular expression` | The crate refuses it for another reason than the next three |
-| `PLACE uses look-around such as (?=…), which is not supported` | `(?=`, `(?!`, `(?<=`, `(?<!` |
-| `PLACE uses back-references such as \1, which are not supported` | `\1` and the like |
+| `PLACE has look-around such as (?=…), which is not supported` | `(?=`, `(?!`, `(?<=`, `(?<!` |
+| `PLACE has back-references such as \1, which are not supported` | `\1` and the like |
 | `PLACE is a regular expression that is too large` | Above 8 KiB, or above the limit once it is compiled |
 | `PLACE is one regular expression too many: a schema has at most 100` | The 101st |
 | `PLACE is one regular expression too many: together they have at most 16,384 bytes` | The one with which all together are above 16 KiB |
