@@ -53,8 +53,9 @@
   flex: 0 1 auto;
   min-height: 0;
 }
+/* In a low window it is as high as its row, and never lies over the foot. */
 .popup-edit {
-  min-height: 250px;
+  min-height: min(250px, 100%);
   padding: 10px;
   overflow: auto;
 }
@@ -68,7 +69,7 @@
 }
 
 /* ----------------------------------------------------------- the filter as code */
-.code {
+.popup-edit > .code {
   display: grid;
   min-height: 100%;
 }

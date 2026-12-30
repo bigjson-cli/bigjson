@@ -167,11 +167,24 @@ it('each action has its mark', () => {
 /** The rows of a record with a filter that looks for these texts. */
 function markedRows(record: ViewRecord, isOpen: boolean, ...texts: string[]): HTMLElement[] {
   const highlights = texts.map((text) => ({ kind: 'text', text, ignoreCase: false }) as const);
-  const marks = new Marks({ text: 'a filter', highlights, unindexed: [] });
+  return rowsWith(new Marks({ text: 'a filter', highlights, unindexed: [] }), record, isOpen);
+}
+/** The rows of a record with a search on. */
+function searchedRows(record: ViewRecord, isOpen: boolean, search: string): HTMLElement[] {
+  return rowsWith(new Marks({ text: '', search, highlights: [], unindexed: [] }), record, isOpen);
+}
+function rowsWith(marks: Marks, record: ViewRecord, isOpen: boolean): HTMLElement[] {
   const folds = new FoldState();
   folds.expanded = isOpen;
   const opened: Opened = { state: 'text', text: record.text, bytes: 1, cut: false };
-  const source = { record, folds, isMember: false, children: null, openWhole: 1_000, opened: () => opened };
+  const source = {
+    record,
+    folds,
+    isMember: record.key !== undefined,
+    children: null,
+    openWhole: 1_000,
+    opened: () => opened,
+  };
   return buildLines(source).map((line) => renderLine(line, record, false, marks));
 }
 const marksOf = (rows: HTMLElement[]) =>
@@ -184,6 +197,55 @@ it('names are not marked', () => {
     expect(marksOf(markedRows(record, isOpen, 'true', 'null'))).toEqual(['true', 'null']);
   }
   expect(marksOf(markedRows(recordOf('{"a":', { valid: false }), false, 'a'))).toEqual(['a']);
+});
+
+it('the search marks names too', () => {
+  const record = recordOf('{"a":"an a","b":[1,true,null]}', { key: 'a' });
+  // The name of the record itself is not in its text.
+  for (const isOpen of [false, true]) {
+    expect(marksOf(searchedRows(record, isOpen, 'A'))).toEqual(['a', 'a', 'a']);
+    expect(marksOf(searchedRows(record, isOpen, 'NULL'))).toEqual(['null']);
+  }
+  expect(marksOf(searchedRows(recordOf('{"a":', { valid: false }), false, '"A"'))).toEqual(['"a"']);
+});
+
+it('blanks between the parts of a closed row move no mark', () => {
+  const text = ' { "a" :\t"b, a" , "c" : [ 1 , "a" ] }';
+  expect(marksOf(searchedRows(recordOf(text), false, 'a'))).toEqual(['a', 'a', 'a']);
+  // The blank inside of the place is not drawn.
+  expect(marksOf(searchedRows(recordOf(text), false, '1 , "a"'))).toEqual(['1', ',', '"a"']);
+});
+
+it('a list to go into says what is in it', () => {
+  const facts = { key: 'k', bytes: 5_000, cut: true };
+  const [lazy] = searchedRows(recordOf('[1,{"a":"it timed out","b', facts), false, 'timed');
+  expect(lazy?.classList.contains('k-lazy')).toBe(true);
+  expect(lazy?.querySelector('.found-at')?.textContent).toBe('[1].a: it timed out');
+  expect(marksOf([lazy as HTMLElement])).toEqual(['timed']);
+});
+
+it('a long text that was asked for in full is searched to its end', () => {
+  const start = `"${'x'.repeat(100)}`;
+  const record = recordOf(start, { cut: true, bytes: 5_000 });
+  const folds = new FoldState();
+  folds.showInFull(record.id, []);
+  const text = `${start} needle"`;
+  const marks = new Marks({ text: '', search: 'needle', highlights: [], unindexed: [] });
+  const [line] = buildLines({
+    ...{ record, folds, isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text, bytes: 5_000, cut: false }),
+  });
+  expect(marksOf([renderLine(line as Line, record, false, marks)])).toEqual(['needle']);
+});
+
+it('at most 1,000 places in a row', () => {
+  const record = recordOf(`{"a":"${'x '.repeat(900)}","b":"${'x '.repeat(900)}"}`);
+  const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+  const [line] = buildLines({
+    ...{ record, folds: new FoldState(), isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text: record.text, bytes: 1, cut: false }),
+  });
+  expect(marksOf([renderLine(line as Line, record, true, marks)])).toHaveLength(1_000);
 });
 
 it('marks are text', () => {

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
+use bigjson_core::saved::with_one_patience;
 use bigjson_core::source::SourceFile;
 use bigjson_text::sessions;
 
@@ -256,10 +257,13 @@ impl Files {
         current.stopping().cancel();
         // First: the indexes can be built again.
         let told = current.write();
-        for file in files {
-            file.save_growth();
-            file.save_ended_indexes();
-        }
+        // Many files, and the program does not wait for ever: they are patient together.
+        with_one_patience(|| {
+            for file in files {
+                file.save_growth();
+                file.save_ended_indexes();
+            }
+        });
         told
     }
 
@@ -605,9 +609,9 @@ impl Making {
             }
             let renamed = |path: &String| paths.get(path).cloned();
             plan.view = SessionView {
-                chosen: Vec::new(),
-                wanted: None,
                 active: state.view.active.as_ref().and_then(renamed),
+                chosen: state.view.chosen.iter().filter_map(renamed).collect(),
+                wanted: state.view.wanted.clone(),
                 places: (state.view.places.iter())
                     .filter_map(|place| {
                         let file = renamed(&place.file)?;
@@ -787,6 +791,7 @@ mod tests {
             let hooks = Hooks {
                 no_watcher: true,
                 save_watch: Some(Arc::clone(&disk) as Arc<dyn SaveWatch>),
+                save_is_tried: Some(true),
                 ..Hooks::default()
             };
             let path = folder.path().join("a.jsonl");

@@ -885,7 +885,7 @@ describe('the files in view', () => {
 
   it('are kept with what narrows them', async () => {
     const { tab } = started();
-    await tab.ask('session.save', { view: { ...view, chosen: [EVENTS, '/nowhere.jsonl', USERS] } });
+    await tab.ask('session.save', { view: { ...view, chosen: [EVENTS, '/nowhere.jsonl', USERS, EVENTS] } });
     expect(await viewNow(tab)).toEqual(view);
     expect(await openAgain(tab)).toEqual(view);
     // The program leaves out what is empty.

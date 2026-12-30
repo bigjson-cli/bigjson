@@ -7,8 +7,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
-#[cfg(windows)]
-use std::time::{Duration, Instant};
+
+use bigjson_core::saved::patiently;
 
 use crate::folders::{create_private_file, create_private_folder, is_real_folder, sync_folder};
 
@@ -77,7 +77,7 @@ impl Disk {
 
     pub fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         self.step()?;
-        rename_patiently(from, to)?;
+        patiently(|| fs::rename(from, to))?;
         if let Some(folder) = to.parent() {
             sync_folder(folder);
         }
@@ -132,28 +132,5 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
     match result {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
-    }
-}
-
-#[cfg(not(windows))]
-fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
-}
-
-/// On Windows, another program that has the file open for a moment, such as a
-/// virus scanner, is a reason to try again.
-#[cfg(windows)]
-fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
-    let start = Instant::now();
-    loop {
-        match fs::rename(from, to) {
-            Err(error)
-                if error.kind() == io::ErrorKind::PermissionDenied
-                    && start.elapsed() < Duration::from_secs(1) =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            renamed => return renamed,
-        }
     }
 }

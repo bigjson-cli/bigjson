@@ -502,6 +502,41 @@ it('a tally counts what a search finds', async () => {
   expect(await matched('n < 3')).toEqual([1, 1, 0]);
 });
 
+it('a file is read again while it is indexed', async () => {
+  const step = new Stepper();
+  const samples = [numbers('a.jsonl', 640), numbers('b.jsonl', 10)];
+  const server = new DemoServer({
+    ...{ samples, indexing: { steps: 2, step }, filtering: { records: 1_000, step } },
+  });
+  const tab = open(server);
+  await tally(tab, [1, 2], 'n >= 0');
+  step.next();
+  await settle();
+  expect(lastOf(tab, 1)).toMatchObject({ checked: 320, done: false });
+  server.readAgain(server.file(1));
+  for (let i = 0; i < 4; i++) {
+    await settle();
+    step.next();
+  }
+  await doneOf(tab);
+  expect(lastOf(tab, 1)).toMatchObject({ matched: 640, rev: server.file(1).rev, done: true });
+});
+
+it('others have their turn while many files are counted', async () => {
+  const samples = Array.from({ length: 60 }, (_, at) => numbers(`${at}.jsonl`, 100));
+  const tab = open(new DemoServer({ samples }));
+  const ids = samples.map((_, at) => at + 1);
+  await tally(tab, ids, 'n >= 0');
+  let turns = 0;
+  while (talliesOf(tab).at(-1)?.done !== true) {
+    await new Promise((resolve) => setTimeout(resolve));
+    turns += 1;
+  }
+  // 8 files are done in one turn, and the first message comes before the last file.
+  expect(turns).toBeGreaterThanOrEqual(60 / 8 - 1);
+  expect(talliesOf(tab)[0]?.done).toBe(false);
+});
+
 it('a tally of nothing', async () => {
   const tab = open(new DemoServer({ samples: [numbers('a.jsonl', 5)] }));
   await tally(tab, [], 'n > 0');
@@ -574,6 +609,116 @@ it('the fields of several files are offered', async () => {
   expect(await offers('', [2])).toContain('shape');
   await expect(offers('', [3])).rejects.toMatchObject({ code: 'bad_request' });
   await expect(offers('', [9])).rejects.toMatchObject({ code: 'not_open' });
+});
+
+it('the fields that are offered are those of now', async () => {
+  const lines = (name: string, ...texts: string[]) => named(name, fileOf(texts));
+  const step = new Stepper();
+  const samples = [
+    numbers('a.jsonl', 20),
+    lines('b.jsonl', '{"color":1}', '{"color":2}'),
+    lines('c.jsonl', '{"width":1}', '{"width":2}'),
+  ];
+  const tab = open(new DemoServer({ samples }));
+  const offersOf = async (of: TestTab, file: FileId) => {
+    const fields = { file: 1, container: [], text: '', cursor: 0, more: [file] };
+    return (await of.ask('analyze', fields)).completions.map(({ label }) => label);
+  };
+  // Another file with as many records, in the same state.
+  expect(await offersOf(tab, 2)).toContain('color');
+  const ofThird = await offersOf(tab, 3);
+  expect(ofThird).toContain('width');
+  expect(ofThird).not.toContain('color');
+  // The same files after a change, and nothing between.
+  const change: Change = { kind: 'replace', container: [], id: '0', text: '{"shape":"round"}' };
+  await tab.ask('change.add', { file: 3, change });
+  expect(await offersOf(tab, 3)).toContain('shape');
+  // The same files, and more records of them are known.
+  const late = Array.from({ length: 640 }, (_, n) => JSON.stringify(n < 500 ? { n } : { late: n }));
+  const files = [numbers('a.jsonl', 20), lines('d.jsonl', ...late)];
+  const other = open(new DemoServer({ samples: files, indexing: { steps: 2, step } }));
+  step.next();
+  await settle();
+  expect(await offersOf(other, 2)).not.toContain('late');
+  step.next();
+  await settle();
+  expect(await offersOf(other, 2)).toContain('late');
+});
+
+it('a profile does not wait for a file that is closed', async () => {
+  const start = (first: SampleFile) => {
+    const step = new Stepper();
+    const samples = [first, numbers('b.jsonl', 640)];
+    const server = new DemoServer({ samples, indexing: { steps: 2, step } });
+    return { server, step, tab: open(server) };
+  };
+  /** Closes the second file and opens it again: only its index is not done then. */
+  const openLate = async ({ step, tab }: ReturnType<typeof start>): Promise<FileId> => {
+    for (let i = 0; i < 2; i++) {
+      step.next();
+      await settle();
+    }
+    await tab.ask('file.close', { file: 2 });
+    return (await tab.ask('file.open', { path: '/b.jsonl' })).file.id;
+  };
+  const isReady = (tab: TestTab) => tab.events.some(({ ev }) => ev === 'profile.ready');
+
+  // The first one has nothing, so the answer waits for the second.
+  const empty = start(named('a.jsonl', fileOf([])));
+  const late = await openLate(empty);
+  const asked = empty.tab.ask('profile.get', { file: 1, container: [], more: [late] });
+  await settle();
+  expect(empty.server.pending.followers.size).toBe(1);
+  await empty.tab.ask('file.close', { file: late });
+  expect(await asked).toMatchObject({ sampled: 0, whole: true });
+  expect(empty.server.pending.followers.size).toBe(0);
+
+  // The answer is there, and the better one is waited for.
+  const some = start(numbers('a.jsonl', 5));
+  const other = await openLate(some);
+  await some.tab.ask('profile.get', { file: 1, container: [], more: [other] });
+  await settle();
+  expect(isReady(some.tab)).toBe(false);
+  await some.tab.ask('file.close', { file: other });
+  await until(() => isReady(some.tab), 'the better profile');
+  expect(some.server.pending.followers.size).toBe(0);
+});
+
+it('the profile of one file ends when it is closed, and goes on when it is read again', async () => {
+  const start = () => {
+    const step = new Stepper();
+    const server = new DemoServer({ samples: [numbers('a.jsonl', 640)], indexing: { steps: 2, step } });
+    return { server, step, tab: open(server) };
+  };
+  const closed = start();
+  const refused = expect(closed.tab.ask('profile.get', { file: 1, container: [] })).rejects.toMatchObject({
+    code: 'not_open',
+  });
+  await settle();
+  await closed.tab.ask('file.close', { file: 1 });
+  await refused;
+
+  // After the answer nothing more is told of it.
+  const later = start();
+  later.step.next();
+  await settle();
+  await later.tab.ask('profile.get', { file: 1, container: [] });
+  await settle();
+  await later.tab.ask('file.close', { file: 1 });
+  await settle();
+  expect(later.tab.events.filter(({ ev }) => ev === 'profile.ready' || ev === 'error')).toEqual([]);
+  expect(later.server.pending.followers.size).toBe(0);
+
+  const again = start();
+  const asked = again.tab.ask('profile.get', { file: 1, container: [] });
+  await settle();
+  again.server.readAgain(again.server.file(1));
+  await settle();
+  again.step.next();
+  expect((await asked).sampled).toBe(320);
+  await settle();
+  again.step.next();
+  await until(() => again.tab.events.some(({ ev }) => ev === 'profile.ready'), 'the better profile');
 });
 
 it('each file has its share of a sample', async () => {

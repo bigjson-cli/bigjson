@@ -482,7 +482,10 @@ fn a_sample_of_the_old_file_holds_no_save_up() {
         assert_eq!(tab.answer(id)["end"], "time", "{way}");
         assert_eq!(gate.waiting(), 1);
         save(&server, &mut tab, &file, way);
-        assert_eq!(gate.waiting(), 1, "{way}: it was waited for");
+        // After a Save as nobody holds the old file, so its sample can have ended by now.
+        if way == "save" {
+            assert_eq!(gate.waiting(), 1, "it was waited for");
+        }
         assert_eq!(fields_of(&mut tab, &file), ["a", "b"], "{way}");
         let view = tab.view(&file);
         let answer = tab.ask("export.preview", table(&view));

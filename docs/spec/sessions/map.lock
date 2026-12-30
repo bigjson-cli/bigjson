@@ -20,6 +20,7 @@ core::save::target::beginning_of 8f8cd12314f2af3e
 core::save::target::clear 870d32ffe6d923ee
 core::source::SourceFile::open c44eabae27659057
 core::source::first_record_offset eedb03bfae768f0c
+files#TabFile.restore 2afcf20530134fc9
 files::Files::copy_of_copy e707fca9da17a45b
 files::Files::stop f4de635533736acb
 files::Files::take_out_now 36b37252a956a6c8
@@ -52,7 +53,7 @@ files::save_as::Files::remember_new 7ff180dfffecd80f
 files::switch::Files::alone 784b78fe6bda6de6
 files::switch::Files::has_piped_in_no_session 4cac0f0503fc6b1f
 files::switch::Files::is_arriving 9fed992f0954e48b
-files::switch::Files::leave bde18e6d738b863c
+files::switch::Files::leave 29485bded14ddf36
 files::switch::Files::make_from_open 215d2f4e5b360e99
 files::switch::Files::may_leave 5f138d19bf9b53d2
 files::switch::Files::may_lose 6b65c50e3af7bbaa
@@ -60,7 +61,7 @@ files::switch::Files::switch_to 6745baf4d33f4324
 files::switch::Files::unsaved 803256c3a4d2c416
 files::switch::Files::wait_until_written 7557f015922d4015
 files::switch::Making::copy fe46e221a32baf84
-files::switch::Making::plan 4cc8fd1e995bfe76
+files::switch::Making::plan fe34a077d5896707
 files::switch::loss::Loss::covers fd7ac354f3ca0b48
 files::switch::loss::Loss::question 9ff58164a65910f5
 files::switch::loss::Loss::reasons db794a7080aeb6c7
@@ -98,7 +99,7 @@ saved_sessions::content::cut 8618d1ce7ef7a765
 saved_sessions::content::is_sealed bae9299324714351
 saved_sessions::content::no_room_for_trees 0105ceedfc7aa945
 saved_sessions::content::tidy a9fd8fc9721c3200
-saved_sessions::content::view_of 34b29b8c52c496f0
+saved_sessions::content::view_of e0fb74641f775eb2
 saved_sessions::disk::Disk::remove_session 8c178b993c618425
 saved_sessions::disk::Disk::replace_file 8bad9b085bce943a
 saved_sessions::is_session d1b1b039aabd2a74
@@ -114,6 +115,7 @@ saved_sessions::names::new_folder_name 8902b4b1b727cb9a
 saved_sessions::names::same_name c37862e955fe083c
 saved_sessions::project::Place::text_of 24c4414fa4deb9c9
 saved_sessions::session_seal 2d05733c16ca4bb5
+savestate#saved a93db098a3080698
 server::Running::stop_within 928e173629a412d4
 server::StartError::exit_code 955ac2c6acfe8262
 server::in_short 2cada5744337dc7f
@@ -129,6 +131,8 @@ server::restore b9125fbfd51b52f4
 server::start_with 90cc05f4d02ded0b
 server::stop_files abc69b4224a3746c
 session#Session.#connectionChanged c33784eb67bd14f8
+session#Session.#join 6f2e950a0c54e9c2
+session#Session.#opened a166a7f9df762dcf
 session#Session.#planSave 6e16775833b341f6
 session#Session.#saveSoon 99eddacd25f5b2f7
 session#Session.#sendView 96ebba351046cbdb

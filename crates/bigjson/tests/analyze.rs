@@ -57,6 +57,44 @@ fn a_condition_has_its_tokens() {
 }
 
 #[test]
+fn analyze_gives_the_tree() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let mut tree_of = |text: &str, tree: Option<bool>| {
+        let mut asked = fields(&file, text, 0);
+        if let Some(tree) = tree {
+            asked["tree"] = json!(tree);
+        }
+        tab.ask("analyze", asked).get("tree").cloned()
+    };
+    let text = "\"😀\" == x or not (level in [\"é\\n\", -1] and exists(a)) or a = b";
+    let expected = json!({
+        "start": 0, "end": 62, "kind": "level", "join": "or", "nodes": [
+            { "start": 0, "end": 9, "kind": "code", "text": "\"😀\" == x" },
+            { "start": 13, "end": 53, "not": true, "kind": "level", "join": "and", "nodes": [
+                { "start": 18, "end": 38, "kind": "row", "field": "level", "op": "in", "right": [
+                    { "is": "text", "text": "\"é\\n\"", "plain": "é\n" },
+                    { "is": "number", "text": "-1" },
+                ] },
+                { "start": 43, "end": 52, "kind": "row", "field": "a", "op": "exists",
+                  "right": [] },
+            ] },
+            { "start": 57, "end": 62, "kind": "row", "field": "a", "op": "==",
+              "right": [{ "is": "field", "text": "b" }] },
+        ],
+    });
+    assert_eq!(tree_of(text, Some(true)), Some(expected));
+    assert_eq!(tree_of(text, None), None);
+    assert_eq!(tree_of(text, Some(false)), None);
+    let rows = |count: usize| vec!["a"; count].join(" or ");
+    // The level is a node, too.
+    let most = tree_of(&rows(499), Some(true)).expect("a tree");
+    assert_eq!(most["nodes"].as_array().map(Vec::len), Some(499));
+    for text in ["a ==", "a matches /(/", "", " \t", &rows(500)] {
+        assert_eq!(tree_of(text, Some(true)), None, "{text}");
+    }
+}
+
+#[test]
 fn positions_count_utf16_units() {
     let (_server, mut tab, file) = with_lines(Hooks::default());
     let answer = analyze(&mut tab, &file, "a == \"😀\" and b");

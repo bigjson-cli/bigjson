@@ -575,7 +575,6 @@ fn the_requests_of_this_phase_answer() {
     )["view"]["id"]
         .clone();
     let spec = json!({ "mode": "filter", "text": "a" });
-    let search = json!([{ "text": "a", "search": true }]);
     for (op, fields) in [
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
@@ -584,16 +583,6 @@ fn the_requests_of_this_phase_answer() {
             "tally.open",
             json!({ "files": [{ "file": id }], "spec": spec }),
         ),
-        (
-            "analyze",
-            json!({ "file": id, "container": [], "text": "a", "cursor": 1, "tree": true }),
-        ),
-        (
-            "view.open",
-            json!({ "file": id, "container": [],
-                "spec": { "mode": "filter", "text": "", "within": search } }),
-        ),
-        ("change.undo", json!({ "file": id, "seq": 1 })),
         (
             "export",
             json!({ "view": view, "format": "jsonl", "more": [view] }),
@@ -606,6 +595,35 @@ fn the_requests_of_this_phase_answer() {
     }
     tab.ask("tally.close", json!({ "tally": 1 }));
     tab.settle();
+}
+
+/// What a file holds is known before a view of it is opened.
+#[test]
+fn a_file_says_what_it_holds() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    for (name, content, holds) in [
+        ("lines.jsonl", "{\"a\":1}\n{\"a\":2}\n", Some("list")),
+        ("empty.jsonl", "", Some("list")),
+        ("list.json", "[1,\n2]", Some("list")),
+        ("object.json", "{\"a\":1,\n\"b\":2}", Some("object")),
+        ("number.json", "7", None),
+        ("nothing.json", "", None),
+    ] {
+        let path = server.write(name, content);
+        let file = tab.open(&path);
+        let view = tab.view(&file);
+        assert_eq!(file["holds"], view["kind"], "{name}");
+        if let Some(holds) = holds {
+            assert_eq!(file["holds"], holds, "{name}");
+        }
+        let again = tab.ask("file.reload", json!({ "file": file["id"] }));
+        assert_eq!(again["file"]["holds"], file["holds"], "{name}");
+    }
+    let told = server.tab().ask("hello", json!({}));
+    let files = told["files"].as_array().expect("a list");
+    let holds: Vec<_> = files.iter().map(|file| &file["holds"]).collect();
+    assert_eq!(holds[..4], ["list", "list", "list", "object"]);
 }
 
 /// Whether it changes something, so that `--read-only` refuses it. A new request does not
@@ -1211,6 +1229,10 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let view = tab.view(&file);
+    // The file tells these by itself. On a slow machine they came between the
+    // two looks, and what waited became more.
+    tab.indexed(&file);
+    tab.event("profile.ready");
     let mut whole = window(&view, json!({ "fraction": 0 }), 1, 4);
     whole["whole"] = true.into();
     // 160 MB of answers, and nobody reads them.

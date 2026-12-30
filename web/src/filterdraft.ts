@@ -125,11 +125,18 @@ export class FilterDraft {
     await this.#ask(cursor);
   }
 
+  /** Another filter in the place of the whole draft, from a list: always a step of its own. */
+  async replace(text: string): Promise<void> {
+    if (text !== this.#now.text) this.#take({ text, tree: null }, null);
+    else this.#about = null;
+    await this.#ask(text.length);
+  }
+
   /** Code is opened. Only white space moves: it is no step, and the tree stays with its unfinished rows. */
   async layOut(): Promise<void> {
     await this.#settled();
     const { text, tree } = this.#now;
-    if (!this.#answer || this.#wrong || text.length > LAID_OUT_MAX_CHARS) return;
+    if (!this.#answer || this.#wrong !== null || text.length > LAID_OUT_MAX_CHARS) return;
     const laid = laidOut(text, this.#answer.tokens);
     if (laid === text) return;
     this.#set({ text: laid, tree });
@@ -228,7 +235,7 @@ export class FilterDraft {
       return;
     }
     const wrong = await this.#wrongIn(tree, answer, () => this.#newest === newest);
-    if (wrong !== undefined) this.#settle(wrong);
+    if (wrong !== undefined && this.#newest === newest) this.#settle(wrong);
   }
 
   /** Now it is known what is wrong. */
@@ -270,7 +277,10 @@ export class FilterDraft {
       const read = rowsOf(levelOf(answer.tree));
       for (const [at, { node, read: mine }] of own.entries()) {
         const part = partThatDiffers(mine, read[at]);
-        if (part) return wrongAt(boxes, node, 'code' in node ? 'code' : part);
+        if (!part) continue;
+        if ('code' in node) return wrongAt(boxes, node, 'code');
+        const found = part === 'field' ? await this.#wrongPart(node, isNewest) : part;
+        return found && wrongAt(boxes, node, found);
       }
       return null;
     }
@@ -282,13 +292,19 @@ export class FilterDraft {
       if (!said || !isNewest()) return undefined;
       const [read] = said.tree ? rowsOf(levelOf(said.tree)) : [];
       if (partThatDiffers(node, read) === null) continue;
-      const field = await this.#host.analyze(`${node.field} == 1`, 0);
-      if (!field || !isNewest()) return undefined;
-      const [test] = field.tree ? rowsOf(levelOf(field.tree)) : [];
-      const isField = test && 'field' in test && isSame(node.field, test.field);
-      return wrongAt(boxes, node, isField && hasRight(node.op) ? 'right' : 'field', said.error);
+      const part = await this.#wrongPart(node, isNewest);
+      return part && wrongAt(boxes, node, part, said.error);
     }
     return answer.error && { ...answer.error, box: null };
+  }
+
+  /** Which box makes a row wrong: the one at the right, when the field alone is one. */
+  async #wrongPart(node: Row, isNewest: () => boolean): Promise<'field' | 'right' | undefined> {
+    const said = await this.#host.analyze(`${node.field} == 1`, 0);
+    if (!said || !isNewest()) return undefined;
+    const [read] = said.tree ? rowsOf(levelOf(said.tree)) : [];
+    const isField = read && 'field' in read && isSame(node.field, read.field);
+    return isField && hasRight(node.op) ? 'right' : 'field';
   }
 }
 

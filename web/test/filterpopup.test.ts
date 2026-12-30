@@ -1,20 +1,15 @@
 // @vitest-environment happy-dom
 // The popup of the filter: its views, its foot, its keys, and what `Apply` does. The tree and the
 // lists beside it are stand-ins here.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
-import { formOf } from '../src/demo/form.ts';
 import { $, h, keyLabel } from '../src/dom.ts';
-import { FilterDraft } from '../src/filterdraft.ts';
-import {
-  type FilterPopup,
-  mountFilterPopup,
-  type PopupHost,
-  type PopupPart,
-  type PopupSession as Session,
-} from '../src/filterpopup.ts';
+import type { FilterDraft } from '../src/filterdraft.ts';
+import { type FilterPopup, mountFilterPopup, type PopupHost, type PopupPart } from '../src/filterpopup.ts';
 import type { Level, Row } from '../src/filtertext.ts';
 import { openPopover } from '../src/layers.ts';
+import type { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
@@ -55,9 +50,7 @@ interface Opened {
 const LEFT = 'box-of-the-tree';
 
 async function page(samples: SampleFile[] = [few()], options = {}): Promise<Opened> {
-  const { backend, session: plain } = await openPage({ samples, ...options });
-  const session = plain as Session;
-  giveDraft(session);
+  const { backend, session } = await openPage({ samples, ...options });
   $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, 'Filter'));
   const trees: Made[] = [];
   const lists: Made[] = [];
@@ -86,48 +79,10 @@ async function page(samples: SampleFile[] = [few()], options = {}): Promise<Open
   };
 }
 
-/** Until v4c is there: what the session has of a draft. */
-function giveDraft(session: Session): void {
-  const drafts = new WeakMap<object, FilterDraft>();
-  let view = 'tree';
-  Object.defineProperty(session, 'filterView', { get: () => view });
-  Object.assign(session, {
-    setFilterView: (next: string) => {
-      view = next;
-    },
-    draftOf: (place: NonNullable<Session['place']>) => {
-      let draft = drafts.get(place);
-      if (!draft) {
-        draft = new FilterDraft({
-          analyze: (text, cursor) =>
-            session.client
-              .request('analyze', {
-                file: place.file.info.id,
-                container: place.path,
-                text,
-                cursor,
-                tree: true,
-              })
-              .then(
-                (answer) =>
-                  ({ ...answer, ...(answer.error || !text.trim() ? {} : { tree: formOf(text) }) }) as never,
-              )
-              .catch(() => null),
-          changed: () => session.emit('filter'),
-        });
-        drafts.set(place, draft);
-        void draft.start(place.filter?.text ?? '');
-      }
-      return draft;
-    },
-  });
-}
-beforeEach(() => {});
-
 const frame = () => document.querySelector<HTMLElement>('.filter-popup');
 const inPopup = <E extends HTMLElement>(selector: string) => frame()?.querySelector(selector) as E;
 const area = () => inPopup<HTMLTextAreaElement>('textarea');
-const state = () => inPopup('[role="status"]').textContent;
+const state = () => inPopup('.popup-foot [role="status"]').textContent;
 const named = (name: string) =>
   [...(frame()?.querySelectorAll('button') ?? [])].find((one) => one.textContent?.startsWith(name));
 const apply = () => named(filterPopup.apply) as HTMLButtonElement;
@@ -242,13 +197,24 @@ it('the state of the draft', async () => {
   await says(filterPopup.chooseField);
 });
 
+it('the words of the applied filter are asked for when nobody knows them', async () => {
+  const opened = await page();
+  const { session, draft } = opened;
+  await openCode(opened);
+  type('n >  5');
+  await says(filterPopup.notAppliedYet);
+  await session.setFilter('n > 5');
+  await says(filterPopup.applied);
+  expect(draft().text).toBe('n >  5');
+});
+
 it('the state is said when it changes, and not on each key', async () => {
   const opened = await page();
   await openCode(opened);
   let said = 0;
   new MutationObserver((records) => {
     said += records.filter(({ addedNodes }) => addedNodes.length > 0).length;
-  }).observe(inPopup('[role="status"]'), { childList: true, characterData: true, subtree: true });
+  }).observe(inPopup('.popup-foot [role="status"]'), { childList: true, characterData: true, subtree: true });
   for (const text of ['l == 1', 'le == 1', 'lev == 1', 'level == 1']) {
     type(text);
     await settle();
@@ -270,7 +236,8 @@ it('half a filter has patience', async () => {
   expect(state()).toBe(filterPopup.notAppliedYet);
   expect(apply().disabled).toBe(true); // that is known at once
   // While the list is open, the wait begins again.
-  expect(area().getAttribute('aria-expanded')).toBe('true');
+  const list = () => document.getElementById(area().getAttribute('aria-controls') ?? '');
+  expect(list()?.hidden).toBe(false);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(state()).toBe(filterPopup.notAppliedYet);
   key('Escape');
@@ -295,7 +262,9 @@ it('a slow answer is said after a while', async () => {
   opened.backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   type('n > 1');
-  await vi.advanceTimersByTimeAsync(799);
+  await vi.advanceTimersByTimeAsync(400);
+  opened.session.emit('filter'); // something else has changed: the wait does not begin again
+  await vi.advanceTimersByTimeAsync(399);
   expect(state()).toBe(filterPopup.noFilter);
   await vi.advanceTimersByTimeAsync(1);
   expect(state()).toBe(filterPopup.reading);
@@ -311,6 +280,8 @@ it('an answer that is lost is asked for once more', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   type('n > 1');
   const before = opened.backend.count('analyze');
+  opened.session.emit('filter');
+  opened.session.emit('filter');
   await vi.advanceTimersByTimeAsync(5_000);
   expect(opened.backend.count('analyze')).toBe(before + 1);
 });
@@ -327,17 +298,88 @@ it('apply closes the popup', async () => {
   await until(() => !popup.isOpen, 'the popup to close');
   expect(set).toHaveBeenCalledOnce();
   expect(document.activeElement?.id).toBe('filter-button');
-  expect(session.place?.filter?.text).toBe('level == "error" and n > 50');
+  expect(session.place?.filter?.text).toBe('level == "error"\nand n > 50');
   expect(backend.count('view.open')).toBe(views + 1);
-  expect((await session.history()).map(({ text }) => text)).toEqual(['level == "error" and n > 50']);
-  // Applied again as it is laid out: the same filter.
+  expect((await session.history()).map(({ text }) => text)).toEqual(['level == "error"\nand n > 50']);
+  // Applied again in another layout: the same filter.
   popup.open();
   await says(filterPopup.applied);
-  await until(() => area().value.includes('\n'), 'the layout');
+  type('level == "error"   and n > 50');
+  await says(filterPopup.applied);
   apply().click();
   await until(() => !popup.isOpen, 'the popup to close');
   expect(backend.count('view.open')).toBe(views + 1);
   expect(await session.history()).toHaveLength(1);
+});
+
+it('a second apply counts while the first still waits for its answer', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  const set = vi.spyOn(session, 'setFilter');
+  backend.release();
+  await until(() => !popup.isOpen, 'the popup to close');
+  await settle();
+  // The first one with this text was given up.
+  expect(set.mock.calls).toEqual([['n > 50']]);
+  expect(session.place?.filter?.text).toBe('n > 50');
+});
+
+it('a second apply counts while the view of the first is on its way', async () => {
+  const opened = await page();
+  const { backend, session, popup, draft } = opened;
+  await session.setFilter('n < 100');
+  await openCode(opened);
+  await says(filterPopup.applied);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  // The same text again is the same wish.
+  const views = backend.count('view.open');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect(backend.count('view.open')).toBe(views);
+  key('z', { ctrlKey: true });
+  key('Enter', { ctrlKey: true });
+  await until(() => !popup.isOpen, 'the popup to close');
+  backend.release();
+  await settle();
+  expect(session.place?.filter?.text).toBe('n < 100');
+  expect(draft().text).toBe('n < 100');
+});
+
+it('a tree that nobody has read yet is not applied', async () => {
+  const { backend, session, popup, draft } = await page();
+  popup.open();
+  const set = vi.spyOn(session, 'setFilter');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const turns = async () => {
+    for (let turn = 0; turn < 40; turn++) await vi.advanceTimersByTimeAsync(0);
+  };
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  // A filter, but another one than the tree shows.
+  void draft().setTree(level(row('n == 1 or level', '==', '"x"')));
+  apply().click();
+  await vi.advanceTimersByTimeAsync(800);
+  await turns();
+  expect(state()).toBe(filterPopup.reading);
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+  backend.release();
+  for (let turn = 0; turn < 20; turn++) await vi.advanceTimersByTimeAsync(10);
+  expect(state()).toBe(filterPopup.noFieldName);
+  expect(apply().disabled).toBe(true);
+  expect(set).not.toHaveBeenCalled();
 });
 
 it('a filter that is not whole is not applied', async () => {
@@ -350,6 +392,106 @@ it('a filter that is not whole is not applied', async () => {
   // Whoever wants to apply it is told at once.
   await until(() => inPopup('.error') !== null, 'the error');
   expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a row that is not finished is not applied by a key', async () => {
+  const { session, popup, draft } = await page();
+  const set = vi.spyOn(session, 'setFilter');
+  popup.open();
+  await draft().setTree(level(row('n', '>', '5'), row('status', '==')));
+  await says(filterPopup.chooseValue('status'));
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a text that changes while it waits to be applied is not applied', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a popup that was closed before its filter is there leaves the focus alone', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  popup.close();
+  $('viewport').focus();
+  backend.release();
+  await until(() => session.place?.filter?.text === 'n > 5', 'the filter');
+  await settle();
+  expect(document.activeElement?.id).toBe('viewport');
+});
+
+it('a code that nobody reads goes to the server after a while', async () => {
+  const opened = await page();
+  const { backend, session } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  await vi.advanceTimersByTimeAsync(799);
+  expect(set).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(set.mock.calls).toEqual([['n > 5']]);
+});
+
+it('a key of an input method is no key of the popup', async () => {
+  const opened = await page();
+  const { session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  key('Escape', { isComposing: true });
+  key('Enter', { ctrlKey: true, isComposing: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a question that the server refuses has its reason in the foot', async () => {
+  const opened = await page();
+  const { backend, popup, draft, session } = opened;
+  await openCode(opened);
+  const refuse = (message: string) => {
+    backend.reply = ({ op, id }) =>
+      op === 'analyze' ? { ev: 'error', re: id, code: 'filter', message } : undefined;
+  };
+  refuse('Much too long');
+  type('n > 5');
+  await says('Much too long');
+  expect(inPopup('.error')).not.toBeNull();
+  // Another text is another question: its answer is on its way.
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 50');
+  await says(filterPopup.reading);
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  // A tree that cannot be read is not applied, and the reason stays.
+  named(filterPopup.tree)?.click();
+  const set = vi.spyOn(session, 'setFilter');
+  refuse('Not like this');
+  void draft().setTree(level(row('n', '>', '6')));
+  await says('Not like this');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, state(), set.mock.calls.length]).toEqual([true, 'Not like this', 0]);
 });
 
 it('apply takes back a filter that is empty now', async () => {
@@ -374,10 +516,9 @@ it('a refusal of the server stays', async () => {
   type('level == "error"\nand  n > 50');
   backend.reply = ({ op, id }) =>
     op === 'view.open'
-      ? { ev: 'error', re: id, code: 'filter', message: 'Too much', span: { start: 21, end: 22 } }
+      ? { ev: 'error', re: id, code: 'filter', message: 'Too much', span: { start: 22, end: 23 } }
       : undefined;
   key('Enter', { ctrlKey: true });
-  // The place is that of the text in the popup.
   await says(filterBar.atLineColumn(6, 2, 'Too much'));
   expect(popup.isOpen).toBe(true);
   expect(session.place?.windows).toBe(rows);
@@ -457,12 +598,16 @@ it('the focus goes back to where it was', async () => {
   expect(document.activeElement?.id).toBe('filter-button');
 });
 
-it('the button says that it is open', async () => {
-  const { popup } = await page();
+it('the bar hears that it opens and closes', async () => {
+  const { session, popup } = await page();
+  const heard: boolean[] = [];
+  session.on('filter', () => heard.push(popup.isOpen));
   popup.open();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('true');
+  await settle();
+  expect(heard.at(-1)).toBe(true);
+  heard.length = 0;
   popup.close();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('false');
+  expect(heard).toEqual([false]);
 });
 
 it('clear applies nothing', async () => {
@@ -574,6 +719,84 @@ it('the keys of the page rest', async () => {
   expect(document.querySelector('dialog[open]')).toBeNull();
 });
 
+it('keys without a focus belong to the popup, and not to the page', async () => {
+  const opened = await page();
+  const { session, popup, draft } = opened;
+  const undo = vi.spyOn(session.changes, 'undo');
+  const redo = vi.spyOn(session.changes, 'redo');
+  await openCode(opened);
+  type('n > 5');
+  const heard = vi.fn();
+  document.addEventListener('keydown', heard);
+  /** The element with the focus goes, and the focus with it. */
+  const lose = () => {
+    const gone = h('button', { type: 'button' }, 'x');
+    inPopup('.popup-side').append(gone);
+    gone.focus();
+    gone.remove();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+  };
+  lose();
+  expect(key('z', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('');
+  expect(document.activeElement).toBe(frame());
+  lose();
+  expect(key('y', { ctrlKey: true })).toBe(true);
+  expect(draft().text).toBe('n > 5');
+  lose();
+  key('z', { metaKey: true });
+  lose();
+  key('Z', { ctrlKey: true, shiftKey: true });
+  expect(draft().text).toBe('n > 5');
+  for (const name of ['Delete', 'e', 'n', 'g', '?', 'Enter', 'ArrowDown', 'Backspace']) {
+    lose();
+    expect([name, key(name)]).toEqual([name, false]);
+  }
+  // The browser would save the page.
+  lose();
+  expect(key('s', { ctrlKey: true })).toBe(true);
+  expect(key('s', { ctrlKey: true })).toBe(true); // with the focus in the popup, too
+  document.removeEventListener('keydown', heard);
+  expect(heard).not.toHaveBeenCalled();
+  expect([undo.mock.calls.length, redo.mock.calls.length, popup.isOpen]).toEqual([0, 0, true]);
+
+  // `Esc` closes it, and the focus goes back as always.
+  lose();
+  key('Escape');
+  expect(popup.isOpen).toBe(false);
+  // Then the keys are those of the page again.
+  document.addEventListener('keydown', heard, { once: true });
+  key('ArrowDown');
+  expect(heard).toHaveBeenCalledOnce();
+});
+
+it('without a focus a card takes the first Esc, too', async () => {
+  const { popup } = await page();
+  popup.open();
+  // As the card of the help does it.
+  const card = (event: Event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener('keydown', card, { capture: true });
+  (document.activeElement as HTMLElement).blur();
+  key('Escape');
+  window.removeEventListener('keydown', card, { capture: true });
+  expect(popup.isOpen).toBe(true);
+});
+
+it('the last key without a focus applies the draft', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('n > 5');
+  area().blur();
+  expect(document.activeElement).toBe(document.body);
+  key('Enter', { ctrlKey: true });
+  await until(() => !opened.popup.isOpen, 'the popup to close');
+  expect(opened.session.place?.filter?.text).toBe('n > 5');
+});
+
 it('Esc is asked for last', async () => {
   const { popup } = await page();
   popup.open();
@@ -663,4 +886,77 @@ it('it stands below the button, at the right edge of the records', async () => {
   rects.content = { left: 0, right: 390, top: 40, bottom: 800, width: 390 };
   window.dispatchEvent(new Event('resize'));
   expect(place()).toEqual(['374px', '8px', '86px', '704px']);
+});
+
+it('the real tree, lists and code work on one draft', async () => {
+  const { session } = await openPage({ samples: [few()] });
+  await session.setFilter('level == "error" and (n > 5 or n < 2)');
+  const popup = mountFilterPopup(session);
+  popup.open();
+  await says(filterPopup.applied);
+  const boxes = () => [...(frame()?.querySelectorAll<HTMLInputElement>('.popup-edit input') ?? [])];
+  expect(boxes().map(({ value }) => value)).toEqual(['level', 'error', 'n', '5', 'n', '2']);
+  expect(document.activeElement).toBe(boxes()[0]);
+
+  // A suggestion goes into the draft, and a step back takes it out again.
+  await until(() => inPopup('.popup-side button.use') !== null, 'the suggestions');
+  inPopup<HTMLElement>('.popup-side button.use').click();
+  await until(() => boxes().length === 8, 'the new row');
+  await says(filterPopup.notAppliedYet);
+  key('z', { ctrlKey: true });
+  await until(() => boxes().length === 6, 'the step back');
+  await says(filterPopup.applied);
+
+  // The list of a box takes the first `Esc`, the popup the second.
+  boxes()[0]?.focus();
+  key('ArrowDown');
+  await until(() => boxes()[0]?.getAttribute('aria-expanded') === 'true', 'the list');
+  key('Escape');
+  expect(popup.isOpen).toBe(true);
+
+  named(filterPopup.code)?.click();
+  await until(() => area().value === 'level == "error"\nand (\n  n > 5\n  or n < 2\n)', 'the code');
+  type('n > 90');
+  named(filterPopup.tree)?.click();
+  await until(() => boxes().length === 2, 'the tree of the code');
+  key('Enter');
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('n > 90');
+
+  // A field of the sidebar: a row for it, with the focus in its value.
+  popup.open({ field: 'level' });
+  await says(filterPopup.chooseValue('level'));
+  expect(boxes().map(({ value }) => value)).toEqual(['n', '90', 'level', '']);
+  expect(document.activeElement).toBe(boxes()[3]);
+});
+
+it('it works in an object, too', async () => {
+  const { session } = await openPage();
+  const file = session.files.find(({ info }) => info.name === 'orders.json');
+  session.activate(file as NonNullable<typeof file>);
+  await until(() => Boolean(session.place?.windows), 'the object');
+  expect(session.place?.windows?.view.kind).toBe('object');
+  const popup = mountFilterPopup(session);
+  popup.open();
+  await says(filterPopup.noFilter);
+  named(filterPopup.code)?.click();
+  type('$key startswith "o"');
+  await says(filterPopup.notAppliedYet);
+  named(filterPopup.tree)?.click();
+  await until(() => inPopup<HTMLInputElement>('.popup-edit input')?.value === '$key', 'the row');
+  apply().click();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('$key startswith "o"');
+});
+
+it('its styles stay in the popup', () => {
+  const css = readFileSync('src/styles/popup.css', 'utf8').replace(/\/\*.*?\*\//gs, '');
+  const selectors = [...css.matchAll(/([^{};]+)\{/g)]
+    .flatMap(([, list = '']) => list.split(/,(?![^(]*\))/))
+    .map((selector) => selector.trim())
+    .filter((selector) => !selector.startsWith('@'));
+  expect(selectors.length).toBeGreaterThan(20);
+  // Names of this part alone. `.code` by itself is a row of the records.
+  const own = /^\.(popover\.filter-popup|popup-[a-z]+|code-(lines|area|copy)|is-wrong \.code-lines)(?![\w-])/;
+  expect(selectors.filter((selector) => !own.test(selector))).toEqual([]);
 });

@@ -60,6 +60,9 @@ pub(crate) struct ProfileState {
     /// How many there were.
     #[cfg(test)]
     attempts: u64,
+    /// Those that were taken, in their order.
+    #[cfg(test)]
+    taken: Vec<Arc<Profile>>,
     /// The `profile.get` that wait for the first one. Taken out in the step that
     /// sets `latest`, because a page either gets an answer or an event.
     waiting: Vec<Waiting>,
@@ -616,6 +619,8 @@ async fn store(files: &Files, job: &Job, latest: Latest) -> bool {
     let is_provisional = latest.profile.provisional;
     let waiting = {
         let mut state = lock(&job.profile);
+        #[cfg(test)]
+        state.taken.push(Arc::clone(&latest.profile));
         state.latest = Some(latest);
         std::mem::take(&mut state.waiting)
     };
@@ -1229,20 +1234,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         drop(alone);
-        let names = |waits: tokio::task::JoinHandle<Result<Arc<Profile>, Failure>>| {
+        let answer = |waits: tokio::task::JoinHandle<Result<Arc<Profile>, Failure>>| {
             let profile = runtime.block_on(async { timeout(PATIENCE, waits).await });
             let profile = profile.expect("in time").expect("no panic");
-            let profile = profile.expect("a profile");
-            let names = profile.fields.iter().map(|field| field.path.to_string());
-            names.collect::<Vec<_>>()
+            profile.expect("a profile")
         };
-        assert_eq!(names(early), ["a", "b"]);
-        assert_eq!(names(late), ["a", "d"]);
+        let (early, late) = (answer(early), answer(late));
         // Two changes that came while one was taken cost one more, and it is the last.
         let state = lock(&file.root.job().profile);
         assert!(!state.is_running);
         let rev = state.latest.as_ref().map(|latest| latest.rev);
         assert_eq!((rev, state.attempts), (Some(2), 2));
+        let names = |profile: &Arc<Profile>| {
+            let names = profile.fields.iter().map(|field| field.path.to_string());
+            names.collect::<Vec<_>>()
+        };
+        let taken: Vec<_> = state.taken.iter().map(names).collect();
+        assert_eq!(taken, [["a", "b"], ["a", "d"]]);
+        // Whoever has asked first gets the newest one, and that can be the second already.
+        assert!(state.taken.iter().any(|one| Arc::ptr_eq(one, &early)));
+        assert!(Arc::ptr_eq(&state.taken[1], &late));
         drop(state);
         runtime.block_on(async { files.stop() });
     }

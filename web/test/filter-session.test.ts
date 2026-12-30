@@ -1479,6 +1479,22 @@ describe('a search', () => {
     expect(await history()).toEqual(['n > 20']);
   });
 
+  it('a filter that is there again when a key is taken back is told to be there', async () => {
+    const shown = await open();
+    const { session, backend, notices } = { notices: vi.fn(), ...shown };
+    session.on('notice', notices);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const filter = session.setFilter('n > 9');
+    void session.setSearch('red');
+    const removed = session.setFilter(''); // with the search on its way
+    const search = session.setSearch('');
+    await until(() => (session.place as TabPlace).pause === null, 'the end of the pause');
+    backend.release();
+    expect(await Promise.all([filter, removed, search])).toEqual([false, true, true]);
+    expect(session.place).toMatchObject({ filter: null, opening: null });
+    expect(notices).not.toHaveBeenCalled();
+  });
+
   it('an applied filter that is refused at last is not asked for again and again', async () => {
     const shown = await open();
     const { session, backend } = shown;
@@ -1593,6 +1609,109 @@ describe('a search', () => {
     expect(session.place).toMatchObject({ search: 'red', draft: '', filter: { text: '', search: 'red' } });
   });
 
+  it('whatever comes together, the records are those of the fields', async () => {
+    const words = ['', 'red', 'green', 'blue', ' '];
+    const filters = ['', 'n > 9', 'n > 20', 'level =='];
+    /** Mostly keys and filters: only when many come together something can go wrong. */
+    const what = ['key', 'key', 'key', 'enter', 'filter', 'filter', 'filter', 'answers', 'late', 'back'];
+    const rare = ['switch', 'reload', 'rest', 'rest'];
+    for (let seed = 1; seed <= 20; seed++) {
+      let state = seed * 7_919;
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      const pick = (from: readonly string[]) => from[random(from.length)] ?? '';
+      const { session, backend, client, file } = await open({}, [numbered(20, 'other.jsonl')]);
+      const place = session.place as TabPlace;
+      const hold = () => {
+        backend.reply = ({ op }) => (op === 'view.open' && random(2) === 0 ? 'hold' : undefined);
+      };
+      const ends: Promise<unknown>[] = [];
+      /** The filter with which it has to end. */
+      let filter = '';
+      /** Whether the newest filter that has to come was told to be there. */
+      let isTold: Promise<boolean> | null = null;
+      /** The filters that the view has had, one after the other. */
+      const had = [''];
+      session.on('filter', () => {
+        if (place.applied.filter !== had.at(-1)) had.push(place.applied.filter);
+      });
+      const isRight = async (step: number) => {
+        const at = `seed ${seed}, step ${step}`;
+        backend.release();
+        await Promise.all(ends.splice(0));
+        await until(() => client.state === 'open', `the connection, ${at}`);
+        await settle();
+        await until(() => !place.opening && !place.pause && place.windows !== null, `rest, ${at}`);
+        const { search = '', text = '' } = place.filter ?? {};
+        if (isTold) expect(await isTold, at).toBe(true);
+        expect([text, search], at).toEqual([filter, place.search.trim() ? place.search : '']);
+        const above = Number(text.slice(4) || -1);
+        const rest = ['red', 'green', 'blue'].indexOf(search);
+        const found = Array.from({ length: 300 }, (_, n) => n).filter(
+          (n) => n > above && (!search || n % 3 === rest),
+        );
+        if (place.filter) await until(() => place.count?.done === true, `the count, ${at}`);
+        expect(place.count?.matched ?? 300, at).toBe(found.length);
+        hold();
+      };
+      hold();
+      // It comes back only after a second, so not each run has one.
+      const lost = seed % 5 === 0 ? random(12) : null;
+      for (let step = 0; step < 12; step++) {
+        if (step === lost) {
+          backend.lose();
+          filter = place.applied.filter; // one on its way is lost, and the user is told
+          isTold = null;
+        }
+        const next = pick(random(4) === 0 ? rare : what);
+        if (next === 'key' || next === 'enter') {
+          ends.push(session.setSearch(pick(words), { isNow: next === 'enter' }));
+        } else if (next === 'filter') {
+          const text = pick(filters);
+          const { applied } = place;
+          const isRefused = text === 'level ==' || client.state !== 'open';
+          const isThere = session.setFilter(text);
+          const from = had.length - 1;
+          const at = `"${text}" of seed ${seed}, step ${step}`;
+          // One whose place another filter has taken is not told to be there.
+          ends.push(
+            // Of a list that is not on the screen no topic is told.
+            isThere.then(
+              (is) => is && expect([...had.slice(from), place.applied.filter], at).toContain(text),
+            ),
+          );
+          filter = isRefused ? applied.filter : text;
+          isTold = isRefused ? null : isThere;
+        } else if (next === 'back') {
+          session.callBackFilter();
+          if (place.applied.filter !== filter) isTold = null;
+          filter = place.applied.filter;
+        } else if (next === 'answers') {
+          const { pause, windows } = place;
+          backend.release();
+          hold();
+          await settle();
+          // A key has made it old: its rows never come.
+          if (pause && place.pause === pause) expect(place.windows === windows, `seed ${seed}`).toBe(true);
+        } else if (next === 'late') {
+          // The pause is over before the answers come.
+          await until(() => place.pause === null, `the end of the pause, seed ${seed}`);
+        } else if (next === 'switch') {
+          session.activate(file(1));
+          if (random(2) === 0) await settle();
+          session.activate(file(0));
+        } else {
+          await isRight(step);
+          if (next === 'reload') await session.reload(file(0));
+        }
+      }
+      await isRight(12);
+      client.close();
+    }
+  }, 60_000);
+
   it('nor what is typed into the bar before that', async () => {
     const shown = await open();
     const { session, backend, line } = shown;
@@ -1652,6 +1771,62 @@ describe('a search', () => {
       await until(() => session.place?.windows !== null, 'the view');
       expect(opened(shown).at(-1)).toEqual(['blue', 'n > 9']);
       expect(session.place?.filter).toMatchObject({ text: 'n > 9', search: 'blue' });
+    });
+
+    /** The connection goes, and the next one stays on its way until the returned function is called. */
+    const loseForLong = (backend: TestBackend) => {
+      const connect = backend.connect.bind(backend);
+      const listeners: ((state: 'closed') => void)[] = [];
+      const transport = { state: 'connecting' as 'connecting' | 'closed', send: () => {}, close: () => {} };
+      backend.connect = () =>
+        Object.assign(transport, {
+          onMessage: () => () => {},
+          onState: (listener: (state: 'closed') => void) => {
+            listeners.push(listener);
+            return () => {};
+          },
+        });
+      backend.lose();
+      return () => {
+        backend.connect = connect;
+        transport.state = 'closed';
+        for (const listener of listeners) listener('closed');
+      };
+    };
+
+    it('a connection that is not back when the pause ends', async () => {
+      const shown = await open();
+      const { session, client, backend } = shown;
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const filter = session.setFilter('n > 9');
+      const search = session.setSearch('red');
+      const connectAgain = loseForLong(backend);
+      expect(await Promise.all([filter, search])).toEqual([false, false]);
+      expect(session.place).toMatchObject({ search: 'red', opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
+    });
+
+    it('a connection that goes while show in context looks for the line', async () => {
+      const shown = await open();
+      const { session, client, backend, line } = shown;
+      await session.setSearch('green', { isNow });
+      await drawn(shown);
+      backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      const context = session.showInContext(line(4));
+      await until(() => backend.requests('view.open').at(-1)?.spec === null, 'the new view');
+      await settle();
+      const connectAgain = loseForLong(backend);
+      await context;
+      expect(session.place).toMatchObject({ search: 'green', opening: null });
+      expect(await session.setSearch('red')).toBe(false);
+      expect(session.place).toMatchObject({ opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
     });
 
     it('a reload of the file', async () => {
