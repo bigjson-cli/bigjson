@@ -15,6 +15,8 @@ The field **Search the records**, above the records, finds a text anywhere in a 
 - What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
 - An object has no records to search, so the field is off there.
 
+The status bar shows the matches as they are counted. **Stop** there stops the count and the search; **Continue**, or more scrolling, starts the search again from the same place.
+
 The command line has no search. A filter such as `/timed/i` finds a text whatever its letters are.
 
 ## The filter in the page
@@ -24,6 +26,13 @@ The button **Filter**, or the key `F`, opens the filter in a popup. So does a cl
 Nothing changes in the records until you choose **Apply**, or press Ctrl Enter (⌘ Enter on a Mac). Esc, the × of the popup or a click outside close it and keep what you typed. **Clear** removes the text, without applying that. The foot says how the text stands: `Applied`, `No filter`, `Not applied yet`, or what is wrong. **Apply** is off while something is wrong or missing.
 
 The applied filter stands above the records. A click on it opens the popup, and the × beside it, **Remove the filter**, shows all records again. `Changes not applied` says that the popup holds another text.
+
+```filters
+level == "error" and latency_ms > 500
+msg contains "timed out"
+status in [500, 502, 503]
+missing(trace_id)
+```
 
 The popup shows one filter in two ways. A change in one shows in the other, and bigjson remembers which one you used last.
 
@@ -170,6 +179,82 @@ bigjson export orders.json --in meta --filter '$key == "currency"'
 ```text
 Exported 1 record
 "USD"
+```
+
+## At a glance
+
+### The filter language
+
+The same language stands in the filter popup, behind `--filter`, and in the `filter`,
+`some`, `every` and `find` of a query. All of it on one page:
+
+| Write | It keeps a record when |
+|---|---|
+| `level == "error"` `status != 200` | the value is, or is not, this one; a missing value equals nothing, so `!=` keeps it |
+| `latency_ms > 500` `ts >= 2026-12-15` | it is larger or smaller (`>` `>=` `<` `<=`); a date needs no quotes |
+| `level == "error" and latency_ms > 500` | both pass; `or`, `not` and `( )` work too |
+| `status in [500, 502]` `service not in ["auth"]` | the value is, or is not, one of the list |
+| `msg contains "timed out"` | the text holds this; also `icontains` (ignores case), `startswith`, `endswith` |
+| `msg matches /time(d)? ?out/i` | the text matches the regular expression |
+| `"connection reset"` `/time(d)? ?out/i` | the text stands anywhere in the record |
+| `user.plan` | the value is there and not `null` or `false` |
+| `exists(trace_id)` `missing(trace_id)` | the field is there, or is not |
+| `email is email` `latency_ms is not number` | the value is of this type or format: `string`, `integer`, `uuid`, `date-time`, `url`, `json` and more |
+| `items[0].sku == "A1"` `tags[-1] == "beta"` | one item of a list; `[-1]` is the last one |
+| `items[*].price > 100` | some item passes |
+| `any(pairs, .[0] == "a" and .[1] > 1)` | the items of an item that is a list itself |
+| `."user-agent" contains "curl"` | the key has characters such as `-`: write it in quotes after a `.` |
+| `end_ms - start_ms > 1000` `total != price * qty` | calculating with `+ - * / %`; put spaces around `-` |
+| `len(tags) > 1` `lower(name) == "ann"` `type(tags) == "array"` | the length, the text in lower case (also `upper`), the type |
+| `any(items, price > 100 and qty >= 2)` `all(items, price > 0)` | one item passes, or every item; inside, paths start at the item |
+| `count(items, qty > 1) >= 2` `sum(items, price * qty) > 200` | how many items pass, or what they add up to |
+| `any(env, $name == "HOME")` `any(prices, . > 100)` | `any`, `all`, `count` and `sum` also go over the values of an object; `$name` is the key |
+| `all(steps, no == $index + 1)` | `$index` is the position of the item, from 0 |
+| `any(items, owner == $record.user)` | `$record` is the record, also inside of `any` |
+| `number(amount) > 100` `text(code) startswith "5"` | a text that holds a number as a number, or a value as text |
+| `json(payload).status == 500` | the JSON inside a text |
+| `$line <= 2` `$bytes > 500` | the number of the record, and its size in bytes |
+| `$valid == false` `$raw contains "retry"` | the record is broken; its text as it stands in the file |
+| `$key startswith "user_"` | the key of the record, in an object |
+
+A value that is not there never equals anything, a calculation without a number fails
+every test on it, and nothing is converted by itself: `"5" == 5` is false. The
+[filter reference](../superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
+describes the whole language.
+
+**Two that surprise.**
+
+- `.filter(Boolean)` looks for a field with the name `Boolean` and so keeps nothing;
+  write `.filter(.)` to keep the values that are there and not `null` or `false`.
+- As a step, `.filter(r.level == "error")` looks for a field with the name `r` and so
+  keeps nothing; write `.filter(level == "error")`. In a method the name of a function
+  around it is known: in `r.items.filter(r.level == "error")` the `r` is the record,
+  not the item.
+
+**Three habits from JavaScript** mean something else, without any message, in the filter
+popup and in a step `$.filter(…)`:
+
+| Not | But |
+|---|---|
+| `r.status == 200` | `status == 200`: fields stand alone |
+| `trace_id != undefined` | `exists(trace_id)` |
+| `tags.length > 1` | `len(tags) > 1` |
+
+In a method the item itself is `.`: write `r.tags.some(. == "beta")`, not
+`r.tags.some(t == "beta")`, which looks for a field `t` and finds nothing.
+
+**What a filter cannot say:** cut or join texts (`slice`, `split`, `replaceAll`,
+`trim`, one text made of two fields), round a number, look up a key whose name stands
+in another value, and `? :`. In the page `matches` and ranges cover most of
+it: `ts >= 2026-12-15 and ts < 2026-12-16`. In a [query](export.md#queries), a
+`map` before the filter makes the value, and a `map` behind it gives the record back
+again:
+
+```js
+$.map(r => ({record: r, day: r.ts.slice(0, 10)})).filter(day == "2026-12-15").map(x => x.record)
+$.map(r => ({record: r, s: Math.round(r.latency_ms / 1000)})).filter(s >= 2).map(x => x.record)
+$.map(r => ({record: r, price: r.prices[r.currency]})).filter(price > 100).map(x => x.record)
+$.map(r => ({record: r, max: r.plan == "pro" ? 1000 : 100})).filter(record.used > max).map(x => x.record)
 ```
 
 ## Broken records

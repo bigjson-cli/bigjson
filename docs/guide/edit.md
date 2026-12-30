@@ -63,7 +63,9 @@ Pending changes live in memory. **They are lost if bigjson is killed or crashes.
 
 ## Save
 
-**Save** writes a new copy of the file beside it, then puts it in the place of the old one. So a save that fails leaves your file as it was.
+**Save** writes a new file beside yours, `.<name>.bigjson-….tmp`, and gives it the name of your file in one step. So a save that fails or is stopped leaves your file as it was, and when bigjson is killed your file is the old one or the new one, whole. A kill can leave the temporary file behind; the next save of that file deletes it.
+
+**There is no backup** of the old file, and **Undo** is empty after a save.
 
 What Save keeps and what it does not:
 
@@ -79,13 +81,23 @@ What Save needs:
 - A folder that accepts a new file.
 - Linux or macOS. On Windows bigjson cannot save in place yet: use **Save as…**.
 
+A file that another program has changed is never written over. The same holds for a file that only grew, when you have changed its last record and that had no line end yet.
+
+Save is off on Windows until somebody has run its tests there. Nothing of saving was run on macOS or Windows yet, also not **Save as…**.
+
 While a save runs, you can read and scroll, but not change. **Stop** ends it, and your changes stay pending.
 
 ## Save as
 
-**Save as…** writes the file with its changes under another path, and opens that file in place of the old one. The old file stays as it was. bigjson asks before it replaces a file that exists. Where Save cannot work, the message offers it.
+**Save as…** writes the file with its changes under another path, and opens that file in place of the old one. The old file stays as it was. bigjson asks before it replaces a file that exists. Where Save cannot work, the message offers it, and the dialog opens by itself with the reason: a file with a hard link, a write-protected file, a folder that takes no new file, a full disk, or a copy that bigjson deletes. After **Replace** to the question `Replace it?` the file that was there is gone.
 
-A dropped file that was copied, and piped data, are copies of bigjson: **Save** refuses them when bigjson would delete them, and **Save as…** keeps your work.
+A dropped file that was copied, and piped data, are copies of bigjson: **Save** refuses them when bigjson would delete them, and **Save as…** keeps your work. When you save piped data under a name, bigjson stops reading and deletes its copy: what is added after the save has begun is lost.
+
+## When another program continues to write
+
+A server may write its log while you edit it. bigjson asks first if the file has grown since you opened it. What was written until the save ends is in the new file. Most programs keep the old file open, so what they write after that goes into a file that nobody can open any more, and is lost. bigjson looks for this right after the save and once more 10 seconds later, and shows a warning. What comes later is not noticed.
+
+Exports from the page have the pending changes in them, as they were when the export began, also when you save meanwhile. An export stops when its file is closed or read again. `bigjson export` on the command line reads the file on the disk and knows of no pending changes.
 
 ## When something goes wrong
 

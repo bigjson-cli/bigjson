@@ -85,8 +85,10 @@ orders.json
 bigjson --from-pipe=paths < list.txt
 ```
 
-```sh not run: find needs a shell
+```sh not run: find, ls and git need a shell
 find . -name '*.jsonl' -print0 | bigjson --from-pipe=paths0
+ls -t logs/*.jsonl | bigjson --from-pipe=paths
+git ls-files -z '*.json' | bigjson --from-pipe=paths0
 ```
 
 `--from-file`, `--from-dir` and `--from-pipe` open up to 100 files without asking. For more, add `--yes`. bigjson does not open more than 500 of them.
@@ -107,7 +109,7 @@ Without `--from-pipe`, bigjson does not read piped data. With it, the data shows
 bigjson --from-pipe < events.jsonl
 ```
 
-- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
+- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when you close the file or save it under a name, and when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
 - A JSON document opens only when all of it has arrived. Lines show while they arrive, from the second one on. With `--as jsonl` the first one shows at once.
 - Closing `stdin` in the page asks first, because the data cannot be read again. The other program is not stopped.
 - To keep it, use **Save as…** (see [edit and save](edit.md)).
