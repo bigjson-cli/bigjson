@@ -2593,7 +2593,8 @@ export class Session {
       // The program tells a tab nothing of what it has answered. Another tab can have had the file
       // read again: then this answer is the only news.
       const isOther = before !== null && !isSameProfile(before, profile);
-      if (isOther && place.path.length === 0) this.#common.heard(place.file.info.id);
+      const isNews = isOther || this.#common.isRefused;
+      if (isNews && place.path.length === 0) this.#common.heard(place.file.info.id);
       if (place === this.#place) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.

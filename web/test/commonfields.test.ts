@@ -139,6 +139,40 @@ it('a refusal leaves what is there', async () => {
   expect(host.asked).toHaveLength(3);
 });
 
+it('a refusal of another choice leaves no fields of the one before', async () => {
+  host.fields.look([1, 2]);
+  await rest();
+  host.asked[0]?.answer(profileOf(1));
+  await rest(0);
+  host.fields.look([3, 4]);
+  await rest();
+  expect(host.fields.shown?.files).toEqual([1, 2]);
+  host.asked[1]?.refuse();
+  await rest(0);
+  expect([host.fields.shown, host.fields.isRefused, host.changes]).toEqual([null, true, 2]);
+  // Once more says nothing new.
+  host.fields.heard(3);
+  await rest();
+  host.asked[2]?.refuse();
+  await rest(0);
+  expect(host.changes).toBe(2);
+  // One of them can be read again.
+  host.fields.heard(3);
+  await rest();
+  host.asked[3]?.answer(profileOf(5));
+  await rest(0);
+  expect(host.fields.shown).toEqual({ files: [3, 4], profile: profileOf(5) });
+  expect([host.fields.isRefused, host.changes]).toEqual([false, 3]);
+  // The next choice was not refused.
+  host.fields.heard(3);
+  await rest();
+  host.asked[4]?.refuse();
+  await rest(0);
+  expect(host.fields.isRefused).toBe(true);
+  host.fields.look([1, 2]);
+  expect(host.fields.isRefused).toBe(false);
+});
+
 it('a new connection asks again', async () => {
   host.fields.look([1, 2]);
   await rest();

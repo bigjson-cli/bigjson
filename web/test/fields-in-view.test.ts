@@ -8,7 +8,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { filterLists } from '../src/filterlists.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
-import { until } from './backend.ts';
+import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -116,6 +116,23 @@ it('a file that this tab has read again brings new fields', async () => {
   // Also of one that is in view and not on the screen.
   await session.reload(session.files[1] as (typeof session.files)[number]);
   await until(() => common(shown) === 3, 'the fields after the other reload');
+});
+
+it('a file that can be read again brings the fields that were refused', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  const isCommon = (message: { op: string; more?: unknown }) =>
+    message.op === 'profile.get' && Boolean(message.more);
+  backend.reply = (message) => (isCommon(message) ? failure('changed') : undefined);
+  session.choose(viewAll(session.chosen, session.listed));
+  await until(() => common(shown) === 1, 'the request');
+  await settle();
+  expect(session.fields).toMatchObject({ profile: null, files: 2 });
+  backend.reply = () => undefined;
+  // Another tab has read it again, and only the answer about the file itself tells this one.
+  session.choose({ ...session.chosen, last: 2 as FileId });
+  await until(() => session.fields.profile !== null, 'the fields of both files');
+  expect(pathsOf(session)).toEqual(expect.arrayContaining(['level', 'color']));
 });
 
 it('another profile of a file is news, also when only its answer tells', async () => {

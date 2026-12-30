@@ -40,6 +40,7 @@ export class CommonFields {
   #asked: AbortController | null = null;
   /** One of the files has another profile since the request was sent. */
   #isOld = false;
+  #isRefused = false;
 
   constructor(host: FieldsHost) {
     this.#host = host;
@@ -47,8 +48,8 @@ export class CommonFields {
 
   /**
    * The newest fields that are known, with the files that they are of. After another choice these
-   * are the ones before, until the new ones are there. `null`: fewer than two files are in view, or
-   * nothing is known yet.
+   * are the ones before, until the program has answered. `null`: fewer than two files are in view,
+   * nothing is known yet, or the program has refused the fields of this choice.
    */
   get shown(): Common | null {
     return this.#shown;
@@ -69,6 +70,7 @@ export class CommonFields {
     const next = files.length > 1 ? files.slice(0, TALLY_FILES_MAX) : [];
     if (next.length === this.#files.length && next.every((file, at) => file === this.#files[at])) return;
     this.#files = next;
+    this.#isRefused = false;
     this.stop();
     if (next.length > 0) {
       this.#askSoon();
@@ -76,6 +78,11 @@ export class CommonFields {
       this.#shown = null;
       this.#host.changed();
     }
+  }
+
+  /** The program could give no fields of this choice when it was asked last. */
+  get isRefused(): boolean {
+    return this.#isRefused;
   }
 
   /** `profile.ready` of a whole file: the common one can be another one, too. */
@@ -113,13 +120,17 @@ export class CommonFields {
     const asked = new AbortController();
     this.#asked = asked;
     this.#isOld = false;
-    // Without an answer the page goes on with what it has. What is wrong with a file, its row tells.
+    // What is wrong with a file, its row tells.
     const profile = await this.#host.get(files, asked.signal).catch(() => null);
     if (this.#asked !== asked) return;
     this.#asked = null;
     if (this.#isOld) this.#askSoon();
-    if (!profile) return;
-    this.#shown = { files, profile };
+    this.#isRefused = !profile;
+    if (profile) this.#shown = { files, profile };
+    // After a refusal the page goes on with what it has, but not with the fields of another choice:
+    // nothing would tell that they are of other files.
+    else if (this.#shown && this.#shown.files !== files) this.#shown = null;
+    else return;
     this.#host.changed();
   }
 }
