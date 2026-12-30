@@ -2,14 +2,16 @@
 // files together: the page never adds up profiles, because a share of a share would not be right.
 // No DOM.
 
+import type { RequestError } from './client.ts';
 import { TALLY_FILES_MAX } from './limits.ts';
 import type { FileId, ProfileGetAnswer } from './protocol/index.ts';
+import type { Text } from './text.ts';
 
 /** ms without another click before the fields of a new choice are asked for. */
 export const CHOICE_REST = 200;
 
 export interface FieldsHost {
-  /** `profile.get` of these files, in this order. Rejects when it is refused or aborted. */
+  /** `profile.get` of these files, in this order. Rejects with a `RequestError`. */
   get(files: readonly FileId[], signal: AbortSignal): Promise<ProfileGetAnswer>;
   /** `shown` is another one. */
   changed(): void;
@@ -21,6 +23,16 @@ interface Common {
   readonly profile: ProfileGetAnswer;
 }
 
+/** Whether two profiles of a file list the same fields with the same shares. */
+export function isSameProfile(one: ProfileGetAnswer, other: ProfileGetAnswer): boolean {
+  if (one.sampled !== other.sampled || one.whole !== other.whole) return false;
+  if (one.fields.length !== other.fields.length) return false;
+  return one.fields.every(({ path, presence }, at) => {
+    const same = other.fields[at];
+    return same?.path === path && same.presence === presence;
+  });
+}
+
 export class CommonFields {
   readonly #host: FieldsHost;
   #files: readonly FileId[] = [];
@@ -30,6 +42,7 @@ export class CommonFields {
   #asked: AbortController | null = null;
   /** One of the files has another profile since the request was sent. */
   #isOld = false;
+  #refused: Text | null = null;
 
   constructor(host: FieldsHost) {
     this.#host = host;
@@ -37,8 +50,8 @@ export class CommonFields {
 
   /**
    * The newest fields that are known, with the files that they are of. After another choice these
-   * are the ones before, until the new ones are there. `null`: fewer than two files are in view, or
-   * nothing is known yet.
+   * are the ones before, until the program has answered. `null`: fewer than two files are in view,
+   * nothing is known yet, or the program has refused the fields of this choice.
    */
   get shown(): Common | null {
     return this.#shown;
@@ -59,6 +72,7 @@ export class CommonFields {
     const next = files.length > 1 ? files.slice(0, TALLY_FILES_MAX) : [];
     if (next.length === this.#files.length && next.every((file, at) => file === this.#files[at])) return;
     this.#files = next;
+    this.#refused = null;
     this.stop();
     if (next.length > 0) {
       this.#askSoon();
@@ -66,6 +80,11 @@ export class CommonFields {
       this.#shown = null;
       this.#host.changed();
     }
+  }
+
+  /** Why the program could give no fields of this choice when it was asked last. */
+  get refused(): Text | null {
+    return this.#refused;
   }
 
   /** `profile.ready` of a whole file: the common one can be another one, too. */
@@ -103,13 +122,21 @@ export class CommonFields {
     const asked = new AbortController();
     this.#asked = asked;
     this.#isOld = false;
-    // Without an answer the page goes on with what it has. What is wrong with a file, its row tells.
-    const profile = await this.#host.get(files, asked.signal).catch(() => null);
+    const profile = await this.#host.get(files, asked.signal).catch((error: RequestError) => error);
     if (this.#asked !== asked) return;
     this.#asked = null;
     if (this.#isOld) this.#askSoon();
-    if (!profile) return;
-    this.#shown = { files, profile };
+    if (profile instanceof Error) {
+      // Nobody has refused it: it is asked for again when the connection is back.
+      if (profile.code === 'disconnected') return;
+      // The page goes on with what it has of these files, but not with the fields of others:
+      // nothing would tell whose they are.
+      if (this.#shown?.files !== files) this.#shown = null;
+      this.#refused = profile.message;
+    } else {
+      this.#shown = { files, profile };
+      this.#refused = null;
+    }
     this.#host.changed();
   }
 }
