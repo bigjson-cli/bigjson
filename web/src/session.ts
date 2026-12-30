@@ -2799,8 +2799,11 @@ export class Session {
     const [id] = path;
     if (lost || id === undefined || file.info.kind !== 'json' || file.hasLabel([id])) return;
     if (this.client.state !== 'open') return;
+    const { readings } = file;
     const fields = { file: file.info.id, container: [] };
     const profile = await this.client.request('profile.get', fields).catch(() => null);
+    // What stands there now can have another name.
+    if (file.readings !== readings) return;
     const member = profile?.members?.find((member) => member.id === id);
     if (!member || file.hasLabel([id])) return;
     file.setLabel([id], member.key);

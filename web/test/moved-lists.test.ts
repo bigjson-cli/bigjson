@@ -255,3 +255,21 @@ it('a list without a name is given up', async () => {
   await until(() => notices.includes(records.partGone), 'the notice');
   expect((await shown()).crumbs).toEqual(['shop.json']);
 });
+
+it('a name that comes too late is given to no other list', async () => {
+  const { server, backend, session, file, id, shown } = await open();
+  const at = server.file(id).root.record(0).id;
+  // Of the list on the screen only the id is known, and its name is on its way.
+  const sent = backend.sent.length;
+  backend.keepsBack = (message) => 'members' in message;
+  session.zoomTo([at]);
+  await until(() => Boolean(session.place?.windows), 'the list');
+  expect(backend.sent.slice(sent).filter(({ op }) => op === 'profile.get')).toHaveLength(2);
+  server.rewrite(id, documentOf(TURNED));
+  await session.reload(file);
+  await shown();
+  backend.letIn();
+  await settle();
+  expect(server.file(id).root.record(0)).toMatchObject({ key: 'users', id: at });
+  expect(file.hasLabel([at])).toBe(false);
+});
