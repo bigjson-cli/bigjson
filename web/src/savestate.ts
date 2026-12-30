@@ -23,7 +23,8 @@ const isWhole = ({ path }: Place) => path.length === 0;
 const isMoved = (place: Place, isActive: boolean) => {
   const { anchor, query, fraction } = place;
   const isNarrow = isWhole(place) ? isActive && Boolean(place.filter?.text) : place.filter !== null;
-  return anchor !== null || isNarrow || query !== null || fraction !== 0 || joinsOf(place) !== null;
+  const { hadStage } = place as TabPlace;
+  return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
 };
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
@@ -35,7 +36,8 @@ function saved(place: Place, file: string, isActive: boolean): SessionPlace {
   const at = savedAnchor(anchor);
   return {
     ...{ file, container: path },
-    ...(filter?.text && (isActive || !isWhole(place)) && { filter: filter.text }),
+    // A stage that waits says which filter it is about: that of the files can change without it.
+    ...(filter?.text && (isActive || !isWhole(place) || stage !== null) && { filter: filter.text }),
     ...(filter?.search && !isWhole(place) && { search: filter.search }),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),

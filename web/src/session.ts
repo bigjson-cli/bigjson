@@ -1103,11 +1103,15 @@ export class Session {
     first: TabFile | null,
   ): void {
     const shown = saved?.view.active ?? first?.info.path ?? null;
-    // Only the file on the screen goes on in the stage that a session has shown. For the others
-    // their stages are in the tree, as before.
+    // The stage of a file waits as long as the files have the filter that it is about. An older
+    // bigjson names one for each file: there only the file on the screen goes on in it, and for the
+    // others their stages are in the tree.
+    const wanted = saved ? wantedOf(saved.view, shown).wanted : {};
+    const filter = (isAll ? wanted.filter : this.#scope.filter?.text) ?? '';
     for (const file of restored) {
       const root = file.knownPlace([]);
-      if (root && (file.info.path !== shown || !isAll)) root.joins = null;
+      const isNamed = saved?.view.wanted ? root?.joinsWith === filter : isAll && file.info.path === shown;
+      if (root && !isNamed) root.joins = null;
     }
     if (saved && restored.size > 0) {
       const { others } = wantedOf(saved.view, shown);
@@ -1115,7 +1119,7 @@ export class Session {
     }
     if (!isAll) return;
     this.#orphan = null;
-    this.#scope.restore(saved ? wantedOf(saved.view, shown).wanted : {});
+    this.#scope.restore(wanted);
     const chosen = new Set(saved?.view.chosen);
     const files = this.#files.filter(({ info }) => chosen.has(info.path)).map(({ info }) => info.id);
     const last = first?.info.id ?? null;
