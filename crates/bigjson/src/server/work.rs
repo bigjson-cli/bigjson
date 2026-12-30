@@ -769,8 +769,8 @@ mod tests {
             assert!(compiled.is_ok());
             let failure = soon("an error", work.compile("a ==".to_owned())).await;
             let failure = failure.err().expect("it is no condition");
-            assert_eq!(failure.code, ErrorCode::Filter);
-            assert!(failure.span.is_some());
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            assert!(failure.span().is_some());
 
             // All threads are taken, but not by the places that are counted.
             let (begun, mut names) = mpsc::unbounded_channel();

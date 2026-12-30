@@ -571,7 +571,7 @@ impl Files {
             return Err(failure);
         }
         if self.hub().switches() != switches {
-            let is_cut_off = failure.code == ErrorCode::Cancelled;
+            let is_cut_off = failure.code() == ErrorCode::Cancelled;
             return Err(if is_cut_off {
                 another_session()
             } else {
@@ -1720,7 +1720,7 @@ mod tests {
 
         let stopped = Cancel::new();
         stopped.cancel();
-        let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code);
+        let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code());
         let opened = files.add(&path, None, Origin::Named, &stopped).map(drop);
         assert_eq!(code(opened), Some(ErrorCode::Cancelled));
         assert!(files.list().is_empty());

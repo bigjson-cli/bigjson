@@ -1,7 +1,6 @@
 //! What the program does around the server: it prints, opens the browser, and
 //! ends on Ctrl+C.
 
-use std::fmt::Display;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -58,17 +57,17 @@ pub(super) fn run(mut options: Options) -> ExitCode {
 
     let folders = match Folders::find() {
         Ok(folders) => folders,
-        Err(failure) => return fail(&failure),
+        Err(failure) => return fail(failure.text()),
     };
     if options.clear_cache {
         let cleared = folders.clear_cache();
         let is_alone = options.sources.list.is_empty() && options.session.is_none();
         if is_alone && !options.sessions {
-            return cleared.map_or_else(|failure| fail(&failure), |()| ExitCode::SUCCESS);
+            return cleared.map_or_else(|failure| fail(failure.text()), |()| ExitCode::SUCCESS);
         }
         // The files can be opened all the same.
         if let Err(failure) = cleared {
-            complain(failure);
+            say_problem(failure.text());
         }
         options.clear_cache = false;
     }
@@ -76,14 +75,14 @@ pub(super) fn run(mut options: Options) -> ExitCode {
         let given = options.session_dir.as_deref();
         return match list_sessions(&folders, given) {
             Ok(lines) => {
-                let mut out = io::stdout().lock();
+                let mut out = io::stdout().lock(); // the sessions, one on a line
                 for line in lines {
                     // Written by hand: a closed output is no fault.
                     let _ = writeln!(out, "{}", printable(&line));
                 }
                 ExitCode::SUCCESS
             }
-            Err(error) => fail(&error),
+            Err(error) => fail(&error.text()),
         };
     }
     let runtime = match runtime() {
@@ -135,13 +134,17 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
         Ok(running) => running,
         Err(error) => {
             if let StartError::NoFileOpened(failures) = &error {
-                failures.iter().for_each(complain);
+                failures.iter().map(Failure::text).for_each(say_problem);
             }
-            complain(&error);
+            say_problem(&error.text());
             return ExitCode::from(error.exit_code());
         }
     };
-    running.failures().iter().for_each(complain);
+    running
+        .failures()
+        .iter()
+        .map(Failure::text)
+        .for_each(say_problem);
     if is_open_host {
         say_problem(&terminal::OPEN_TO_NETWORK);
     }
@@ -155,7 +158,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
                 match ending.hear(interrupt, begun.elapsed(), running.changes_at_risk()) {
                     Next::End => break,
                     Next::GoOn => {}
-                    Next::Ask(question) => speaker.say(for_terminal(&question)),
+                    Next::Ask(question) => speaker.say(question.for_terminal()),
                 }
             }
             notice = running.notice() => speaker.say(notice),
@@ -163,7 +166,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
     }
     let told = end(running).await;
     for failure in told {
-        speaker.say(failure.to_string());
+        speaker.say(failure.text().clone());
     }
     speaker.end().await;
     ExitCode::SUCCESS
@@ -189,23 +192,23 @@ async fn after_naming(mut look: impl FnMut() -> Left, most: Duration) {
 /// Prints about problems on a thread of its own. A terminal that takes nothing, or a pipe that
 /// nobody reads, must not keep the program from hearing the next interrupt.
 struct Speaker {
-    lines: mpsc::Sender<String>,
+    lines: mpsc::Sender<Text>,
     /// Ends when all of them are printed.
     has_ended: oneshot::Receiver<()>,
 }
 
 impl Speaker {
     fn start() -> Self {
-        let (lines, line) = mpsc::channel::<String>();
+        let (lines, line) = mpsc::channel::<Text>();
         let (ends, has_ended) = oneshot::channel::<()>();
         std::thread::spawn(move || {
-            line.iter().for_each(complain);
+            line.iter().for_each(|text| say_problem(&text));
             drop(ends);
         });
         Self { lines, has_ended }
     }
 
-    fn say(&self, line: String) {
+    fn say(&self, line: Text) {
         // The thread ends only with this.
         let _ = self.lines.send(line);
     }
@@ -323,7 +326,7 @@ fn of_files(
 
 fn announce(running: &Running, opens_browser: bool) {
     // Written by hand: a closed output is no reason to end.
-    let mut out = io::stdout().lock();
+    let mut out = io::stdout().lock(); // the links
     for url in running.urls() {
         let _ = writeln!(out, "{url}");
     }
@@ -385,25 +388,15 @@ fn log_to_terminal() {
         .try_init();
 }
 
-fn fail(reason: &impl Display) -> ExitCode {
-    complain(reason);
+fn fail(reason: &Text) -> ExitCode {
+    say_problem(reason);
     ExitCode::from(1)
 }
 
-/// Prints a line about a problem. A file name can hold control characters, which
-/// could change what the terminal shows.
-pub(crate) fn complain(text: impl Display) {
-    let _ = writeln!(io::stderr(), "{}", printable(&text.to_string()));
-}
-
-/// The door for a text of the catalogue, on standard error. `complain` is the old one.
+/// The door to the terminal: a line about a problem, on standard error. A file name can hold
+/// control characters, which could change what the terminal shows.
 pub(crate) fn say_problem(text: &Text) {
-    complain(for_terminal(text));
-}
-
-/// The signs that hold a name apart are for the page: `printable` would show them.
-fn for_terminal(text: &Text) -> String {
-    text.as_str().replace(['\u{2068}', '\u{2069}'], "")
+    let _ = writeln!(io::stderr(), "{}", printable(text.as_str()));
 }
 
 /// The text without what a terminal acts on, or what turns the direction of the text
@@ -572,7 +565,7 @@ pub(super) mod tests {
     /// What is asked, without the signs that a terminal would act on.
     fn asked(next: &Next) -> String {
         match next {
-            Next::Ask(question) => printable(&for_terminal(question)),
+            Next::Ask(question) => printable(question.for_terminal().as_str()),
             other => panic!("nothing is asked: {other:?}"),
         }
     }
@@ -844,11 +837,14 @@ pub(super) mod tests {
     fn a_name_held_apart_is_clean_in_the_terminal() {
         let name = "a\u{202e}b.json";
         let message = Text::data(format!("\u{2068}{name}\u{2069} was saved"));
-        let shown = printable(&for_terminal(&message));
+        let shown = printable(message.for_terminal().as_str());
         // What the name itself has is still shown as a sign that cannot act.
         assert_eq!(shown, "a\u{fffd}b.json was saved");
         let message = Text::data("\u{2068}a.json\u{2069} was saved");
-        assert_eq!(printable(&for_terminal(&message)), "a.json was saved");
+        assert_eq!(
+            printable(message.for_terminal().as_str()),
+            "a.json was saved"
+        );
     }
 
     #[test]

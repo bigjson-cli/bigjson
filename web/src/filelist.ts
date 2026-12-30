@@ -10,8 +10,8 @@ import {
   touched,
   viewRange,
 } from './chosen.ts';
-import { icon } from './dom.ts';
-import { h, openMenu, type StrictItem, say, sayAs } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
+import { type MenuItem, openMenu } from './layers.ts';
 import type { FileId } from './protocol/index.ts';
 import type { Says } from './tallies.ts';
 import { data, type Text } from './text.ts';
@@ -51,7 +51,7 @@ export interface MissingOne {
   readonly reason: Text;
 }
 
-type Items = (StrictItem | '-')[];
+type Items = (MenuItem | '-')[];
 
 export interface FileListHost {
   readonly files: readonly ListedFile[];

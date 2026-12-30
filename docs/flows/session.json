@@ -30,7 +30,7 @@
     {"id": "delete", "name": "Delete it?", "types": ["session", "index"], "actor": "person", "decision": true, "detail": "Its filters, indexes and copies go, no file of the user", "transitions": ["sessions:T-17"], "picture": "session-delete.png"},
     {"id": "gone", "name": "Deleted", "types": ["session"], "actor": "system", "detail": "Nothing of it is left in the list", "transitions": ["sessions:T-18"], "picture": "session-deleted.png"},
     {"id": "ask-end", "name": "Is something not saved?", "types": ["session", "file"], "actor": "command line", "decision": true, "detail": "Ctrl+C asks in the terminal before changes are lost", "transitions": ["sessions:T-9"], "no_shot": "only the terminal is there"},
-    {"id": "ended", "name": "@banners.stopped", "types": ["session"], "actor": "system", "detail": "The page has the command for the next start", "transitions": ["sessions:T-9", "sessions:T-10"], "picture": "session-ended.png"}
+    {"id": "ended", "name": "@terminal.server_stopped", "types": ["session"], "actor": "system", "detail": "The page has the command for the next start", "transitions": ["sessions:T-9", "sessions:T-10"], "picture": "session-ended.png"}
   ],
   "edges": [
     {"from": "start", "to": "no-session", "label": "Without --session"},
@@ -50,7 +50,7 @@
     {"from": "ask-pipe", "to": "open", "label": "@session_dialogs.save_without"},
     {"from": "ask-pipe", "to": "no-session", "label": "Cancel, without a session"},
     {"from": "ask-pipe", "to": "open", "label": "Cancel, in a session"},
-    {"from": "free", "to": "can-open", "label": "@storage.open_session"},
+    {"from": "free", "to": "can-open", "label": "@common.open"},
     {"from": "free", "to": "delete", "label": "@common.do_delete"},
     {"from": "free", "to": "elsewhere", "label": "Another bigjson opens it"},
     {"from": "free", "to": "damaged", "label": "Its state is damaged"},

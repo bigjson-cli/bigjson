@@ -37,9 +37,6 @@ export const freed = (size: number): Text => made(`Freed ${formatBytes(size)}`);
 /** label: In {path} */
 export const inFolder = (path: string): Text => made(`In ${path}`);
 
-/** action: Open */
-export const openSession: Text = /* @__PURE__ */ made(`Open`);
-
 /** label: Copies {size} */
 export const rowCopies = (size: string): Text => made(`Copies ${size}`);
 

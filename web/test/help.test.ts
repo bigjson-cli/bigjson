@@ -3,6 +3,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
+import * as common from '../src/texts/common.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as pending from '../src/texts/pending.ts';
 import { closePages, openPage, press } from './panels-page.ts';
@@ -66,7 +67,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['↓', helpDialog.openCompletion],
       ['Ctrl Space', helpDialog.openCompletion],
       ['↑ ↓ Enter', helpDialog.moveInCompletions],
-      [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
+      [helpDialog.shiftClick, helpDialog.addWithAnd],
       ['↑ ↓', helpDialog.previousNextLine],
       ['Space', helpDialog.pageDown],
       ['PgUp PgDn', helpDialog.pageUpDown],
@@ -106,7 +107,7 @@ it('the shortcuts dialog lists what works', async () => {
     ['Ctrl Z', pending.undo],
     ['Ctrl Shift Z', pending.redo],
     ['Ctrl Y', pending.redo],
-    ['Ctrl S', pending.save],
+    ['Ctrl S', common.save],
   ]);
 });
 

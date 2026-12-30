@@ -47,16 +47,6 @@ text = "{step:text}, nothing is pending"
 kind = "action"
 text = "Discard all"
 
-[stop_saving]
-kind = "action"
-where = "in place of `Discard all` while a save runs"
-text = "Stop"
-
-[save]
-kind = "action"
-where = "with its key behind it"
-text = "Save"
-
 [has_changes]
 kind = "hint"
 where = "the dot at a file in the sidebar"
@@ -132,16 +122,6 @@ text = "Show older"
 kind = "notification"
 where = "after a click on a change whose record is not in the list"
 text = "This record is gone, or it does not match the filter"
-
-[record]
-kind = "label"
-where = "the title of a change in the drawer, up to the `·`"
-text = "Record {number:number}"
-
-[record_somewhere]
-kind = "label"
-where = "the same, when the number of the record is not known"
-text = "Record"
 
 [new_record_after]
 kind = "label"

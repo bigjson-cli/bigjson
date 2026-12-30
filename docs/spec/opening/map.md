@@ -94,7 +94,7 @@ upload | "The connection was lost during the copy" | text copies.connection_lost
 upload | "The connection to bigjson was lost during the copy" | text dropping.connection_lost
 upload | "bigjson refused the copy (status {status:plain})" | text dropping.refused
 write_failed | "The piped data cannot be copied: {error:system}" | text copies.stdin_not_stored
-write_failed | "bigjson has stopped" | text copies.stopped
+write_failed | "bigjson has stopped" | text exporting.stopped
 write_failed | "The session cannot be saved: {reason:system}" | text sessions.not_saved
 no_space | "There is not enough space to copy the piped data" | text copies.no_space_for_stdin
 read_failed | "The piped data cannot be read: {error:system}" | text copies.stdin_unreadable

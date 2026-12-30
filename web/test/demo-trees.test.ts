@@ -4,6 +4,7 @@ import { Refusal } from '../src/demo/handler.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { conditionOf } from '../src/demo/stages.ts';
 import type { SessionPlace, SessionStage } from '../src/protocol/index.ts';
+import { data } from '../src/text.ts';
 import * as filters from '../src/texts/filters.ts';
 import { connect } from './connect.ts';
 import { fileOf } from './view.ts';
@@ -23,7 +24,7 @@ it('a refusal names its link', async () => {
   const fields = { file: 1, container: [], spec: { mode: 'filter' as const, text: 'n == 1' } };
   for (const link of [0, undefined]) {
     vi.spyOn(server.fields, 'forFilter').mockImplementation(() => {
-      throw new Refusal('filter', 'No.', { start: 1, end: 2 }, link);
+      throw new Refusal('filter', data('No.'), { start: 1, end: 2 }, link);
     });
     const error = await ask('view.open', fields).then(
       () => null,

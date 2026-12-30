@@ -217,7 +217,7 @@ g3 * internal | the secret of the user can be read, or made | secret | text term
 g4 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g5 * exists | no session has this name, in any case of the letters | SessionInfo.name | text sessions.name_taken | fn saved_sessions::SavedSessions::check_free
 g6 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
-g7 * busy | no piped data is still arriving, or the user has said yes | the copy of standard input | text sessions.data_still_coming page session_dialogs.pipe_question | fn files::switch::Files::make_from_open; files::switch::Files::may_lose; files::switch::loss::Loss::question
+g7 * busy | no piped data is still arriving, or the user has said yes | the copy of standard input | text sessions.data_still_coming | fn files::switch::Files::make_from_open; files::switch::Files::may_lose; files::switch::loss::Loss::question
 g8 * unsaved | the session that is open can be written, or the user has said yes | state | text sessions.unsaved_switch; sessions.and_unsaved page session_dialogs.not_savable | fn files::switch::Files::may_lose; files::switch::Files::unsaved; files::switch::loss::Loss::question
 g9 * write_failed | the new session has a folder for copies, when there is a copy to be copied | copies | text sessions.no_folder_for_copies | fn files::switch::Making::copy
 g10 * no_space | the disk has room for the copies | copies | text copies.no_space_for_copies | fn browse::upload::copy_into
@@ -281,7 +281,7 @@ fn: session::switch::open; saved_sessions::SavedSessions::open; files::switch::F
 read: session.list [id, name, state]
 look: the word in the row of the session
 g1 * page | the row is not one that is open elsewhere | SessionInfo.state | text session_dialogs.state_elsewhere | fn sessionspanel#canOpen
-g2 * page | the row is not one that cannot be read | SessionInfo.state | text session_dialogs.state_damaged | fn sessionspanel#canOpen
+g2 * page | the row is not one that cannot be read | SessionInfo.state | text sessions.word_damaged | fn sessionspanel#canOpen
 g3 * page | this tab does not wait for the same session already | - | text - | fn sessionspanel#switchTo
 g4 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g5 * not_found | the session is still there | SessionInfo.id | text sessions.no_such_session | fn saved_sessions::SavedSessions::session_folder

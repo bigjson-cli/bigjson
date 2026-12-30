@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use bigjson_text::{filter_bar, filters};
+use bigjson_text::{filter_bar, filter_syntax, filters};
 
 use super::inside::Looks;
 use super::lexer::{
@@ -1361,7 +1361,7 @@ fn meta_detail(field: MetaField) -> &'static str {
 
 fn operator_detail(operator: &str) -> &'static str {
     match operator {
-        "==" => filter_bar::EQUALS.as_str(),
+        "==" => filter_syntax::WORD_EQUAL.as_str(),
         "!=" => filters::OP_IS_NOT.as_str(),
         ">" => filters::OP_GREATER.as_str(),
         ">=" => filters::OP_AT_LEAST.as_str(),

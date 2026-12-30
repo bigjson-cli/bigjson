@@ -48,9 +48,6 @@ export const dropToOpen: Text = /* @__PURE__ */ made(`Drop to open`);
 /** title: Fields */
 export const fields: Text = /* @__PURE__ */ made(`Fields`);
 
-/** title: Files */
-export const files: Text = /* @__PURE__ */ made(`Files`);
-
 /** reader: Filter */
 export const filter: Text = /* @__PURE__ */ made(`Filter`);
 

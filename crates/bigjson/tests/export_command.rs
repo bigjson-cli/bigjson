@@ -19,7 +19,7 @@ use bigjson_core::limits::{QUERY_MAX_BYTES, SAMPLE_MAX_RECORDS};
 use bigjson_text::copies;
 #[cfg(target_os = "linux")]
 use bigjson_text::terminal;
-use bigjson_text::{export_dialog, exporting, files, filters, json, paths, saving};
+use bigjson_text::{export_dialog, exporting, files, filter_bar, filters, json, paths, saving};
 use serde_json::json;
 use support::PATIENCE;
 use support::program::Program;
@@ -467,10 +467,10 @@ fn what_is_wrong_is_told_with_its_place() {
                    Write a query that ends in {…} with fixed names.";
     let unknown = format!("--query: {unknown}");
     let look_around = format!("--filter: {}", filters::LOOK_AROUND);
-    let look_around = exporting::at_place(11, 1, look_around);
+    let look_around = filter_bar::at_line_column(11, 1, look_around);
     let not_json = |column| {
         let message = format!("--missing: {}", export_dialog::NOT_JSON);
-        exporting::at_place(column, 1, message)
+        filter_bar::at_line_column(column, 1, message)
     };
     for (args, message) in [
         (
