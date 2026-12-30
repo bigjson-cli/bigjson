@@ -68,10 +68,12 @@ export interface Crumb {
   path: ContainerPath;
 }
 
-/** The condition of the view on screen: the text of the bar, and the stage below which it is. */
+/** What narrows the view on screen: the filter, the search, and the stage below which it is. */
 export interface AppliedFilter {
-  /** What was applied in the bar, trimmed. Empty: only the stage counts. */
+  /** What was applied in the bar, trimmed. Empty: only the search and the stage count. */
   readonly text: string;
+  /** The search, as it was typed. Absent: none. */
+  readonly search?: string;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
   readonly unindexed: readonly string[];
@@ -116,6 +118,8 @@ export interface Place {
   readonly stage: Shown;
   /** The stage whose filter stands in the bar. It is `stage` then. */
   readonly editing: StageId | null;
+  /** What stands in the search field. It is applied 300 ms after the last key. */
+  readonly search: string;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
   /** What stands in the query field of the export. It stays with the container. */
@@ -258,6 +262,26 @@ interface Asked {
   readonly stage: Shown;
 }
 
+/** A view that is on its way. */
+export interface Opening extends Asked {
+  /** The line that is to keep its place, for "Show in context". */
+  readonly held?: LineRef;
+  /** What stood in the bar when it was asked for, and how often that had been written. */
+  readonly bar: { readonly draft: string; readonly writes: number };
+  /** Whether it is there in the end. */
+  isOpen: Promise<boolean>;
+  /** A key in the search has made it old: the view that goes on with its filter. */
+  next: Promise<boolean> | null;
+}
+
+/** A key in the search: it waits for the next one. */
+export interface Pause {
+  timer: ReturnType<typeof setTimeout>;
+  /** Whether the view that ends the pause is there in the end. */
+  readonly isOpen: Promise<boolean>;
+  end(isOpen: Promise<boolean> | boolean): void;
+}
+
 /** `Place`, with what only the session needs. */
 export class TabPlace implements Place {
   readonly file: TabFile;
@@ -295,6 +319,9 @@ export class TabPlace implements Place {
   readonly left = new Map<Shown, Left>();
   /** The records of stages that were counted to the end. */
   readonly stageCounts = new Map<StageId, number>();
+  search = '';
+  /** `null`: the search in the field is applied, or on its way. */
+  pause: Pause | null = null;
   draft = '';
   queryDraft = '';
   query: string | null = null;
@@ -312,7 +339,7 @@ export class TabPlace implements Place {
    * The view that is being opened: what narrows it, and its stage. An answer to an older request
    * is dropped.
    */
-  opening: Asked | null = null;
+  opening: Opening | null = null;
   /** The last view that was let go: the server can still speak of it after a save. */
   #before: Told | null = null;
   /** The newest request for the profile. */
@@ -341,7 +368,12 @@ export class TabPlace implements Place {
 
   /** What narrows the records on the screen. Its stage is `stage`. */
   get applied(): Wanted {
-    return { ...NOTHING, filter: this.filter?.text ?? '' };
+    return { ...NOTHING, search: this.filter?.search ?? '', filter: this.filter?.text ?? '' };
+  }
+
+  /** The same with what stands in the search field: what the next view shows. */
+  get wanted(): Wanted {
+    return { ...this.applied, search: this.search };
   }
 
   get isDraft(): boolean {
@@ -643,7 +675,8 @@ export class TabFile implements FileTab {
     this.restored = restored;
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
-    for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
+    for (const one of places.toReversed()) {
+      const { container, filter, search, query, anchor, fraction, stages = [], stage } = one;
       const place = this.placeAt(container, depth);
       this.place = place;
       place.outline = stages.some(({ text }) => text === '') ? stages : null;
@@ -653,8 +686,11 @@ export class TabFile implements FileTab {
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }
-      const isFiltered = Boolean(filter) || place.stage !== null;
-      place.filter = isFiltered ? { text: filter ?? '', highlights: [], unindexed: [] } : null;
+      const isFiltered = Boolean(filter) || Boolean(search?.trim()) || place.stage !== null;
+      place.filter = isFiltered
+        ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }
+        : null;
+      place.search = search ?? '';
       place.draft = filter ?? '';
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

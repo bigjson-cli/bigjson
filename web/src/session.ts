@@ -4,7 +4,15 @@ import { type ChangeHost, Changes } from './changes.ts';
 import { type Client, RequestError } from './client.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
-import { type FileTab, type LineRef, type Place, TabFile, type TabPlace } from './files.ts';
+import {
+  type FileTab,
+  type LineRef,
+  type Opening,
+  type Pause,
+  type Place,
+  TabFile,
+  type TabPlace,
+} from './files.ts';
 import { keyOf } from './folds.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
 import { pathInside } from './paths.ts';
@@ -84,13 +92,8 @@ export type Topic =
   /** The indexes of the container on the screen. */
   | 'indexes';
 
-/** How a view is opened, when it is not only for another text in the bar. */
-interface Opening {
-  /** A line that keeps its place on the screen. */
-  held?: LineRef;
-  /** Goes to this stage. */
-  stage?: Shown;
-}
+/** How a view is opened, when it is not only for another search or filter. `stage`: goes there. */
+type To = Partial<Pick<Opening, 'held' | 'stage' | 'bar'>>;
 
 /**
  * For what would lose pending changes. The server refuses it with `busy` as long as the user was
@@ -154,6 +157,8 @@ const OPEN_VIEWS = 4;
 /** The page becoming visible and getting the focus are one event within this many milliseconds. */
 const FOCUS_PAUSE = 1_000;
 
+/** The search is applied so long after the last key. */
+const SEARCH_PAUSE = 300;
 /** After so long without a view the page says why. */
 const SLOW_OPENING = 1_000;
 /** A change of the stages is work of the user, and rare. It waits no longer than this for one before it. */
@@ -169,6 +174,10 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
  * come for so many milliseconds, none will.
  */
 const EVENT_PATIENCE = 5_000;
+
+/** Whether the view of a place has the search of its field. Blanks alone are none. */
+const isSearchApplied = ({ search, applied }: TabPlace): boolean =>
+  search === applied.search || (!search.trim() && !applied.search);
 
 /** The records of a stage that pass a spec: a chain with the links of the spec first. */
 function belowStage(spec: ViewSpec | null, chain: readonly StageFilter[]): ViewSpec | null {
@@ -376,7 +385,7 @@ export class Session {
         if (stage === place.stage) return this.#open(place, undefined, { stage });
         // A filter on its way was for the stage that is left: nobody misses it.
         this.#wishes.delete(place);
-        return this.#open(place, NOTHING, { stage });
+        return this.#open(place, { ...NOTHING, search: place.search }, { stage });
       },
       enterFilter: (text) => this.enterFilter(text),
       changed: (place) => {
@@ -1004,6 +1013,7 @@ export class Session {
           place.file.info.path,
           place.path,
           place.filter?.text,
+          place.filter?.search,
           place.anchor,
           place.stage,
           place.stageChanges,
@@ -1144,7 +1154,8 @@ export class Session {
     // enough, only the whole file can tell: this comes many times in a second.
     const isReached = !place.wasReached && Number(place.path[0]) < bytes;
     if (indexed < 1 && !isReached) return;
-    const { wanted, stage } = place.waiting;
+    const { stage } = place.waiting;
+    const wanted = { ...place.waiting.wanted, search: place.search };
     place.waiting = null;
     place.wasReached = true;
     void this.#open(place, wanted, { stage });
@@ -1298,24 +1309,44 @@ export class Session {
 
   /**
    * Opens a view of a place, in which the records of its stage are that pass all of `wanted`.
-   * The view of before stays until then. `false` when it was refused, has
-   * failed, or another view was asked for.
+   * The view of before stays until then. `false` when it was refused, has failed, or another
+   * view was asked for. After a key in the search it is the next view that counts.
    */
-  async #open(place: TabPlace, wanted = place.applied, to: Opening = {}): Promise<boolean> {
+  #open(place: TabPlace, wanted = place.wanted, to: To = {}): Promise<boolean> {
+    const { limits } = this.client.hello ?? {};
+    // Done when the connection is back.
+    if (this.client.state !== 'open' || !limits) return Promise.resolve(false);
+    // It has the search of now, or ends it: nothing is left to wait for.
+    const { pause } = place;
+    clearTimeout(pause?.timer);
+    place.pause = null;
     const { held, stage = place.stage } = to;
-    const { client } = this;
-    const { limits } = client.hello ?? {};
-    if (client.state !== 'open' || !limits) return false; // done when the connection is back
-    const request = { wanted, stage };
+    const request: Opening = {
+      ...{ wanted, stage, isOpen: Promise.resolve(false), next: null },
+      ...(held && { held }),
+      bar: to.bar ?? { draft: place.draft, writes: held ? this.stages.writesTo(place) : 0 },
+    };
     place.opening = request;
     place.failed = null;
-    const { draft } = place;
+    request.isOpen = this.#opened(place, request, limits);
+    pause?.end(request.isOpen);
+    return request.isOpen;
+  }
+
+  async #opened(place: TabPlace, request: Opening, limits: Limits): Promise<boolean> {
+    const { client } = this;
+    const { wanted, stage, held } = request;
     /** "Show in context" empties the bar, and has to know whether somebody has typed since. */
-    const writes = held && this.stages.writesTo(place);
+    const { draft, writes } = request.bar;
     // The bar says that the filter is being applied: this can take seconds.
     if (place === this.#place) this.emit('filter');
     const { info } = place.file;
-    const isWanted = () => place.opening === request;
+    const isWanted = () => place.opening === request && !place.pause;
+    /** A key in the search has made it old, or the user has gone on in another way. */
+    const isOpenLater = () => {
+      const isPaused = place.opening === request && place.pause;
+      return request.next ?? (isPaused ? isPaused.isOpen : false);
+    };
     // The server reads the file up to a list deep in it, which can take long.
     const slow = setTimeout(() => {
       if (isWanted() && !place.windows && place === this.#place && place.path.length > 0) {
@@ -1326,7 +1357,7 @@ export class Session {
       const isThere = await this.#fetchStages(place, wanted, isWanted);
       if (!isThere) {
         clearTimeout(slow);
-        return false;
+        return isOpenLater();
       }
     }
     if (stage !== null && !place.stages.some(({ id }) => id === stage)) {
@@ -1334,7 +1365,7 @@ export class Session {
       // the text was a filter in it: it stays in the bar, and the user is told of the stage.
       clearTimeout(slow);
       this.#wishes.delete(place);
-      await this.#open(place, NOTHING, { stage: place.stage });
+      await this.#open(place, { ...NOTHING, search: place.search }, { stage: place.stage });
       return false;
     }
     const spec = belowStage(specOf(wanted), chainOf(place.stages, stage));
@@ -1350,18 +1381,18 @@ export class Session {
       return null;
     });
     clearTimeout(slow);
-    if (!opened) return false;
+    if (!opened) return isOpenLater();
     const { view, stopCount, early } = opened;
     if (!isWanted()) {
       client.request('view.close', { view: view.id }).catch(nothing);
-      return false;
+      return isOpenLater();
     }
     const fraction = stage === place.stage ? place.fraction : (place.left.get(stage)?.fraction ?? 0);
     const windows = this.#windowsOf(place, view, limits, isFiltered, fraction);
     const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
     if (!isWanted() || client.state !== 'open') {
       windows.close();
-      return false;
+      return isOpenLater();
     }
     const isFirst = place.windows === null;
     place.opening = null;
@@ -1379,12 +1410,18 @@ export class Session {
       place.draft = isTyped || typed !== draft ? typed : wanted.filter;
     }
     place.filter = isFiltered
-      ? { text: wanted.filter, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
+      ? {
+          text: wanted.filter,
+          ...(wanted.search.trim() && { search: wanted.search }),
+          ...{ highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] },
+        }
       : null;
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
     if (place.count) this.stages.counted(place);
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
+    // It ends the search too. After a key in it this view would not be here.
+    if (held) place.search = wanted.search;
     // "Show in context" removes the draft too, but not what was typed since the call.
     if (held && !isTyped) {
       place.draft = '';
@@ -1511,7 +1548,9 @@ export class Session {
             ? { message, start: before + span.start, end: before + span.end }
             : { message };
         }
-        if (!place.windows) void this.#open(place);
+        // The search that came with it is not refused.
+        const isSearchLost = place.filter?.text !== text && !isSearchApplied(place);
+        if (!place.windows || isSearchLost) void this.#open(place);
       } else if (!place.windows) {
         place.failed = error;
         if (isOnScreen) {
@@ -1612,25 +1651,89 @@ export class Session {
     }
     this.draftFilter(text);
     place.refused = null;
-    const wanted = { ...place.applied, filter: text.trim() };
+    const wanted = { ...place.wanted, filter: text.trim() };
     const wish = Symbol('filter');
     this.#wishes.set(place, wish);
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
-    const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
-    const isSame = isWhole && stage === place.stage && keyOfWanted(wanted) === keyOfWanted(place.applied);
-    // Records that were changed since stay listed until the filter is applied again: now.
-    const { windows, filter, file } = place;
-    const hasKept =
-      filter !== null && windows !== null && file.pending.rev > (this.#openedAt.get(windows) ?? 0);
-    if (isSame && !hasKept) {
+    if (this.#isShown(place, wanted, stage)) {
       place.opening = null; // a view that is on its way is not wanted any more
-    } else if (!(await this.#open(place, wanted, { stage }))) {
+    } else if (!(await this.#open(place, wanted, { stage })) || place.applied.filter !== wanted.filter) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
     if (wanted.filter) this.#remember('filter', wanted.filter);
     return true;
+  }
+
+  /** Whether the view of a place shows just this, whole and as the records are now. */
+  #isShown(place: TabPlace, wanted: Wanted, stage: Shown): boolean {
+    const { windows, filter, file } = place;
+    if (!windows || place.isBroken || place.count?.cancelled || stage !== place.stage) return false;
+    // Records that were changed since stay listed until the filter is applied again: now.
+    const hasKept = filter !== null && file.pending.rev > (this.#openedAt.get(windows) ?? 0);
+    return !hasKept && keyOfWanted(wanted) === keyOfWanted(place.applied);
+  }
+
+  /**
+   * What stands in the search field. It is applied 300 ms after the last key, or with `isNow` at
+   * once; an empty one removes the search. `true` when it was applied, `false` also when another
+   * text came after it. The filter stays, and the top record as with a filter. A key ends a view
+   * that is on its way: the one of this search has its filter.
+   */
+  async setSearch(text: string, { isNow = false } = {}): Promise<boolean> {
+    this.#moved();
+    const place = this.#place;
+    if (!place) return false;
+    const isKey = text !== place.search;
+    place.search = text;
+    if (isNow) this.#search(place);
+    else if (isKey) this.#pause(place);
+    if (isKey) this.emit('filter');
+    while (place.search === text) {
+      const isOpen = place.pause?.isOpen ?? place.opening?.isOpen;
+      if (!isOpen) return isSearchApplied(place);
+      await isOpen;
+    }
+    return false;
+  }
+
+  /** Waits for the next key. */
+  #pause(place: TabPlace): void {
+    const timer = setTimeout(() => this.#search(place), SEARCH_PAUSE);
+    if (place.pause) {
+      clearTimeout(place.pause.timer);
+      place.pause.timer = timer;
+      return;
+    }
+    let end: Pause['end'] = nothing;
+    const isOpen = new Promise<boolean>((resolve) => {
+      end = resolve;
+    });
+    place.pause = { timer, isOpen, end };
+  }
+
+  /** Applies the search of a place, with the filter and the stage that are there or on their way. */
+  #search(place: TabPlace): void {
+    const { pause, opening: before, file, path } = place;
+    const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
+    const { stage } = before ?? place;
+    const isHere = this.#fileOf(file.info.id) === file && file.knownPlace(path) === place;
+    // One without a view is opened with its search when somebody looks at it.
+    const isSeen = before !== null || place.windows !== null || place === this.#place;
+    const isShown = this.#isShown(place, wanted, stage);
+    if (isHere && isSeen && !isShown) {
+      const isOpen = this.#open(place, wanted, before ?? {});
+      if (before) before.next = isOpen;
+      if (place.pause !== pause) return;
+    } else if (before) {
+      before.next = Promise.resolve(isShown);
+      place.opening = null;
+      if (place === this.#place) this.emit('filter');
+    }
+    clearTimeout(pause?.timer);
+    place.pause = null;
+    pause?.end(isSearchApplied(place));
   }
 
   /** Puts an applied filter, or a query that was exported, into its history. */
@@ -1671,7 +1774,7 @@ export class Session {
     this.#wishes.delete(place);
     place.opening = null;
     // Before the first view there is nothing to stay with, so it is asked for again.
-    if (place.windows) this.emit('filter');
+    if (place.windows && (place.pause || isSearchApplied(place))) this.emit('filter');
     else void this.#open(place);
   }
 
@@ -1702,17 +1805,18 @@ export class Session {
   }
 
   /**
-   * Removes the filter and keeps the record of this line where it is on the screen. With an
-   * empty bar it shows the record in the stage above.
+   * Removes the search and the filter, and keeps the record of this line where it is on the
+   * screen. Without both it shows the record in the stage above.
    */
   async showInContext(line: LineRef): Promise<void> {
     this.#moved();
     const place = this.#place;
     if (!place?.filter) return;
     this.#wishes.delete(place);
-    // Without a filter in the bar it is the stage that hides the neighbours.
+    const { text, search } = place.filter;
+    // Without a search and a filter it is the stage that hides the neighbours.
     const above = place.stages.find(({ id }) => id === place.stage)?.parent ?? null;
-    await this.#open(place, NOTHING, { held: line, ...(place.filter.text === '' && { stage: above }) });
+    await this.#open(place, NOTHING, { held: line, ...(!text && !search && { stage: above }) });
   }
 
   /** Stops the count of the view, and with it what still searches for its records. */
