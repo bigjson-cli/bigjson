@@ -104,14 +104,6 @@ text = "Bind this address instead of 127.0.0.1. Anyone on the network who has th
 kind = "help"
 text = "Do not open the browser"
 
-[help_read_only]
-kind = "help"
-text = "Never write to your files. An export can only be downloaded"
-
-[help_root]
-kind = "help"
-text = "Limit file access to this folder. Can be given more than once"
-
 [help_kind_of_files]
 kind = "help"
 text = "Read the given files as this format"
@@ -244,11 +236,6 @@ text = "a text that begins with - is joined to its option: {option}='…'"
 kind = "error"
 code = "internal"
 text = "This version of bigjson cannot do this yet"
-
-[read_only]
-kind = "error"
-code = "read_only"
-text = "bigjson was started with --read-only, so nothing can be changed"
 
 [message_unreadable]
 kind = "error"

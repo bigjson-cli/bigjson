@@ -368,7 +368,7 @@ it('who has gone to another file meanwhile stays there', async () => {
 });
 
 it('a file with changes has a dot', async () => {
-  const { backend, session } = await openPage({ samples: many(2) });
+  const { backend } = await openPage({ samples: many(2) });
   const dots = () =>
     [...$('files').querySelectorAll<HTMLElement>('.file .changed')].map(
       ({ hidden, title }) => !hidden && title,
@@ -377,10 +377,6 @@ it('a file with changes has a dot', async () => {
   pushed(backend, 2, 3);
   expect(dots()).toEqual([false, pending.hasChanges]);
   pushed(backend, 2, 0, 4);
-  expect(dots()).toEqual([false, false]);
-  pushed(backend, 2, 1, 5);
-  Object.assign(session.client.hello as object, { readOnly: true });
-  session.emit('files');
   expect(dots()).toEqual([false, false]);
 });
 

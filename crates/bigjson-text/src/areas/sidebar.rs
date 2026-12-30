@@ -131,9 +131,6 @@ pub static OTHER_STAYS: Text = Text::fixed("The other file stays on the disk as 
 /// hint: The other files stay on the disk as they are
 pub static OTHERS_STAY: Text = Text::fixed("The other files stay on the disk as they are");
 
-/// status: Outside the folders of --root
-pub static OUTSIDE_ROOT: Text = Text::fixed("Outside the folders of --root");
-
 /// hint: Only a part of the fields is listed
 pub static PARTLY: Text = Text::fixed("Only a part of the fields is listed");
 

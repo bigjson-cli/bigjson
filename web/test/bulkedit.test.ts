@@ -35,28 +35,15 @@ interface Options {
   /** Files besides the first one. */
   others?: SampleFile[];
   filter?: string;
-  isReadOnly?: boolean;
   /** The count is told by the test. */
   isCounting?: boolean;
 }
 
 async function page(options: Options = {}) {
-  const { records, filter = 'n >= 0', isReadOnly, isCounting } = options;
+  const { records, filter = 'n >= 0', isCounting } = options;
   const file = options.file ?? lines(records);
   const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
-  const made = await openPage({ samples: [file, ...(options.others ?? [])], ...filtering }, (backend) => {
-    if (!isReadOnly) return;
-    const { connect: opened } = backend;
-    backend.connect = () => {
-      const transport = opened.call(backend);
-      const { onMessage } = transport;
-      transport.onMessage = (listener) =>
-        onMessage.call(transport, (message) =>
-          listener('limits' in message ? { ...message, readOnly: true } : message),
-        );
-      return transport;
-    };
-  });
+  const made = await openPage({ samples: [file, ...(options.others ?? [])], ...filtering });
   const { backend, session } = made;
   if (filter) await session.setFilter(filter);
   const count = (facts: Partial<ViewCount>) => {
@@ -137,7 +124,9 @@ it('the menu opens each of the four, after a search too', async () => {
 });
 
 it('nothing opens where nothing may be edited', async () => {
-  const of = await page({ isReadOnly: true });
+  const of = await page();
+  vi.spyOn(of.session, 'canEdit', 'get').mockReturnValue(false);
+  of.session.emit('changes');
   expect(() => menuEntry('Bulk edit')).toThrow();
   mountBulkEdit(of.session).open('set');
   expect(of.dialog()).toBeNull();

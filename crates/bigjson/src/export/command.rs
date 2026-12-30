@@ -447,7 +447,7 @@ async fn export(
     }
 
     let folders = Folders::find()?;
-    let access = Access::new(&[], &folders)?;
+    let access = Access::new(&folders);
     let hooks = Hooks {
         // Nobody has to be told while the file changes: see `is_unchanged`.
         no_watcher: true,
@@ -1041,7 +1041,7 @@ mod tests {
         let target = folder.path().join("b.jsonl");
         fs::write(&target, "old").expect("a file");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()

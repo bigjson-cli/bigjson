@@ -421,8 +421,8 @@ export type Empty = Record<symbol, never>;
  * - `exists`: the target of an export or of Save as exists.
  * - `upload`: an upload failed.
  * - `internal`: something went wrong inside bigjson.
- * - `outside_root`: the path is outside the folders given with `--root`.
- * - `read_only`: bigjson was started with `--read-only`.
+ * - `outside_root`: a file of a session is not opened, because somebody else made the
+ *   session, or because a link leads out of the project.
  * - `saving`: the file is being saved.
  * - `bad_request`: the message cannot be read, its `op` is not known, or a field
  *   is missing or has the wrong type. A fault of the page, not of the user. If
@@ -444,7 +444,7 @@ export type Empty = Record<symbol, never>;
  *   The answer that asks for `force`, as `busy` does.
  * - `stage_refused`: a stage cannot be added or changed, or is no longer there.
  */
-export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "query" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "read_only" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused" | "stage_refused" | "change_refused" | "unsaved";
+export type ErrorCode = "not_found" | "no_permission" | "is_folder" | "encoding" | "bad_id" | "container_gone" | "filter" | "regex" | "query" | "schema" | "schema_ref" | "counting" | "too_large" | "changed" | "no_space" | "cannot_replace" | "locked" | "write_failed" | "exists" | "upload" | "internal" | "outside_root" | "saving" | "bad_request" | "not_open" | "read_failed" | "cancelled" | "session_busy" | "session_damaged" | "no_session" | "busy" | "bad_name" | "index_refused" | "stage_refused" | "change_refused" | "unsaved";
 
 /**
  * `error`: a request failed, or something went wrong by itself. Phase 1.
@@ -923,15 +923,7 @@ version: string,
 /**
  * A random name for this run of the server.
  */
-run: string, 
-/**
- * Started with `--read-only`.
- */
-readOnly: boolean, 
-/**
- * The folders given with `--root`. Empty when there is no such limit.
- */
-roots: Array<string>, limits: Limits, 
+run: string, limits: Limits, 
 /**
  * The files that are open already, in the order they were opened.
  */

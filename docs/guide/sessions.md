@@ -97,4 +97,4 @@ An export on the command line has no session, so it does not use these indexes. 
 
 Files of yours are never deleted.
 
-The index cache and the copies outside of sessions are in the cache folder of your user: `~/.cache/bigjson` (Linux, or under `$XDG_CACHE_HOME`), `~/Library/Caches/bigjson` (macOS) or `%LOCALAPPDATA%\bigjson\cache` (Windows). bigjson also saves its settings, such as the recent files, in a configuration folder, also with `--read-only`.
+The index cache and the copies outside of sessions are in the cache folder of your user: `~/.cache/bigjson` (Linux, or under `$XDG_CACHE_HOME`), `~/Library/Caches/bigjson` (macOS) or `%LOCALAPPDATA%\bigjson\cache` (Windows). bigjson also saves its settings, such as the recent files, in a configuration folder.

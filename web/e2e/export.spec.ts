@@ -67,24 +67,14 @@ test('exports an array', async ({ page, run }, testInfo) => {
 });
 
 test('downloads the matches', async ({ page, run }, testInfo) => {
-  const files = [twoThousand()];
-  for (const args of [[], ['--read-only']]) {
-    const program = await run({ files, args });
-    await openPage(page, program);
-    const found = await filtered(page);
-    const readOnly = args.length > 0;
-    await expect(exportButton(page)).toHaveCount(readOnly ? 0 : 1);
-    await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveCount(
-      readOnly ? 0 : 1,
-    );
-    const download = page.waitForEvent('download');
-    await dialog(page).getByRole('button', { name: 'Download' }).click();
-    const file = testInfo.outputPath(`download-${readOnly}.jsonl`);
-    await (await download).saveAs(file);
-    expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
-    await expect(dialog(page)).toHaveCount(0);
-    await program.stop();
-  }
+  await openPage(page, await run({ files: [twoThousand()] }));
+  const found = await filtered(page);
+  const download = page.waitForEvent('download');
+  await dialog(page).getByRole('button', { name: 'Download' }).click();
+  const file = testInfo.outputPath('download.jsonl');
+  await (await download).saveAs(file);
+  expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
+  await expect(dialog(page)).toHaveCount(0);
 });
 
 test('asks before it replaces', async ({ page, run }, testInfo) => {

@@ -196,7 +196,7 @@ fn a_place_leaves_out_what_it_has_not() {
 fn hello_has_the_session() {
     let hello = |session: Option<&str>| {
         let mut text = json!({
-            "re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": false, "roots": [],
+            "re": 1, "version": "0.1.0", "run": "b7c1",
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": [],

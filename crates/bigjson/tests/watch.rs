@@ -431,7 +431,7 @@ fn a_link_that_takes_the_place_of_a_file_is_not_followed() {
         profile: Some(Arc::new(|_, _| Ok(Profile::default()))),
         ..Hooks::default()
     };
-    let server = place.start_with(&["--root", "in"], hooks);
+    let server = place.start_with(&[], hooks);
     let mut tab = server.tab();
     let file = tab.open(&path);
     tab.indexed(&file);
@@ -441,18 +441,13 @@ fn a_link_that_takes_the_place_of_a_file_is_not_followed() {
         .expect("a link");
     #[cfg(not(unix))]
     server.write("in/a.jsonl", "[1]\n");
-    // The text there goes on where the file ended, but it lies outside.
+    // The text there goes on where the file ended, but it is another file.
     loop {
         let changed = tab.event("file.changed");
         if changed["what"] == "changed" {
             break;
         }
         assert_eq!(changed["what"], "gone");
-    }
-    #[cfg(unix)]
-    {
-        let reload = json!({ "file": file["id"] });
-        assert_eq!(tab.refused("file.reload", reload), "outside_root");
     }
 }
 

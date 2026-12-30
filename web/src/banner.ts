@@ -37,10 +37,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   let said = '';
 
   function show(): void {
-    const { active, canEdit } = session;
+    const { active } = session;
     const what = active?.disk?.what;
-    const hasChanges = canEdit && (active?.pending.count ?? 0) > 0;
-    const canSaveAs = canEdit && (active?.disk?.canSaveAs ?? false);
+    const hasChanges = (active?.pending.count ?? 0) > 0;
+    const canSaveAs = active?.disk?.canSaveAs ?? false;
     const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs]);
     if (now === said) return;
     said = now;
@@ -351,7 +351,7 @@ function mountNothing(session: Session): void {
     const text = place && reason ? reasonText(session, reason) : '';
     say(said, text);
     // Without a record there is no line whose menu could offer it.
-    insert.hidden = !session.canEdit || reason !== 'empty' || place?.windows?.view.kind === 'object';
+    insert.hidden = reason !== 'empty' || place?.windows?.view.kind === 'object';
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);

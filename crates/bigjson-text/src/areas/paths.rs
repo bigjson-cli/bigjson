@@ -44,8 +44,5 @@ pub fn not_json(error: impl Display) -> Text { Text::made(format!("it is not JSO
 /// reason: it is not UTF-8
 pub static NOT_UTF8: Text = Text::fixed("it is not UTF-8");
 
-/// error: {path} is outside the folders given with --root
-pub fn outside_root(path: impl Display) -> Text { Text::made(format!("{path} is outside the folders given with --root")) }
-
 /// error: The path is too long
 pub static TOO_LONG: Text = Text::fixed("The path is too long");

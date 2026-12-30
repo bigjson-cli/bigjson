@@ -2,8 +2,7 @@ banner#mendOnce 4a027e0c79e66bcc
 banner#mountHeldBanner caf06ad8662c6330
 banner#mountSinceBanner d1977dffbe026100
 banner#startCommand a4979ba31d63a5f3
-browse::access::Access::new 9a9d3ba3340ddd8f
-browse::access::Access::resolve 0bedaccd8ebc4485
+browse::access::Access::resolve 8ab24379d50c44e8
 browse::access::check_length 1a9323116e804bf0
 browse::upload::Upload::look_at_session 33fe649f8863101a
 browse::upload::copy_into 3372e63b6ed2ecd7
@@ -123,12 +122,12 @@ server::line_of 3573acaf45047d79
 server::list_sessions e6cbaa70202fc8a5
 server::open_session a04bcfe8b6957ccc
 server::open_sessions 193599993e8ea1a5
-server::prepare 058987d870c5e6c1
+server::prepare 20ac6b81f5b24202
 server::program::Ending::hear 17be4080b19ea1bb
 server::program::question_about 0cc63b80ff1d84cb
 server::program::serve bc04124da696d937
 server::restore b9125fbfd51b52f4
-server::start_with 90cc05f4d02ded0b
+server::start_with 8295c8e439df247b
 server::stop_files abc69b4224a3746c
 session#Session.#connectionChanged c33784eb67bd14f8
 session#Session.#join 6f2e950a0c54e9c2
@@ -138,7 +137,6 @@ session#Session.#saveSoon 99eddacd25f5b2f7
 session#Session.#sendView 96ebba351046cbdb
 session#Session.#switch 0e6b5da625f19b8a
 session#Session.#takeSession e2597ae5ae3c03b7
-session#Session.canEdit 6ffc891893d14a6a
 session::saved::Current::change_history f676e83aa4850dea
 session::saved::Current::has_changed 40bf1d943df1d7ca
 session::saved::Current::is_missing 5ded5793fc8ee2f7
@@ -178,7 +176,7 @@ session::tab::Tab::stop_steps 5ba218c410b19eca
 sessionspanel#askBusy db9be2cde9c5117d
 sessionspanel#canOpen bc7becd2bc55a0bb
 sessionspanel#confirmDelete 2f98f336198649e4
-sessionspanel#hasPendingChanges b66a7aeec1b6003e
+sessionspanel#hasPendingChanges 037c146163f452c3
 sessionspanel#mountSessions 15140174d91ccec2
 sessionspanel#nameField cc81f2e3e6bc8de9
 sessionspanel#openList c8932cebfd1c68e6
@@ -187,6 +185,6 @@ sessionspanel#openSaveAs 543dcfcf3d0321dd
 sessionspanel#switchTo 0e7a8d4f3f0af741
 sessionspanel#tellRefusal 16afaaf16aa7b457
 sidebar#mountFiles 4a9dba96980e7a16
-sidebar#reasonOf 86d1844be0ca7942
+sidebar#reasonOf 423faace81b882e2
 storagepanel#showStorage ef53fe69bd971118
 topbar#mountGoOn b97898a02e7a8891

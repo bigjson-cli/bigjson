@@ -102,14 +102,8 @@ export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes
 /** help: Read the query from this file */
 export const helpQueryFile: Text = /* @__PURE__ */ made(`Read the query from this file`);
 
-/** help: Never write to your files. An export can only be downloaded */
-export const helpReadOnly: Text = /* @__PURE__ */ made(`Never write to your files. An export can only be downloaded`);
-
 /** help: With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links */
 export const helpRecursive: Text = /* @__PURE__ */ made(`With --from-dir: also the files in its subfolders, but not in hidden ones, in node_modules or behind links`);
-
-/** help: Limit file access to this folder. Can be given more than once */
-export const helpRoot: Text = /* @__PURE__ */ made(`Limit file access to this folder. Can be given more than once`);
 
 /** help: Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it */
 export const helpSession: Text = /* @__PURE__ */ made(`Open this session, or make it. It remembers the files, their filters, places and indexes. Files that are given too are added to it`);
@@ -224,9 +218,6 @@ export const portInUse = (port: number): Text => made(`Port ${port} is in use. C
 
 /** hint: Press Ctrl+C to stop bigjson */
 export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson`);
-
-/** error: bigjson was started with --read-only, so nothing can be changed */
-export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
 
 /** reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else */
 export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else`);
