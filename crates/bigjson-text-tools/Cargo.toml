@@ -1,6 +1,6 @@
 [package]
 name = "bigjson-text-tools"
-description = "Writes and checks the texts of bigjson: cargo texts, cargo not-moved."
+description = "Writes and checks the texts of bigjson: cargo texts."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

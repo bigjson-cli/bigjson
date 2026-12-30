@@ -682,7 +682,7 @@ mod tests {
     }
 
     fn code(ended: &Ended) -> Option<ErrorCode> {
-        ended.as_ref().err().map(|failure| failure.code)
+        ended.as_ref().err().map(|failure| failure.code())
     }
 
     fn soon<T>(receiver: &mpsc::Receiver<T>, what: &str) -> T {
@@ -771,7 +771,11 @@ mod tests {
                 for dropped in [None, Some(3), Some(5)] {
                     let refused = soon(&place.end(&file, end, dropped), "the end");
                     let refused = refused.expect_err("they would be lost");
-                    assert_eq!(refused, Failure::new(ErrorCode::Busy, sentence), "{end:?}");
+                    assert_eq!(
+                        refused,
+                        Failure::said(ErrorCode::Busy, Text::data(sentence)),
+                        "{end:?}"
+                    );
                     let still = place.files.get(file.id()).expect("it is open");
                     assert!(Arc::ptr_eq(&still, &file) && !file.is_closed());
                 }
@@ -1041,7 +1045,10 @@ mod tests {
         for (reason, code) in cases {
             let sentence = reason.to_string();
             let failure = refused(reason);
-            assert_eq!((failure.code, &failure.message), (code, &sentence));
+            assert_eq!(
+                (failure.code(), failure.message()),
+                (code, sentence.as_str())
+            );
             assert!(!sentence.is_empty());
         }
     }

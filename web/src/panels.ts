@@ -4,7 +4,6 @@
 import { mountBanners } from './banner.ts';
 import { mountExport } from './bulk.ts';
 import { mountBulkEdit } from './bulkedit.ts';
-import { toast } from './doors.ts';
 import { makeDrawers } from './drawers.ts';
 import { mountDrop } from './drop.ts';
 import { mountEditing } from './editing.ts';
@@ -14,7 +13,7 @@ import { isToldInPopup, mountFilterPopup } from './filterpopup.ts';
 import { filterTree } from './filtertree.ts';
 import { mountHelp } from './help.ts';
 import { mountIndexes } from './indexpanel.ts';
-import { resetLayers } from './layers.ts';
+import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
 import { mountPending } from './pending.ts';
 import { mountRecordEditor } from './recordeditor.ts';
@@ -26,7 +25,6 @@ import { mountSessions } from './sessionspanel.ts';
 import { mountSidebar } from './sidebar.ts';
 import { mountStatusBar } from './statusbar.ts';
 import { mountStorage } from './storagepanel.ts';
-import { told } from './text.ts';
 import { mountTopbar } from './topbar.ts';
 import { mountViewMenu } from './viewmenu.ts';
 
@@ -39,7 +37,7 @@ export function mountPanels(session: Session): void {
   const { signal } = mounted;
   resetLayers();
   session.on('notice', () => {
-    if (session.notice !== null && !isToldInPopup(session)) toast(told(session.notice));
+    if (session.notice !== null && !isToldInPopup(session)) toast(session.notice);
   });
   // The top bar stays the first of the panels: the sidebar relies on it when the last file
   // is closed. So these look for what is mounted further down only when they are called.

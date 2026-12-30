@@ -339,7 +339,7 @@ impl One {
         let known = Known::of(&file, &track, self.files.state_of(&file));
         // Otherwise it was closed, saved or read again, and nothing is wrong with it.
         if !file.is_closed() {
-            if failure.is_some_and(|failure| failure.code == ErrorCode::Changed) {
+            if failure.is_some_and(|failure| failure.code() == ErrorCode::Changed) {
                 self.files.check(&file);
             }
             let _ = tell.send(failed(id, known.pending.rev));

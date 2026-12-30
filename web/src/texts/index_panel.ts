@@ -25,9 +25,6 @@ export const fieldToIndex: Text = /* @__PURE__ */ made(`Field to index`);
 /** label: Fields */
 export const fields: Text = /* @__PURE__ */ made(`Fields`);
 
-/** action: Continue */
-export const goOn: Text = /* @__PURE__ */ made(`Continue`);
-
 /** action: Index this field */
 export const indexThisField: Text = /* @__PURE__ */ made(`Index this field`);
 
@@ -72,9 +69,6 @@ export const recordStarts: Text = /* @__PURE__ */ made(`Where each record starts
 
 /** label: Records */
 export const records: Text = /* @__PURE__ */ made(`Records`);
-
-/** action: Stop */
-export const stop: Text = /* @__PURE__ */ made(`Stop`);
 
 /** part: stopped at {percent:plain}% */
 export const stoppedAt = (percent: number): Text => made(`stopped at ${percent}%`);

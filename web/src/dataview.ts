@@ -3,7 +3,7 @@
 
 import type { Editor } from './changes.ts';
 import { allInView, viewAll } from './chosen.ts';
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import { inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
@@ -314,7 +314,7 @@ class Rows implements Source {
   }
 
   get note(): Text | '' {
-    if (this.stopped) return ''; // the line with the button `records.searchOn` tells it
+    if (this.stopped) return ''; // the line with the button `common.goAhead` tells it
     const { checked } = this.windows;
     if (checked > 0) return records.searchingChecked(checked);
     return this.isPartly ? records.readingFile : records.searching;
@@ -513,7 +513,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   /** Below the records that were found, when the user has stopped the search. */
   const stoppedText = h('span');
-  const searchOn = h('button.btn', { type: 'button', onclick: () => resume() }, records.searchOn);
+  const searchOn = h('button.btn', { type: 'button', onclick: () => resume() }, common.goAhead);
   const stoppedLine = h('div.search-stopped', { role: 'status', hidden: true }, stoppedText, searchOn);
 
   function resume(): void {
@@ -566,7 +566,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (isFocusLost()) host.focus();
   }
 
-  /** Whether the button `records.searchOn` showed when it was last looked at. */
+  /** Whether the button `common.goAhead` showed when it was last looked at. */
   let isOffered = false;
 
   /** `Cancel` goes away when it is pressed. The focus goes on to what takes it back. */
@@ -592,7 +592,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (!list && session.place?.isBroken) {
       tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
-      tellInstead(stoppedSaid, records.searchOn, resume);
+      tellInstead(stoppedSaid, common.goAhead, resume);
     } else if (place && place === session.place && hasNoMatch()) {
       const { inView } = session;
       const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);

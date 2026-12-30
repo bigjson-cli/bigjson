@@ -28,7 +28,7 @@ use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
-use bigjson_text::{Text, exporting, files, terminal};
+use bigjson_text::{Text, exporting, files, filter_bar, terminal};
 use same_file::Handle;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
@@ -46,9 +46,7 @@ use crate::protocol::{ContainerPath, ErrorCode, ExportFormat, FileId, FileKind, 
 use crate::saved_sessions::Origin;
 use crate::server::testing::Hooks;
 use crate::server::work::{Work, internal};
-use crate::server::{
-    END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime, say_problem,
-};
+use crate::server::{END_TIME_MAX, Interrupts, hide_panics, printable, runtime, say_problem};
 use crate::session::chain::Chain;
 use crate::session::filter::{CompiledFilter, Filter};
 
@@ -115,7 +113,10 @@ pub fn refuse_words(error: &clap::Error, words: &[OsString]) -> ExitCode {
         error.exit();
     }
     let text = error.render().to_string();
-    text.lines().for_each(complain);
+    // What clap says of the words, in lines of its own.
+    for line in text.lines() {
+        say_problem(&Text::data(line));
+    }
     ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
 }
 
@@ -124,39 +125,29 @@ fn cannot_start(error: &io::Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// The beginning of a text that is too long to be repeated.
-fn cut(mut text: String) -> String {
-    if let Some((end, _)) = text.char_indices().nth(MESSAGE_MAX) {
-        text.truncate(end);
-        text.push('…');
-    }
-    text
-}
-
 /// Why there is no export.
 struct Refused {
     code: u8,
-    /// Empty when there is nothing to say.
-    message: String,
+    message: Text,
     /// Said in a line below it.
-    reason: Option<String>,
+    reason: Option<Text>,
 }
 
 impl Refused {
     /// A wrong option.
-    fn option(message: impl Into<String>) -> Self {
+    fn option(message: Text) -> Self {
         Self {
             code: 2,
-            message: message.into(),
+            message,
             reason: None,
         }
     }
 
     /// Something about a file.
-    fn file(message: impl Into<String>) -> Self {
+    fn file(message: Text) -> Self {
         Self {
             code: 1,
-            message: message.into(),
+            message,
             reason: None,
         }
     }
@@ -164,15 +155,15 @@ impl Refused {
     /// `text` of this option was refused. Says where it is wrong, when that is known.
     fn text(option: &str, text: &str, failure: Failure) -> Self {
         let is_about_text = matches!(
-            failure.code,
+            failure.code(),
             ErrorCode::Query | ErrorCode::Filter | ErrorCode::Regex | ErrorCode::BadRequest
         );
         if !is_about_text {
             return failure.into();
         }
-        let message = cut(failure.message);
-        let message = format!("{option}: {message}");
-        let Some(span) = failure.span else {
+        let message = failure.text().clone().cut(MESSAGE_MAX);
+        let message = exporting::of_option(option, &message);
+        let Some(span) = failure.span() else {
             return Self::option(message);
         };
         let at = usize::try_from(span.start).unwrap_or(usize::MAX);
@@ -182,10 +173,10 @@ impl Refused {
 
 impl From<Failure> for Refused {
     fn from(failure: Failure) -> Self {
-        match failure.code {
+        match failure.code() {
             // Somebody was faster: the target was not there at the beginning.
-            ErrorCode::Exists => Self::file(exporting::add_overwrite(&failure.message)),
-            _ => Self::file(cut(failure.message)),
+            ErrorCode::Exists => Self::file(exporting::add_overwrite(failure.message())),
+            _ => Self::file(failure.text().clone().cut(MESSAGE_MAX)),
         }
     }
 }
@@ -197,8 +188,8 @@ impl From<Error> for Refused {
 }
 
 /// `message` with where in its text the option is wrong.
-fn placed(message: &str, (line, column): (usize, usize)) -> Text {
-    exporting::at_place(column as u64, line as u64, message)
+fn placed(message: &Text, (line, column): (usize, usize)) -> Text {
+    filter_bar::at_line_column(column as u64, line as u64, message)
 }
 
 /// An export that has come to its end.
@@ -280,16 +271,16 @@ async fn run(options: ExportOptions, hooks: Hooks, hears_hangup: bool) -> ExitCo
             (lines.collect(), refused.code)
         }
         // Nobody knows how many records it has: the export has not said it.
-        (None, Some(Left::Finished)) => (vec![exporting::STOPPED_COMPLETE.to_string()], 1),
+        (None, Some(Left::Finished)) => (vec![exporting::STOPPED_COMPLETE.clone()], 1),
         // The new file may have its name or not: the disk does not answer.
-        (None, Some(Left::Finishing)) => (vec![exporting::STOPPED_UNSAID.to_string()], 1),
-        _ if is_file => (vec![exporting::STOPPED_NOTHING.to_string()], 1),
-        _ => (vec![exporting::STOPPED_UNSAID.to_string()], 1),
+        (None, Some(Left::Finishing)) => (vec![exporting::STOPPED_UNSAID.clone()], 1),
+        _ if is_file => (vec![exporting::STOPPED_NOTHING.clone()], 1),
+        _ => (vec![exporting::STOPPED_UNSAID.clone()], 1),
     };
     let progress = shared.progress.clone();
     let said = spawn_blocking(move || {
         progress.wipe();
-        lines.into_iter().for_each(complain);
+        lines.iter().for_each(say_problem);
     });
     if is_stopped {
         let _ = timeout(SAY_TIME_MAX, said).await;
@@ -313,7 +304,7 @@ async fn last_words(said: JoinHandle<()>, signal: impl Future<Output = ()>, most
 }
 
 /// What to say at the end of an export.
-fn sentences(done: Done) -> Vec<String> {
+fn sentences(done: Done) -> Vec<Text> {
     let Done::Written {
         counted,
         is_sampled,
@@ -324,16 +315,16 @@ fn sentences(done: Done) -> Vec<String> {
     };
     let mut lines = Vec::new();
     if is_sampled {
-        lines.push(exporting::COLUMNS_SAMPLED.to_string());
+        lines.push(exporting::COLUMNS_SAMPLED.clone());
     }
     lines.push(sentence(&counted));
     if let Some((offset, reason)) = broken {
-        lines.push(exporting::document_broken(offset, &reason).into());
+        lines.push(exporting::document_broken(offset, &reason));
     }
     lines
 }
 
-fn sentence(counted: &Counted) -> String {
+fn sentence(counted: &Counted) -> Text {
     let Counted {
         outputs,
         skipped,
@@ -346,12 +337,11 @@ fn sentence(counted: &Counted) -> String {
         Some(first) => exporting::left_large_from(failed, first),
         None => exporting::left_large(failed),
     });
-    let text = match (broken, large) {
+    match (broken, large) {
         (None, None) => exporting::wrote(outputs),
         (Some(left), None) | (None, Some(left)) => exporting::wrote_left_out(outputs, &left),
         (Some(broken), Some(large)) => exporting::wrote_left_out_both(&broken, outputs, &large),
-    };
-    text.into()
+    }
 }
 
 /// How far the export is, on the error output when that is a terminal.
@@ -563,7 +553,7 @@ async fn query_of(options: &ExportOptions) -> Result<(&'static str, Option<Strin
     let Some(path) = options.query_file.clone() else {
         return Ok(("--query", options.query.clone()));
     };
-    let name = cut(shown_path(&path));
+    let name = Text::data(shown_path(&path)).cut(MESSAGE_MAX);
     let read = blocking(move || {
         // One byte more than a query may have tells that it is too long.
         let most = QUERY_MAX_BYTES + MARK.len() as u64 + 1;
@@ -604,7 +594,7 @@ fn settings_of(options: &ExportOptions, query: Option<String>) -> Result<Setting
             let end = usize::try_from(error.offset).unwrap_or(usize::MAX);
             let before = &text[..text.floor_char_boundary(end)];
             let (line, column) = line_and_column(text, before.encode_utf16().count());
-            refused.message = placed(&refused.message, (line, column)).into();
+            refused.message = placed(&refused.message, (line, column));
         }
         return Err(refused);
     }
@@ -710,13 +700,13 @@ async fn leads_to_nothing(
     if let Err(failure) = Waiter::new(root).wait_until_done(files).await {
         return failure.into();
     }
-    let given = cut(given.unwrap_or_default().to_owned());
+    let given = Text::data(given.unwrap_or_default()).cut(MESSAGE_MAX);
     let said = exporting::in_nothing(given, file.name());
     match root.syntax_error() {
         Some(broken) => {
             let (offset, reason) = (broken.error.offset, broken.error.fault.text());
             Refused {
-                reason: Some(exporting::document_broken(offset, &reason).into()),
+                reason: Some(exporting::document_broken(offset, &reason)),
                 ..Refused::file(said)
             }
         }
@@ -904,7 +894,7 @@ mod tests {
                  record 1,000.",
             ),
         ] {
-            assert_eq!(text, expected);
+            assert_eq!(text.as_str(), expected);
         }
     }
 
@@ -915,8 +905,12 @@ mod tests {
         use bigjson_text::{indexes, sessions};
         for (text, expected) in [
             (
-                exporting::at_place(7, 3, "--filter: Nothing"),
+                filter_bar::at_line_column(7, 3, "--filter: Nothing"),
                 "--filter: Nothing (line 3, column 7)",
+            ),
+            (
+                exporting::of_option("--filter", &terminal::NO_FILE_OPENED),
+                "--filter: None of the files can be opened",
             ),
             (
                 exporting::unreadable_file("gone", "q.js", "--query-file"),
@@ -1127,7 +1121,7 @@ mod tests {
                     .block_on(async { spawn_blocking(move || job.run()).await })
                     .expect("no panic")
                     .map(|counted| counted.map(|counted| counted.outputs))
-                    .map_err(|failure| failure.code);
+                    .map_err(|failure| failure.code());
                 let now = fs::read_to_string(&prepared.target).expect("the target");
                 if is_changed {
                     assert_eq!((code, now.as_str()), (Err(ErrorCode::Changed), "old"));

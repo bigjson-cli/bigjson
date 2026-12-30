@@ -5,6 +5,7 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place, TabPlace } from '../src/files.ts';
+import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as records from '../src/texts/records.ts';
@@ -905,7 +906,7 @@ it('cancel stops the search too, and search on takes it up', async () => {
 
     backend.reply = () => undefined;
     const searchOn = [...view().querySelectorAll('button')].find(
-      ({ textContent }) => textContent === records.searchOn,
+      ({ textContent }) => textContent === common.goAhead,
     );
     searchOn?.click();
     await until(() => {
@@ -998,7 +999,7 @@ describe('a stopped search', () => {
     shown.wheel(500 * LINE);
     await shown.stop();
     expect(shown.rows().length).toBeGreaterThan(0);
-    expect(line()?.textContent).toBe(`${records.searchStoppedChecked(100)}${records.searchOn}`);
+    expect(line()?.textContent).toBe(`${records.searchStoppedChecked(100)}${common.goAhead}`);
     // It has room of its own: the rows are in the view, and it is not.
     expect(shown.host.contains(line())).toBe(false);
     expect(shown.host.nextElementSibling).toBe(line());
@@ -1019,7 +1020,7 @@ describe('a stopped search', () => {
     await settle();
     shown.session.stopCount();
     const button = () =>
-      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === records.searchOn);
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === common.goAhead);
     await until(() => button() !== undefined, 'the message');
     shown.backend.reply = () => undefined;
     shown.backend.sent.length = 0;
@@ -1111,7 +1112,7 @@ describe('a stopped search', () => {
     await settle();
     session.stopCount();
     const button = () =>
-      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === records.searchOn);
+      [...shown.host.querySelectorAll('button')].find(({ textContent }) => textContent === common.goAhead);
     await until(() => button() !== undefined, 'the message');
     backend.reply = () => undefined;
     backend.sent.length = 0;
@@ -1138,7 +1139,7 @@ it('Cancel is offered while a search runs after the count is done, and hands the
     await until(() => !cancel().hidden, 'the button');
     cancel().focus();
     cancel().click();
-    await until(() => document.activeElement?.textContent === records.searchOn, 'the focus');
+    await until(() => document.activeElement?.textContent === common.goAhead, 'the focus');
   } finally {
     session.client.close();
   }

@@ -24,17 +24,23 @@ export const download: Text = /* @__PURE__ */ made(`Download`);
 /** action: Duplicate */
 export const duplicate: Text = /* @__PURE__ */ made(`Duplicate`);
 
+/** action: Continue */
+export const goAhead: Text = /* @__PURE__ */ made(`Continue`);
+
 /** label: More */
 export const more: Text = /* @__PURE__ */ made(`More`);
 
 /** label: Name */
 export const name: Text = /* @__PURE__ */ made(`Name`);
 
+/** action: Open */
+export const open: Text = /* @__PURE__ */ made(`Open`);
+
+/** status: Opening {name}… */
+export const opening = (name: string): Text => made(`Opening ${name}…`);
+
 /** action: Rename */
 export const rename: Text = /* @__PURE__ */ made(`Rename`);
-
-/** error: The request was stopped */
-export const requestStopped: Text = /* @__PURE__ */ made(`The request was stopped`);
 
 /** action: Save */
 export const save: Text = /* @__PURE__ */ made(`Save`);

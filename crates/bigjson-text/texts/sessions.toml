@@ -232,7 +232,7 @@ text = "open in another bigjson"
 
 [word_damaged]
 kind = "part"
-where = "--sessions: behind a session"
+where = "behind a session: in --sessions, and in the lists of the page"
 text = "cannot be read"
 
 [file_count]

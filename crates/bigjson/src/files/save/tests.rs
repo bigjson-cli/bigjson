@@ -132,7 +132,7 @@ fn a_save_of_a_state_that_is_gone() {
         let save = scope.spawn(|| {
             let mut ended = None;
             let answer = |end: Result<&super::Saved, &Failure>| {
-                ended = Some(end.map(|_| ()).map_err(|failure| failure.code));
+                ended = Some(end.map(|_| ()).map_err(|failure| failure.code()));
             };
             files.save_file(old.id(), false, || (), answer, &Cancel::new());
             ended

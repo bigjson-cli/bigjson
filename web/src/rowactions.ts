@@ -1,12 +1,11 @@
 // The one floating group of actions. It follows the line under the pointer, else
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
-import { $, icon } from './dom.ts';
-import { h, openMenu, openPopover, type StrictItem, sayAs } from './doors.ts';
+import { $, h, icon, sayAs } from './dom.ts';
 import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
-import { arrowKeys, closePopover, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
@@ -35,7 +34,7 @@ const NO_VALUE: ReadonlySet<LineKind> = new Set([
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
 
 /** An item of the menu of a line. */
-type RowItem = StrictItem & { isDanger?: true };
+type RowItem = MenuItem & { isDanger?: true };
 
 /** Lines of a record with something to unfold. In a line with a path it is a value inside. */
 const UNFOLDS: ReadonlySet<LineKind> = new Set(['compact', 'open', 'close']);
@@ -430,7 +429,7 @@ export function mountRowActions(session: Session): void {
     const isInObject = view.kind === 'object';
     const isLazy = line.kind === 'lazy' && line.path.length === 0;
     const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
-    const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): StrictItem => ({
+    const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): MenuItem => ({
       label,
       disabled: isSaving || !isPossible || !session.canEditRows,
       run() {
@@ -522,14 +521,14 @@ export function mountRowActions(session: Session): void {
     // One reason for all of them, at the first.
     if (ofRecord[0] && !session.canEditRows) ofRecord[0].hint = editing.oneFileFirst;
     if (ofRecord.length > 0) items.push('-', ...ofRecord);
-    const views: StrictItem[] = [];
+    const views: MenuItem[] = [];
     if (path.length === 0 && UNFOLDS.has(line.kind)) {
       const unfold = () => {
         session.view.focus();
         session.toggleFold(line, true);
         session.view.sayCurrent?.();
       };
-      const item: StrictItem = { label: records.unfoldFully, run: unfold };
+      const item: MenuItem = { label: records.unfoldFully, run: unfold };
       views.push(item);
     }
     if (canZoom(line, path)) {
