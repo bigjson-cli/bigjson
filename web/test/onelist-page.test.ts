@@ -167,6 +167,11 @@ it('the banner names each file in view that was replaced on the disk', async () 
   replaced(0);
   // First that of the first row, and then the other one.
   expect(said()).toEqual(['a.jsonl', TEXT, 'Reload']);
+  // The user has scrolled to the second file, and back.
+  session.standAt(file(1));
+  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  session.standAt(file(0));
+  expect(said()).toEqual(['a.jsonl', TEXT, 'Reload']);
   const reload = async () => {
     document.querySelector<HTMLElement>('.banner.disk button')?.click();
     await settle();

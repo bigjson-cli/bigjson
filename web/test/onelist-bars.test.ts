@@ -7,14 +7,20 @@ import { DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
-import { Marks } from '../src/marks.ts';
+import { isGivenUp, Marks } from '../src/marks.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
 import type { ServerMessage } from '../src/transport.ts';
+import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
 import { fileOf, giveSizes } from './view.ts';
+
+vi.mock('../src/marks.ts', async (load) => {
+  const marks = await load<typeof import('../src/marks.ts')>();
+  return { ...marks, isGivenUp: vi.fn(marks.isGivenUp) };
+});
 
 let session: Session;
 let backend: TestBackend;
@@ -171,4 +177,31 @@ it('what was searched is marked in the rows of all files', async () => {
   const marked = () => rows().map((row) => row.querySelectorAll('mark').length > 0);
   expect(marked()).toEqual([true, true, true]);
   expect(new Set(look.mock.contexts).size).toBe(3);
+});
+
+it('Cancel stops the search in all files in view', async () => {
+  await show(0, 1);
+  await session.setFilter('n >= 2');
+  await settle();
+  const stops = [0, 1].map((at) => vi.spyOn(file(at).place.windows as Windows, 'stopSearching'));
+  vi.spyOn(file(1).place.windows as Windows, 'searching', 'get').mockReturnValue(true);
+  session.emit('count');
+  // It is offered as long as one of them searches, also when it is not that of the first row.
+  expect($('st-cancel').hidden).toBe(false);
+  $('st-cancel').click();
+  expect(stops.map((stop) => stop.mock.calls.length)).toEqual([1, 1]);
+});
+
+it('matches that are not marked are told for each file in view', async () => {
+  await show(0, 1);
+  await session.setFilter('n >= 2');
+  await settle();
+  const told = () =>
+    [...document.querySelectorAll<HTMLElement>('.st-filter span')].some(
+      ({ hidden, textContent }) => !hidden && textContent === 'Some matches are not marked',
+    );
+  expect(told()).toBe(false);
+  vi.mocked(isGivenUp).mockImplementation((filter) => filter === file(1).place.filter);
+  session.emit('frame');
+  expect(told()).toBe(true);
 });
