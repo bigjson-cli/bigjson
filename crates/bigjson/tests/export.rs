@@ -263,6 +263,7 @@ fn a_file_of_bigjson_is_never_the_target() {
     }
     let key = folders.data.join("key");
     fs::write(&key, "a secret").expect("it is written");
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has the link"))]
     let mut targets = vec![
         key.clone(),
         folders.copies.join("b.jsonl"),

@@ -233,6 +233,21 @@ pub fn lists_told(server: &Running) -> u64 {
     server.app.files.hub().lists_told()
 }
 
+/// How many lists inside of the open files somebody holds beside the files themselves.
+#[must_use]
+pub fn lists_in_use(server: &Running) -> usize {
+    let files = server.app.files.hub().files().to_vec();
+    files.iter().map(|file| file.lists_in_use()).sum()
+}
+
+/// How many lists inside of the open files a thread still works on, such as that of an index
+/// that has just ended.
+#[must_use]
+pub fn lists_at_work(server: &Running) -> usize {
+    let files = server.app.files.hub().files().to_vec();
+    files.iter().map(|file| file.lists_at_work()).sum()
+}
+
 /// How many threads look at records for previews.
 #[must_use]
 pub fn running_previews(server: &Running) -> usize {
