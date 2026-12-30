@@ -188,7 +188,7 @@ function endOfPattern(text: string, at: number): number {
 }
 
 /** The longest expression of plain characters and `|` alone: PLAIN_PATTERN_MAX_BYTES in `cond/pattern.rs`. */
-const PLAIN_PATTERN_BYTES = 256 * 1024;
+export const PLAIN_PATTERN_BYTES = 256 * 1024;
 
 /**
  * Whether an expression has no part that stands for something else than itself, but for `|`. A
