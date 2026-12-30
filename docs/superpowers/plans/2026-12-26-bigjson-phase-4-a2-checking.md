@@ -67,6 +67,7 @@
 - [x] M1, M2: the counted search; M3: `not` and what is left; S1: 64 bytes of a number and 8 powers of ten are a step; S2: the formats of addresses
 - [x] Section 10 of the reference says what counts
 - [x] added: `random_schemas_agree_with_a_plain_reader`, with numbers, half pairs and doubled keys that the oracle cannot read
+- [x] Second review: `searches_that_are_given_up_say_nothing`; the units of texts, of new states and of the list of states are held by tests; a cache that was ever above 256 KiB in a record is not kept for the next one
 
 ## Then
 
