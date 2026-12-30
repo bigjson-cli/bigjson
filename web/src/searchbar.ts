@@ -3,7 +3,7 @@
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
 import { $, icon } from './dom.ts';
-import { h, openMenu, say, toast } from './doors.ts';
+import { h, openMenu, say, sayAs, toast } from './doors.ts';
 import type { Place, Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
@@ -152,6 +152,8 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     const typed = place?.search ?? '';
     input.value = typed;
     input.disabled = isObject(place);
+    if (input.disabled) sayAs(input, 'title', viewBar.noSearchInObject);
+    else input.removeAttribute('title');
     clear.hidden = typed === '' || input.disabled;
     say(count, countOf(place));
     const isCounting = place?.count && !place.count.done && !place.count.cancelled;
@@ -164,7 +166,16 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     void session.setSearch('', { isNow: true });
   }
 
-  input.addEventListener('input', () => void session.setSearch(input.value));
+  input.addEventListener('input', () => {
+    // Half a character cannot be sent. What is shown is what is looked for, so it is replaced here.
+    const whole = input.value.replace(/\p{Surrogate}/gu, '\ufffd');
+    if (whole !== input.value) {
+      const { selectionStart, selectionEnd } = input;
+      input.value = whole; // as long as before
+      input.setSelectionRange(selectionStart, selectionEnd);
+    }
+    void session.setSearch(whole);
+  });
   input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
     if (event.key === 'Enter') {

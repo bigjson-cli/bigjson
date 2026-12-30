@@ -103,6 +103,17 @@ it('what is typed goes to the session', async () => {
   expect(isShown('search-clear')).toBe(true);
 });
 
+it('half a character is replaced in the field, and the caret stays', async () => {
+  const { session } = await openBar({ samples: [events] });
+  const calls = searches(session);
+  search().value = 'a\ud83db \u{1f600}c';
+  search().setSelectionRange(2, 2);
+  search().dispatchEvent(new Event('input', { bubbles: true }));
+  expect(search().value).toBe('a\ufffdb \u{1f600}c');
+  expect(search().selectionStart).toBe(2);
+  expect(calls.mock.calls).toEqual([['a\ufffdb \u{1f600}c']]);
+});
+
 it('search keys: Enter applies at once and goes to the records', async () => {
   const { session } = await openBar({ samples: [events] });
   type('timed out');
@@ -436,6 +447,7 @@ it('the buttons say what is on', async () => {
 it('an object container has no search, but a filter and the menu of its lists', async () => {
   const { session } = await openBar({ samples: [orders] });
   expect(['search', 'filter-button', 'schema-button'].map(isOff)).toEqual([true, false, true]);
+  expect(search().title).toBe(viewBar.noSearchInObject);
   // Also at the root, where the file is the object.
   expect(isShown('place-line')).toBe(true);
   expect(text('crumbs')).toBe('orders.json');
@@ -456,6 +468,7 @@ it('an object container has no search, but a filter and the menu of its lists', 
   expect(zoomTo).toHaveBeenCalledExactlyOnceWith([id], 'orders');
   await viewOf(session);
   expect(['search', 'filter-button'].map(isOff)).toEqual([false, false]);
+  expect(search().title).toBe('');
   expect(isShown('zoom-into')).toBe(false);
 });
 

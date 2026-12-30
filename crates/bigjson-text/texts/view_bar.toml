@@ -10,6 +10,11 @@ kind = "reader"
 where = "the name of that field"
 text = "Search the records"
 
+[no_search_in_object]
+kind = "hint"
+where = "tooltip of the field, which is off there"
+text = "An object has no records to search"
+
 [clear_search]
 kind = "action"
 text = "Clear the search"
