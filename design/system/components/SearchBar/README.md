@@ -5,6 +5,7 @@ The bar above the records is the only thing that always stands between them and 
 - It is 45px high with its hairline, on `bg-raised`. For a finger it is 55px, and each button in it 40px.
 - **The search field** takes the room. The count stands at its right end, 12px in `text-muted`, then a cross that empties it. While it counts the number climbs, and a 2px line in `accent` below the bar says how far it is.
 - The count is empty while it would not be that of what was typed. An old number is never shown beside a new text.
+- **In an object** the field is off and empty, and says why in the place of its placeholder. The keyboard still reaches it. The search stands in it again as soon as a list is shown.
 - **`Filter`** has the accent while a filter is applied: border, word and a tint on `bg`. While its popup is open it has `bg-active`.
 - **At 520px and less** `Filter` and `Schema` are their icons. The names stay for a reader.
 
