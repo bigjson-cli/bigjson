@@ -186,6 +186,7 @@ describe('each dialog sends its action', () => {
   ] as const;
   it.each(cases)('%s', async (kind, action) => {
     const of = await page();
+    of.menu().focus();
     await of.open(TITLES[kind]);
     if (kind !== 'delete') of.type('path', ' user.plan ');
     if (kind === 'set') of.type('value', ' "pro" ');
@@ -195,6 +196,8 @@ describe('each dialog sends its action', () => {
     of.add().click();
     await until(() => of.dialog() === null, 'the dialog has closed');
     expect(of.adds()).toEqual([{ kind: 'bulk', view: of.session.place?.windows?.view.id, action }]);
+    // The button that has opened it can be off now: no record may match any more.
+    expect(document.activeElement).toBe($('viewport'));
     expect(of.toast()).toBe(bulkEdit.added);
   });
 });

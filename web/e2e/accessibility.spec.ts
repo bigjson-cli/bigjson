@@ -2335,6 +2335,7 @@ test('makes a bulk change by keyboard alone', async ({ page, run }, testInfo) =>
     await press('Enter');
     await expect(box).toHaveCount(0);
     await pendingIs(page, 1);
+    await inRecords(page);
     // Look at it, and take it back: the filter finds the same records for the next one.
     await use(ofBar(page, pending.changes));
     const change = drawer(page).locator('.change');
