@@ -242,3 +242,28 @@ test('is safe with names from a file', async ({ page, run }, testInfo) => {
   // The fixture of `page.ts` looks for violations of the policy.
   expect(injected).toEqual({ mark: null, elements: 0 });
 });
+
+for (const [width, height] of [
+  ...[
+    [1280, 720],
+    [720, 720],
+    [700, 1_000],
+    [390, 844],
+  ],
+] as [number, number][]) {
+  test(`keeps its size with each list, ${width} by ${height}px`, async ({ page, run }, testInfo) => {
+    const path = testInfo.outputPath('few.jsonl');
+    writeFileSync(path, '{"a":1}\n{"a":2}\n');
+    await page.setViewportSize({ width, height });
+    await openPage(page, await run({ files: [path] }));
+    await page.locator('#filter-button').click();
+    const sizes = [];
+    for (const name of [popupTexts.suggested, popupTexts.recent, popupTexts.syntax, popupTexts.suggested]) {
+      await popup(page).getByRole('tab', { name, exact: true }).click();
+      sizes.push(await popup(page).boundingBox());
+    }
+    const [first] = sizes;
+    expect(first?.height).toBeGreaterThan(200);
+    expect(sizes).toEqual(sizes.map(() => first));
+  });
+}
