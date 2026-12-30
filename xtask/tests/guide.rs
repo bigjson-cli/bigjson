@@ -415,7 +415,7 @@ fn faulty_readme(check: &str, readme: &str) -> Option<String> {
 
 #[test]
 fn an_option_of_the_readme_that_does_not_exist_is_found() {
-    let text = "Start with `--read-only`.\n\n```bash\nbigjson --frob a.jsonl\n\
+    let text = "Start with `--read-only`, not `--port`.\n\n```bash\nbigjson --frob a.jsonl\n\
                 ssh user@example.com 'bigjson --grob a.jsonl'\n```\n";
     let Some(said) = faulty_readme("options", text) else {
         return;
@@ -430,6 +430,11 @@ fn an_option_of_the_readme_that_does_not_exist_is_found() {
     );
     assert!(
         said.contains("README.md:5: there is no option --grob"),
+        "{said}"
+    );
+    // What the README alone names is not in the guide for that.
+    assert!(
+        said.contains("--port is in --help and not in the guide"),
         "{said}"
     );
 }
