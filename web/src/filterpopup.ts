@@ -27,7 +27,7 @@ const WIDTH = 920;
 const MARGIN = 8;
 /** To the bottom of the records. */
 const BOTTOM = 10;
-/** The button that v8 puts into the bar. */
+/** The button of the bar. The bar says on it that the popup is open. */
 const BUTTON = 'filter-button';
 
 type View = 'code' | 'tree';
@@ -84,11 +84,15 @@ export function mountFilterPopup(session: Session, parts = PARTS): FilterPopup {
 
   function open(options: { field?: string } = {}): void {
     if (!session.place) return;
-    if (opened) opened.show(options);
-    else
-      opened = openFrame(session, parts, options, () => {
-        opened = null;
-      });
+    if (opened) {
+      opened.show(options);
+      return;
+    }
+    opened = openFrame(session, parts, options, () => {
+      opened = null;
+      session.emit('filter');
+    });
+    session.emit('filter'); // the bar shows whether it is open
   }
 
   return {
@@ -486,11 +490,9 @@ function openFrame(
     stop();
     part?.close();
     side.close();
-    button?.setAttribute('aria-expanded', 'false');
     gone();
   }
 
-  button?.setAttribute('aria-expanded', 'true');
   position();
   const show = ({ field }: { field?: string }) =>
     field === undefined ? part?.focus() : showView('tree', { field });

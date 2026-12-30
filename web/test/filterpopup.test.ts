@@ -426,12 +426,16 @@ it('the focus goes back to where it was', async () => {
   expect(document.activeElement?.id).toBe('filter-button');
 });
 
-it('the button says that it is open', async () => {
-  const { popup } = await page();
+it('the bar hears that it opens and closes', async () => {
+  const { session, popup } = await page();
+  const heard: boolean[] = [];
+  session.on('filter', () => heard.push(popup.isOpen));
   popup.open();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('true');
+  await settle();
+  expect(heard.at(-1)).toBe(true);
+  heard.length = 0;
   popup.close();
-  expect($('filter-button').getAttribute('aria-expanded')).toBe('false');
+  expect(heard).toEqual([false]);
 });
 
 it('clear applies nothing', async () => {
@@ -674,4 +678,23 @@ it('the real tree, lists and code work on one draft', async () => {
   await says(filterPopup.chooseValue('level'));
   expect(boxes().map(({ value }) => value)).toEqual(['n', '90', 'level', '']);
   expect(document.activeElement).toBe(boxes()[3]);
+});
+
+it('it works in an object, too', async () => {
+  const { session } = await openPage();
+  const file = session.files.find(({ info }) => info.name === 'orders.json');
+  session.activate(file as NonNullable<typeof file>);
+  await until(() => Boolean(session.place?.windows), 'the object');
+  expect(session.place?.windows?.view.kind).toBe('object');
+  const popup = mountFilterPopup(session);
+  popup.open();
+  await says(filterPopup.noFilter);
+  named(filterPopup.code)?.click();
+  type('$key startswith "o"');
+  await says(filterPopup.notAppliedYet);
+  named(filterPopup.tree)?.click();
+  await until(() => inPopup<HTMLInputElement>('.popup-edit input')?.value === '$key', 'the row');
+  apply().click();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(session.place?.filter?.text).toBe('$key startswith "o"');
 });
