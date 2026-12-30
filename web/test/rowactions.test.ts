@@ -18,6 +18,7 @@ import type { Change, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -56,11 +57,11 @@ async function withRow(kind: LineKind = 'compact', options: { lines?: boolean; f
   });
   await until(() => id !== '', 'the record');
   const value = (path: ValuePath, text: string) => {
-    const span = h('span', {}, text);
+    const span = h('span', {}, data(text));
     span.dataset.path = keyOf(path);
     return span;
   };
-  const fold = h('button', {}, '>');
+  const fold = h('button', {}, data('>'));
   fold.dataset.act = 'fold';
   row.append(
     fold,

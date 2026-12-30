@@ -1,4 +1,7 @@
-// Small helpers for elements, shared by the panels.
+// Small helpers for elements, shared by the panels. `h`, `say` and `sayAs` are the doors to the
+// user, as those of `layers.ts` are: they take a `Text` and nothing else, so a text that is not in
+// the catalogue does not compile.
+import type { Text } from './text.ts';
 
 /** An element of the page, which `buildLayout` has made. */
 export function $(id: string): HTMLElement {
@@ -7,6 +10,37 @@ export function $(id: string): HTMLElement {
   return element;
 }
 
+/** The attributes that a user can read or hear. */
+type Seen =
+  | 'title'
+  | 'placeholder'
+  | 'alt'
+  | 'aria-label'
+  | 'aria-description'
+  | 'aria-valuetext'
+  | 'aria-roledescription'
+  | 'aria-placeholder'
+  | 'label'
+  | 'value'
+  | 'ariaDescription';
+/** What would put words into an element past its children, or HTML. */
+type Never =
+  | 'textContent'
+  | 'innerText'
+  | 'outerText'
+  | 'innerHTML'
+  | 'outerHTML'
+  | 'nodeValue'
+  | 'text'
+  | 'defaultValue'
+  | 'ariaLabel'
+  | 'ariaPlaceholder'
+  | 'ariaRoleDescription'
+  | 'ariaValueText';
+type Props = { [name in Seen]?: Text | null | undefined } & { [name in Never]?: never } & {
+  [name: string]: unknown;
+};
+type Child = Node | Text | null | undefined;
 type Tag = keyof HTMLElementTagNameMap;
 
 /**
@@ -16,8 +50,8 @@ type Tag = keyof HTMLElementTagNameMap;
  */
 export function h<T extends Tag>(
   spec: T | `${T}.${string}`,
-  props: Record<string, unknown> = {},
-  ...children: (Node | string | null | undefined)[]
+  props: Props = {},
+  ...children: Child[]
 ): HTMLElementTagNameMap[T] {
   const [tag, ...classes] = spec.split('.');
   const element = document.createElement(tag as T);
@@ -31,6 +65,16 @@ export function h<T extends Tag>(
   }
   element.append(...children.filter((child) => child !== null && child !== undefined));
   return element;
+}
+
+/** Puts a text in the place of what an element holds. */
+export function say(element: Element, text: Text | ''): void {
+  element.textContent = text;
+}
+
+/** The same for an attribute. */
+export function sayAs(element: Element, name: Seen, text: Text): void {
+  element.setAttribute(name, text);
 }
 
 /** An icon of the sprite that `buildLayout` puts into the page. */

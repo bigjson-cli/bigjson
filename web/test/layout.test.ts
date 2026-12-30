@@ -258,8 +258,8 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
   const text = '<img src=x onerror=alert(1)>';
   const button = h(
     'button.btn.primary',
-    { onclick, disabled: false, 'aria-label': text, title: null },
-    text,
+    { onclick, disabled: false, 'aria-label': data(text), title: null },
+    data(text),
     null,
   );
   button.click();
