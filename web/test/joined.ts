@@ -287,6 +287,8 @@ export interface List {
   joined: Joined;
   /** How often the host was called. */
   calls: () => number;
+  /** The rows that were to keep their place. */
+  held: RowKey[];
   /** Where a search has ended. `undefined`: it was not called. */
   find(from: WindowFrom, dir?: Direction): RowKey | null | undefined;
   /** The keys from one on. It throws when the list waits and nothing is on its way. */
@@ -299,9 +301,11 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
   const files = counts.map((count, at) => new FakeFile(world, `f${at}`, count));
   prepare(files);
   let calls = 0;
+  const held: RowKey[] = [];
   const joined = new Joined(files, {
-    changed: () => {
+    changed: (hold) => {
       calls += 1;
+      if (hold !== undefined) held.push(hold);
     },
     draw: () => {
       throw new Error('for the host');
@@ -319,6 +323,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
   const walk: List['walk'] = (from, dir) => {
     const keys = [from];
     for (let at = from; ; ) {
+      joined.look(at, at, dir); // a screen of one row
       let next = joined.next(at, dir);
       while (next === 'pending') {
         if (!world.step()) throw new Error(`The list waits for ever behind ${at}.`);
@@ -329,7 +334,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
       at = next;
     }
   };
-  return { world, files, joined, calls: () => calls, find, walk };
+  return { world, files, joined, calls: () => calls, held, find, walk };
 }
 
 export const keysOf = (files: readonly FakeFile[]): RowKey[] => files.flatMap(({ keys }) => keys);

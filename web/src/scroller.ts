@@ -473,10 +473,18 @@ export class Scroller {
     this.schedule();
   }
 
-  /** Records, texts or the state of a search have changed. */
-  changed(): void {
+  /**
+   * Records, texts or the state of a search have changed. `hold`: a row that keeps its place on the
+   * screen, when it is there: something has come above it.
+   */
+  changed(hold?: RecordId): void {
     const source = this.#source;
     if (!source) return;
+    const held = hold === undefined ? undefined : this.#layout.rows.find(({ id }) => id === hold);
+    if (held && this.#anchor && source.has(held.id)) {
+      this.#place(held.id, held.index, held.y);
+      this.#isHeld = true;
+    }
     if (!source.stopped) this.#again = null;
     if (this.#search && !source.seeking) {
       if (source.stopped) this.#again = this.#search.again;

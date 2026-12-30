@@ -296,9 +296,10 @@ describe('files open ahead', () => {
     file(list, 1).close();
     file(list, 1).open();
     list.world.run();
+    const { length } = source(list, 2).looks;
     list.joined.look('f0/0', 'f2/0', 1);
     expect(source(list, 1).looks).toEqual([]);
-    expect(source(list, 2).looks).toHaveLength(1);
+    expect(source(list, 2).looks).toHaveLength(length + 1);
   });
 
   it('says which files it needs', () => {
@@ -553,59 +554,79 @@ describe('a file that cannot be read has one row that says why', () => {
     expect(source(list, 2).looks.at(-1)).toEqual(['0', '1', 1]);
   });
 
-  it('it is asked once until the user moves, and its row stays meanwhile', () => {
-    const list = broken([2, 2, 2], 1);
-    list.find(TOP);
-    list.walk('f0/0', 1);
-    list.walk('f2/1', -1);
-    list.joined.look('f0/0', 'f2/1', 1); // a frame
-    const [line] = list.joined.lines('f1/unread');
-    list.joined.next('f0/1', 1);
-    list.joined.next('f2/0', -1);
-    expect(file(list, 1).seeks).toBe(2); // once for each way
-    for (const seeks of [3, 4]) {
-      list.joined.moved();
-      for (let i = 0; i < 2; i++) expect(list.joined.next('f0/1', 1)).toBe('f1/unread');
-      expect(list.joined.next('f1/unread', 1)).toBe('f2/0');
-      expect(file(list, 1).seeks).toBe(seeks);
-      list.world.run();
-    }
-    expect(list.joined.lines('f1/unread')[0]).toBe(line);
-  });
-
-  it('its records take the place of the row when it can be read again', () => {
+  it('it is asked once until the user moves, and nobody goes on before the answer', () => {
     for (const dir of [1, -1] as const) {
       const list = broken([2, 2, 2], 1);
       const [first, beside, far] = dir === 1 ? ['f0/0', 'f0/1', 'f2/0'] : ['f2/1', 'f2/0', 'f0/1'];
       list.find(dir === 1 ? TOP : END, dir);
       list.walk(first as string, dir);
-      file(list, 1).isUnreadable = false;
-      list.joined.moved();
-      expect(list.joined.next(beside as string, dir)).toBe('f1/unread');
-      expect(list.joined.next('f1/unread', dir)).toBe(far);
-      list.world.run();
-      const all = keysOf(list.files);
-      expect(list.walk(first as string, dir)).toEqual(dir === 1 ? all : all.toReversed());
-      list.joined.look(first as string, beside as string, 1);
-      expect(list.joined.has('f1/unread')).toBe(false);
+      const [line] = list.joined.lines('f1/unread');
+      const { seeks } = file(list, 1);
+      list.joined.next('f1/unread', dir);
+      list.joined.look('f1/unread', 'f1/unread', dir); // a frame
+      list.joined.next('f1/unread', dir);
+      expect(file(list, 1).seeks).toBe(seeks);
+      for (const more of [1, 2]) {
+        list.joined.moved();
+        for (let i = 0; i < 2; i++) expect(list.joined.next(beside as string, dir)).toBe('f1/unread');
+        expect(list.joined.next('f1/unread', dir)).toBe('pending');
+        // Back to where one came from there is nothing to wait for.
+        expect(list.joined.next('f1/unread', dir === 1 ? -1 : 1)).toBe(beside);
+        expect(file(list, 1).seeks).toBe(seeks + more);
+        list.world.run();
+        expect(list.joined.next('f1/unread', dir)).toBe(far);
+      }
+      expect(list.joined.lines('f1/unread')[0]).toBe(line);
     }
   });
 
-  it('a row at the top is asked again too, and stays before what is found', () => {
-    const list = broken([2, 2, 2], 1);
-    list.find(TOP);
-    list.walk('f0/0', 1);
+  it('its records take the place of the row when it can be read again', () => {
+    // From above the first ones, from below the last ones. The row is at the top, or below it.
+    for (const dir of [1, -1] as const) {
+      for (const isTop of [true, false]) {
+        const list = broken([2, 9, 2], 1);
+        const [first, beside] = dir === 1 ? ['f0/0', 'f0/1'] : ['f2/1', 'f2/0'];
+        const there = dir === 1 ? ['f1/0', 'f1/1', 'f1/2'] : ['f1/8', 'f1/7', 'f1/6'];
+        list.find(dir === 1 ? TOP : END, dir);
+        list.walk(first as string, dir);
+        list.joined.moved();
+        expect(list.joined.next(beside as string, dir)).toBe('f1/unread');
+        list.joined.look(isTop ? 'f1/unread' : 'f0/1', 'f2/0', dir);
+        // Once more it fails, also when one looks from the other side: the row is as it was met.
+        list.joined.next(isTop ? 'f1/unread' : 'f0/1', isTop ? dir : 1);
+        list.world.run();
+        expect(list.joined.next('f0/1', 1)).toBe('f1/unread');
+        file(list, 1).isUnreadable = false;
+        list.joined.moved();
+        list.joined.next('f1/unread', dir);
+        list.world.run();
+        expect(list.joined.has('f1/unread')).toBe(isTop);
+        if (isTop) {
+          expect(list.joined.next('f1/unread', dir === 1 ? -1 : 1)).toBe(beside);
+          list.joined.next('f1/unread', dir); // does anything stand before it?
+          list.world.run();
+          expect(list.joined.next('f1/unread', dir)).toBe(there[0]);
+        }
+        expect(list.walk(beside as string, dir).slice(1, 4)).toEqual(there);
+        expect(list.joined.has('f1/unread')).toBe(false);
+        // Who came from below keeps what stands below.
+        expect(list.held).toEqual(dir === -1 && !isTop ? ['f2/0'] : []);
+      }
+    }
+  });
+
+  it('a row that has left the screen is met anew, from either side', () => {
+    const list = broken([2, 9, 2], 1);
+    list.find(END, -1);
+    list.walk('f2/1', -1);
     file(list, 1).isUnreadable = false;
     list.joined.moved();
-    list.joined.next('f1/unread', 1);
-    list.world.run();
-    list.joined.look('f1/unread', 'f2/1', 1);
-    expect(list.walk('f1/unread', 1)).toEqual(['f1/unread', 'f1/0', 'f1/1', 'f2/0', 'f2/1']);
-    expect(list.joined.next('f1/unread', -1)).toBe('f0/1');
-    list.joined.look('f1/unread', 'f2/1', 1);
-    expect(source(list, 1).looks.at(-1)).toEqual(['1', '1', 1]);
-    list.joined.look('f1/0', 'f2/1', 1);
-    expect(list.joined.has('f1/unread')).toBe(false);
+    list.joined.look('f0/0', 'f0/1', 1);
+    for (let i = 0; i < 2; i++) {
+      list.joined.next('f0/1', 1);
+      list.world.run();
+    }
+    expect(list.joined.next('f0/1', 1)).toBe('f1/0');
   });
 
   it('it has nothing after all', () => {
@@ -617,6 +638,46 @@ describe('a file that cannot be read has one row that says why', () => {
     list.joined.next('f0/1', 1);
     list.world.run();
     expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('an answer for the side below that comes at once is none for the side above', () => {
+    const list = broken([2, 9, 2], 1);
+    list.find(END, -1);
+    list.walk('f2/1', -1);
+    list.joined.moved();
+    expect(list.joined.next('f2/0', -1)).toBe('f1/unread');
+    list.world.run();
+    list.joined.look('f0/1', 'f2/0', 1);
+    list.joined.moved();
+    source(list, 1).seek = (_from, _dir, found) => found('8');
+    source(list, 1).has = () => true;
+    source(list, 1).next = () => 'end';
+    expect(list.joined.next('f0/1', 1)).toBe('pending');
+  });
+
+  it('every file is empty, and one could not be read for a while', () => {
+    const list = broken([0, 0, 0], 1);
+    expect(list.find(TOP)).toBe('f1/unread');
+    list.joined.look('f1/unread', 'f1/unread', 1);
+    file(list, 1).isUnreadable = false;
+    list.joined.moved();
+    list.joined.next('f1/unread', 1);
+    list.world.run();
+    expect(list.joined.has('f1/unread')).toBe(false);
+    expect(list.find(TOP)).toBeNull();
+  });
+
+  it('rows that are here are asked for again too, when what was to renew them has failed', () => {
+    const list = listOf([2, 5, 2]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    const retried: number[] = [];
+    list.files.forEach((_, at) => {
+      source(list, at).retry = () => retried.push(at);
+    });
+    source(list, 1).failure = (dir) => (dir === 1 ? BROKEN : null);
+    list.joined.moved();
+    expect(retried).toEqual([1]);
   });
 
   it('a jump into it ends at its row, and tries the file again', () => {
@@ -838,8 +899,8 @@ describe('a file that can be read only in part', () => {
     list.world.run();
     list.joined.look('f1/below', 'f1/below', 1);
     expect(list.joined.has('f1/below')).toBe(true);
-    expect(list.walk('f1/below', 1).slice(0, 4)).toEqual(['f1/below', 'f1/6', 'f1/7', 'f1/8']);
     expect(list.joined.next('f1/below', -1)).toBe('f1/5');
+    expect(list.walk('f1/below', 1).slice(0, 4)).toEqual(['f1/below', 'f1/6', 'f1/7', 'f1/8']);
     list.joined.look('f1/6', 'f1/8', 1);
     expect(list.joined.has('f1/below')).toBe(false);
     expect(list.joined.next('f1/below', 1)).toBe('pending');
