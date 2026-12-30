@@ -71,9 +71,6 @@ pub static DATES_NEED_NO_QUOTES: Text = Text::fixed("dates need no quotes");
 /// status: Editing 
 pub static EDITING: Text = Text::fixed("Editing ");
 
-/// status:  · Enter changes it, Esc leaves it
-pub static EDITING_KEYS: Text = Text::fixed(" · Enter changes it, Esc leaves it");
-
 /// help: either
 pub static EITHER: Text = Text::fixed("either");
 
@@ -110,17 +107,8 @@ pub static IS_NOT_OR_MISSING: Text = Text::fixed("is not, or is missing");
 /// hint: Keep at the top
 pub static KEEP_AT_TOP: Text = Text::fixed("Keep at the top");
 
-/// hint: Make this filter a stage (N)
-pub static MAKE_STAGE: Text = Text::fixed("Make this filter a stage (N)");
-
 /// status: {count:match} · {share:percent2}
 pub fn matches(count: u64, share: f64) -> Text { let count = format::counted(count, "match", "matches"); let share = format::percent2(share); Text::made(format!("{count} · {share}")) }
-
-/// action: …
-pub static MIDDLE_STAGES: Text = Text::fixed("…");
-
-/// reader: {count:number} more stages
-pub fn more_stages(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} more stages")) }
 
 /// help: the key, in an object
 pub static NAME_IN_OBJECT: Text = Text::fixed("the key, in an object");
@@ -193,9 +181,6 @@ pub static SIZE_OF_RECORD: Text = Text::fixed("size of the record");
 
 /// status: {count:number} so far
 pub fn so_far(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} so far")) }
-
-/// reader: Stages between
-pub static STAGES_BETWEEN: Text = Text::fixed("Stages between");
 
 /// reader: Add star
 pub static STAR: Text = Text::fixed("Add star");

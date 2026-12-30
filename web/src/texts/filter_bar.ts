@@ -67,9 +67,6 @@ export const datesNeedNoQuotes: Text = /* @__PURE__ */ made(`dates need no quote
 /** status: Editing  */
 export const editing: Text = /* @__PURE__ */ made(`Editing `);
 
-/** status:  · Enter changes it, Esc leaves it */
-export const editingKeys: Text = /* @__PURE__ */ made(` · Enter changes it, Esc leaves it`);
-
 /** help: either */
 export const either: Text = /* @__PURE__ */ made(`either`);
 
@@ -106,17 +103,8 @@ export const isNotOrMissing: Text = /* @__PURE__ */ made(`is not, or is missing`
 /** hint: Keep at the top */
 export const keepAtTop: Text = /* @__PURE__ */ made(`Keep at the top`);
 
-/** hint: Make this filter a stage (N) */
-export const makeStage: Text = /* @__PURE__ */ made(`Make this filter a stage (N)`);
-
 /** status: {count:match} · {share:percent2} */
 export const matches = (count: number, share: number): Text => made(`${plural(count, 'match', 'matches')} · ${formatPercent(share, 2)}`);
-
-/** action: … */
-export const middleStages: Text = /* @__PURE__ */ made(`…`);
-
-/** reader: {count:number} more stages */
-export const moreStages = (count: number): Text => made(`${formatCount(count)} more stages`);
 
 /** help: the key, in an object */
 export const nameInObject: Text = /* @__PURE__ */ made(`the key, in an object`);
@@ -189,9 +177,6 @@ export const sizeOfRecord: Text = /* @__PURE__ */ made(`size of the record`);
 
 /** status: {count:number} so far */
 export const soFar = (count: number): Text => made(`${formatCount(count)} so far`);
-
-/** reader: Stages between */
-export const stagesBetween: Text = /* @__PURE__ */ made(`Stages between`);
 
 /** reader: Add star */
 export const star: Text = /* @__PURE__ */ made(`Add star`);

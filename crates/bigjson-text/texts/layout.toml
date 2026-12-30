@@ -43,11 +43,6 @@ kind = "hint"
 where = "below the list of files"
 text = "Drop files anywhere to open"
 
-[stages]
-kind = "title"
-where = "heading in the sidebar, and name of the stages above the filter"
-text = "Stages"
-
 [fields]
 kind = "title"
 text = "Fields"
@@ -70,10 +65,6 @@ text = "Clear the filter"
 kind = "hint"
 where = "tooltip of the button that clears the filter"
 text = "Clear"
-
-[next_stage]
-kind = "action"
-text = "Next stage"
 
 [export_button]
 kind = "action"

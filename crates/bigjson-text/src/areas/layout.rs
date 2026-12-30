@@ -89,9 +89,6 @@ pub static GO_TO_RECORD: Text = Text::fixed("Go to a record");
 /// reader: Keyboard shortcuts
 pub static KEYBOARD_SHORTCUTS: Text = Text::fixed("Keyboard shortcuts");
 
-/// action: Next stage
-pub static NEXT_STAGE: Text = Text::fixed("Next stage");
-
 /// reader: No open files
 pub static NO_OPEN_FILES: Text = Text::fixed("No open files");
 
@@ -115,9 +112,6 @@ pub static RECORDS: Text = Text::fixed("Records");
 
 /// reader: Files and fields
 pub static SIDEBAR: Text = Text::fixed("Files and fields");
-
-/// title: Stages
-pub static STAGES: Text = Text::fixed("Stages");
 
 /// label: Suggested
 pub static SUGGESTED: Text = Text::fixed("Suggested");

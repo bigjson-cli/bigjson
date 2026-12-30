@@ -10,7 +10,6 @@ import { closePopover, type Dialog, type Popover } from './layers.ts';
 import type { ContainerIndexes, FieldIndexInfo, IndexInfo, IndexRefused } from './protocol/index.ts';
 import { dropChanges } from './saveas.ts';
 import type { Session } from './session.ts';
-import { conditionsOf } from './stages.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/index_panel.ts';
@@ -482,7 +481,7 @@ export function mountIndexes(
     const profile = place?.profile;
     // Not the members of an object: they are records, and their names are no paths.
     const all = profile?.fields.map(({ path }) => path) ?? [];
-    const filter = place ? conditionsOf(place) : '';
+    const filter = place?.filter?.text ?? '';
     const free = notIndexed(indexes, all);
     const first = free.filter((path) => mentions(filter, path));
     const wanted = [...first, ...free.filter((path) => !first.includes(path))];

@@ -23,9 +23,6 @@ pub static ALL_SESSIONS: Text = Text::fixed("All sessions");
 /// label: Alt click
 pub static ALT_CLICK: Text = Text::fixed("Alt click");
 
-/// help: Apply and make it a stage
-pub static APPLY_AND_STAGE: Text = Text::fixed("Apply and make it a stage");
-
 /// help: Apply the filter
 pub static APPLY_FILTER: Text = Text::fixed("Apply the filter");
 
@@ -95,9 +92,6 @@ pub static LEAVE_RECORD: Text = Text::fixed("Leave the record as it is");
 /// help: Leave the value as it is
 pub static LEAVE_VALUE: Text = Text::fixed("Leave the value as it is");
 
-/// help: Make the filter a stage
-pub static MAKE_STAGE: Text = Text::fixed("Make the filter a stage");
-
 /// help: Move in the completion list, accept
 pub static MOVE_IN_COMPLETIONS: Text = Text::fixed("Move in the completion list, accept");
 
@@ -151,9 +145,6 @@ pub static THIS_LIST: Text = Text::fixed("This list");
 
 /// title: Keyboard shortcuts
 pub static TITLE: Text = Text::fixed("Keyboard shortcuts");
-
-/// help: All stages
-pub static TREE_OF_STAGES: Text = Text::fixed("All stages");
 
 /// help: Expand, collapse
 pub static UNFOLD_FOLD: Text = Text::fixed("Expand, collapse");

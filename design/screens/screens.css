@@ -1158,7 +1158,7 @@ mark {
 .listed .row-button {
   position: absolute;
   top: 8px;
-  clip-path: inset(50%);
+  opacity: 0;
 }
 .listed .more {
   right: 32px;
@@ -1167,14 +1167,14 @@ mark {
   right: 6px;
 }
 .listed.missing .row-button {
-  clip-path: none;
+  opacity: 1;
 }
 .listed.missing .more {
   right: 6px;
 }
 .listed:is(:hover, [data-hover]) .row-button,
 .listed:is(:focus-within, :has([data-focus])) .row-button {
-  clip-path: none;
+  opacity: 1;
 }
 .file-list li.listed:is(:hover, [data-hover]) .pick,
 .file-list li.listed:is(:focus-within, :has([data-focus])) .pick {
@@ -1195,7 +1195,7 @@ mark {
     padding-right: 0;
   }
   .listed .row-button {
-    clip-path: none;
+    opacity: 1;
   }
   .file-list li.listed .pick {
     padding-right: 58px;
@@ -1273,155 +1273,6 @@ button.example:is(:focus-visible, [data-focus=visible]) {
 @media (max-width: 480px) {
   .dialog .shortcuts {
     columns: 1;
-  }
-}
-/* stages */
-.stage-chain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 8px;
-  flex: none;
-  min-width: 0;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--border);
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.chain-parts {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 2px;
-}
-.chain-parts.full > * {
-  flex: none;
-}
-.chain-part {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 5px;
-}
-.chain-part:is(:hover, [data-hover]) {
-  background: var(--bg-hover);
-}
-.chain-part[aria-current="true"] {
-  background: var(--bg-active);
-  font-weight: 600;
-}
-.chain-part .label {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chain-part .count {
-  flex: none;
-  color: var(--text-muted);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.chain-more,
-.chain-sep {
-  flex: none;
-}
-.chain-sep {
-  color: var(--text-muted);
-}
-.chain-editing {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  text-overflow: ellipsis;
-}
-.stages-panel {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  max-height: 35%;
-  min-height: 0;
-  margin-top: 8px;
-  border-top: 1px solid var(--border);
-}
-.stages-panel + .fields-head {
-  margin-top: 4px;
-}
-.stage-tree {
-  min-height: 0;
-  margin: 0;
-  padding: 0 0 4px;
-  overflow-y: auto;
-  list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
-}
-.stage {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding-right: 4px;
-  font-size: 12px;
-}
-.stage:is(:hover, [data-hover]) {
-  background: var(--bg-hover);
-}
-.stage[aria-current="true"] {
-  background: var(--bg-active);
-  box-shadow: inset 2px 0 0 var(--accent);
-  font-weight: 600;
-}
-.stage:is(:focus-visible, [data-focus=visible]) {
-  outline-offset: -2px;
-}
-.stage .twist {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  height: 100%;
-  color: var(--text-muted);
-}
-.stage .twist .i {
-  width: 12px;
-  height: 12px;
-}
-.stage[aria-expanded="true"] .twist .i {
-  transform: rotate(90deg);
-}
-.stage .twist.none {
-  visibility: hidden;
-}
-.stage .label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.stage .count {
-  flex: none;
-  color: var(--text-muted);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.stage .more {
-  width: 22px;
-  height: 22px;
-  opacity: 0;
-}
-.stage:is(:hover, [data-hover]) .more,
-.stage:is(:focus-within, :has([data-focus])) .more {
-  opacity: 1;
-}
-@media (hover: none) {
-  .stage .more {
-    opacity: 1;
   }
 }
 /* sessions */

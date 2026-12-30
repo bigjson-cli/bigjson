@@ -2,13 +2,16 @@
 // `session.save`, and back. No DOM, no requests.
 import type { Anchor, FileTab, Place, TabPlace } from './files.ts';
 import { SESSION_PLACES_MAX } from './limits.ts';
-import type { SessionPlace, SessionStage, SessionView, SessionWanted, Stage } from './protocol/index.ts';
+import type { SessionPlace, SessionView, SessionWanted } from './protocol/index.ts';
 
 /**
  * The most that the places of a view take in a message. It stays well below what the server
  * takes (`hello.limits.message`): the message says more than the places.
  */
 export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
+
+/** The stage that a session has shown here, as long as it was not joined with the filter. */
+const joinsOf = (place: Place) => (place as TabPlace).joins;
 
 /**
  * Search and filter of the files in view stand in `wanted`, and no file has its own. The filter
@@ -20,29 +23,15 @@ const isWhole = ({ path }: Place) => path.length === 0;
 const isMoved = (place: Place, isActive: boolean) => {
   const { anchor, query, fraction } = place;
   const isNarrow = isWhole(place) ? isActive && Boolean(place.filter?.text) : place.filter !== null;
-  return anchor !== null || isNarrow || query !== null || fraction !== 0 || hasStages(place);
+  return anchor !== null || isNarrow || query !== null || fraction !== 0 || joinsOf(place) !== null;
 };
-
-/** Also when their filters were not told yet. */
-const hasStages = (place: Place) => place.stages.length > 0 || (place as TabPlace).outline !== null;
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
 
-/** A stage with the place at which it was left. That of the one on the screen is `place` itself. */
-function savedStage(stage: Stage | SessionStage, place: Place): SessionStage {
-  const { left } = place as TabPlace;
-  const { anchor, fraction } =
-    stage.id === place.stage ? place : (left.get(stage.id) ?? { anchor: null, fraction: 0 });
-  const at = savedAnchor(anchor);
-  return { ...stage, ...(at && { anchor: at }), fraction };
-}
-
 function saved(place: Place, file: string, isActive: boolean): SessionPlace {
   const { path, filter, query, anchor, fraction } = place;
-  // As long as it was not joined with the filter, it is still what the session shows.
-  const stage = place.stage ?? (place as TabPlace).joins;
-  // Without their filters: the server has them, and takes only from here where each was left.
-  const stages = (place as TabPlace).outline ?? place.stages;
+  // The trees of stages are not named: the server has them, and the session keeps them.
+  const stage = joinsOf(place);
   const at = savedAnchor(anchor);
   return {
     ...{ file, container: path },
@@ -51,7 +40,6 @@ function saved(place: Place, file: string, isActive: boolean): SessionPlace {
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
-    ...(stages.length > 0 && { stages: stages.map((one) => savedStage(one, place)) }),
     ...(stage !== null && { stage }),
   };
 }
@@ -61,17 +49,12 @@ function placesOf({ info, place: shown, places }: FileTab, isActive: boolean): S
   const others = places.filter((place) => place !== shown && isMoved(place, isActive)).toReversed();
   // A file that was never looked at would come back just the same.
   if (others.length === 0 && isWhole(shown) && !isMoved(shown, isActive)) return [];
-  // With too many, those go first that have no tree: a tree is work of the user. And without the
-  // filter of the file an older bigjson has changed it, and `wanted` counts no more.
+  // Without the filter of the file an older bigjson has changed the state, and `wanted` counts no
+  // more. So that place is never one too many.
   const all = [shown, ...others];
-  const isNeeded = (place: Place) => place === shown || hasStages(place) || (isActive && isWhole(place));
-  const drops = all.filter((place) => !isNeeded(place)).toReversed();
-  const dropped = new Set(drops.slice(0, Math.max(0, all.length - SESSION_PLACES_MAX)));
-  const stay = all.filter((place) => !dropped.has(place));
-  const first = stay.filter((place) => place === shown || (isActive && isWhole(place)));
-  const rest = stay.filter((place) => !first.includes(place));
-  const named = new Set([...first, ...rest].slice(0, SESSION_PLACES_MAX));
-  return stay.filter((place) => named.has(place)).map((place) => saved(place, info.path, isActive));
+  const whole = isActive ? all.filter(isWhole) : [];
+  const stay = [...new Set([shown, ...whole, ...others])].slice(0, SESSION_PLACES_MAX);
+  return all.filter((place) => stay.includes(place)).map((place) => saved(place, info.path, isActive));
 }
 
 const encoder = new TextEncoder();
@@ -80,10 +63,9 @@ const encoder = new TextEncoder();
 const bytesOf = (place: SessionPlace): number => encoder.encode(JSON.stringify(place)).length + 1;
 
 /**
- * What `session.save` sends: from what the tab knows of its files, and of which of them are in view. When that is more than a
+ * What `session.save` sends: from what the tab knows of its files, and which of them are in view. When that is more than a
  * message takes, the file on the screen comes first, and others are not named at all: of them the
- * session keeps what it has. Of the file on the screen the list that it shows comes first, then
- * those without stages, because the session keeps the trees of lists that are not named.
+ * session keeps what it has. Of the file on the screen the list that it shows comes first.
  */
 export function viewOf(
   files: readonly FileTab[],
@@ -103,16 +85,13 @@ export function viewOf(
   };
   const ofActive = active ? placesOf(active, true) : [];
   const [shown] = ofActive;
-  const byWorth = ofActive.toSorted((one, other) => {
-    const worth = (place: SessionPlace) => {
-      if (place === shown || place.container.length === 0) return 0;
-      return place.stages ? 2 : 1;
-    };
-    return worth(one) - worth(other);
-  });
-  const named = new Set(byWorth.filter((place) => take([place])));
+  // The filter of the file goes before the other lists in it.
+  const isFirst = (place: SessionPlace) => place === shown || place.container.length === 0;
+  const byWorth = [...ofActive.filter(isFirst), ...ofActive.filter((place) => !isFirst(place))];
+  const fit = new Set(byWorth.filter((place) => take([place])));
+  const named = ofActive.filter((place) => fit.has(place));
   const places = files.flatMap((file) => {
-    if (file === active) return ofActive.filter((place) => named.has(place));
+    if (file === active) return named;
     const all = placesOf(file, false);
     return take(all) ? all : [];
   });

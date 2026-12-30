@@ -74,17 +74,6 @@ it('who has applied something new is told, and nobody for the same again', () =>
   expect(told).toEqual([orders, users]);
 });
 
-it('a stage without a filter in it narrows its own list alone', () => {
-  const view = new Scope();
-  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
-  let told = 0;
-  view.onApplied = () => (told += 1);
-  orders.filter = applied('');
-  expect([orders.filter, users.filter, told]).toEqual([applied(''), null, 0]);
-  users.filter = applied('a == 1');
-  expect(orders.filter).toEqual(applied('a == 1'));
-});
-
 it('another session begins with nothing', () => {
   const view = new Scope();
   const orders = new InScope(view, []);

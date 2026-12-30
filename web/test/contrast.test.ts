@@ -298,7 +298,6 @@ const FADED: Record<string, string> = {
   'export.css .query-lines:has(.query-area:disabled)': 'disabled',
   'layout.css button:disabled': 'disabled',
   'layers.css from': 'the first moment of a box that fades in',
-  'stages.css .stage .more': 'hidden until hovered or focused',
 };
 
 it('no text is made transparent', () => {

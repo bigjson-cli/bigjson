@@ -933,10 +933,10 @@ describe('the files in view', () => {
     expect((await save(USERS, [inside], 'n > 2'))?.places).toContainEqual({
       ...{ file: USERS, container: [], filter: 'n > 2', fraction: 0 },
     });
-    // A file that is not in view keeps its own.
+    // A file that is not in view keeps its own, and its stages.
     const apart = { ...view, chosen: [USERS], wanted: { filter: 'n > 9' } };
     await tab.ask('session.save', { view: apart });
-    expect((await viewNow(tab))?.places[0]).toEqual(place);
+    expect((await viewNow(tab))?.places[0]).toEqual({ ...place, stages });
     // Nothing is on the screen: the first of them is.
     expect(await save(null, [place], 'n > 1')).toMatchObject({ active: EVENTS });
     // The shown file is closed, and the next one takes its place, also after a new start.

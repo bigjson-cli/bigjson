@@ -34,8 +34,8 @@ import {
 import { generate, type Program } from './program.ts';
 
 /**
- * The keys that the dialog lists. A new one needs a step below; those of stages have theirs in
- * `stages.spec.ts`, and those of the group `Edit` in the test after this one.
+ * The keys that the dialog lists. A new one needs a step below; those of the group `Edit` have theirs
+ * in the test after this one.
  */
 const LISTED = [
   '/',
@@ -46,7 +46,6 @@ const LISTED = [
   '↓',
   'Ctrl Space',
   '↑ ↓ Enter',
-  'N',
   '↑ ↓',
   '. ,',
   'Space',
@@ -54,7 +53,6 @@ const LISTED = [
   'Home End',
   'G',
   'Backspace',
-  'T',
   '→ ←',
   'Shift →',
   /click$/,

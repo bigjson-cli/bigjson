@@ -84,9 +84,6 @@ export const goToRecord: Text = /* @__PURE__ */ made(`Go to a record`);
 /** reader: Keyboard shortcuts */
 export const keyboardShortcuts: Text = /* @__PURE__ */ made(`Keyboard shortcuts`);
 
-/** action: Next stage */
-export const nextStage: Text = /* @__PURE__ */ made(`Next stage`);
-
 /** reader: No open files */
 export const noOpenFiles: Text = /* @__PURE__ */ made(`No open files`);
 
@@ -110,9 +107,6 @@ export const records: Text = /* @__PURE__ */ made(`Records`);
 
 /** reader: Files and fields */
 export const sidebar: Text = /* @__PURE__ */ made(`Files and fields`);
-
-/** title: Stages */
-export const stages: Text = /* @__PURE__ */ made(`Stages`);
 
 /** label: Suggested */
 export const suggested: Text = /* @__PURE__ */ made(`Suggested`);
