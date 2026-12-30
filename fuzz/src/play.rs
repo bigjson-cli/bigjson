@@ -1019,6 +1019,13 @@ impl Play {
             // The last byte of the last line, and with a line end behind it a part of that.
             return Ok(());
         }
+        let mark = b"\xef\xbb\xbf";
+        let is_mark = |slot: &&&crate::model::Slot| slot.value.text().starts_with(mark);
+        if is_lines && !old.starts_with(mark) && there.first().is_some_and(|slot| is_mark(&slot)) {
+            // A broken line that begins with the bytes of a byte-order mark is now the first one,
+            // and whoever reads the file takes them for that mark.
+            return Ok(());
+        }
         if !self.can_be_read_again() {
             return self.compare_rest(new);
         }
@@ -1082,7 +1089,7 @@ impl Play {
     fn can_be_read_again(&self) -> bool {
         let root = &self.state().model.root;
         let old = self.base.root.slots().last();
-        let last = root.slots().last();
+        let last = root.slots().iter().rfind(|slot| !slot.is_ghost);
         let is_same = old.map(|slot| slot.value.text()) == last.map(|slot| slot.value.text());
         !self.has_syntax_error || !root.is_loose() && is_same
     }
@@ -1091,7 +1098,8 @@ impl Play {
     fn compare_rest(&self, new: &[u8]) -> Checked {
         let old = &self.input.file;
         let last = self.file.records().last();
-        let is_there = self.state().model.root.slots().last().is_some_and(|slot| {
+        let mut slots = self.state().model.root.slots().iter();
+        let is_there = slots.rfind(|slot| !slot.is_ghost).is_some_and(|slot| {
             // A new or a deleted one takes a comma with it.
             slot.is_there() && matches!(slot.id, Id::File(_))
         });
@@ -1190,7 +1198,10 @@ impl Play {
             return None;
         }
         let bytes = Arc::new(new.to_vec());
-        let (file, _) = open(self.input.kind, &bytes, &Containers::new())?;
+        let (file, first) = open(self.input.kind, &bytes, &Containers::new())?;
+        if first != self.first {
+            return None;
+        }
         let found = records(&*file);
         let slots = root.slots().iter();
         let there = slots.clone().filter(|slot| slot.is_there());
