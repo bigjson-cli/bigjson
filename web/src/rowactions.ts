@@ -312,8 +312,8 @@ export function mountRowActions(session: Session): void {
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
     filter.hidden = isDeleted;
-    edit.hidden = isDeleted || !session.canEditRows;
-    restore.hidden = !isDeleted || !session.canEditRows;
+    edit.hidden = isDeleted || !session.canEdit;
+    restore.hidden = !isDeleted || !session.canEdit;
     // Beside the reason and the words `no longer matches`, which stay readable.
     let notes = 0;
     // not a text: the classes of what stands beside a line
@@ -341,7 +341,7 @@ export function mountRowActions(session: Session): void {
     target = line && !NO_VALUE.has(line.kind) ? line : null;
     // Asks what stands above it, if nobody knows: the menu tells by that whether it is the first.
     // Not under a filter: that would search through the file.
-    if (target && session.canEditRows && !placeNow()?.filter) windows()?.next(target.id, -1);
+    if (target && session.canEdit && !placeNow()?.filter) windows()?.next(target.id, -1);
     place();
   }
 
@@ -405,7 +405,7 @@ export function mountRowActions(session: Session): void {
     const view = windows()?.view;
     const record = windows()?.record(line.id);
     const rows = session.editors?.editing;
-    if (!view || !record || !rows || !session.canEditRows) return [];
+    if (!view || !record || !rows || !session.canEdit) return [];
     const isSaving = placeNow()?.file.pending.saving !== null;
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;

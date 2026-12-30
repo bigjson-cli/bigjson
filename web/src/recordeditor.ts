@@ -173,9 +173,15 @@ export function mountRecordEditor(session: Session): RecordEditor {
     applyButton.disabled = isSending || fault !== null;
   }
 
+  /** The place on the screen where the editor is open; in a list it can be that of any file. */
+  function editedPlace(): Place | null {
+    const { edited } = session.changes;
+    return edited && session.isShown(edited) ? edited : null;
+  }
+
   /** The draft of the editor on the screen, if there is one, stands in the text area. */
   function sync(): void {
-    const editor = session.place?.editor ?? null;
+    const editor = editedPlace()?.editor ?? null;
     if (!editor || editor === shown) return;
     shown = editor;
     number.hidden = !editor.isNew;
@@ -197,7 +203,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
 
   area.addEventListener('input', () => {
     // A save puts another object into the place, so it is asked for each time.
-    const editor = session.place?.editor;
+    const editor = editedPlace()?.editor;
     if (editor) editor.text = area.value;
     refusal.hidden = true;
     check();
@@ -219,17 +225,18 @@ export function mountRecordEditor(session: Session): RecordEditor {
   // ------------------------------------------------------------- what it does
 
   /** The record is the current line, and the data view has the focus. */
-  function back(id: RecordId | null): void {
-    if (id !== null) session.view.select?.(recordLine(id));
+  function back(id: RecordId | null, place: Place): void {
+    if (id !== null) session.view.select?.({ ...recordLine(id), ...session.fileIn(place) });
     session.view.focus();
     session.view.sayCurrent?.();
   }
 
   function cancel(): void {
-    const editor = session.place?.editor;
-    if (!editor || isSending) return;
+    const place = editedPlace();
+    if (!place?.editor || isSending) return;
+    const { id } = place.editor;
     changes.closeEditor();
-    back(editor.id);
+    back(id, place);
   }
 
   /** A new record is the current line as soon as it is here. */
@@ -238,9 +245,9 @@ export function mountRecordEditor(session: Session): RecordEditor {
     session.view.focus();
     if (!windows) return;
     const isThere = () => {
-      if (session.place !== place || place.windows !== windows) return true;
+      if (!session.isShown(place) || place.windows !== windows) return true;
       if (!windows.record(id)) return false;
-      back(id);
+      back(id, place);
       return true;
     };
     if (isThere()) return;
@@ -263,7 +270,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
   }
 
   async function apply(): Promise<void> {
-    const { place } = session;
+    const place = editedPlace();
     const editor = place?.editor;
     if (!place || !editor || applyButton.disabled) return;
     const { id, isNew } = editor;
@@ -282,7 +289,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     area.readOnly = true;
     applyButton.disabled = true;
     refusal.hidden = true;
-    const { made, said } = await make(() => changes.add(change, id === null ? undefined : recordLine(id)));
+    const { made, said } = await make(() => addTo(place, change, id));
     isSending = false;
     area.readOnly = false;
     check();
@@ -293,15 +300,20 @@ export function mountRecordEditor(session: Session): RecordEditor {
       refusal.hidden = false;
       return;
     }
-    const isHere = session.place === place;
+    const isHere = session.isShown(place);
     changes.closeEditor();
     if (!isHere) return;
     if (isNew) goToNew(place, made);
-    else back(id);
+    else back(id, place);
   }
 
-  function show(id: RecordId | null, text: string, isNew: boolean): void {
-    const { place } = session;
+  function addTo(place: Place, change: Change, id: RecordId | null): Promise<RecordId | null> {
+    const inList = session.fileIn(place);
+    const line = id === null ? undefined : { ...recordLine(id), ...inList };
+    return inList.file === undefined ? changes.add(change, line) : changes.add(change, line, place);
+  }
+
+  function show(id: RecordId | null, text: string, isNew: boolean, place: Place | null): void {
     if (!place) return;
     wanted = null;
     opened += 1;
@@ -312,7 +324,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     refusal.hidden = true;
     wantsFocus = true;
     scrolled = { top: 0, left: 0 };
-    changes.openEditor(id, text, isNew);
+    changes.openEditor(id, text, isNew, place);
     sync();
     const cursor = isNew ? NEW_CURSOR : 0;
     area.setSelectionRange(cursor, cursor);
@@ -324,7 +336,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
   const tooLarge = (bytes: number) => session.tell(recordEditor.tooLargeToEdit(bytes, limit()));
 
   async function open(line: LineRef): Promise<void> {
-    const { place } = session;
+    const place = session.placeOf(line);
     if (!place) return;
     const size = place.windows?.record(line.id)?.bytes ?? 0;
     if (size > limit()) {
@@ -342,7 +354,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     });
     // The user can have gone elsewhere meanwhile, or begun something else. After a save or a
     // reload there is another view, and the id can lead to another record.
-    const isHere = session.place === place && place.windows === windows && wanted === own;
+    const isHere = session.isShown(place) && place.windows === windows && wanted === own;
     const now = document.activeElement;
     // What the user types into meanwhile is not left. A button that goes, or a row, is no reason.
     // not a text: a selector of elements
@@ -352,11 +364,11 @@ export function mountRecordEditor(session: Session): RecordEditor {
       tooLarge(answer.bytes);
       return;
     }
-    if (!('text' in answer) || answer.cut || !changes.mayEdit(line.id)) return;
+    if (!('text' in answer) || answer.cut || !changes.mayEdit(line)) return;
     // A text area knows one kind of line end.
     const raw = answer.text.replace(/\r\n?/g, '\n');
     const text = answer.valid === false ? raw : indented(raw.trim(), GROWTH * limit());
-    show(line.id, text, false);
+    show(line.id, text, false, place);
   }
 
   // ------------------------------------------------------------- the new name
@@ -383,7 +395,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
   let naming: Naming | null = null;
 
   function rename(line: LineRef, path: ValuePath): void {
-    const { place } = session;
+    const place = session.placeOf(line);
     const record = place?.windows?.record(line.id);
     const name = path.length === 0 ? record?.key : path.at(-1);
     const row = session.view.elementOf(line);
@@ -489,7 +501,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
       const { current } = place;
       const isAround =
         !current || (current.id === line.id && current.path.every((step, at) => step === line.path[at]));
-      if (session.place === place && isAround) session.view.select?.({ ...line, path: to, key: keyOf(to) });
+      if (session.isShown(place) && isAround) session.view.select?.({ ...line, path: to, key: keyOf(to) });
       return true;
     };
     if (isThere()) return;
@@ -560,7 +572,8 @@ export function mountRecordEditor(session: Session): RecordEditor {
   return {
     open: (line) => void open(line),
     insert(line, before) {
-      show(before || !line ? null : line.id, NEW_RECORD, true);
+      const place = line ? session.placeOf(line) : session.place;
+      show(before || !line ? null : line.id, NEW_RECORD, true, place);
     },
     element() {
       sync();

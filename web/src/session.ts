@@ -432,7 +432,7 @@ export class Session {
       get files() {
         return session.#files;
       },
-      placeOf: (line) => this.placeOf(line),
+      placeOf: (line) => this.#placeOfLine(line?.file),
       fileOf: (id) => this.#fileOf(id),
       refresh: (file, rev, touched, pin) => this.#refresh(file, rev, touched, pin),
       moveTo: (file, anchors) =>
@@ -481,14 +481,14 @@ export class Session {
     for (const place of file.places) {
       const { windows } = place;
       if (!windows) continue;
-      if (place !== this.#place) {
+      if (!this.isShown(place)) {
         windows.refresh(rev, touched);
       } else {
         if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
         else windows.refresh(rev, touched);
         if (pin && windows.isOutdated) this.#pins.set(windows, pin);
         // Without a record nobody looks at it. There can be one now.
-        if (isTouched && windows.isEmpty) this.#view.show(place);
+        if (isTouched && windows.isEmpty && place === this.#place) this.#view.show(place);
       }
     }
   }
@@ -563,11 +563,16 @@ export class Session {
   get canEdit(): boolean {
     return this.client.hello !== null && !this.readOnly;
   }
-  /**
-   * Whether single records can be edited. Not while several files are one list: whoever edits asks
-   * `place`, which is the file of the first row and not that of the line.
-   */
-  get canEditRows(): boolean {
+  /** Whether the place is on the screen: `place`, or that of another file of the list. */
+  isShown(place: Place): boolean {
+    return place === this.#place || (this.#isPart(place) && this.#placeOfLine(place.file.info.id) === place);
+  }
+  /** For a line of a place: its file, when there are several in the list. */
+  fileIn(place: Place): Pick<LineRef, 'file'> {
+    return this.#isPart(place) ? { file: place.file.info.id } : {};
+  }
+  /** Whether all matches can be changed at once. Not in several files: that is still to come. */
+  get canEditBulk(): boolean {
     return this.canEdit && !(this.#place && this.#isPart(this.#place));
   }
   /** The view of the filter popup that was used last. */
@@ -808,7 +813,7 @@ export class Session {
   }
 
   /** Whether the place is one of several files that are shown as one list. */
-  #isPart(place: TabPlace): boolean {
+  #isPart(place: Place): boolean {
     const { files } = this.#choice;
     return files.length > 1 && place.path.length === 0 && files.includes(place.file.info.id);
   }
@@ -1431,8 +1436,10 @@ export class Session {
 
   /** The path that the page sees is not the one in the file. */
   async #zoomIntoChanged(file: TabFile, place: Place, record: ViewRecord, line: LineRef): Promise<void> {
-    const path = await this.changes.find(record.id, line.path, line.rev);
-    if (!path || this.#place !== place) return;
+    const inList = this.#isPart(place) ? [place] : [];
+    const path = await this.changes.find(record.id, line.path, line.rev, ...inList);
+    if (!path || !this.isShown(place)) return;
+    if (file !== this.#active) this.standAt(file);
     file.setLabel(path.slice(0, place.path.length + 1), labelOf(record), record.key === undefined);
     this.zoomTo(path);
   }
@@ -1843,13 +1850,14 @@ export class Session {
     let { records, end } = windows.view;
     windows.onFailure((error) => this.#windowFailed(place, windows, error));
     windows.onChange(() => {
-      if (place !== this.#place || place.windows !== windows) return;
+      if (!this.isShown(place) || place.windows !== windows) return;
       const pin = this.#pins.get(windows);
       if (pin && !windows.isOutdated) {
         this.#pins.delete(windows);
         // Before the data view draws them: it knows still where the line was.
         this.#view.update(nothing, pin);
       }
+      if (place !== this.#place) return;
       if (records !== windows.view.records || end !== windows.view.end) {
         ({ records, end } = windows.view);
         this.emit('index');

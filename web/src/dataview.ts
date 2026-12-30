@@ -430,7 +430,6 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const part = of.parts.find((one) => one.place === session.place);
     if (!part || part.place === place) return;
     ({ place, rows } = part);
-    edited = place.editor;
   }
 
   // ------------------------------------------------- in place of the records
@@ -619,6 +618,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const { anchor, current, fraction } = from;
     const key = made.placeFor(`${own}/${anchor?.id ?? 'unread'}`, before?.keys ?? [`${own}`]); // not a text: an id
     list = made;
+    edited = session.changes.edited?.editor ?? null;
     rows = made.parts.find((part) => part.place === next)?.rows ?? null;
     applyLook();
     const isThere = anchor !== null && key === `${own}/${anchor.id}`;
@@ -696,6 +696,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   });
 
   session.on('changes', () => {
+    if (list) {
+      lookForEditor(list);
+      return;
+    }
     if (!place || place !== session.place || edited === place.editor) return;
     edited = place.editor;
     // Without a view there are no rows. They come with the next one.
@@ -706,9 +710,24 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     reveal();
   });
 
+  function lookForEditor({ parts, joined }: OneList<Rows>): void {
+    const now = session.changes.edited?.editor ?? null;
+    if (now === edited) return;
+    edited = now;
+    for (const part of parts) part.rows?.changed();
+    joined.changed();
+    isHidden = now !== null;
+    reveal();
+  }
+
   /** Brings the JSON editor into sight that was just opened, as soon as its record is here. */
   function reveal(): void {
-    const line = isHidden && rows?.editorLine(place?.anchor?.id ?? NO_RECORD);
+    if (!isHidden) return;
+    // In a list it can stand in another file than the first row.
+    const own = list ? session.changes.edited : place;
+    const ownRows = list ? (list.parts.find((part) => part.place === own)?.rows ?? null) : rows;
+    const near = (list && own?.current?.id) || own?.anchor?.id || NO_RECORD;
+    const line = ownRows?.editorLine(near);
     if (!line) return;
     isHidden = false;
     scroller.select(line);
@@ -841,7 +860,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const value = (event.target as Element).closest<HTMLElement>('[data-path]');
     const line = value && !isOff() ? scroller.lineAt(value) : null;
     // A bracket is no value.
-    if (!line || !value || value.classList.contains('p') || !session.canEditRows) return;
+    if (!line || !value || value.classList.contains('p') || !session.canEdit) return;
     getSelection()?.removeAllRanges();
     session.editors?.editing.edit(refOf(line), JSON.parse(value.dataset.path ?? '[]'));
   });

@@ -14,7 +14,7 @@
 - [x] 5. `LineRef.file`, and `session.placeOf(line)`: the id of a line stays that of the record, for everybody outside of the scroller
 - [x] 6. A module of its own (`onelist.ts`) for the views of the files in view: opens them, keeps `UI_VIEWS_KEPT`, tells the list of each change and each failure
 - [x] 7. The data view shows several files as one list; `n3 LIST`
-- [ ] 7a. Editing in the list: until then `Session.canEditRows` is off while several files are in view. `editing` and `recordeditor` ask `session.place` after they have waited, and a frame can have moved it to another file
+- [x] 7a. Editing in the list: every step goes to the file of its line (`LineRef.file`, `Session.placeOf`, `isShown`, `Changes.edited`). Changing all matches at once stays off (`canEditBulk`): n5
 - [ ] 8. The place stays when files are chosen, taken out, filtered, read again, saved
 - [ ] 9. The row under the mouse, the line between files, `Go to record`, `Try again`, a refresh that fails for good
 - [ ] 10. Frame time, the walk over 200 files, memory with 24 full views; `design/`; all checks

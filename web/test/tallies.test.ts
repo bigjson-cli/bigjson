@@ -209,10 +209,11 @@ describe('a file that changes', () => {
     expect(tallies.of(2)).toEqual({ is: 'known', matched: 4, bytes: 40 });
   });
 
-  it('whose count comes before the news of the change', async () => {
+  it('whose number the page does not know: that of the program only rises', async () => {
     await begin('a', [file(1)], [1]);
+    // Another tab has changed it, or it was read again: no news tells this tab the number.
     tell(1, count(1, 4, { rev: 1 }));
-    expect(tallies.of(1)?.is).toBe('counting');
+    expect(tallies.of(1)).toEqual({ is: 'known', matched: 4, bytes: 40 });
     tallies.look('a', [file(1, { rev: 1 })], [1]);
     expect(tallies.of(1)).toEqual({ is: 'known', matched: 4, bytes: 40 });
   });
@@ -252,10 +253,70 @@ describe('more than a tally takes', () => {
     tell(1, ...many.slice(0, -1).map(({ id }) => count(id, 1)));
     tallies.look('a', many, [1]);
     expect(host.asked).toHaveLength(1);
-    expect(tallies.of(last)?.is).toBe('counting');
-    expect(tallies.all).toEqual({ is: 'counting', matched: TALLY_FILES_MAX });
+    // Nobody counts it, so nobody has to wait for it.
+    expect(tallies.of(last)).toEqual({ is: 'unknown', matched: 0 });
+    expect(tallies.all).toEqual({ is: 'unknown', matched: TALLY_FILES_MAX });
     tallies.look('a', many, [last]);
     expect(host.asked.at(-1)).toEqual([last]);
+  });
+});
+
+describe('a count is on its way only when somebody counts', () => {
+  it('from the question on, and until the file has its count', async () => {
+    tallies.look('a', THREE, [1]);
+    expect(tallies.of(3)?.is).toBe('counting');
+    await host.answer(1);
+    expect(tallies.of(3)?.is).toBe('counting');
+    tell(1, count(1, 1), count(2, 2), count(3, 3));
+    expect(tallies.all?.is).toBe('known');
+  });
+
+  it('a refused tally ends the one before, whose counts are of the old filter', async () => {
+    await begin('a', THREE, [1]);
+    tell(1, count(1, 1));
+    tallies.look('b', THREE, [1]);
+    const { changes } = host;
+    await host.answer(2, null);
+    expect(host.changes).toBe(changes + 1);
+    // The program goes on with the old one.
+    tell(1, count(2, 9), count(3, 9));
+    expect(tallies.of(2)).toEqual({ is: 'failed' });
+    expect(host.closed).toEqual([1]);
+    // Another filter is asked for as ever, and the first one has what it knew.
+    await begin('c', THREE, [1]);
+    tell(3, count(2, 4));
+    expect(tallies.of(2)).toEqual({ is: 'known', matched: 4, bytes: 40 });
+    tallies.look('a', THREE, [1]);
+    expect(tallies.of(1)).toEqual({ is: 'known', matched: 1, bytes: 10 });
+  });
+
+  it('a file of which the end tells nothing is not waited for', async () => {
+    await begin('a', THREE, [1]);
+    tallies.told({ tally: 1, counts: [count(1, 1), count(2, 2, { done: false })], done: true });
+    expect(tallies.of(2)).toEqual({ is: 'unknown', matched: 2 });
+    expect(tallies.of(3)).toEqual({ is: 'unknown', matched: 0 });
+    // A change of a file that has its count is followed, also after the end.
+    const changed = [file(1, { rev: 1 }), file(2), file(3)];
+    tallies.look('a', changed, [1]);
+    expect(tallies.of(1)?.is).toBe('counting');
+    tell(1, count(1, 5, { rev: 1, done: false }));
+    expect(tallies.of(1)).toEqual({ is: 'counting', matched: 5 });
+    tell(1, count(1, 5, { rev: 1 }));
+    expect(tallies.of(1)).toEqual({ is: 'known', matched: 5, bytes: 50 });
+  });
+
+  it('one that is closed in the middle does not hold up the sum', async () => {
+    await begin('a', THREE, [1]);
+    tell(1, count(1, 1), count(2, 2, { done: false }));
+    tallies.look('a', [file(1), file(3)], [1]);
+    tallies.told({ tally: 1, counts: [count(3, 3)], done: true });
+    expect(tallies.all).toEqual({ is: 'known', matched: 4, bytes: 40 });
+  });
+
+  it('a lost connection: nobody counts until it is back', async () => {
+    await begin('a', THREE, [1]);
+    tallies.lost();
+    expect(tallies.of(1)?.is).toBe('unknown');
   });
 });
 
@@ -297,6 +358,8 @@ describe('answers and events in another order', () => {
     await host.answer(1, null);
     tallies.look('a', THREE, [1]);
     expect(host.asked).toHaveLength(1);
+    // Nothing comes any more, and that is said.
+    expect([tallies.of(1), tallies.all]).toEqual([{ is: 'failed' }, { is: 'failed' }]);
     // And there is nothing to close when nobody waits for it any more.
     tallies.look('b', THREE, [1]);
     tallies.look(null, THREE, [1]);
@@ -319,7 +382,7 @@ describe('answers and events in another order', () => {
     await host.answer(1);
     expect(host.closed).toEqual([]);
     tell(1, count(1, 5));
-    expect(tallies.of(1)?.is).toBe('counting');
+    expect(tallies.of(1)?.is).toBe('unknown');
   });
 });
 

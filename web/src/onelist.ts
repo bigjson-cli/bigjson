@@ -54,9 +54,8 @@ export class ListPart<R extends PartRows> implements Part {
     return says?.is === 'known' && says.matched === 0 && count === 0 && rev === 0;
   }
   get isCounting(): boolean {
-    const { id } = this.file.info;
-    const says = this.#session.tallies.of(id);
-    return says?.is === 'counting' && says.matched === 0 && this.#session.tallies.isOnItsWay(id);
+    const says = this.#session.tallies.of(this.file.info.id);
+    return says?.is === 'counting' && says.matched === 0;
   }
   get failed(): Text | null {
     return this.place.windows ? null : (this.place.failed?.message ?? null);
