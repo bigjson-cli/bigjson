@@ -6,8 +6,8 @@ import { made, type Text } from '../text.ts';
 /** help: Accept a completion */
 export const acceptCompletion: Text = /* @__PURE__ */ made(`Accept a completion`);
 
-/** help: Add a condition with "and" */
-export const addConditionWithAnd: Text = /* @__PURE__ */ made(`Add a condition with "and"`);
+/** help: Add a filter with "and" */
+export const addConditionWithAnd: Text = /* @__PURE__ */ made(`Add a filter with "and"`);
 
 /** help: Add a filter with "and" */
 export const addWithAnd: Text = /* @__PURE__ */ made(`Add a filter with "and"`);
@@ -66,8 +66,8 @@ export const goTo: Text = /* @__PURE__ */ made(`Go to a record or percentage`);
 /** title: Filter */
 export const groupFilter: Text = /* @__PURE__ */ made(`Filter`);
 
-/** title: Fold */
-export const groupFold: Text = /* @__PURE__ */ made(`Fold`);
+/** title: Collapse and expand */
+export const groupFold: Text = /* @__PURE__ */ made(`Collapse and expand`);
 
 /** title: General */
 export const groupGeneral: Text = /* @__PURE__ */ made(`General`);
@@ -75,8 +75,8 @@ export const groupGeneral: Text = /* @__PURE__ */ made(`General`);
 /** title: Move */
 export const groupMove: Text = /* @__PURE__ */ made(`Move`);
 
-/** help: Indexes of the container on screen */
-export const indexes: Text = /* @__PURE__ */ made(`Indexes of the container on screen`);
+/** help: Indexes of the list on screen */
+export const indexes: Text = /* @__PURE__ */ made(`Indexes of the list on screen`);
 
 /** help: Into the card of a field and back */
 export const intoCard: Text = /* @__PURE__ */ made(`Into the card of a field and back`);
@@ -138,11 +138,11 @@ export const thisList: Text = /* @__PURE__ */ made(`This list`);
 /** title: Keyboard shortcuts */
 export const title: Text = /* @__PURE__ */ made(`Keyboard shortcuts`);
 
-/** help: The tree of stages */
-export const treeOfStages: Text = /* @__PURE__ */ made(`The tree of stages`);
+/** help: All stages */
+export const treeOfStages: Text = /* @__PURE__ */ made(`All stages`);
 
-/** help: Unfold, fold */
-export const unfoldFold: Text = /* @__PURE__ */ made(`Unfold, fold`);
+/** help: Expand, collapse */
+export const unfoldFold: Text = /* @__PURE__ */ made(`Expand, collapse`);
 
-/** help: Unfold a record fully */
-export const unfoldRecord: Text = /* @__PURE__ */ made(`Unfold a record fully`);
+/** help: Expand a record fully */
+export const unfoldRecord: Text = /* @__PURE__ */ made(`Expand a record fully`);

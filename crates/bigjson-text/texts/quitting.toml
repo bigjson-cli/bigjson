@@ -55,7 +55,7 @@ text = "an export is running"
 [data_still_comes]
 kind = "part"
 where = "inside the sentence, behind another thing"
-text = "piped data is still coming"
+text = "piped data is still arriving"
 
 [piped_in_no_session]
 kind = "part"

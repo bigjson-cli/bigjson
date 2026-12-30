@@ -1002,6 +1002,24 @@ describe('a key gets a new name', () => {
     expect(page.current()).toContain('"n"');
   });
 
+  it('in an unfolded record, and no row moves', async () => {
+    const page = await show();
+    page.session.foldAll(true, 9);
+    page.session.goTo({ number: 20 });
+    await until(() => page.rows()[0]?.querySelector('.num')?.textContent === '20', 'the record');
+    await settle();
+    const lines = () => page.rows().map((row) => row.querySelector('.code')?.textContent);
+    const shift = () => (page.viewport.querySelector('.flow') as HTMLElement).style.transform;
+    const before = { lines: lines(), shift: shift() };
+    const row = before.lines.indexOf('"level": "info"');
+    expect(row).toBe(2);
+    await rename(page, 0, ['level'], row);
+    await enter(page, 'severity');
+    await until(() => lines()[row]?.startsWith('"severity"') === true, 'the new name in its place');
+    await settle();
+    expect(shift()).toBe(before.shift);
+    expect(lines()).toEqual(before.lines.with(row, '"severity": "info"'));
+  });
   it('of a member that is a record of an object, by the button', async () => {
     const page = await show(documentOf({ alpha: '1', beta: '2' }));
     await rename(page, 0, []);

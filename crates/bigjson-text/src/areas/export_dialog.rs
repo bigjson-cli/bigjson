@@ -77,8 +77,8 @@ pub static LEAVE_OUT: Text = Text::fixed("Leave them out");
 /// label: Values that are not there
 pub static MISSING: Text = Text::fixed("Values that are not there");
 
-/// error: There is not enough space for the download.
-pub static NO_SPACE_DOWNLOAD: Text = Text::fixed("There is not enough space for the download.");
+/// error: There is not enough space for the download
+pub static NO_SPACE_DOWNLOAD: Text = Text::fixed("There is not enough space for the download");
 
 /// error: These records have too many fields for this, or too long names. Write a query with those that you want.
 pub static NO_START: Text = Text::fixed("These records have too many fields for this, or too long names. Write a query with those that you want.");
@@ -86,8 +86,8 @@ pub static NO_START: Text = Text::fixed("These records have too many fields for 
 /// error: The value must be JSON: text needs double quotes
 pub static NOT_JSON: Text = Text::fixed("The value must be JSON: text needs double quotes");
 
-/// error: The download cannot be written.
-pub static NOT_WRITTEN: Text = Text::fixed("The download cannot be written.");
+/// error: The download cannot be written
+pub static NOT_WRITTEN: Text = Text::fixed("The download cannot be written");
 
 /// label: Preview
 pub static PREVIEW: Text = Text::fixed("Preview");
@@ -110,20 +110,20 @@ pub fn preview_not_finished(count: u64) -> Text { let count = format::number(cou
 /// status: {outputs:output} so far, still looking for matching records
 pub fn preview_so_far(outputs: u64) -> Text { let outputs = format::counted(outputs, "output", "outputs"); Text::made(format!("{outputs} so far, still looking for matching records")) }
 
-/// empty: Queries you use appear here.
-pub static QUERIES_EMPTY: Text = Text::fixed("Queries you use appear here.");
+/// empty: Queries you use appear here
+pub static QUERIES_EMPTY: Text = Text::fixed("Queries you use appear here");
 
 /// reader: Recent queries
 pub static RECENT_QUERIES: Text = Text::fixed("Recent queries");
 
-/// title: Replace the file
-pub static REPLACE_TITLE: Text = Text::fixed("Replace the file");
+/// question: Replace the file?
+pub static REPLACE_TITLE: Text = Text::fixed("Replace the file?");
 
-/// status:  so far
+/// part:  so far
 pub static SO_FAR: Text = Text::fixed(" so far");
 
-/// hint:  A field that only few records have can be missing.
-pub static SOME_FIELDS_NOTE: Text = Text::fixed(" A field that only few records have can be missing.");
+/// hint:  They come from a sample. A field that only few records have can be missing.
+pub static SOME_FIELDS_NOTE: Text = Text::fixed(" They come from a sample. A field that only few records have can be missing.");
 
 /// status: Stopping…
 pub static STOPPING: Text = Text::fixed("Stopping…");

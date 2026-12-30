@@ -29,7 +29,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
-/** `now`, `5 minutes`, `2 days`, `3 weeks`, then the date. */
+/** `texts.now`, `5 minutes`, `2 days`, `3 weeks`, then the date. */
 export function lastUsed(usedAt: number, now = Date.now()): Text {
   const age = now - usedAt;
   if (age < MINUTE) return texts.now;

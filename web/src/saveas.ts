@@ -59,6 +59,13 @@ export async function runSave(session: Session, file: FileTab, save: () => Promi
   try {
     await save();
     return hasRun;
+  } catch (error) {
+    // The yes of another tab, which goes to another session, or the end of bigjson.
+    const hasEnded = ['cancelled', 'not_open'].includes(asError(error).code);
+    if (hasEnded && !session.changes.hasStopped(file)) {
+      session.tell(pending.closedWhileSaving(shownName(file.info.name)));
+    }
+    throw error;
   } finally {
     stopLooking();
     own.delete(file);

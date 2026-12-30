@@ -9,11 +9,11 @@ export const cannotBeWritten = (reason: string): Text => made(`The index cannot 
 /** error: This is a fault of bigjson */
 export const fault: Text = /* @__PURE__ */ made(`This is a fault of bigjson`);
 
-/** error: This file is small: filters on it are fast without an index. */
-export const fileIsSmall: Text = /* @__PURE__ */ made(`This file is small: filters on it are fast without an index.`);
+/** error: This file is small: filters on it are fast without an index */
+export const fileIsSmall: Text = /* @__PURE__ */ made(`This file is small: filters on it are fast without an index`);
 
-/** error: This file is not in the session, so its indexes have no place there. */
-export const fileNotInSession: Text = /* @__PURE__ */ made(`This file is not in the session, so its indexes have no place there.`);
+/** error: This file is not in the session, so its indexes have no place there */
+export const fileNotInSession: Text = /* @__PURE__ */ made(`This file is not in the session, so its indexes have no place there`);
 
 /** reason: a link or a file is in the place of its folder */
 export const folderTaken: Text = /* @__PURE__ */ made(`a link or a file is in the place of its folder`);
@@ -27,14 +27,14 @@ export const noRoom = (max: string, used: string): Text => made(`All indexes on 
 /** error: There is not enough space for the index */
 export const noSpace: Text = /* @__PURE__ */ made(`There is not enough space for the index`);
 
-/** error: `{field}` cannot be indexed as a field */
-export const notAField = (field: string): Text => made(`\`${field}\` cannot be indexed as a field`);
+/** error: {field} cannot be indexed as a field */
+export const notAField = (field: string): Text => made(`${field} cannot be indexed as a field`);
 
 /** error: The old indexes of this file cannot be deleted, so they are not built again */
 export const notBuiltAgain: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted, so they are not built again`);
 
-/** error: Indexes are kept in a session. */
-export const notInASession: Text = /* @__PURE__ */ made(`Indexes are kept in a session.`);
+/** error: Indexes are kept in a session */
+export const notInASession: Text = /* @__PURE__ */ made(`Indexes are kept in a session`);
 
 /** error: The old indexes of this file cannot be deleted */
 export const oldNotDeleted: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted`);
@@ -48,8 +48,8 @@ export const sessionNotWritten: Text = /* @__PURE__ */ made(`What the session kn
 /** reason: the state of the indexed file was not saved yet */
 export const stateNotSaved: Text = /* @__PURE__ */ made(`the state of the indexed file was not saved yet`);
 
-/** error: An index on `{field}` would take more than half as much space as the file */
-export const tooLargeForFile = (field: string): Text => made(`An index on \`${field}\` would take more than half as much space as the file`);
+/** error: An index on {field} would take more than half as much space as the file */
+export const tooLargeForFile = (field: string): Text => made(`An index on ${field} would take more than half as much space as the file`);
 
 /** error: {max:plain} fields are indexed. Delete one to add another. */
 export const tooMany = (max: number): Text => made(`${max} fields are indexed. Delete one to add another.`);

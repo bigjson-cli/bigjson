@@ -10,15 +10,15 @@ text = "Port {port:plain} is in use. Choose another with --port."
 
 [nothing_piped]
 kind = "error"
-text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe"
+text = "--from-pipe needs piped data, for example: kubectl logs web | bigjson --from-pipe"
 
 [no_token]
 kind = "error"
-text = "Open the link that bigjson printed in the terminal."
+text = "Open the link that bigjson printed in the terminal"
 
 [not_from_page]
 kind = "error"
-text = "This request does not come from the page of bigjson, so it is refused."
+text = "This request does not come from the page of bigjson, so it is refused"
 
 [no_page]
 kind = "error"
@@ -26,15 +26,15 @@ text = 'This bigjson was built without its page. Run "npm ci" and "npm run build
 
 [server_stopped]
 kind = "error"
-text = "bigjson has stopped."
+text = "bigjson has stopped"
 
 [not_possible]
 kind = "error"
-text = "This is not possible here."
+text = "This is not possible here"
 
 [nothing_here]
 kind = "error"
-text = "There is nothing here."
+text = "There is nothing here"
 
 [no_current_folder]
 kind = "error"
@@ -53,12 +53,12 @@ text = "The secret for your sessions, {path}, cannot be used: {reason:system}"
 
 [secret_damaged]
 kind = "reason"
-text = "it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else."
+text = "it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else"
 
 [cache_not_emptied]
 kind = "error"
 code = "internal"
-text = "The cache cannot be emptied: {error:system}"
+text = "bigjson cannot clear the index cache and the copies: {error:system}"
 
 [folder_left_as_is]
 kind = "reason"
@@ -66,7 +66,7 @@ text = "{path} is not a folder but a link or a file, so it is left as it is"
 
 [left_alone]
 kind = "warning"
-text = "{path} is {kind:text}, so {effect:text}."
+text = "{path} is {kind:text}, so {effect:text}"
 
 [a_link]
 kind = "part"
@@ -78,7 +78,7 @@ text = "not a folder"
 
 [not_emptied]
 kind = "part"
-text = "--clear-cache does not empty it"
+text = "--clear-cache does not clear it"
 
 [no_copies]
 kind = "part"
@@ -90,7 +90,7 @@ text = "nothing in it is used or deleted, and exports cannot be downloaded"
 
 [about]
 kind = "help"
-text = "View, filter, edit and export very large JSON and JSONL files in the browser"
+text = "Open, filter, edit and export very large JSON and JSONL files in the browser"
 
 [after_help]
 kind = "help"
@@ -114,7 +114,7 @@ text = "Limit file access to this folder. Can be given more than once"
 
 [help_kind_of_files]
 kind = "help"
-text = "Treat the given files as this kind"
+text = "Read the given files as this format"
 
 [help_no_cache]
 kind = "help"
@@ -122,7 +122,7 @@ text = "Do not read or write the index cache"
 
 [help_clear_cache]
 kind = "help"
-text = "Empty the cache folder first"
+text = "Clear the index cache first, and delete the copies of dropped files"
 
 [help_session]
 kind = "help"
@@ -138,7 +138,7 @@ text = "List the sessions and exit"
 
 [help_verbose]
 kind = "help"
-text = "Log what the server does to the terminal, never the content of records"
+text = "Log to the terminal what bigjson does, never the content of records"
 
 [export_about]
 kind = "help"
@@ -190,7 +190,7 @@ text = "Replace the file of --out if it exists"
 
 [help_kind_of_file]
 kind = "help"
-text = "Treat the file as this kind"
+text = "Read the file as this format"
 
 [help_input_data]
 kind = "help"
@@ -202,7 +202,7 @@ text = "A list of files to open, one path on each line"
 
 [help_input_paths0]
 kind = "help"
-text = "The same with a zero byte after each path, as from `find -print0`"
+text = "The same with a zero byte after each path, as from find -print0"
 
 [help_files]
 kind = "help"
@@ -210,7 +210,7 @@ text = "Files to open. For a folder, the file dialog opens there"
 
 [help_from_file]
 kind = "help"
-text = 'Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An entry can also be {{"path": "a.log", "as": "jsonl"}}. Can be given more than once'
+text = 'Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An item can also be {{"path": "a.log", "as": "jsonl"}}. Can be given more than once'
 
 [help_from_dir]
 kind = "help"
@@ -222,28 +222,28 @@ text = "With --from-dir: also the files in its subfolders, but not in hidden one
 
 [help_from_pipe]
 kind = "help"
-text = "Read what is piped into bigjson. Data is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open"
+text = "Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open"
 
 [help_yes]
 kind = "help"
 text = "Open more than 100 files from --from-file, --from-dir and --from-pipe"
 
 [missing_wants]
-kind = "error"
+kind = "reason"
 text = "give omit or JSON, such as null"
 
 [missing_none]
-kind = "error"
+kind = "reason"
 text = "a value is required for '--missing <omit|JSON>' but none was supplied"
 
 [joined_to_option]
-kind = "hint"
+kind = "reason"
 text = "a text that begins with - is joined to its option: {option}='…'"
 
 [not_yet]
 kind = "error"
 code = "internal"
-text = "This version of bigjson cannot do this yet."
+text = "This version of bigjson cannot do this yet"
 
 [read_only]
 kind = "error"
@@ -257,7 +257,7 @@ text = "The message cannot be read: {reason:system}"
 
 [nothing_piped_export]
 kind = "error"
-text = "Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'"
+text = "bigjson export - needs piped data, for example: kubectl logs web | bigjson export - --query '…'"
 
 [cannot_start]
 kind = "error"
@@ -270,15 +270,15 @@ text = "an unknown place"
 
 [fault_at]
 kind = "error"
-text = "Something went wrong inside bigjson, at {place:text}."
+text = "Something went wrong inside bigjson, at {place:text}"
 
 [open_to_network]
 kind = "warning"
-text = "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted."
+text = "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted"
 
 [press_to_stop]
 kind = "hint"
-text = "Press Ctrl+C to stop bigjson."
+text = "Press Ctrl+C to stop bigjson"
 
 [open_the_link]
 kind = "hint"
@@ -295,7 +295,7 @@ text = "No port from {first:plain} to {last:plain} is free. Choose another with 
 
 [no_file_opened]
 kind = "error"
-text = "None of the files can be opened."
+text = "None of the files can be opened"
 
 [needs_yes]
 kind = "error"
@@ -337,4 +337,4 @@ text = "it is not text"
 [too_many_kept_ids]
 kind = "reason"
 where = "behind `The message cannot be read:`"
-text = "`keep` has too many ids"
+text = '"keep" has too many items'

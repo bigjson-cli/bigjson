@@ -4,11 +4,11 @@
 import { formatBytes, formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
-/** warning: It also deletes its copies. For data that came through a pipe there is no other copy. */
-export const copiesMaybeOfPipe: Text = /* @__PURE__ */ made(`It also deletes its copies. For data that came through a pipe there is no other copy.`);
+/** warning: It also deletes its copies. For piped data there is no other copy. */
+export const copiesMaybeOfPipe: Text = /* @__PURE__ */ made(`It also deletes its copies. For piped data there is no other copy.`);
 
-/** warning: It also deletes {count:plain} copy of data that came through a pipe. There is no other copy. | It also deletes {count:plain} copies of data that came through a pipe. There is no other copy. */
-export const copiesOfPipe = (count: number): Text => count === 1 ? made(`It also deletes ${count} copy of data that came through a pipe. There is no other copy.`) : made(`It also deletes ${count} copies of data that came through a pipe. There is no other copy.`);
+/** warning: It also deletes {count:plain} copy of piped data. There is no other copy. | It also deletes {count:plain} copies of piped data. There is no other copy. */
+export const copiesOfPipe = (count: number): Text => count === 1 ? made(`It also deletes ${count} copy of piped data. There is no other copy.`) : made(`It also deletes ${count} copies of piped data. There is no other copy.`);
 
 /** label: {name} copy */
 export const copyName = (name: string): Text => made(`${name} copy`);
@@ -40,8 +40,8 @@ export const find: Text = /* @__PURE__ */ made(`Find a session`);
 /** status: {count:hour} */
 export const hoursAgo = (count: number): Text => made(`${plural(count, 'hour', 'hours')}`);
 
-/** hint: Indexes are built again when it is opened. */
-export const indexesAgain: Text = /* @__PURE__ */ made(`Indexes are built again when it is opened.`);
+/** hint: Indexes are built again when it is opened */
+export const indexesAgain: Text = /* @__PURE__ */ made(`Indexes are built again when it is opened`);
 
 /** label: Keep the open file */
 export const keepFile: Text = /* @__PURE__ */ made(`Keep the open file`);
@@ -52,14 +52,14 @@ export const keepFiles = (count: number): Text => made(`Keep the ${formatCount(c
 /** action: Leave the session */
 export const leave: Text = /* @__PURE__ */ made(`Leave the session`);
 
-/** hint: leave it first */
-export const leaveFirst: Text = /* @__PURE__ */ made(`leave it first`);
+/** hint: Leave it first */
+export const leaveFirst: Text = /* @__PURE__ */ made(`Leave it first`);
 
-/** notification: Left {name}. */
-export const left = (name: string): Text => made(`Left ${name}.`);
+/** notification: You left {name} */
+export const left = (name: string): Text => made(`You left ${name}`);
 
-/** notification: Left {name}. Everything in it is saved. */
-export const leftSaved = (name: string): Text => made(`Left ${name}. Everything in it is saved.`);
+/** notification: You left {name}. Everything in it is saved. */
+export const leftSaved = (name: string): Text => made(`You left ${name}. Everything in it is saved.`);
 
 /** status: {count:minute} */
 export const minutesAgo = (count: number): Text => made(`${plural(count, 'minute', 'minutes')}`);
@@ -85,17 +85,17 @@ export const noSessions: Text = /* @__PURE__ */ made(`No sessions yet. A session
 /** title: The session cannot be saved */
 export const notSavable: Text = /* @__PURE__ */ made(`The session cannot be saved`);
 
-/** status: now */
-export const now: Text = /* @__PURE__ */ made(`now`);
+/** status: Now */
+export const now: Text = /* @__PURE__ */ made(`Now`);
 
 /** status: Opening {name}… */
 export const opening = (name: string): Text => made(`Opening ${name}…`);
 
-/** question: Data is still coming through the pipe. Save without it? */
-export const pipeQuestion: Text = /* @__PURE__ */ made(`Data is still coming through the pipe. Save without it?`);
+/** question: Piped data is still arriving. Save without it? */
+export const pipeQuestion: Text = /* @__PURE__ */ made(`Piped data is still arriving. Save without it?`);
 
-/** hint: Remembers the open files, their filters and places. */
-export const remembers: Text = /* @__PURE__ */ made(`Remembers the open files, their filters and places.`);
+/** hint: Remembers the open files, their filters and places */
+export const remembers: Text = /* @__PURE__ */ made(`Remembers the open files, their filters and places`);
 
 /** action: Rename… */
 export const renameAsk: Text = /* @__PURE__ */ made(`Rename…`);

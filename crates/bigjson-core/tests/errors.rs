@@ -20,7 +20,7 @@ fn every_error_has_its_code_and_its_sentence() {
         (
             Error::NoPermission { path: path() },
             "no_permission",
-            "You may not read data/big.jsonl",
+            "You are not allowed to read data/big.jsonl",
         ),
         (
             Error::IsFolder { path: path() },
@@ -50,14 +50,14 @@ fn every_error_has_its_code_and_its_sentence() {
                 limit: 16,
             },
             "too_large",
-            "This has 20 bytes. The limit is 16 bytes.",
+            "This is too large: 20 B. The limit is 16 B.",
         ),
         (
             Error::Changed,
             "changed",
             "The file changed since it was opened",
         ),
-        (Error::Cancelled, "cancelled", "This was cancelled"),
+        (Error::Cancelled, "cancelled", "The request was stopped"),
         (
             Error::from(io::Error::other("the disk is gone")),
             "read_failed",

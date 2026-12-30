@@ -14,14 +14,14 @@ pub fn about_record(number: u64) -> Text { let number = format::number(number); 
 /// reader: {name:text}, end
 pub fn end(name: &Text) -> Text { Text::made(format!("{name}, end")) }
 
-/// reader: {name:text}, folded
-pub fn folded(name: &Text) -> Text { Text::made(format!("{name}, folded")) }
+/// reader: {name:text}, collapsed
+pub fn folded(name: &Text) -> Text { Text::made(format!("{name}, collapsed")) }
 
-/// reader: {name:text}, folded, {count:item}
-pub fn folded_items(count: u64, name: &Text) -> Text { let count = format::counted(count, "item", "items"); Text::made(format!("{name}, folded, {count}")) }
+/// reader: {name:text}, collapsed, {count:item}
+pub fn folded_items(count: u64, name: &Text) -> Text { let count = format::counted(count, "item", "items"); Text::made(format!("{name}, collapsed, {count}")) }
 
-/// reader: {name:text}, folded, {count:key}
-pub fn folded_keys(count: u64, name: &Text) -> Text { let count = format::counted(count, "key", "keys"); Text::made(format!("{name}, folded, {count}")) }
+/// reader: {name:text}, collapsed, {count:key}
+pub fn folded_keys(count: u64, name: &Text) -> Text { let count = format::counted(count, "key", "keys"); Text::made(format!("{name}, collapsed, {count}")) }
 
 /// reader: {name:text}, a text of {size:bytes}
 pub fn long_text(name: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{name}, a text of {size}")) }
@@ -41,14 +41,14 @@ pub fn record_with_key(key: impl Display, record: &Text) -> Text { Text::made(fo
 /// reader: Record
 pub static RECORD_WITHOUT_NUMBER: Text = Text::fixed("Record");
 
-/// reader: {name:text}, unfolded
-pub fn unfolded(name: &Text) -> Text { Text::made(format!("{name}, unfolded")) }
+/// reader: {name:text}, expanded
+pub fn unfolded(name: &Text) -> Text { Text::made(format!("{name}, expanded")) }
 
-/// reader: {name:text}, unfolded, {count:item}
-pub fn unfolded_items(count: u64, name: &Text) -> Text { let count = format::counted(count, "item", "items"); Text::made(format!("{name}, unfolded, {count}")) }
+/// reader: {name:text}, expanded, {count:item}
+pub fn unfolded_items(count: u64, name: &Text) -> Text { let count = format::counted(count, "item", "items"); Text::made(format!("{name}, expanded, {count}")) }
 
-/// reader: {name:text}, unfolded, {count:key}
-pub fn unfolded_keys(count: u64, name: &Text) -> Text { let count = format::counted(count, "key", "keys"); Text::made(format!("{name}, unfolded, {count}")) }
+/// reader: {name:text}, expanded, {count:key}
+pub fn unfolded_keys(count: u64, name: &Text) -> Text { let count = format::counted(count, "key", "keys"); Text::made(format!("{name}, expanded, {count}")) }
 
 /// reader: {name:text}: {value}
 pub fn value(name: &Text, value: impl Display) -> Text { Text::made(format!("{name}: {value}")) }

@@ -202,6 +202,38 @@ describe('what stays in place', () => {
     expect(shown.texts()[9]).toMatch(/^\{"n":110/);
   });
 
+  it('a line that is held keeps its place when lines above it come or go', async () => {
+    const text = '{"a":{"x":1,"y":2},"b":1,"c":2,"d":3,"e":4,"f":5}';
+    const shown = await showView({ samples: [fileOf(Array.from({ length: 60 }, () => text))] });
+    await drawn(shown);
+    shown.session.foldAll(true, 9);
+    shown.session.goTo({ number: 30 });
+    await until(() => shown.numbers()[0] === '30', 'the record');
+    await settle();
+    // `{`, `a`, `x`, `y`, `}`, `b`: the line of `a` is folded above it.
+    const [root, a, b] = [shown.line(0), shown.line(1), shown.line(5)];
+    expect(b.key).toBe('["b"]');
+    const y = shown.y(b);
+    const { folds } = shown.place();
+    shown.session.view.update(() => folds.setOpen(a.id, a.path, false), b);
+    await settle();
+    expect(shown.y(b)).toBe(y);
+    // It goes with its record, which has fewer lines then: that takes its place.
+    shown.session.view.update(() => folds.setOpen(root.id, [], false), b);
+    await settle();
+    expect(shown.y({ ...root, kind: 'compact' })).toBe(y);
+    // Also at the top, and where each line has a height of its own.
+    shown.session.view.update(() => folds.setOpen(root.id, [], true));
+    shown.session.toggleLook('wrap');
+    await settle();
+    shown.wheel(shown.y(b));
+    await settle();
+    expect(shown.y(b)).toBe(0);
+    shown.session.view.update(() => folds.setOpen(root.id, [], false), b);
+    await settle();
+    expect(shown.y({ ...root, kind: 'compact' })).toBe(0);
+  });
+
   it('collapse all keeps the top', async () => {
     const shown = await showSmall();
     shown.session.foldAll(true, 2);
@@ -1240,22 +1272,22 @@ describe('what a screen reader is told', () => {
     const shown = await show({ samples: [mixed()] });
     expect(status(shown).getAttribute('role')).toBe('status');
     await goTo(shown, { number: 40 });
-    expect(await heard(shown, 'ArrowDown')).toBe('Record 41, folded, 14 keys');
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 41, unfolded, 14 keys');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 41, collapsed, 14 keys');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 41, expanded, 14 keys');
     expect(await heard(shown, 'ArrowDown')).toBe('level: "error"');
     expect(await heard(shown, 'ArrowDown')).toBe(`text: "${'é'.repeat(99)}…`);
-    expect(await heard(shown, 'ArrowDown')).toBe('user, unfolded, 1 key');
-    expect(await heard(shown, 'ArrowLeft')).toBe('user, folded, 1 key');
-    expect(await heard(shown, 'ArrowRight')).toBe('user, unfolded, 1 key');
+    expect(await heard(shown, 'ArrowDown')).toBe('user, expanded, 1 key');
+    expect(await heard(shown, 'ArrowLeft')).toBe('user, collapsed, 1 key');
+    expect(await heard(shown, 'ArrowRight')).toBe('user, expanded, 1 key');
     expect(await heard(shown, 'ArrowDown')).toBe('id: 7');
     expect(await heard(shown, 'ArrowDown')).toBe('user, end');
     expect(await heard(shown, 'ArrowDown')).toBe('tags: []');
-    expect(await heard(shown, 'ArrowDown')).toBe('list, unfolded, 2 items');
+    expect(await heard(shown, 'ArrowDown')).toBe('list, expanded, 2 items');
     await goTo(shown, { number: 41 });
-    expect(await heard(shown, 'ArrowLeft')).toBe('Record 41, folded, 14 keys');
+    expect(await heard(shown, 'ArrowLeft')).toBe('Record 41, collapsed, 14 keys');
     expect(await heard(shown, 'ArrowDown')).toBe('Record 42, not valid JSON: a value is missing');
-    expect(await heard(shown, 'ArrowDown')).toBe('Record 43, folded, 2 items');
-    expect(await heard(shown, 'ArrowRight', { shiftKey: true })).toBe('Record 43, unfolded, 2 items');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 43, collapsed, 2 items');
+    expect(await heard(shown, 'ArrowRight', { shiftKey: true })).toBe('Record 43, expanded, 2 items');
     expect(await heard(shown, 'ArrowDown')).toBe('[0]: 3');
     for (let i = 0; i < 4; i++) shown.key('ArrowDown');
     expect(await heard(shown, 'ArrowUp')).toBe('[1], end');
@@ -1270,7 +1302,9 @@ describe('what a screen reader is told', () => {
     const about = shown.numbers()[1]?.replace('≈', '') ?? '';
     expect(about).toMatch(/^[\d,]+$/);
     shown.key('ArrowDown');
-    expect(await heard(shown, 'ArrowDown')).toMatch(new RegExp(`^About record ${about}, folded, \\d+ keys$`));
+    expect(await heard(shown, 'ArrowDown')).toMatch(
+      new RegExp(`^About record ${about}, collapsed, \\d+ keys$`),
+    );
   });
 
   it('a record without a number, and one that is a key of an object', async () => {
@@ -1304,13 +1338,13 @@ describe('what a screen reader is told', () => {
   it('the state of a line is said', async () => {
     const { shown, said } = await withChanges();
     expect(await said(5)).toEqual([
-      'Record 1, folded, 3 keys, deleted',
-      'Record 2, folded, 3 keys, changed',
-      'Record 3, folded, 3 keys',
-      'Record 4, folded, 3 keys',
-      'New record, folded, 3 keys',
+      'Record 1, collapsed, 3 keys, deleted',
+      'Record 2, collapsed, 3 keys, changed',
+      'Record 3, collapsed, 3 keys',
+      'Record 4, collapsed, 3 keys',
+      'New record, collapsed, 3 keys',
     ]);
-    expect(await heard(shown, 'ArrowRight')).toBe('New record, unfolded, 3 keys');
+    expect(await heard(shown, 'ArrowRight')).toBe('New record, expanded, 3 keys');
     expect(await said(4)).toEqual([
       'n: 4, new record',
       'b: "x", new record',
@@ -1322,10 +1356,10 @@ describe('what a screen reader is told', () => {
   it('so is that of a line inside a changed record, and that it no longer matches', async () => {
     const { shown, session, said, id } = await withChanges();
     await goTo(shown, { number: 2 });
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 2, unfolded, 3 keys, changed');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 2, expanded, 3 keys, changed');
     expect(await said(4)).toEqual(['n: 2', 'b: "y", changed', 'c: null', 'Record 2, end']);
     await goTo(shown, 'first');
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 3 keys, deleted');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, expanded, 3 keys, deleted');
     expect(await said(1)).toEqual(['n: 1, deleted']);
 
     // What stays listed says that, too.
@@ -1334,7 +1368,7 @@ describe('what a screen reader is told', () => {
     await session.changes.add({ kind: 'set', container: [], id: id(0), path: ['n'], text: '7' });
     await until(() => shown.host.querySelector('.stray') !== null, 'the words');
     await settle();
-    expect(await heard(shown, 'ArrowUp')).toBe('Record 2, unfolded, 3 keys, changed, no longer matches');
+    expect(await heard(shown, 'ArrowUp')).toBe('Record 2, expanded, 3 keys, changed, no longer matches');
     expect(await heard(shown, 'ArrowDown')).toBe('n: 7, changed');
   });
 
@@ -1343,13 +1377,13 @@ describe('what a screen reader is told', () => {
     const shown = await show({ samples: [fileOf([list, '2'])] });
     shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     // Its text is cut: how many items there are, nobody knows yet.
-    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, folded');
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, collapsed');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, expanded');
     expect(await heard(shown, 'ArrowDown')).toBe(recordTexts.reading);
     shown.backend.release();
     await until(() => shown.rows().length > 10, 'the items');
     await goTo(shown, 'first');
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 3,000 items');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, expanded, 3,000 items');
 
     const { place } = shown;
     const outline = {
@@ -1368,9 +1402,9 @@ describe('what a screen reader is told', () => {
     shown.session.foldAll(false);
     await settle();
     await goTo(shown, 'first');
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded'); // the outline is cut
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, expanded'); // the outline is cut
     expect(await heard(shown, 'ArrowDown')).toBe('text, a text of 5.2 MB');
-    expect(await heard(shown, 'ArrowDown')).toBe('many, folded, 1,234 items');
+    expect(await heard(shown, 'ArrowDown')).toBe('many, collapsed, 1,234 items');
     expect(await heard(shown, 'ArrowDown')).toBe(recordTexts.zoomToSeeAll);
 
     // A list in it that is still being read is one value of it, and its lines are not.
@@ -1391,7 +1425,7 @@ describe('what a screen reader is told', () => {
     expect(shown.texts()).toContain(recordTexts.reading);
     await goTo(shown, 'first');
     // It is unfolded already: `→` changes nothing, and it is said again.
-    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, unfolded, 2 keys');
+    expect(await heard(shown, 'ArrowRight')).toBe('Record 1, expanded, 2 keys');
   });
 
   it('a fault is said', async () => {
@@ -1443,13 +1477,13 @@ describe('what a screen reader is told', () => {
     expect(told).not.toHaveBeenCalled();
     await wait();
     watch.disconnect();
-    expect(told.mock.calls).toEqual([['Record 30, folded, 3 keys']]);
+    expect(told.mock.calls).toEqual([['Record 30, collapsed, 3 keys']]);
   });
 
   it('at the end the same sentence comes again', async () => {
     const shown = await show({ samples: [records(2)] });
     shown.key('ArrowDown');
-    for (let i = 0; i < 2; i++) expect(await heard(shown, 'ArrowDown')).toBe('Record 2, folded, 3 keys');
+    for (let i = 0; i < 2; i++) expect(await heard(shown, 'ArrowDown')).toBe('Record 2, collapsed, 3 keys');
   });
 
   it('the pointer says nothing', async () => {
@@ -1466,7 +1500,7 @@ describe('what a screen reader is told', () => {
     expect(status(shown).textContent).toBe('');
     shown.key('ArrowDown');
     await wait();
-    expect(status(shown).textContent).toBe('Record 10, folded, 3 keys');
+    expect(status(shown).textContent).toBe('Record 10, collapsed, 3 keys');
     shown.click(shown.rows()[8]);
     expect(status(shown).textContent).toBe('');
   });
@@ -1482,10 +1516,10 @@ describe('what a screen reader is told', () => {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     shown.session.goTo({ number: 600 });
     await wait();
-    expect(status(shown).textContent).toBe('Record 600, folded, 3 keys');
+    expect(status(shown).textContent).toBe('Record 600, collapsed, 3 keys');
     shown.key('Home');
     await wait();
-    expect(status(shown).textContent).toBe('Record 1, folded, 3 keys');
+    expect(status(shown).textContent).toBe('Record 1, collapsed, 3 keys');
   });
 
   it('values are text', async () => {
@@ -1557,7 +1591,7 @@ describe('what a screen reader is told', () => {
     shown.host.focus();
     shown.key('ArrowDown');
     await wait();
-    expect(status(shown).textContent).toBe('Record 2, folded, 3 keys');
+    expect(status(shown).textContent).toBe('Record 2, collapsed, 3 keys');
   });
 
   it('a text that comes before the next frame is counted', async () => {
@@ -1574,7 +1608,7 @@ describe('what a screen reader is told', () => {
       shown.place().folds.setOpen(id, ['many'], true);
     });
     await settle();
-    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, unfolded, 1 key');
+    expect(await heard(shown, 'ArrowDown')).toBe('Record 1, expanded, 1 key');
     vi.useFakeTimers();
     shown.key('ArrowDown');
     await vi.advanceTimersByTimeAsync(50); // the frame of the key, before the moment is over
@@ -1583,7 +1617,7 @@ describe('what a screen reader is told', () => {
     inner = { state: 'text', text: '[1,2,3]', cut: false, bytes: 7 };
     shown.session.emit('profile'); // every line is looked at again
     await wait();
-    expect(status(shown).textContent).toBe('many, unfolded, 3 items');
+    expect(status(shown).textContent).toBe('many, expanded, 3 items');
   });
 
   it('a growing file says nothing', async () => {
