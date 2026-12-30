@@ -71,7 +71,7 @@ text = "Discard all changes?"
 
 [discard_text]
 kind = "warning"
-text = "This discards {count:change} to {file:apart}. The file on disk stays as it is."
+text = "This discards {count:change} to {file:apart}. The file on the disk stays as it is."
 
 [nothing]
 kind = "empty"
@@ -201,8 +201,8 @@ other = "It has {count:change}. They will be lost."
 [lost_but_not_the_file]
 kind = "warning"
 where = "below the question whether to close one file"
-one = "It has {count:change}. It will be lost. The file on disk stays as it is."
-other = "It has {count:change}. They will be lost. The file on disk stays as it is."
+one = "It has {count:change}. It will be lost. The file on the disk stays as it is."
+other = "It has {count:change}. They will be lost. The file on the disk stays as it is."
 
 [lost_in_files]
 kind = "warning"
@@ -216,21 +216,21 @@ text = "and {count:number} more"
 
 [files_stay]
 kind = "hint"
-text = "The files on disk stay as they are"
+text = "The files on the disk stay as they are"
 
 [switch_with_changes]
-kind = "title"
+kind = "question"
 where = "before another session is opened; the server says which files have changes"
-text = "There are pending changes"
+text = "Discard the changes and switch?"
 
 [discard_and_switch]
 kind = "action"
 text = "Discard changes and switch"
 
 [switch_while_saving]
-kind = "title"
+kind = "question"
 where = "the same, while a save runs"
-text = "A file is being saved"
+text = "Stop the save and switch?"
 
 [stop_and_switch]
 kind = "action"
@@ -306,7 +306,7 @@ text = "Export pending changes"
 [cannot_be_applied]
 kind = "warning"
 where = "above the records, when another program has changed the file"
-text = "This file changed on disk. Its pending changes cannot be applied to it."
+text = "This file changed on the disk. Its pending changes cannot be applied to it."
 
 [dialog_closed]
 kind = "notification"
