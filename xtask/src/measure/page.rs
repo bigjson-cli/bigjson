@@ -5,7 +5,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -116,10 +116,31 @@ pub fn size_of(path: &Path) -> Result<u64, Failed> {
     Ok(about.len())
 }
 
-/// The bytes that are free on the disk of a folder. `None` where `df` does not tell.
+/// The bytes that are free on the disk of a folder. `None` where the system does not tell.
 pub fn free_space(folder: &Path) -> Option<u64> {
+    if cfg!(windows) {
+        // A `df` of Git for Windows does not know paths that begin with `\\?\`.
+        let drive = drive_of(&fs::canonicalize(folder).ok()?)?;
+        // Its answer is a number in every language of the system.
+        let ask = format!("[IO.DriveInfo]::new('{drive}').AvailableFreeSpace");
+        let options = ["-NoProfile", "-NonInteractive", "-Command", &ask];
+        let mut shell = Command::new("powershell.exe");
+        let told = shell.args(options).stdin(Stdio::null()).output().ok()?;
+        return String::from_utf8_lossy(&told.stdout).trim().parse().ok();
+    }
     let told = Command::new("df").arg("-Pk").arg(folder).output().ok()?;
     free_in(&String::from_utf8_lossy(&told.stdout))
+}
+
+/// The letter of the drive that a path of Windows begins with.
+fn drive_of(path: &Path) -> Option<char> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(char::from(letter)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The number before the share in the last line of `df -Pk`: both names around the numbers
@@ -966,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn the_free_space_is_read_from_df() {
+    fn the_free_space_is_told() {
         let head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
         let of = |line: &str| free_in(&format!("{head}{line}\n"));
         assert_eq!(of("/dev/vda 300 100 200 34% /"), Some(200 << 10));
@@ -974,9 +995,7 @@ mod tests {
         assert_eq!(of("a disk 9 1 8 12% /my disk"), Some(8 << 10));
         assert_eq!(free_in(head), None);
         assert_eq!(free_in(""), None);
-        if cfg!(unix) {
-            assert!(free_space(Path::new("/")).is_some());
-        }
+        assert!(free_space(&env::temp_dir()).is_some());
     }
 
     #[test]
