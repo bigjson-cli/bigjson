@@ -8,12 +8,7 @@ import { demo, type Name, program, RECORDS, Refused, type Server, type Tab } fro
  * What the program does not answer yet. When it does, `the program does not know these yet` fails:
  * take the name out here, and the tests of it run.
  */
-const NOT_YET: readonly ('tally' | 'profile' | 'analyze' | 'export')[] = [
-  'tally',
-  'profile',
-  'analyze',
-  'export',
-];
+const NOT_YET: readonly ('tally' | 'export')[] = ['tally', 'export'];
 const on = (what: (typeof NOT_YET)[number]) => it.skipIf(NOT_YET.includes(what));
 
 let servers: Server[] = [];
@@ -71,8 +66,6 @@ describe('many files', () => {
     const [view, second] = [await tab.view(events, []), await tab.view(users, [])];
     const messages: Record<(typeof NOT_YET)[number], () => Promise<unknown>> = {
       tally: () => tab.ask('tally.open', { files: [{ file: events }], spec: filter('level == "error"') }),
-      profile: () => tab.ask('profile.get', { file: events, container: [], more: [users] }),
-      analyze: () => tab.ask('analyze', { file: events, container: [], more: [users], text: '', cursor: 0 }),
       export: () => tab.ask('export', { view: view.id, more: [second.id], format: 'jsonl' }),
     };
     for (const name of NOT_YET) {
@@ -114,7 +107,7 @@ describe('many files', () => {
     expect(refusals).toEqual(['filter', 'bad_request', 'bad_request', null]);
   });
 
-  on('profile')('the fields of several files are equal', async () => {
+  it('the fields of several files are equal', async () => {
     const fields = await same(async (tab) => {
       const [events = 0, , users = 0] = await openAll(tab);
       const profile = await tab.ask('profile.get', { file: events, container: [], more: [users] });
@@ -125,10 +118,11 @@ describe('many files', () => {
     expect(fields).toContain('email');
   });
 
-  on('analyze')('the fields that are offered for several files are equal', async () => {
+  it('the fields that are offered for several files are equal', async () => {
     const offered = await same(async (tab) => {
       const [events = 0, , users = 0] = await openAll(tab);
       const fields = { file: events, container: [], more: [users] };
+      await tab.ask('profile.get', fields);
       const labels: string[] = [];
       for (const text of ['lev', 'ema', 'level == "er']) {
         const { completions } = await tab.ask('analyze', { ...fields, text, cursor: text.length });

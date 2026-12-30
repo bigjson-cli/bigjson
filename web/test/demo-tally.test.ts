@@ -582,7 +582,13 @@ it('a profile of several files', async () => {
   // One file is one file, also when it is named twice.
   expect({ ...(await profile(1, [1])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
   await expect(profile(1, [4])).rejects.toMatchObject({ code: 'bad_request' });
-  await expect(profile(1, [9])).rejects.toMatchObject({ code: 'not_open' });
+  // One that is not open is left out, as long as there is another one.
+  expect({ ...(await profile(1, [9])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
+  expect({ ...(await profile(9, [1])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
+  await expect(profile(8, [9])).rejects.toMatchObject({ code: 'not_open' });
+  const ids = (count: number) => Array.from({ length: count - 1 }, (_, at) => 100 + at);
+  expect((await profile(1, ids(500))).sampled).toBe(2);
+  await expect(profile(1, ids(501))).rejects.toMatchObject({ code: 'bad_request' });
   const inside = tab.ask('profile.get', { file: 1, container: ['0', 'user'], more: [2] });
   await expect(inside).rejects.toMatchObject({ code: 'bad_request' });
 });
@@ -599,6 +605,9 @@ it('the fields of several files are offered', async () => {
     return (await tab.ask('analyze', fields)).completions.map(({ label }) => label);
   };
   expect(await offers('')).not.toContain('color');
+  // No key makes the common profile.
+  expect(await offers('', [2])).toEqual(await offers(''));
+  await tab.ask('profile.get', { file: 1, container: [], more: [2] });
   expect(await offers('', [2])).toEqual(expect.arrayContaining(['n', 'color']));
   expect(await offers('color == ')).not.toContain('"red"');
   expect(await offers('color == ', [2])).toEqual(expect.arrayContaining(['"red"', '"blue"']));
@@ -608,7 +617,7 @@ it('the fields of several files are offered', async () => {
   await tab.ask('change.add', { file: 2, change });
   expect(await offers('', [2])).toContain('shape');
   await expect(offers('', [3])).rejects.toMatchObject({ code: 'bad_request' });
-  await expect(offers('', [9])).rejects.toMatchObject({ code: 'not_open' });
+  expect(await offers('', [9])).toEqual(await offers(''));
 });
 
 it('the fields that are offered are those of now', async () => {
@@ -621,7 +630,9 @@ it('the fields that are offered are those of now', async () => {
   ];
   const tab = open(new DemoServer({ samples }));
   const offersOf = async (of: TestTab, file: FileId) => {
-    const fields = { file: 1, container: [], text: '', cursor: 0, more: [file] };
+    const files = { file: 1, container: [], more: [file] };
+    await of.ask('profile.get', files);
+    const fields = { ...files, text: '', cursor: 0 };
     return (await of.ask('analyze', fields)).completions.map(({ label }) => label);
   };
   // Another file with as many records, in the same state.
@@ -719,6 +730,15 @@ it('the profile of one file ends when it is closed, and goes on when it is read 
   await settle();
   again.step.next();
   await until(() => again.tab.events.some(({ ev }) => ev === 'profile.ready'), 'the better profile');
+});
+
+it('files that fit into a sample are read whole', async () => {
+  // By its bytes alone the second one would have a part of its records.
+  const wide = numbers('wide.jsonl', 100, 0, { a: 'x'.repeat(2_000) });
+  const tab = open(new DemoServer({ samples: [wide, numbers('many.jsonl', 1_900)] }));
+  const { sampled, whole, fields } = await tab.ask('profile.get', { file: 1, container: [], more: [2] });
+  expect({ sampled, whole }).toEqual({ sampled: 2_000, whole: true });
+  expect(fields.find(({ path }) => path === 'a')?.presence).toBe(0.05);
 });
 
 it('each file has its share of a sample', async () => {

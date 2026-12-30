@@ -210,6 +210,10 @@ export class DemoServer {
     return this.#files.get(file.info.id) === file;
   }
 
+  hasFile(id: FileId): boolean {
+    return this.#files.has(id);
+  }
+
   /** Tells every tab about the open files. */
   tellFiles(): void {
     this.sendToAll({ ev: 'files.updated', files: this.files });
