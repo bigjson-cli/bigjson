@@ -236,9 +236,15 @@ say = "save"
 
 [[rule]]
 id = "pipe"
-find = '''\bthe pipe\b|\ba pipe\b|\bpiped in\b|\bstandard input\b|\bstdin\b'''
+find = '''\bthe pipe\b|\ba pipe\b|\bpiped in\b|\bstandard input\b'''
 say = "piped data"
-not_in = ["terminal", "log", "copies"]
+not_in = ["terminal", "log"]
+
+[[rule]]
+id = "stdin"
+find = '''\bstdin\b'''
+say = "piped data"
+not_in = ["log", "copies"]
 
 [[rule]]
 id = "drive"
