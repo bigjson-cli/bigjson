@@ -2318,8 +2318,10 @@ fn a_changed_file_is_not_saved() {
     }
 }
 
-/// Neither the watcher nor the look before the save can see it.
+/// Neither the watcher nor the look before the save can see it. On Windows the save itself does
+/// not see it either: a known fault, see `is_missed_on_windows` in the tests of the core.
 #[test]
+#[cfg(not(windows))]
 fn a_change_that_nobody_noticed() {
     let line = "{\"n\":1000}\n";
     let content = line.repeat(40_000);

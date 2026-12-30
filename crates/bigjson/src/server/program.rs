@@ -758,7 +758,10 @@ pub(super) mod tests {
         assert!(running.changes_at_risk().saving.len() == 1 && files_there() == 2);
         runtime.block_on(end(running));
         // It still hangs there.
-        assert_eq!((gate.waiting(), files_there()), (1, 1));
+        assert_eq!(gate.waiting(), 1);
+        // On Windows nobody can delete a file that is being written.
+        let is_left = cfg!(windows) && files_there() == 2;
+        assert!(is_left || files_there() == 1, "{step:?}");
         assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
     }
 

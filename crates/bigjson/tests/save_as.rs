@@ -3,7 +3,7 @@
 
 mod support;
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -892,7 +892,7 @@ fn odd_targets() {
 
     // A file that another program is at work with.
     let mut page = start("7");
-    let held = File::open(server.write("held.jsonl", "9\n")).expect("it opens");
+    let held = fs::File::open(server.write("held.jsonl", "9\n")).expect("it opens");
     held.lock().expect("a lock");
     let expected = said("locked", &saving::LOCKED);
     assert_eq!(page.not_saved_as("held.jsonl", true), expected);
@@ -1311,8 +1311,13 @@ fn piped_data_is_saved_elsewhere() {
             let _ = input.write_all(b"5\n");
         }
         page.change("6");
-        page.save();
-        assert_eq!(read(&new), "6\n2\n", "{what}");
+        if cfg!(windows) {
+            let never = said("cannot_replace", &saving::NEVER_TRIED);
+            assert_eq!(page.not_saved(), never, "{what}");
+        } else {
+            page.save();
+            assert_eq!(read(&new), "6\n2\n", "{what}");
+        }
         drop(page);
         if session {
             let place = Arc::clone(&program.place);
