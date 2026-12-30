@@ -277,7 +277,7 @@ screen: a click on a field in the sidebar
 fn: sidebar#mountFields; filterpopup#mountFilterPopup; filtertree#Tree.changed
 read: profile.get [fields, path, presence, types]
 look: the popup, as `Tree`
-g1 * page | the draft has no error, and is not too long for the tree; else the row is added when that is mended without leaving `Tree`; after `Go to the code` it is not | - | text filter_popup.has_error; filter_popup.too_long | fn filtertree#Tree.changed
+g1 * page | the draft has no error, and is not too long for the tree; else the row is added when that is mended, in `Tree` or in `Code`, as long as the popup stays open | - | text filter_popup.has_error; filter_popup.too_long | fn filtertree#Tree.changed
 fx: the popup opens with a new row for this field and the caret in its value; a row of this field that has no value yet is used; nothing is applied
 
 ### A-14 none "Filters"
