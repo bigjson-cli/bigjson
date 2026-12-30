@@ -8,7 +8,7 @@ import { formatCount, formatPercent } from './format.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import type { Direction, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
-import { numberText, renderLine } from './render.ts';
+import { numberText, renderLine, showFound } from './render.ts';
 import { reloadFile } from './saveas.ts';
 import { Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
@@ -75,6 +75,7 @@ class Rows implements Source {
   /** Rows were drawn into this element. */
   drawn(host: HTMLElement): void {
     this.#marks?.look(host);
+    if (this.#marks?.search) showFound(host);
   }
 
   /** Other rows are shown instead of these. */
