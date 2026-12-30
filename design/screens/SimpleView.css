@@ -161,7 +161,7 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 .oper code{color:var(--text);white-space:pre}.oper.wide{grid-template-columns:auto minmax(0,1fr)}
 .oper span{color:var(--quiet);font-size:12px}.oper:is(:is(:hover,[data-hover]),:focus-visible,.on) span{color:var(--muted)}
 .empty{padding:16px 6px;color:var(--muted);font-size:12px}
-#usage{position:fixed;z-index:9;width:360px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow);font-size:12px}
+#usage{position:fixed;z-index:19;width:360px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow);font-size:12px}
 #usage .use{display:block;margin:0 0 8px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
 #usage p{margin:0 0 8px;color:var(--faint)}
 #usage p code{color:var(--text)}
@@ -214,6 +214,27 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 .add button:is(:hover,[data-hover]){background:var(--hover);color:var(--text)}
 .stuck{display:grid;gap:10px;justify-items:start;padding:12px 4px;color:var(--muted)}
 
+/* the export window: the same editor, with the fields that are written */
+#shade{position:fixed;z-index:10;inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:16px;background:light-dark(rgba(20,20,19,.4),rgba(0,0,0,.6))}
+#xp{display:flex;flex-direction:column;width:min(960px,100%);max-height:100%;border:1px solid var(--strong);border-radius:10px;background:var(--float);box-shadow:var(--shadow)}
+#xp h2{margin:0;font-size:14px;font-weight:600}
+#xp>.head,#xp>.foot{padding:10px 14px}
+.xbody{display:grid;grid-auto-rows:max-content;gap:10px;min-height:0;padding:12px 14px;overflow:auto}
+.xbody>p,.xbody>div>p{margin:0;color:var(--muted);font-size:12px}
+#xwhere{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#xwhere code{color:var(--text)}
+.query{border:1px solid var(--strong);border-radius:8px;overflow:hidden}
+.query #close,.query #apply{display:none}.query .foot{padding:6px 10px}
+.query .body{height:min(330px,45vh)}.query .edit{min-height:0}.query #list,.query #help{height:auto;flex:1;min-height:0}
+.part{margin:0 0 2px;color:var(--muted);font-size:12px;font-weight:600}.fields{margin-top:12px}
+.group.out .seg button{font:12px var(--ui)}
+.row.out{grid-template-columns:minmax(0,1.15fr) auto minmax(0,1fr) auto}.row.out>small{color:var(--muted);font-size:12px}.row.out .as-name input{padding-right:8px}
+.xrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px}.xrow label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.xrow .to{flex:1 1 320px}.xrow input,.xrow select{height:30px;padding:0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);color:var(--text);outline:0}
+.xrow input{flex:1;font:12px var(--mono)}.xrow select{padding-right:28px;font:13px var(--ui);appearance:none}.xrow :is(input,select):focus{border-color:var(--accent);outline:1px solid var(--accent)}
+.pickone{position:relative}.pickone svg{position:absolute;right:8px;top:9px;width:12px;height:12px;pointer-events:none}
+#xview{height:104px;margin:4px 0 0;padding:6px 10px;overflow:auto;border:1px solid var(--border);border-radius:5px;background:var(--bg);font:12px/18px var(--mono);font-variant-ligatures:none;white-space:pre}
+#xview.old{opacity:.55}#xamount{flex:1;color:var(--muted);font-size:12px}
+
 /* list under a field */
 #drop{position:fixed;z-index:20;max-height:236px;padding:5px;overflow:auto;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow)}
 #drop div{display:flex;gap:10px;align-items:center;min-height:26px;padding:2px 8px;border-radius:5px}
@@ -224,8 +245,8 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 
 @media(pointer:coarse){.fld input,.pick{height:40px;font-size:16px}.fld svg{top:14px}.as{height:32px}.kids>li::after{top:25px}.kids>li:last-child::before{height:25px}.ib,.btn,.seg,.group .seg,.not,.tabs button,.add button{min-height:40px;min-width:36px}.add{height:42px}.pad pre,.pad textarea{font-size:16px;line-height:24px}#drop div,#list button,#menu button{min-height:40px}#files li{grid-template-columns:44px minmax(0,1fr)}#files .tickbox{place-items:center}.bar .btn,#sbox{height:40px}.bar .ib{height:40px;width:40px}#search{font-size:16px}#on .text,#on .ib,#on .btn,#on .seg{height:36px;line-height:34px}#rows .fold{width:36px}}
 @media(max-width:900px){.main,.main.p,.main.noaside.p{grid-template-columns:minmax(0,1fr)}aside{display:none}footer{white-space:nowrap}#say{overflow:hidden;text-overflow:ellipsis}.main.side aside{display:flex;position:fixed;z-index:7;inset:40px auto 28px 0;width:min(300px,86vw);box-shadow:var(--shadow)}#panel{position:fixed;z-index:6;inset:40px 0 0 auto;width:min(340px,100vw)}}
-@media(max-width:720px){.body{display:block;overflow:auto}.edit{overflow:visible;min-height:0}.side{border-left:0;border-top:1px solid var(--border)}#list{height:auto;overflow:visible}#help{height:min(440px,70vh)}.pad{min-height:190px}}
+@media(max-width:720px){#shade{padding:0}#xp{height:100%;border:0;border-radius:0}.query .body{height:auto}.query .side{height:240px}.query #list{overflow:auto}.query .pad{min-height:150px}.body{display:block;overflow:auto}.edit{overflow:visible;min-height:0}.side{border-left:0;border-top:1px solid var(--border)}#list{height:auto;overflow:visible}#help{height:min(440px,70vh)}.pad{min-height:190px}}
 @media(max-width:520px){.kids{margin-left:4px}.kids>li{padding-left:14px}.kids>li::after{width:10px}.head .long{display:none}header .btn,.bar .btn span{display:none}}
 /* narrow: still one line. The two boxes share the room by the length of their text. */
-@media(max-width:640px) and (pointer:fine){.row:not(.code){grid-template-columns:minmax(56px,var(--f)) auto minmax(56px,var(--v)) auto;gap:4px}.row .fld svg{display:none}.row .fld input,.pick{padding:0 6px}.pick{width:auto;min-width:34px;justify-content:center}.val.two input{padding-left:26px}.as{width:18px}.as i{display:none}.row .ib{width:22px}}
-@media(max-width:640px) and (pointer:coarse){.row:not(.code){grid-template-columns:104px minmax(0,1fr) auto}.row .key{grid-column:1/3}.row .op{grid-column:1;grid-row:2}.row .val{grid-column:2/-1;grid-row:2}.row .act{grid-column:3;grid-row:1}.kids>li{padding-bottom:4px}}
+@media(max-width:640px) and (pointer:fine){.row:not(.code,.out){grid-template-columns:minmax(56px,var(--f)) auto minmax(56px,var(--v)) auto;gap:4px}.row .fld svg{display:none}.row .fld input,.pick{padding:0 6px}.pick{width:auto;min-width:34px;justify-content:center}.val.two input{padding-left:26px}.as{width:18px}.as i{display:none}.row .ib{width:22px}}
+@media(max-width:640px) and (pointer:coarse){.row:not(.code,.out){grid-template-columns:132px minmax(0,1fr) auto}.row:not(.out) .key{grid-column:1/3}.row .op{grid-column:1;grid-row:2}.row .val{grid-column:2/-1;grid-row:2}.row:not(.out) .act{grid-column:3;grid-row:1}.kids>li{padding-bottom:4px}}
