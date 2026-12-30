@@ -1,12 +1,14 @@
 //! What a page shows, and the trees of stages that go with it.
 
-use bigjson_core::limits::QUERY_MAX_BYTES;
+use bigjson_core::limits::{QUERY_MAX_BYTES, SCHEMA_MAX_BYTES, VIOLATION_KIND_ASKED_MAX_BYTES};
 use tempfile::TempDir;
 
 use super::*;
 use crate::browse::Access;
 use crate::folders::Folders;
-use crate::protocol::{FileKind, PathStep, RecordId, SessionAnchor, SessionStage, StageId};
+use crate::protocol::{
+    FileKind, PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionStage, StageId,
+};
 use crate::saved_sessions::{Origin, SavedSessions};
 use crate::server::testing::runtime;
 
@@ -598,7 +600,7 @@ fn a_place_of_a_file_that_is_open_elsewhere_stays() {
 /// No export takes such a query, and a state would keep it for ever. What else the page shows is
 /// kept all the same.
 #[test]
-fn a_place_with_a_query_that_is_too_long() {
+fn a_query_that_is_too_long_is_not_saved() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let path = folder.path().join("a.json");
     fs::write(&path, "[1,2]").expect("a file");
@@ -641,5 +643,161 @@ fn a_place_with_a_query_that_is_too_long() {
     assert_eq!(kept(), [None, Some(most)]);
     assert_eq!(save("y".repeat(most + 1)), Ok(()));
     assert_eq!(kept(), [None, None]);
+    files.stop();
+}
+
+// ------------------------------------------------------------------- checks
+
+/// A place with a check that has a schema of the user.
+fn with_check(file: &str, name: &str, schema: String) -> SessionPlace {
+    SessionPlace {
+        filter: Some("a == 1".to_owned()),
+        fraction: 0.5,
+        check: Some(SessionCheck {
+            on: true,
+            schema: Some(schema),
+            show: SchemaShow::Violations,
+            kind: Some("a · type".to_owned()),
+        }),
+        ..place_in(file, name)
+    }
+}
+
+#[test]
+fn a_check_that_is_too_long_is_not_saved() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    fs::write(&path, "[1,2]").expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let file = files.open(&path, None).expect("it opens");
+    let shown = shown_path(file.path());
+    let text = |bytes: usize| Some("x".repeat(bytes));
+    let schema = usize::try_from(SCHEMA_MAX_BYTES).expect("it fits");
+    let kind = VIOLATION_KIND_ASKED_MAX_BYTES;
+    for (schema, kind, is_kept) in [
+        (text(schema), text(kind), true),
+        (text(schema + 1), None, false),
+        (None, text(kind + 1), false),
+    ] {
+        let check = SessionCheck {
+            on: true,
+            schema,
+            show: SchemaShow::Matches,
+            kind,
+        };
+        let place = SessionPlace {
+            check: Some(check),
+            ..with_check(&shown, "", String::new())
+        };
+        let tab = files.hub().add_tab().expect("it runs");
+        let asked = Asked {
+            files: &files,
+            work: files.work(),
+            tab: &tab,
+            cancel: &Cancel::new(),
+            number: files.number_of_view(),
+        };
+        let request = SessionSave {
+            session: None,
+            view: view(vec![place.clone()]),
+        };
+        assert_eq!(runtime.block_on(keep_view(asked, request)), Ok(()));
+        let check = place.check.clone().filter(|_| is_kept);
+        assert!(places(&current) == [SessionPlace { check, ..place }]);
+    }
+    files.stop();
+}
+
+/// What a message has no room for goes from it with its schema, and stays in the session.
+#[test]
+fn a_schema_that_no_page_was_told_of_stays() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X]);
+    // Six bytes for each character in JSON.
+    let schema = || "\u{b}".repeat(1 << 20);
+    let all: Vec<_> = (0..8)
+        .map(|number| with_check(X, &format!("list {number}"), schema()))
+        .collect();
+    let save = |number, places: Vec<SessionPlace>| {
+        let trees = KnownTrees::default();
+        current.show(number, view(places), open_at(&[X]), trees, Vec::new());
+    };
+    save(1, all.clone());
+    let sent = current.session_to_send(&[]).view.places;
+    assert!(sent == all[..6], "{} were sent", sent.len());
+    // The page sends back what it got.
+    save(2, sent);
+    assert!(places(&current) == all);
+    assert_eq!(current.write(), []);
+    let id = current.locked().id().clone();
+    files.stop();
+    drop((files, current));
+    let folders = Folders::under(&folder.path().join("data"), folder.path());
+    let sessions = SavedSessions::new(&folders, None).expect("a folder");
+    let again = sessions.open(&id).expect("nobody has it");
+    assert!(again.state().view.places == all);
+}
+
+#[test]
+fn a_check_goes_with_its_list() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    let old_text = r#"{"orders":[1,2]}"#;
+    fs::write(&path, old_text).expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let file = files.open(&path, None).expect("it opens");
+    let shown = shown_path(file.path());
+    let orders = |text: &str| {
+        let at = text.find("\"orders\"").expect("the member");
+        ContainerPath(vec![PathStep::Key(at.to_string())])
+    };
+    let names = || file.names_of(&orders(old_text), &Cancel::new());
+    wait_until("the index", || names().is_some());
+    let names = names().expect("it is there");
+    let itself = with_check(&shown, "", "true".to_owned());
+    let inside = SessionPlace {
+        container: orders(old_text),
+        ..with_check(&shown, "", "false".to_owned())
+    };
+    let has_places = |places: Vec<SessionPlace>, container: ContainerPath| {
+        current.locked().change(|state| {
+            state.view.places = places;
+            state.named = vec![NamedContainer {
+                file: file.key().expect("a key"),
+                container,
+                names: names.clone(),
+            }];
+        });
+    };
+    has_places(vec![itself.clone(), inside.clone()], orders(old_text));
+
+    // The list has moved.
+    let new_text = r#"{"more":true,"orders":[1,2]}"#;
+    fs::write(&path, new_text).expect("a file");
+    files.reload(file.id(), None).expect("it is read again");
+    let moved = SessionPlace {
+        container: orders(new_text),
+        ..inside
+    };
+    assert_eq!(places(&current), [itself.clone(), moved]);
+    // It is gone, and the file is not.
+    fs::write(&path, r#"{"more":true}"#).expect("a file");
+    files.reload(file.id(), None).expect("it is read again");
+    assert_eq!(places(&current), std::slice::from_ref(&itself));
+    // Other records.
+    let other = Some(FileKind::Jsonl);
+    files.reload(file.id(), other).expect("it is read again");
+    let expected = SessionPlace {
+        check: None,
+        ..itself
+    };
+    assert_eq!(places(&current), [expected]);
     files.stop();
 }
