@@ -52,7 +52,7 @@ Smaller limits are in [section 20](#20-limits).
 
 | Release | You can |
 |---|---|
-| 0.1 Viewer | open, scroll, fold and zoom into files |
+| 0.1 Viewer | open, scroll, collapse, expand and zoom into files |
 | 0.2 Filter | filter, count, see suggestions, export matches |
 | 0.2x Sessions | keep files, filters and indexes in a named session, and index fields so that filters on them need not read the file |
 | 0.2y Queries | export what a query makes of the records, as JSONL, JSON, CSV or TSV, also from the command line without the page |
@@ -80,7 +80,7 @@ The rest of this document is for implementers.
 | record | One item of the list on screen: a line of a JSONL file, an item of an array, or a member of an object |
 | container | A list of records: a file, or any array or object inside it |
 | zoom | To make a container inside a record the one on screen |
-| fold | To close a record or a value to one line; unfold opens it |
+| collapse | To close a record or a value to one line; expand opens it |
 | anchor | The place on screen: a record, a line in it, and the pixels of that line already scrolled past |
 | window | A run of neighbouring visible records that the server sends to the UI |
 | spec | What a view shows: everything, a filter, or a schema check |
@@ -94,6 +94,8 @@ The rest of this document is for implementers.
 | frozen set | The records a bulk change applies to, fixed when the change is added |
 | identity | Size, modification time, and hashes of the start and end of a file |
 | stub | A closed stand-in for a large value: it shows size and number of children |
+
+These are the words of this document. What a user reads is said in the words of the dictionary, [`crates/bigjson-text/words.toml`](../../../crates/bigjson-text/words.toml), by the [style guide](2026-12-26-bigjson-style-guide.md): there a container is a "list", a member a "key" and a condition a "filter".
 
 KiB, MiB and GiB are powers of 1,024. "Broken" means: not one valid JSON value, or not valid UTF-8.
 
@@ -238,7 +240,7 @@ Order of steps when a file is opened:
 
 - If there is no newline in the first 64 MiB, step 5 applies. White space after the first line is looked at only within the first 64 MiB.
 - An empty file is JSONL with no records, unless `--as` or the UI's choice says otherwise. A file that holds only a byte-order mark counts as empty.
-- A zero byte among the first 4 bytes gives the message for UTF-16 or UTF-32 when the pattern of zero bytes fits one of them, otherwise "This file is not text".
+- A zero byte among the first 4 bytes gives the message for UTF-16 or UTF-32 when the pattern of zero bytes fits one of them, otherwise "This file is not text. bigjson reads UTF-8 only."
 
 So a one-line `.jsonl` file is JSONL with one record, and a `.jsonl` file with a broken first line stays JSONL. Without such an extension, both are taken for a document. The UI offers "Reopen as JSONL" and "Reopen as JSON" in the file's menu ([UI reference](2026-12-23-bigjson-ui-reference.md), sections 3 and 8), and "Reopen as JSONL" also in the error row of a document.
 
@@ -284,7 +286,7 @@ For files of 256 MiB or more the index is saved in the user's cache folder, keye
 - A member name above 4 KiB is cut in a row and ends with `…`.
 - The size of a record can be unknown for a while. In `{"orders":[ … ]}` the member `orders` is on screen, and can be zoomed into, before the index has found its end.
 
-Text is shown exactly as written: number digits, key order, duplicate keys, escapes. The UI colours and folds the text itself and never turns a record into JavaScript values for display. Folding is described in the UI reference.
+Text is shown exactly as written: number digits, key order, duplicate keys, escapes. The UI colours, collapses and expands the text itself and never turns a record into JavaScript values for display. Collapse and expand are described in the UI reference.
 
 ### Broken records
 
@@ -323,7 +325,7 @@ The file is watched. Its identity is also checked when the page gets the focus a
 - When a window ends at a syntax error of a document, its answer carries the error row: offset, reason and the next 200 bytes.
 - The UI caches windows around the anchor and fetches ahead in the direction of scrolling. **Decision:** it asks when less than two screens of records are left on that side, and keeps at most 3,000 records.
 - Dragging the thumb asks for the window at a byte fraction of the container. The server takes the first record that starts at or after that place; past the last record start it takes the last record. The UI sends one such request at a time and always the newest.
-- Per file and container the UI remembers anchor, folds, filter and mode.
+- Per file and container the UI remembers anchor, which records are expanded, filter and mode.
 
 ```text
 UI                                      server
@@ -362,7 +364,7 @@ Broken records use three-valued logic, as in the preview:
 - A record matches only on true.
 - Tests on `$valid`, `$line`, `$bytes`, `$raw`, `$key` and text search work on broken records.
 
-**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither Violations nor Matches. The status bar says how many records had an unknown result for this reason: "2 records too large to test". Records above 16 MiB are tested one at a time, to keep memory low. **Decision:** the filters and the field profile together hold at most 4 records above 4 MiB in memory at one time, and so does each export, whatever the number of cores.
+**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither `Does not fit` nor `Fits`. The status bar says how many records had an unknown result for this reason: "2 records untested". Records above 16 MiB are tested one at a time, to keep memory low. **Decision:** the filters and the field profile together hold at most 4 records above 4 MiB in memory at one time, and so does each export, whatever the number of cores.
 
 ### Speed-ups
 
@@ -403,7 +405,7 @@ There are no search or count limits. A search for the next match runs until it f
 - A profile samples 200 evenly spaced places, 100 records at each. In JSONL a place is a byte offset, and its first record is the next one that starts there, so sampling needs no index. A place ends where the next one begins, and (**decision**) after 1 MiB.
 - **Small files. Decision:** a container under 64 MiB is indexed first. It is then read whole if it has 20,000 records or fewer, and sampled otherwise. A larger JSONL file is sampled at once.
 - **Large documents. Decision:** a place in a document needs the index. While a container of 64 MiB or more is still being indexed, the first sample is its first 20,000 records. The even sample replaces it when indexing ends.
-- From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested conditions: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
+- From the sample it derives the field list (path, types, share of records that have it), value statistics, and suggested filters: rare values, missing fields, type outliers, format outliers, numbers above the 95th percentile, nulls and empties, broken records, very large records (above the 99th percentile of sizes).
 - **Decision:** of one record at most the first 100,000 values are looked at. If a record has more, the profile does not count as whole, and it says that fields may be missing.
 - Every share from the sample is marked `≈`, with one exception: when the sample holds every record of the container (a small container read whole), the shares are exact and are not marked. Even then, the median and the 95th percentile of a field are estimates when the numbers of all fields take too much memory to keep them all, and so is the share of a suggestion for numbers above that percentile. These stay marked.
 - The profile is taken again after a bulk change, an undo of one, and Save. It is also taken again when the file has grown by at least a tenth since the last profile, or by any amount if that profile covered the whole file, had fewer than 1,000 records, and the file was smaller than 4 MiB.
@@ -538,11 +540,11 @@ All records                      2,000,000
 
 - **In a session:** the trees of every container that the session remembers, with names, filters, the place in each stage, and the stage that was on the screen. They are part of the state file, and they come back when the session is opened.
 - **Without a session. Decision (owner):** the trees live as long as bigjson runs and the file is open.
-- **On another file. Decision (owner):** not in this version. "Copy as one filter" gives the chain as one condition, which can be used anywhere.
+- **On another file. Decision (owner):** not in this version. "Copy as one filter" gives the chain as one filter, which can be used anywhere.
 
 ### Protocol
 
-`spec` of `view.open` gets `within?`: the chain above, as a list of `{text, rest?}` from the top. The tree of a container is read with `stages.get` and changed in steps with `stages.change`; `stages.updated` tells the other tabs, and `stages.text` gives a chain as one condition. `session.save` carries the trees: for each place `stages` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`, the one on the screen. The rows are in [section 12](#12-server-and-protocol).
+`spec` of `view.open` gets `within?`: the chain above, as a list of `{text, rest?}` from the top. The tree of a container is read with `stages.get` and changed in steps with `stages.change`; `stages.updated` tells the other tabs, and `stages.text` gives a chain as one filter. `session.save` carries the trees: for each place `stages` (`id`, `parent?`, `name?`, `text`, `rest?`, `anchor?`, `fraction`) and `stage?`, the one on the screen. The rows are in [section 12](#12-server-and-protocol).
 
 ## 9. Schema check
 
@@ -752,7 +754,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 | CSV (`.csv`) | RFC 4180: a line of names first; a cell with a comma, a quote or a line break is quoted, quotes doubled; UTF-8 |
 | TSV (`.tsv`) | a line of names first; a tab, a line break and a backslash in a cell are written `\t`, `\n`, `\r`, `\\` |
 
-- **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names."
+- **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names"
 - **Start from the fields.** The dialog can write a first query from the field profile: `$.map(r => ({a: r.a, b: r.b}))`. For CSV and TSV without a query it does so by itself.
 - **Decision (owner):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
 - The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there. `null` is an empty cell.
@@ -784,7 +786,7 @@ The export dialog gets a field for the query, of several lines. It colours the t
 - `-` as the file reads standard input. It is copied to the disk to its end first, so a pipe that never ends gives nothing; the copy is deleted when the command ends.
 - Ctrl+C ends with code 1 and leaves no file. A signal that comes after the new file has its name ends with code 1 and leaves a complete file; bigjson says so.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
-- Progress and the closing sentence ("Wrote 1,204 records. Left out 3 broken ones.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
+- Progress and the closing sentence ("Exported 1,204 records. Left out 3 broken records.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
 - Exit code 1: the file cannot be read or written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
 - The page and the command line write the same bytes for the same file, filter, query and settings.
 
@@ -803,7 +805,7 @@ bigjson binds `127.0.0.1` on the first free port from 4190 up (**decision:** to 
 - Each run has a random 128-bit token. `GET /?t=<token>` answers with the page itself and sets a cookie `bigjson_<port>` (HttpOnly, SameSite=Strict). A script file of the page then removes the token from the address bar with `history.replaceState`. The printed URL works for the whole run.
 - There is no redirect, for this reason: a `SameSite=Strict` cookie is not sent on a redirect that ends a navigation started from another site. A link clicked in a web-based terminal or chat would end on the 401 page.
 - **Decision:** `<port>` in the cookie's name is the port in the request's `Host`. Cookies are shared by all ports of a host name, so a forwarded server and a local one would otherwise overwrite each other's cookie.
-- Every WebSocket upgrade and every request needs the cookie, except static files and the link with the token. **Decision:** static files live under `/assets/`. `/` without the cookie answers 401 with a plain page: "Open the link that bigjson printed in the terminal."
+- Every WebSocket upgrade and every request needs the cookie, except static files and the link with the token. **Decision:** static files live under `/assets/`. `/` without the cookie answers 401 with a plain page: "Open the link that bigjson printed in the terminal"
 - `Host` is accepted when its name is `127.0.0.1`, `localhost` or `[::1]`, with any port, so that a forwarded port works. This is the defence against DNS rebinding: a foreign web page that makes its own name point to this computer still fails, because its name is none of these.
 - `Origin` must be `http://` plus the request's own `Host` value, for the WebSocket and for every request that is not GET.
 - Tokens are compared in constant time.
@@ -840,7 +842,7 @@ One WebSocket per browser tab carries JSON messages. A request has an `id`, its 
 `ticks` is shortened here: a real message has all 1,024 numbers.
 
 - A failed request is answered by the event `error` with its `re`. An `error` without `re` is not tied to a request.
-- **Decision:** a message is at most 40 MiB. This fits a valid 16 MiB record even if every character is a quote or a backslash, which doubles when encoded. A record whose encoded text would pass the limit is answered with `too_large`: a broken line full of control characters grows sixfold.
+- **Decision:** a message is at most 40 MiB. This fits a valid 16 MiB record even if every character is a quote or a backslash, which doubles when encoded. A record whose encoded text would pass the limit is answered with `too_large`: a broken record full of control characters grows sixfold.
 - `rev` is the number of the file's latest change state. The UI drops windows that are older than the newest `rev` it knows.
 - Times are in milliseconds. Shares are between 0 and 1.
 - A field that may be `null` (`spec`, `anchor`, `after`) is still required.
@@ -929,11 +931,11 @@ Details:
 - **`name`** of an open file and of a recent file is the last part of the path. For a copy (section 14) it is the text in its name file, if that is there and not empty.
 - **`profile.get`** answers with the profile that is there. If none is there yet, it waits for the first one. The page sends it when it shows a container, and again on `profile.ready` for the container on screen.
 - **`analyze`.** A newer one ends the older ones of the same tab with the error `cancelled`.
-- **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10. A filter text that is empty or only white space counts as `null`. Until phase 4, `mode: "schema"` is refused with `internal` and "This version of bigjson cannot do this yet."
+- **`spec`** is `null`, or `{mode: "filter", text}`, or `{mode: "schema", schema, show: "violations" | "matches", kind?}`. `schema` is text. Opening a view is what "applying the filter" means: the server notes the change state, for rule 2 of section 10. A filter text that is empty or only white space counts as `null`. Until phase 4, `mode: "schema"` is refused with `internal` and "This version of bigjson cannot do this yet"
 - **`within`**, from phase 2z: a filter spec is `{mode: "filter", text, within?}`. `within` is the chain of stages down to the one on the screen, from the top, as a list of `{text, rest?}`; only their records are tested against `text`. `text` may be empty then: the view shows the stage. When `text` is empty and there is no `within`, the spec counts as `null`.
 - **`change`** of `stages.change` is `{kind: "add", parent?, text, rest?}`, `{kind: "edit", stage, text}`, `{kind: "rename", stage, name?}` or `{kind: "delete", stage}`. An `add` of a stage that the parent has already changes nothing and names that one. `edit` changes a stage and its rest. `delete` takes all below it.
 - **Stages** work without a session and with `--read-only`. In a list of stages a parent stands before its children. An id is never given twice in a tree while the file is open.
-- **`stages.text`** gives a chain as one condition with the same records.
+- **`stages.text`** gives a chain as one filter with the same records.
 - **Queries**, from phase 2y. `missing` is `"omit"` or `{"value": TEXT}`, where TEXT is JSON as text, so that a number keeps its digits. `records` in the answer to `export` counts outputs. A newer `query.analyze` ends the older one of its tab, and so does a newer `export.preview`. `cancel` works for `export.preview`. A preview answers after 2 seconds with what is there, and `end` is `time` then. `span` comes with the code `query` too. `prefs.get` gives `queries`, as it gives `history`; a place in `session.save` carries `query?`.
 - **`view.open`** with a filter compiles it first. If that fails, the answer is the error `filter` or `regex`, no view is made, and the other views of the tab stay.
 - **`highlights`** of a view are the texts to mark in its records (Conditions reference, section 9), in the order of the condition: `{kind: "text", text, ignoreCase}` or `{kind: "pattern", pattern, flags}`. It is left out when there are none.
@@ -945,7 +947,7 @@ Details:
 - **`numbers?`** of a field in `fields` is `{min, median, p95, max, estimated?}`. `estimated` says that `median` and `p95` are estimates. The page then shows `≈` before them, and before the share of the suggestion for numbers above the 95th percentile, also when `whole` is true.
 - **`members`.** `type` is the type of the member's value, and `children` its number of items or members (section 8, "Object containers").
 - **`record.get`.** The record's id is in `record`, because `id` is the number of the request. In the answer, `bytes` is the size of the whole record or value. `cut` says that `text` is only the start: of a text value above 1 MiB, or of a broken record too large to send. `valid` and `reason` are as in a window record; opening a large record is what checks it.
-- **`keep`** lists up to 1,000 record ids that the tab wants translated at the next Save, because the user folded them by hand. **`focus`** tells the server that the page got the focus, so it checks the file's identity.
+- **`keep`** lists up to 1,000 record ids that the tab wants translated at the next Save, because the user expanded or collapsed them by hand. **`focus`** tells the server that the page got the focus, so it checks the file's identity.
 - **`full`** returns the whole text of a record or value up to 16 MiB, for copying.
 - **`export`** works while the count runs, and also after it was stopped: it tests what is missing. With `path` and `--read-only` it is refused with `read_only`. A stopped export leaves no file.
 - **`skipped`** in the answer to `export` is the number of broken records left out of a JSON array. For JSONL it is 0.
@@ -1051,7 +1053,7 @@ An entry in `change.list` has `rests: true` when the target of the change is gon
 
 The server stores preferences, history and recent files in the user's configuration folder, in one JSON file that only the user can read. They are not in the browser, because the port changes between runs, and with it the browser's storage.
 
-Stored: theme, wrap, colours, default depth, whether the suggestion strip is folded, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once.
+Stored: theme, wrap, colours, default depth, whether the suggestion strip is collapsed, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once.
 
 The history changes in steps, so that two tabs do not overwrite each other's filters. A used filter comes first; if it was there already, it moves and keeps its star, and the oldest ones without a star are dropped when there are too many. A star is set or taken away without moving the filter; for a text that is not in the list this does nothing. "Clear history" drops every filter without a star.
 
@@ -1072,29 +1074,29 @@ While a session is open ([section 14a](#14a-sessions)), the history of `prefs.ge
 | `--no-open` | Do not open the browser |
 | `--read-only` | No editing and no saving |
 | `--root <DIR>` | Limit file access to this folder; repeatable |
-| `--as <json\|jsonl>` | Treat the given files as this kind |
+| `--as <json\|jsonl>` | Read the given files as this format |
 | `--from-file <MANIFEST>` | Open the files that this JSON array of paths names; repeatable |
 | `--from-dir <DIR>` | Open the JSON and JSONL files in this folder; repeatable |
 | `--recursive` | With `--from-dir`: also those in its subfolders |
 | `--from-pipe[=<WHAT>]` | Read standard input. `data`, also when nothing is said: JSON or JSONL to show. `paths`: a list of files to open, one path on each line. `paths0`: the same with a zero byte after each path |
 | `--yes` | Open more than 100 files without asking |
 | `--no-cache` | Do not read or write the index cache |
-| `--clear-cache` | Empty the cache folder first |
+| `--clear-cache` | Clear the index cache first, and delete the copies of dropped files |
 | `--session <NAME>` | Open this session, or make it |
 | `--session-dir <DIR>` | Keep the sessions in this folder instead of the user's data folder |
 | `--sessions` | List the sessions and exit |
-| `-v, --verbose` | Log what the server does to the terminal; never record content |
+| `-v, --verbose` | Log to the terminal what bigjson does, never the content of records |
 | `-V, --version` | Print the version |
 | `-h, --help` | Print help |
 
 - A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
-- **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files empties the cache and exits with code 0.
+- **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files clears the cache and exits with code 0.
 - **With `--session`** the files on the command line, and those of `--from-file`, `--from-dir` and `--from-pipe`, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. The limits of 100 and 500 files count only what the command line names. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The options `--as`, `--root` and `--read-only` hold for one run and are not stored; the kind of a file that `--as` gave is.
 - `--session` needs a name. **Decision:** `--session` alone does not list the sessions, because the next word on the line could be a file; `--sessions` does. It prints name, files, size and last use, one session on a line, the one used last first.
 - `--session-dir` makes the folder if it is not there. Without `--session` it only sets the folder that the page lists.
 - Exit code 1 with a sentence: the session is open in another bigjson, is damaged, or was made by a newer version; the folder of `--session-dir` cannot be used. Exit code 2: a name that is not allowed.
 - `--no-cache` and `--clear-cache` are about the cache only. They leave sessions alone.
-- With files given in any of the ways of "Several files at once" below, `--clear-cache` empties the cache first and then opens them.
+- With files given in any of the ways of "Several files at once" below, `--clear-cache` clears the cache first and then opens them.
 - The server runs until Ctrl+C. With unsaved changes, the first Ctrl+C prints which files have pending changes and asks for a second Ctrl+C to quit. During a save, the first Ctrl+C says so; the second cancels the save, removes the temporary file and quits.
 - The page asks before closing while changes are pending.
 - **For tests:** when the environment variable `BIGJSON_DATA_DIR` is set, the cache, the copies, the preferences and the sessions lie below that folder. It is not in `--help`.
@@ -1113,12 +1115,12 @@ find . -name '*.json' -print0 | bigjson --from-pipe=paths0
 
 - **Order. Decision:** the files open in the order of the command line, whatever way each was given; those of a manifest or a list in its order. A file that is named twice, also under two names, opens once, at its first place.
 - **Standard input** can be read only once, so `--from-pipe` given twice is a wrong option, whatever it is to read. The word after `=` has to be joined to the option: in `--from-pipe paths`, `paths` is a file.
-- **Manifest.** A JSON array. An entry is a path as text, or an object `{"path": "…", "as": "json" | "jsonl"}`, where `as` can be left out. Relative paths count from the folder of the manifest, as it was named. The manifest is UTF-8; a byte-order mark is accepted. **Decisions:** an object with any other name in it is refused, because a misspelled `as` would otherwise do nothing. One wrong entry refuses the whole manifest, and the message says which entry it is.
+- **Manifest.** A JSON array. An item is a path as text, or an object `{"path": "…", "as": "json" | "jsonl"}`, where `as` can be left out. Relative paths count from the folder of the manifest, as it was named. The manifest is UTF-8; a byte-order mark is accepted. **Decisions:** an object with any other name in it is refused, because a misspelled `as` would otherwise do nothing. One wrong item refuses the whole manifest, and the message says which item it is.
 - **Folder.** The files that the Open dialog shows as JSON-like (section 14), by name in the order of the dialog. With `--recursive`, the files of a folder come before those of its subfolders. **Decisions:** links to folders are not followed, so there are no loops; subfolders whose name starts with a dot, and those named `node_modules`, are left out. A folder that is itself given with `--from-dir` is read whatever its name is. A subfolder that cannot be read is reported, and the others are read.
 - **List of paths** (`paths`, `paths0`). Relative paths count from the folder in which bigjson was started. A line ends with `\n` or `\r\n`. Blank lines are left out. There are no comments: `#` can start a file name. The whole list is read before the page opens. On Linux and macOS a path can be any bytes, on Windows it has to be UTF-8.
-- **Kind.** `--as` holds for all given files, those of a manifest, a folder and standard input included. The `as` of an entry in a manifest wins for that entry.
+- **Kind.** `--as` holds for all given files, those of a manifest, a folder and standard input included. The `as` of an item in a manifest wins for that item.
 - **A folder in a manifest or a list** is reported as a file that cannot be opened. Only a plain argument opens the dialog.
-- **Faults.** A manifest, a folder or a list that cannot be used is treated as a file that cannot be opened: it is reported in the terminal and on the page, and the others open. This holds for a manifest that is missing, too large, not JSON, no array or has a wrong entry; for a folder that is missing, is no folder, cannot be read or holds no JSON-like file; and for an empty manifest or list. If nothing at all can be opened, bigjson exits with code 1.
+- **Faults.** A manifest, a folder or a list that cannot be used is treated as a file that cannot be opened: it is reported in the terminal and on the page, and the others open. This holds for a manifest that is missing, too large, not JSON, no array or has a wrong item; for a folder that is missing, is no folder, cannot be read or holds no JSON-like file; and for an empty manifest or list. If nothing at all can be opened, bigjson exits with code 1.
 - **100 files. Decision:** if a manifest, folders and a list together name more than 100 files, bigjson opens nothing, says that `--yes` is needed, and exits with code 2. Plain arguments do not count: whoever writes them, or lets the shell fill them in, has them in front of their eyes, and they work as before.
 - **500 files. Decision:** more than 500 files from these sources are refused with code 2, also with `--yes`. Every open file keeps a handle, because a file that is deleted has to stay readable (section 17), and Linux usually allows a program 1,024 of them. Section 20 has the measurements. Looking through folders stops as soon as there are more than 500 files.
 - **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, so there this happens before 500 files.
@@ -1128,7 +1130,7 @@ find . -name '*.json' -print0 | bigjson --from-pipe=paths0
 |---|---|
 | 0 | bigjson was ended with Ctrl+C or by the system, or `--clear-cache` was given alone |
 | 1 | None of the given files can be opened, or the server cannot start |
-| 2 | A wrong option; more than 100 files without `--yes`, or more than 500; `--from-pipe` without anything piped in |
+| 2 | A wrong option; more than 100 files without `--yes`, or more than 500; `--from-pipe` without piped data |
 
 What `--from-pipe` does with data is in section 14, "Standard input".
 
@@ -1147,7 +1149,7 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 1. The page sends the name, size, modification time and the SHA-256 of the first and last 64 KiB.
 2. Within 2 seconds the server looks in the folders of recent and open files; in the folder bigjson was started in, 4 levels deep; in Downloads, Desktop and Documents, 3 levels deep; and on macOS in the Spotlight index (`mdfind`), if present. With `--root`, only inside those folders.
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
-4. No match: the dialog asks for the path, or offers "Open a copy". The page then uploads the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
+4. No match: the dialog asks for the path, or offers "Open a copy". The page then copies the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
 **Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
 
@@ -1176,8 +1178,8 @@ Opening a file that is already open shows the open one.
 - **Memory.** The input is read in parts of 64 KiB, and each is written before the next one is read. If the disk is slower than the other program, that one waits.
 - **Not UTF-8.** Input that starts like UTF-16, UTF-32 or something that is not text is refused as a file is, and its copy is deleted.
 - **A fault** while reading or writing, such as a full disk, ends the reading. A message in the terminal and on the page gives the reason. What arrived until then stays open. The other program then waits, or fails, with its next write.
-- **Nothing piped in.** If standard input is a terminal, bigjson says so and exits with code 2. It never waits for typing.
-- **Closing. Decision:** closing the file on the page ends the reading and deletes the copy at once. What was piped in cannot be opened again, so the page asks first, also when the input has ended: title `Close stdin?`, buttons `Cancel` and `Close and delete`. If other files are closed with it, the question says so and how many ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). The other program then waits with its next write until bigjson ends, or fails if it ends itself.
+- **No piped data.** If standard input is a terminal, bigjson says so and exits with code 2. It never waits for typing.
+- **Closing. Decision:** closing the file on the page ends the reading and deletes the copy at once. The piped data cannot be opened again, so the page asks first, also when the input has ended: title `Close stdin?`, buttons `Cancel` and `Close and delete`. If other files are closed with it, the question says so and how many ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). The other program then waits with its next write until bigjson ends, or fails if it ends itself.
 - **Ctrl+C** in a terminal reaches both programs, so it ends bigjson too.
 - **`--read-only`** forbids changes to files that the user named. The copy is bigjson's own, so it is written all the same.
 - **`--no-cache`** turns off saved indexes. The copy is needed, so it is written all the same. Its index is never saved, with or without this option.
@@ -1201,11 +1203,11 @@ A session is a named piece of work: files, what was looked at in them, their fil
 | The queries | The history of queries with its stars, and for each place the query exported last. A new session starts with the starred ones |
 | The record index of every file of 1 MiB or more | So a file opens with exact numbers at once. **Decision:** a smaller file is indexed as fast as its saved index would be read. |
 | The indexes on fields | [Section 8a](#8a-field-indexes) |
-| Copies | What came through a pipe, and dropped files that were copied, as long as the session has them |
+| Copies | Piped data, and dropped files that were copied, as long as the session has them |
 
 **Approved on 2026-12-30, not built yet:** with the [simple view](2026-12-30-bigjson-simple-view-design.md) a session also remembers the search and which files are in view, and one filter counts for all of them.
 
-Not remembered: pending changes, text in the filter input that was not applied, folds, the current line, exports.
+Not remembered: pending changes, text in the filter input that was not applied, which records are expanded, the current line, exports.
 
 **Decisions:**
 
@@ -1230,7 +1232,7 @@ sessions/
 
 - **The name** has 1 to 64 characters, without control characters, `/` and `\`. White space around it is left out. Two sessions in one folder cannot have names that differ only in the case of their letters.
 - **Decision:** the name of the folder is made once: the ASCII letters and digits of the name in lower case, with `-` for everything between them, at most 32 characters, then `-` and 8 random hex digits. It never changes. So any name works on all three systems, and renaming writes one file. If two sessions have the same name all the same, because a folder was copied by hand, `--session` opens the one that was used last and says so.
-- **The state** is one line of JSON with `format: 1`, and a second line with the seal. It is replaced by rename. A file with a higher format is not touched: "This session was made by a newer version of bigjson."
+- **The state** is one line of JSON with `format: 1`, and a second line with the seal. It is replaced by rename. A file with a higher format is not touched: "The session `<name>` cannot be read: it was made by a newer version of bigjson"
 - **Paths** are absolute. **Decision:** with `--session-dir`, the path of a file below the folder around the session folder is stored relative to that folder, as `./logs/a.jsonl`, with `/` on every system. So a project with its sessions in it can be moved. A copy is stored by its name only and is looked for only in the folder `copies` of its session. A file whose path is not valid UTF-8 can be opened but not remembered; bigjson says so once.
 - **With `--session-dir`** bigjson writes a `.gitignore` into the folder of sessions, unless there is one: it leaves out `indexes`, `copies` and `lock` of every session, because they hold values of the files. The state is not left out: whoever wants to share a session can.
 - Folders are made with the permission bits `700` and files with `600`. A session is private: it holds paths, filters, and in the indexes and copies the values of the files.
@@ -1241,7 +1243,7 @@ sessions/
 
 ### One bigjson at a time
 
-**Decision:** a session is open in one bigjson at a time. Opening it a second time is refused: "The session `<name>` is open in another bigjson." Two programs that write one state would lose each other's work, and a read-only second one would need rules of its own. The lock is one of the system, so it ends with the program, also after a crash. To list the sessions, bigjson tries each lock for a moment; so opening tries for 200 milliseconds before it says that a session is open elsewhere. Where the system has no locks, as on some network drives, bigjson says so in the terminal and goes on without one.
+**Decision:** a session is open in one bigjson at a time. Opening it a second time is refused: "The session `<name>` is open in another bigjson" Two programs that write one state would lose each other's work, and a read-only second one would need rules of its own. The lock is one of the system, so it ends with the program, also after a crash. To list the sessions, bigjson tries each lock for a moment; so opening tries for 200 milliseconds before it says that a session is open elsewhere. Where the system has no locks, as on some network drives, bigjson says so in the terminal and goes on without one.
 
 A session that was just left can still be held by work that has not ended. Opening, renaming, duplicating and deleting it wait for that, at most 5 seconds. Then the answer is `read_failed`, and the user can try again.
 
@@ -1254,11 +1256,11 @@ The files are opened as if they stood on the command line, those that were open 
 | the same | Uses the indexes. The place and the filter are restored. |
 | larger, and has only grown (JSONL) | Uses the indexes for the old part and goes on from there |
 | another one | Deletes the indexes and builds them again. The filter is restored, and the place by its share of the bytes. In a document, lists inside it are restored only when they are reached by names alone. |
-| gone, or cannot be opened | Stays in the session and in the sidebar, with the reason. The user can point to where it is now, try again, or take it out. |
+| gone, or cannot be opened | Stays in the session and in the sidebar, with the reason. The user can point to where it is now, try again, or remove it from the session. |
 
 A folder or a manifest is not read again. The same command, run again with the session, adds what is new.
 
-A file that is opened while a session is open belongs to it. Closing a file takes it out of the session and deletes its indexes. **Decision:** the page asks first when the file has indexes on fields.
+A file that is opened while a session is open belongs to it. Closing a file removes it from the session and deletes its indexes. **Decision:** the page asks first when the file has indexes on fields.
 
 ### A session from open files
 
@@ -1295,7 +1297,7 @@ A session folder can come from somebody else: in a shared project, or from the i
 
 ### Copies in a session
 
-While a session is open, standard input and dropped files are copied into its folder `copies`. These copies are not deleted after 7 days, not by `--clear-cache`, and **not when bigjson ends**: that rule of [section 14](#14-opening-files) for standard input holds only without a session. Their record index is saved as for any file of the session. The kind of standard input is stored, because the copy alone does not tell it. They go when the file is closed, which takes it out of the session, or when the session is deleted. The page asks before it closes what came through a pipe, also after a new start: `input` of the file is `ended` then. When a session is made from the open files, their copies are copied into it.
+While a session is open, standard input and dropped files are copied into its folder `copies`. These copies are not deleted after 7 days, not by `--clear-cache`, and **not when bigjson ends**: that rule of [section 14](#14-opening-files) for standard input holds only without a session. Their record index is saved as for any file of the session. The kind of standard input is stored, because the copy alone does not tell it. They go when the file is closed, which removes it from the session, or when the session is deleted. The page asks before it closes piped data, also after a new start: `input` of the file is `ended` then. When a session is made from the open files, their copies are copied into it.
 
 When a copy that lies in the cache or in another session is opened while a session is open, it is copied into the open session and opens under its path there. This does not hold for bigjson's own copy of the standard input of this run, nor when the session has no folder for copies.
 
@@ -1380,9 +1382,9 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Menu for a file | None | A button `More` in the file's row in the sidebar, before its `×`. The menu has "Reopen as JSON" for a JSONL file and "Reopen as JSONL" for a document. |
 | Zoom | Only into marked lists | "Zoom in" in the More menu for any array or object that is not empty |
 | Rename a key, insert at the start | Not offered | "Rename key…" in the More menu; "Insert record above" on the first record |
-| Filter history, theme, wrap, colours, depth, folded suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
+| Filter history, theme, wrap, colours, depth, collapsed suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
 | Drop, no match | "Copy it in instead" | "Open a copy" |
-| Keyboard | "Show more", "Unfold a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
+| Keyboard | "Show more", "Expand a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
 | Changes during a save | Insert, duplicate, delete, restore, bulk edit and revert still work | Every change to that file is refused until the save ends |
 | Messages of a dialog that closes at once ("Added to pending changes", the export result) | Never seen, because they close with the dialog | Shown after the dialog has closed |
 | Many open files | The list of files pushes the fields out of the sidebar | The list takes at most 45% of the sidebar and scrolls. The message that bigjson stopped, which names all files, takes at most 40% of the window and scrolls. |
@@ -1428,15 +1430,15 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | Situation | What the user sees | What bigjson does |
 |---|---|---|
 | File not found (`not_found`) | "No file at `<path>`" | Opens the other files |
-| No permission (`no_permission`) | "You may not read `<path>`" | The same |
+| No permission (`no_permission`) | "You are not allowed to read `<path>`" | The same |
 | A folder given as a file | The file dialog, at that folder | Command line only; `file.open` answers `is_folder` |
 | Not UTF-8 (`encoding`) | "This file is UTF-16. bigjson reads UTF-8 only.", or the same with "UTF-32" or "not text" | Refuses the file |
-| A manifest that cannot be used (`read_failed`; `not_found` and the like as for a file) | "`<path>` is not a manifest: …", with the reason: the place of the JSON error, "it is not an array", "entry 3 must be …", "it names no files", or the limit of 4 MiB | Opens the other files |
+| A manifest that cannot be used (`read_failed`; `not_found` and the like as for a file) | "`<path>` is not a manifest: …", with the reason: the place of the JSON error, "it is not an array", "item 3 must be …", "it names no files", or the limit of 4 MiB | Opens the other files |
 | `--from-dir` on something that is no folder, or without a JSON-like file in it (`not_found`) | "`<path>` is not a folder"; "No JSON or JSONL files in `<path>`" | The same |
-| A list of paths that cannot be used (`read_failed`) | "Standard input is not a list of paths: …", with the reason | The same |
+| A list of paths that cannot be used (`read_failed`) | "The piped data is not a list of paths: …", with the reason | The same |
 | More than 100 files without `--yes`; more than 500 | In the terminal: how many there are, and what to do | Exits with code 2 |
 | No more file handles while the files of the command line are opened (`read_failed`) | How many files were not opened, and that the system's limit for open files is the reason | Goes on with those that are open |
-| `--from-pipe` with a terminal as standard input | In the terminal: "Nothing is piped into bigjson. …", with an example | Exits with code 2 |
+| `--from-pipe` with a terminal as standard input | In the terminal: "--from-pipe needs piped data, for example: …" | Exits with code 2 |
 | Standard input cannot be read any further (`read_failed`), or its copy cannot be written (`no_space`, `write_failed`) | The reason, and that what came until then stays open | Ends the reading |
 | Broken record | The text of the line with the reason | Goes on; `$valid` is false |
 | Syntax error in a document | The records before it, then a row with offset, reason and the next 200 bytes; "Reopen as JSONL" | Ends the container there |
@@ -1456,13 +1458,13 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | Save: held by another program (`locked`) | "Another program has this file open"; Save as | Removes the temporary file |
 | Save fails midway (`write_failed`) | The system's reason, and "Your file is unchanged and your changes are still pending" | Removes the temporary file |
 | Export or Save as: target exists (`exists`) | "`<name>` exists. Replace it?" | Waits for `overwrite` |
-| Upload fails (`upload`) | The reason, and the path field again | Deletes the partial copy |
+| The copy of a dropped file fails (`upload`) | The reason, and the path field again | Deletes the partial copy |
 | Port taken (`--port`) | In the terminal: "Port `<n>` is in use. Choose another with --port." | Exits with code 1 |
 | No free port from 4190 to 4289 | The same hint | Exits with code 1 |
 | Browser cannot be opened | In the terminal: "Open this link in your browser", and the URL | Goes on |
-| Connection to the server lost | "bigjson stopped. Pending changes are lost." with the command to start it again | Section 15, lost connection |
+| Connection to the server lost | "bigjson has stopped" with the command to start it again, and "Pending changes are lost" when there were some | Section 15, lost connection |
 | Internal error in a pass (`internal`) | "Something went wrong while filtering", with Try again | Ends that view's pass; the server keeps running |
-| Wrong or missing token | A plain 401 page: "Open the link that bigjson printed in the terminal." | Refuses the request |
+| Wrong or missing token | A plain 401 page: "Open the link that bigjson printed in the terminal" | Refuses the request |
 | Wrong `Host` or `Origin` | A plain 403 page | Refuses the request |
 | Path outside `--root` (`outside_root`) | "`<path>` is outside the folders given with --root" | Refuses |
 | Change in read-only mode (`read_only`) | The controls are not there | Refuses |
@@ -1471,16 +1473,16 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | A request stopped with `cancel` (`cancelled`) | Nothing more: the user asked for it | Ends the request |
 | A message that cannot be read, an unknown `op`, or a field that is missing or of the wrong type (`bad_request`) | Nothing: it is a fault of the page, not of the user. The page logs it. | Answers with the error; without a readable `id` it has no `re` |
 | The file or view that a request names is not open, or not any more (`not_open`) | Nothing; the page opens the file or view again | Answers with the error |
-| Session open in another bigjson (`session_busy`) | "The session `<name>` is open in another bigjson." | Refuses; exits with code 1 when it was named on the command line |
+| Session open in another bigjson (`session_busy`) | "The session `<name>` is open in another bigjson" | Refuses; exits with code 1 when it was named on the command line |
 | Session whose state cannot be read, or was made by a newer version (`session_damaged`) | "The session `<name>` cannot be read: …" with the reason | The same; never writes over it |
 | A name that is not allowed (`bad_name`), or is taken (`exists`) | "A name has 1 to 64 characters, without `/` and `\`", or "There is a session `<name>` already" | Refuses |
 | An export runs while the user leaves a session, or the open session is to be deleted (`busy`) | "An export is running. Stop it and switch?" | Waits for `force` |
 | The state of the open session cannot be written when the user opens, makes or leaves a session (`busy`) | Title "The session cannot be saved", text "The session `<name>` cannot be saved: … Switch and lose what changed?", buttons "Cancel" and "Switch anyway" | Waits for `force` |
-| A stage that cannot be added or changed (`stage_refused`) | The reason: "A chain has at most 20 stages", "A list has at most 500 stages. Delete some first.", "The filters of these stages are too long together. Delete some stages first.", "There is a stage with this filter already", or "This stage is no longer there" | Refuses; the tree stays as it was |
+| A stage that cannot be added or changed (`stage_refused`) | The reason: "Stages can be at most 20 deep", "A list has at most 500 stages. Delete some first.", "The filters of these stages are too long together. Delete some stages first.", "There is a stage with this filter already", or "This stage is no longer there" | Refuses; the tree stays as it was |
 | A query cannot be read, or gives no columns for a table (`query`) | The message with line and column, below the query field; on the command line with exit code 2 | The export does not start |
 | Something that needs a session, without one (`no_session`) | "Indexes are kept in a session", with "Save as session…" | Refuses |
 | A field that cannot be indexed (`index_refused`) | The reason: the limit, or that the file is small | Refuses |
-| No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Go on" | Stops building; what is built stays |
+| No space while an index is built (`no_space` in `index.updated`) | "There is not enough space for the index" at the index, with "Continue" | Stops building; what is built stays |
 | Damaged index | Nothing; the index shows `building` again | Reads the file instead, and builds it again |
 | The state of a session cannot be written (`write_failed`) | "The session cannot be saved: …", once | Goes on, and tries again at the next change |
 
@@ -1495,7 +1497,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 - the evaluator against a reference evaluation on parsed values
 - skipping records never changes a result
 - adjusted counts equal counts made from scratch
-- a filter with field indexes gives exactly what it gives without them: matches, count, marks, and the numbers of broken and too large records. On generated files whose chunks have few values and many, mixed types, doubled names, broken lines and long texts, with random conditions, and with indexes that are complete, half built, damaged, and from before the file grew
+- a filter with field indexes gives exactly what it gives without them: matches, count, marks, and the numbers of broken and too large records. On generated files whose chunks have few values and many, mixed types, doubled names, broken records and long texts, with random conditions, and with indexes that are complete, half built, damaged, and from before the file grew
 
 **Conditions.** The cases file of the Conditions reference ([2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json)) is loaded by the Rust tests, so the engine matches the approved preview.
 
@@ -1556,12 +1558,12 @@ Acceptance:
 
 1. CI is green on macOS, Linux and Windows, checked on a run on `main`.
 2. Changing a protocol type without generating the TypeScript types makes CI fail.
-3. `cargo xtask gen` writes a 1 GB JSONL file whose number of records and of broken lines it prints.
+3. `cargo xtask gen` writes a 1 GB JSONL file whose number of records and of broken records it prints.
 4. `web/` builds and its demo transport shows records.
 
 ### Phase 1: Viewer (release 0.1), read-only
 
-At its end the user can start bigjson with `npx`, open files of any size in all three ways, scroll, fold, zoom, go to a place, see the field list, and switch theme, wrap and colours. There are no controls for filtering or editing.
+At its end the user can start bigjson with `npx`, open files of any size in all three ways, scroll, collapse, expand, zoom, go to a place, see the field list, and switch theme, wrap and colours. There are no controls for filtering or editing.
 
 | Package | Files | Needs |
 |---|---|---|
@@ -1730,7 +1732,7 @@ At its end the user can check records against an inferred or pasted schema, see 
 
 Acceptance:
 
-1. On generated files, for each oddity that an inferred schema can catch, the number of violations of that kind equals the number that the generator printed. These are `latency-as-text`, `bad-email` and broken lines. `missing-user-id` and `long-notes` are not flagged: a field that is absent in 1.2% of the records is not inferred as required, and a long text breaks no inferred rule.
+1. On generated files, for each oddity that an inferred schema can catch, the number of violations of that kind equals the number that the generator printed. These are `latency-as-text`, `bad-email` and broken records. `missing-user-id` and `long-notes` are not flagged: a field that is absent in 1.2% of the records is not inferred as required, and a long text breaks no inferred rule.
 2. Kinds are worded as in the preview.
 3. A schema with an outside reference is refused, and no connection is opened.
 4. A bulk change on the records of one kind works.
@@ -2015,3 +2017,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
 | 8, 10, 12, 18 | A rename always renames all members with the name; nothing about changes whose target is gone, about the draft of a new record, or about an edit that crosses a reload; one target for indexing and one for filters that indexes answer; 1 bit per record for kept results | Only the clicked member; a mark; the draft stays; `rev`, `nth` and `rests`; targets by kind; up to 4 bits over chunks with changes | The owner took the advice on the open decisions of the hand-off on 2026-12-29 |
 | 2, 15 | The preview is the reference for the look | The look (colours, fonts) comes from the owner's design system; the preview stays the reference for layout and behaviour | On 2026-12-29 the owner chose a new look |
+| Words used here, 8, 12 to 15, 17 | Messages and help in the words of the phases that built them; "fold" and "unfold" | The words of the dictionary, `crates/bigjson-text/words.toml`; "collapse" and "expand" | One thing has one word on the page, in the terminal and here. The owner decided on collapse and expand on 2026-12-30 |
