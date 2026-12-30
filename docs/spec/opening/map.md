@@ -1,5 +1,5 @@
 # map: opening
-release bigjson=ab0ec8de8c799fa91ad24c7b27342a619c8a7382
+release bigjson=85f85c2219ef96cb4e327a1397e00b055abdd051
 
 ## about
 opening | every way in which data comes into bigjson and leaves it again
@@ -22,7 +22,7 @@ export from standard input | `bigjson export -`, on the command line only
 --no-cache | changes nothing here but that no index of an opened file is kept between runs
 
 ## objects
-session | it keeps the files that are opened in it, and the copies of dropped files and of piped data
+session | it keeps the files that are opened in it, and the copies of dropped files and of piped data; a file of it that waits for a word of the user, since somebody else made the session or a link leads out of its project now, is listed and not open (sessions)
 file | one that is open is known once, under its canonical path, to all tabs
 pending changes | they are lost when their file is closed or read again, so the page asks
 indexes | those on fields are deleted when their file is taken out of a session
@@ -542,10 +542,11 @@ R-53 | In the row of a dropped folder nothing opens it: its path is refused with
 R-54 | In a window at most 600 pixels wide `Recent` stands above the list of the dialog and not beside it, and the rows of files have no date | fn openfiles#showBrowser | at A-6; A-8
 R-55 | When the parts of the path are wider than their place, the dialog shows their end: the folder that is listed, with as much of the way to it as still fits; of a name that alone is wider, its start | fn openfiles#showBrowser | at A-6
 R-56 | Several files that are opened together, on the command line, from a folder, in the dialog or by a drop, are not shown as one list by that: one of them is in view alone; the box of `All files`, or the boxes of the files, bring the others into view (reading) | fn session#Session.openFiles; session#Session.activate; chosen#viewOnly; filelist#mountFileList | at A-1; A-2; A-3; A-4; A-9; A-10
-R-57 | A file that a tab did not open itself, from another tab or from piped data, comes into its list of files and not into view; in a tab without a file it is shown | fn session#Session.#takeFiles; session#Session.#showAny; chosen#listChanged | at T-1; T-2; A-9
+R-57 | A file that a tab did not open itself, from another tab or from piped data, comes into its list of files and not into view; in a tab without a file it is shown; a file of the open session that was missing or held until then can come beside those in view (sessions:E-16) | fn session#Session.#takeFiles; session#Session.#showAny; chosen#listChanged | at T-1; T-2; A-9
 R-58 | After files are closed, those that are left of the ones in view stay in view, else another open one; one that could not be closed comes back into view, unless the user has chosen others meanwhile | fn sidebar#closeFiles; session#Session.closeAll; chosen#listChanged | at T-7; A-12
-R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object; its box says "one object, so it is viewed on its own" | fn chosen#toggle; chosen#viewOnly; chosen#listChanged; filelist#mountFileList | at A-9; A-13; A-14
+R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object: the tab that has asked for that shows it alone, another tab goes on with the others that were in view; its box says "one object, so it is viewed on its own" | fn chosen#toggle; chosen#viewOnly; chosen#listChanged; filelist#mountFileList; session#Session.#reloaded; session#Session.#stayInView | at A-9; A-13; A-14
 R-60 | With more than 20 open files the list has a field `Find a file`, which looks for them by name; `Close {count:file}` below the list closes all that it has found | fn filelist#mountFileList | at T-7; A-12
+R-61 | The row of a file has its records and its size, or its keys and its size when it is one object | fn filelist#mountFileList | at T-1; T-2; A-1; A-9; A-13; A-14
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9
