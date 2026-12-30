@@ -419,7 +419,7 @@ impl Files {
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         loop {
-            // Each time: the copies of the session before need not be allowed any more.
+            // Each time: the path can lead elsewhere by now.
             let path = self.shared.access.resolve(path)?;
             let origin = origin.clone();
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {

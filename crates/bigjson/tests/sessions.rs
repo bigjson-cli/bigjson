@@ -1387,6 +1387,42 @@ fn a_copy_that_is_opened_again_stays() {
     wait_gone(&copy);
 }
 
+/// bigjson makes no links there. The yes of the user is for a copy, and not for what
+/// somebody else has put in its place.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_was_replaced_by_a_link_is_not_opened() {
+    let place = Place::new();
+    let secret = place.write("secret.json", "[1]");
+    let name = format!("{:032x}.json", 7);
+    let mut state = state_of("a", &["/x"]);
+    let file = &mut state["files"][0];
+    file.as_object_mut().expect("an object").remove("path");
+    file["copy"] = name.as_str().into();
+    file["origin"]["from"] = "dropped".into();
+    let sessions = place.folders().sessions;
+    let copies = sessions.join("a-12345678").join("copies");
+    fs::create_dir_all(&copies).expect("a folder");
+    let copy = copies.join(&name);
+    std::os::unix::fs::symlink(&secret, &copy).expect("a link");
+    forge(&sessions, "a-12345678", &state);
+
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    let row = |why: &str| [(name.clone(), why.to_owned())];
+    assert_eq!(missing(&hello["session"]), row("held"));
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(missing(&session), row("not_found"));
+    assert_eq!(tab.ask("hello", json!({}))["files"], json!([]));
+    // Without the link the same yes opens it.
+    fs::remove_file(&copy).expect("the link goes");
+    fs::write(&copy, "[1]").expect("a copy");
+    tab.ask("session.mend", mend(&[&shown_path(&copy)], "open"));
+    let hello = hello_that(&mut tab, "the copy", |hello| hello["files"] != json!([]));
+    assert_eq!(hello["files"][0]["path"], shown_path(&copy));
+}
+
 /// A missing file is opened by two tabs at once, in both ways.
 #[test]
 fn two_tabs_that_open_one_file_get_one() {

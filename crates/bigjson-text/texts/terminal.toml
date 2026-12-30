@@ -98,7 +98,7 @@ text = "bigjson export writes records to a file or to standard output. See bigjs
 
 [help_host]
 kind = "help"
-text = "Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files"
+text = "Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link"
 
 [help_no_open]
 kind = "help"
@@ -261,7 +261,7 @@ text = "Something went wrong inside bigjson, at {place:text}"
 
 [open_to_network]
 kind = "warning"
-text = "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted"
+text = "Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link"
 
 [press_to_stop]
 kind = "hint"
