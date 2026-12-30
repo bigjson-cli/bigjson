@@ -1791,14 +1791,26 @@ const ROUNDS_MOST: usize = 12;
 /// [`SLOWER_MAX`] times as long. Other tests run beside this one, and that only makes a time
 /// longer. So both are measured in turns, under the same load, and the shortest time of each
 /// counts: one that is slow by itself is slow each time.
+///
+/// The known one is repeated until it has taken as long as the work, and its time is that of one
+/// among them: a time of a few milliseconds can pass without a wait for the processor, on a
+/// machine where a longer one always has many.
 fn too_slow(
     mut work: impl FnMut() -> Duration,
     mut known: impl FnMut() -> Duration,
 ) -> Option<(Duration, Duration)> {
     let mut least = (Duration::MAX, Duration::MAX);
     for round in 1..=ROUNDS_MOST {
-        least = (least.0.min(work()), least.1.min(known()));
+        let time = work();
+        let (mut all, mut count) = (known(), 1);
+        // With so many it is too slow, whatever comes.
+        while all < time && count < 2 * SLOWER_MAX {
+            all += known();
+            count += 1;
+        }
+        least = (least.0.min(time), least.1.min(all / count));
         if round >= ROUNDS_LEAST && least.0 <= SLOWER_MAX * least.1 {
+            println!("{least:?} after {round}");
             return None;
         }
     }
