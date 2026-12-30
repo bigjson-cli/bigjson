@@ -418,8 +418,20 @@ pub(crate) struct Searches<'a> {
     watch: Watch<'a>,
     /// What is left for searches that are counted by the most that they can take.
     quick: usize,
-    caches: Vec<(&'a Search, Cache)>,
+    caches: Vec<Used<'a>>,
 }
+
+/// The cache of one expression in a record.
+struct Used<'a> {
+    of: &'a Search,
+    cache: Cache,
+    /// The most bytes that were in it. It can be emptied meanwhile and still holds its room.
+    most_bytes: usize,
+}
+
+/// A larger cache is not kept for the next record: there can be one for each expression and
+/// each thread.
+const CACHE_KEPT_MAX_BYTES: usize = 256 * 1_024;
 
 /// So many units at most are counted by the most that a search can take.
 const QUICK_UNITS: usize = 16 * UNITS;
@@ -478,16 +490,21 @@ impl<'a> Searches<'a> {
             let known = self
                 .caches
                 .iter()
-                .position(|(of, _)| std::ptr::eq(*of, search));
+                .position(|used| std::ptr::eq(used.of, search));
             let at = known.unwrap_or_else(|| {
                 let mut cache = slow.take_cache(dfa);
                 dfa.reset_cache(&mut cache);
-                self.caches.push((search, cache));
+                let most_bytes = cache.memory_usage();
+                self.caches.push(Used {
+                    of: search,
+                    cache,
+                    most_bytes,
+                });
                 self.caches.len() - 1
             });
-            let cache = &mut self.caches[at].1;
+            let used = &mut self.caches[at];
             let states = facts.states;
-            let outcome = with_counted_dfa(dfa, cache, text, start, states, &self.watch);
+            let outcome = with_counted_dfa(dfa, used, text, start, states, &self.watch);
             if outcome != Outcome::GaveUp {
                 return outcome;
             }
@@ -506,9 +523,10 @@ impl<'a> Searches<'a> {
 
 impl Drop for Searches<'_> {
     fn drop(&mut self) {
-        for (search, cache) in self.caches.drain(..) {
-            if let Some(slow) = search.slow() {
-                slow.give_back(cache);
+        for used in self.caches.drain(..) {
+            let is_small = used.most_bytes < CACHE_KEPT_MAX_BYTES;
+            if let Some(slow) = used.of.slow().filter(|_| is_small) {
+                slow.give_back(used.cache);
             }
         }
     }
@@ -518,12 +536,15 @@ impl Drop for Searches<'_> {
 /// to be made as many as the expression has states.
 fn with_counted_dfa(
     dfa: &DFA,
-    cache: &mut Cache,
+    used: &mut Used<'_>,
     text: &str,
     start: usize,
     states: usize,
     watch: &Watch<'_>,
 ) -> Outcome {
+    let Used {
+        cache, most_bytes, ..
+    } = used;
     let made = states / LOOKS_IN_UNIT + 1;
     let input = Input::new(text).range(start..);
     let Ok(mut state) = dfa.start_state_forward(cache, &input) else {
@@ -546,6 +567,7 @@ fn with_counted_dfa(
                         break 'text Outcome::GaveUp;
                     };
                     next = new;
+                    *most_bytes = cache.memory_usage().max(*most_bytes);
                 }
                 state = next;
                 if state.is_tagged() {
@@ -991,27 +1013,89 @@ mod tests {
         let search = &pattern.search;
         let most = 1 << 40;
         let first = taken(search, &[&hard, &easy, &hard], most).expect("it is enough");
-        assert!(first > 1_000, "{first}");
+        // Nearly all of it is for the states that are made: without them it is below 10,000.
+        assert!(first > 1_000_000, "{first}");
         for _ in 0..3 {
             taken(search, &[&easy], most).expect("it is enough");
             assert_eq!(taken(search, &[&hard, &easy, &hard], most), Some(first));
         }
         assert_eq!(taken(search, &[&hard, &easy, &hard], first), Some(first));
         assert_eq!(taken(search, &[&hard, &easy, &hard], first - 1), None);
-        let caches = search
-            .slow()
-            .expect("it was made")
-            .caches
-            .lock()
-            .unwrap()
-            .len();
-        assert_eq!(caches, 1, "each record gives it back");
         // The signal is heard, also when it was set before the first search.
         let cancel = Cancel::new();
         cancel.cancel();
         let fresh = Pattern::new(source, "").expect("it compiles").search;
         assert_eq!(Searches::new(&cancel, most).is_match(&fresh, &hard), None);
         assert!(fresh.facts.get().is_none(), "nothing is made any more");
+    }
+
+    /// A cache can grow to 2 MiB, and there can be one for each expression and thread.
+    #[test]
+    fn only_a_small_cache_is_kept_for_the_next_record() {
+        let mut random = 88_172_645_463_325_252_u64;
+        let mut letter = || {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            if random >> 20 & 1 == 0 { 'a' } else { 'b' }
+        };
+        let hard: String = (0..26_000).map(|_| letter()).collect();
+        let pattern = Pattern::new("[ab]*a[ab]{20}c0", "").expect("it compiles");
+        let slow = pattern.search.slow().expect("it compiles");
+        let kept = || -> Vec<usize> {
+            let caches = slow.caches.lock().unwrap();
+            caches.iter().map(Cache::memory_usage).collect()
+        };
+        let cancel = Cancel::new();
+        let search = |text: &str| {
+            let mut searches = Searches::new(&cancel, 1 << 40);
+            searches.quick = 0;
+            assert_eq!(searches.is_match(&pattern.search, text), Some(false));
+            searches.caches[0].cache.memory_usage()
+        };
+        let small = search("ab");
+        assert!(small < CACHE_KEPT_MAX_BYTES, "{small}");
+        assert_eq!(kept(), [small], "the next record gets it");
+        // Of all these lengths some end just after the cache was emptied.
+        let ends = (20_000..hard.len()).step_by(500);
+        let ends: Vec<usize> = ends.map(|end| search(&hard[..end])).collect();
+        assert!(
+            ends.iter().any(|&bytes| bytes < CACHE_KEPT_MAX_BYTES),
+            "{ends:?}"
+        );
+        assert!(
+            ends.iter().any(|&bytes| bytes >= CACHE_KEPT_MAX_BYTES),
+            "{ends:?}"
+        );
+        assert_eq!(kept(), [0; 0], "all of them had it full");
+        search("ab");
+        assert_eq!(kept(), [small]);
+    }
+
+    /// What is counted beside the states that are made: each KiB of a text, once before the
+    /// search and once in it, and the list of all states where the automaton cannot tell.
+    #[test]
+    fn texts_and_lists_of_states_are_counted() {
+        const KIB: usize = 1_024;
+        let cancel = Cancel::new();
+        let units = |source: &str, text: &str| {
+            let pattern = Pattern::new(source, "").expect("it compiles");
+            let mut searches = Searches::new(&cancel, 1 << 40);
+            searches.quick = 0;
+            assert!(searches.is_match(&pattern.search, text).is_some());
+            let states = pattern.search.slow().expect("it compiles").nfa.states();
+            ((1 << 40) - searches.units_left(), states.len() as u64)
+        };
+        let text = |kib: usize| "ab".repeat(kib * KIB / 2);
+        let (short, _) = units("[ab]+c", &text(100));
+        let (long, _) = units("[ab]+c", &text(300));
+        assert_eq!(long - short, 2 * 200);
+
+        // It matches in the middle of a character, so all states are looked at.
+        let (taken, states) = units(r"(?-u:\B)|y[a-z]{20000}", "");
+        assert!(states > 20_000, "{states}");
+        let list = states / KIB as u64 + 1;
+        assert!((list + 1..list + 5).contains(&taken), "{taken} and {list}");
     }
 
     /// Thousands of searches that take little are never counted by the most that they could.
