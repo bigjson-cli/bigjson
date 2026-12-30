@@ -242,6 +242,11 @@ fn the_oracles_can_fail() {
                 bigjson_fuzz::schema_with(checked, Some(fault));
             });
         }
+        let broken = b"{\"type\":\"null\"}\0 1";
+        bigjson_fuzz::schema_with(broken, None);
+        fails("a violation has a kind", || {
+            bigjson_fuzz::schema_with(broken, Some(Schemas::Kind));
+        });
     });
 }
 

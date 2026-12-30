@@ -143,10 +143,22 @@ pub(crate) struct Slot {
     pub(crate) key: Option<Key>,
     /// White space before it, behind the name, behind the `:`, and behind the value.
     gaps: [Vec<u8>; 4],
+    /// Of a member that a bulk change has added.
+    added: Option<Added>,
     pub(crate) value: Value,
     pub(crate) is_deleted: bool,
     /// Its insert was taken back. It only holds the place for those that followed it.
     pub(crate) is_ghost: bool,
+}
+
+/// "An added member takes the spacing of the member before it."
+#[derive(Clone, Debug)]
+struct Added {
+    /// Around the `:`.
+    colon: [Vec<u8>; 2],
+    /// Before the name. `None` behind the first member, which has no comma before it: the spec
+    /// does not say what becomes of its space.
+    before: Option<Vec<u8>>,
 }
 
 impl Slot {
@@ -292,6 +304,7 @@ impl Reader<'_> {
                     id: if value.is_of_file { id } else { Id::None },
                     key,
                     gaps: [before, behind_key, behind_colon, behind],
+                    added: None,
                     value,
                     is_deleted: false,
                     is_ghost: false,
@@ -487,6 +500,14 @@ impl Value {
                 Some(Differs::Value) => return Some(Differs::Value),
                 Some(Differs::Bytes) => found = Some(Differs::Bytes),
                 None => {}
+            }
+            if let Some(Added { colon, before }) = &slot.added {
+                // A member that goes takes the space beside it along.
+                let is_whole = there.len() == slots.len();
+                let is_before = |before: &Vec<u8>| !is_whole || *before == other.gaps[0];
+                if colon[..] != other.gaps[1..3] || !before.as_ref().is_none_or(is_before) {
+                    found = Some(Differs::Bytes);
+                }
             }
             // Of a member of the file its own spaces stay, also when others go.
             let is_of_file = matches!(slot.id, Id::File(_));
@@ -747,6 +768,7 @@ impl Model {
                         id: Id::New(seq),
                         key: None,
                         gaps: Default::default(),
+                        added: None,
                         value,
                         is_deleted: false,
                         is_ghost: *is_ghost,
@@ -932,11 +954,21 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
             let origins: Vec<Origin> = origins.collect();
             let start = brought(None);
             let value = read_from(text.as_bytes(), 0, &origins, start).expect("it is JSON");
+            let mut there = owner.slots().iter().filter(|slot| slot.is_there());
+            let is_first = there.clone().count() == 1;
+            let added = there.next_back().and_then(|slot| match slot.id {
+                Id::File(_) => Some(Added {
+                    colon: [slot.gaps[1].clone(), slot.gaps[2].clone()],
+                    before: (!is_first).then(|| slot.gaps[0].clone()),
+                }),
+                _ => slot.added.clone(),
+            });
             owner.is_loose = true;
             owner.slots_mut().push(Slot {
                 id: Id::None,
                 key: Some(new_key(name)),
                 gaps: Default::default(),
+                added,
                 value,
                 is_deleted: false,
                 is_ghost: false,
@@ -990,6 +1022,7 @@ pub(crate) fn record(start: u64, key: Option<&[u8]>, text: &[u8], text_start: u6
             is_new: false,
         }),
         gaps: Default::default(),
+        added: None,
         value: Value::of_record(text, text_start),
         is_deleted: false,
         is_ghost: false,

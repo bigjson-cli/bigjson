@@ -17,6 +17,8 @@ pub enum Schemas {
     Again,
     /// The same record gets the same answer twice, also when the reasons are asked for.
     Twice,
+    /// The kind of a violation is told, also without the reasons.
+    Kind,
     /// A reference to the outside is refused, and nothing is opened.
     Outside,
     /// The five shared formats agree with the conditions.
@@ -84,6 +86,13 @@ pub fn schema_with(data: &[u8], fault: Option<Schemas>) {
         second = Checked::Untested;
     }
     assert_eq!(checked, second, "the same answer twice");
+    if let Checked::Breaks(short) = &checked {
+        let has_kind = !short.kinds.is_empty() || short.has_others;
+        assert!(
+            has_kind && fault != Some(Schemas::Kind),
+            "a violation has a kind"
+        );
+    }
     let most = VIOLATIONS_PER_RECORD_MAX;
     let explained = read
         .explain(record, most, &mut { u64::MAX }, &never)

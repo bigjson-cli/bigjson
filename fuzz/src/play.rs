@@ -1167,7 +1167,7 @@ impl Play {
             if !is_lines {
                 continue;
             }
-            // A line has the line end that it had, and a new one that of the line before it.
+            // A line has the line end that it had.
             if let Some(one) = place(pair[0].id) {
                 let own = &old[end(&olds[one])..];
                 let own = &own[..own
@@ -1179,10 +1179,70 @@ impl Play {
                 }
             }
         }
+        if let Some(what) = self.compare_around_new(new, there, found, is_lines) {
+            return differs(what);
+        }
         if is_lines && !olds.is_empty() && old.ends_with(b"\n") != new.ends_with(b"\n") {
             return differs("the last line end");
         }
         Ok(())
+    }
+
+    /// "A new record takes the line end of the record before it", and "an inserted item takes the
+    /// separator used between its neighbors" (section 11). `None`: it is so.
+    fn compare_around_new(
+        &self,
+        new: &[u8],
+        there: &[&crate::model::Slot],
+        found: &[Record],
+        is_lines: bool,
+    ) -> Option<&'static str> {
+        let old = &self.input.file;
+        let olds = self.file.records();
+        let slots = self.state().model.root.slots();
+        let end = |one: &Record| one.text_end.expect("the index is complete") as usize;
+        // The record of the file at which a record stands: itself, or the one before it.
+        let at = |id: Id| {
+            let place = slots.iter().position(|slot| slot.id == id);
+            let before = slots[..=place.expect("it is there")].iter().rev();
+            let start = before.map(|slot| slot.id).find_map(|id| match id {
+                Id::File(start) => Some(start),
+                _ => None,
+            })?;
+            olds.iter().position(|one| one.start == start)
+        };
+        let behind = |at: usize| {
+            let next = olds.get(at + 1)?;
+            Some(&old[end(&olds[at])..next.start as usize])
+        };
+        let is_new = |id: Id| matches!(id, Id::New(_));
+        for (pair, two) in there.windows(2).zip(found.windows(2)) {
+            let between = &new[end(&two[0])..two[1].start as usize];
+            let (one, next) = (pair[0].id, pair[1].id);
+            if is_lines {
+                // At the start it is that of the line behind it.
+                let own = olds.get(at(one).unwrap_or(0));
+                let own = own.map(|own| &old[end(own)..]).unwrap_or_default();
+                let size = own.iter().position(|byte| *byte == b'\n');
+                let size = size.map_or(0, |at| at + 1);
+                if is_new(one) && size > 0 && own[..size] != *between {
+                    return Some("the line end of a new line");
+                }
+                continue;
+            }
+            // A deleted one takes a separator with it, and it is not said which one.
+            let is_beside = match (at(one), at(next)) {
+                (None, None | Some(0)) => true,
+                (Some(own), Some(other)) => own == other || own + 1 == other && is_new(one),
+                _ => false,
+            };
+            let own = at(one).unwrap_or(0);
+            let own = behind(own).or_else(|| behind(own.checked_sub(1)?));
+            if (is_new(one) || is_new(next)) && is_beside && own.is_some_and(|own| own != between) {
+                return Some("the separator of a new item");
+            }
+        }
+        None
     }
 
     /// Where the records of the file start.

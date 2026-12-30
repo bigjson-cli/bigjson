@@ -21,7 +21,7 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 - **The model plays the list from its start** whenever a change is taken back. A change names its value by where it was born: in the file, or in the text of a change. A value that takes the place of another one stays that one.
 - **Which value an edit belongs to** when an earlier change is taken back: the one with its newest name, since the text of a bulk change goes on being the value that was edited, and never one that is another value (section 10, "A change whose target is gone"). Until package `3-fix` was merged, a second model knew the fault of the program.
 - **The steps** take their names from four names and their values from a few values, and most reverts are of old steps. At most 40 steps.
-- **White space** is compared wherever the spec fixes it: around values that no change of their object or list has moved. The spacing of new texts is the business of `raw_edit`.
+- **White space** is compared wherever the spec fixes it: around values that no change of their object or list has moved, the line end of a new line, the separator of a new item, and the spacing that an added member takes from the one before it. The spacing inside of a new text is the business of `raw_edit`. Not compared, since the spec does not say it: the space before a member that is added behind the first one, and which separator a deleted item takes along.
 
 ## Tasks
 
@@ -36,3 +36,4 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 - [x] 9. The hours, and `docs/measurements/fuzzing.md`
 - [x] 10. Each guard out once; merge `origin/main`; all checks; one push; the report
 - [x] 11. After the mend of `3-fix`: the strict model alone, its inputs in the regressions, and an hour each for `changes` and `save`
+- [x] 12. After the review: the spacing around new texts, the kind of a violation, and the four targets in `.github/workflows/hardening.yml`
