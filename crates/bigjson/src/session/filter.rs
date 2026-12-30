@@ -281,8 +281,9 @@ enum Told {
     /// had failed before the first one: then the reason is still to be told.
     Count(ViewCount, u64),
     /// This one with `cancelled`: the user has stopped it. Another one follows only when a
-    /// step has changed what was counted till then.
-    Stopped(ViewCount, u64),
+    /// step has changed what was counted till then. The state is `None` when that was not put
+    /// right yet as the user stopped it: then the right one follows.
+    Stopped(ViewCount, Option<u64>),
     /// That the pass has ended early, and why. No count follows.
     Failed,
 }
@@ -589,6 +590,7 @@ pub(super) fn stop_counts(files: &Files, tab: &Tab, request: u64) {
             failure,
             rev,
             is_quiet,
+            is_late,
         }) = filter.count(view.id)
         else {
             continue;
@@ -600,7 +602,7 @@ pub(super) fn stop_counts(files: &Files, tab: &Tab, request: u64) {
         }
         filter.stop_counting();
         count.cancelled = true;
-        let stopped = Told::Stopped(count.clone(), rev);
+        let stopped = Told::Stopped(count.clone(), (!is_late).then_some(rev));
         tell(tab, &mut told, count, stopped);
     }
     // Each can be the last one to hold its view, and that must not end here.
@@ -764,7 +766,12 @@ fn tell_count(
     pace: &mut Pace,
     now: Instant,
 ) -> Look {
-    let Seen { mut count, rev, .. } = seen;
+    let Seen {
+        mut count,
+        rev,
+        is_late,
+        ..
+    } = seen;
     let is_done = count.done;
     let hub = files.hub();
     let mut told = lock(&filter.told);
@@ -779,10 +786,16 @@ fn tell_count(
         }
         Told::Stopped(old, at) => {
             count.cancelled = !is_done;
-            if *at == rev || is_same(&count, old) {
+            // Only one count follows a step, so it must not be told with old numbers.
+            if is_late || *at == Some(rev) {
                 return Look::UpToDate { is_done: false };
             }
-            Told::Stopped(count.clone(), rev)
+            let now = Told::Stopped(count.clone(), Some(rev));
+            if is_same(&count, old) {
+                *told = now;
+                return Look::UpToDate { is_done: false };
+            }
+            now
         }
         Told::Nothing | Told::Count(..) => Told::Count(count.clone(), rev),
     };
@@ -1295,6 +1308,7 @@ mod tests {
             failure: None,
             rev: 0,
             is_quiet: false,
+            is_late: false,
         }
     }
 
@@ -1394,7 +1408,7 @@ mod tests {
                 place.drain();
                 let seen = filter.count(view.id).expect("it is open");
                 *lock(&filter.told) = if is_stopped {
-                    Told::Stopped(seen.count.clone(), seen.rev)
+                    Told::Stopped(seen.count.clone(), Some(seen.rev))
                 } else {
                     Told::Nothing
                 };
@@ -1711,6 +1725,143 @@ mod tests {
             };
             assert_eq!(count["done"], false);
             gate.open();
+        });
+    }
+
+    /// A view of which one chunk is counted, another one that shares its pass, and threads that
+    /// hang. They do so as long as the last one is held: it keeps the pass from before a step.
+    async fn with_one_chunk() -> (Place, Arc<View>, Arc<Call>, View, Shown) {
+        let threads = crate::files::threads();
+        let gate = PassGate::new();
+        gate.let_through(1);
+        let line = format!("7{}\n", " ".repeat((4 << 20) - 2));
+        let place = Place::of(&line.repeat(2 * threads), Some(gate.clone()));
+        let call = place.call();
+        let view = place.view(&call, ". > 1").await;
+        let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
+        let other = place.view(&place.call(), ". > 1").await;
+        let filter = view.filter.as_ref().expect("a filter");
+        let until = Instant::now() + PATIENCE;
+        // The index too: the total that it tells is news.
+        let is_ready = || {
+            let count = filter.count(view.id).expect("it is open").count;
+            gate.waiting() == threads && count.checked == 1 && count.total.is_some()
+        };
+        while !is_ready() {
+            assert!(Instant::now() < until, "the threads do not come");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let before = filter.now().expect("it is open");
+        (place, view, call, other, before)
+    }
+
+    /// Each record gets this text, whichever is counted.
+    fn all_lines(place: &Place, text: &str) {
+        let size = std::fs::metadata(place.file.path()).expect("it is there");
+        for at in (0..size.len()).step_by(4 << 20) {
+            change(
+                place,
+                Step::Add {
+                    at: File::place(&place.file.track(&all(), &Cancel::new()).expect("the file")),
+                    record: Some(CoreId::File(at)),
+                    change: NewChange::Replace {
+                        text: text.to_owned(),
+                    },
+                },
+            );
+        }
+    }
+
+    /// A record before the first one.
+    fn one_more(place: &Place) {
+        change(
+            place,
+            Step::Add {
+                at: File::place(&place.file.track(&all(), &Cancel::new()).expect("the file")),
+                record: None,
+                change: NewChange::Insert {
+                    text: "9".to_owned(),
+                },
+            },
+        );
+    }
+
+    /// The counts that the tab is told until the count has no old numbers any more.
+    async fn told_until_right(
+        place: &Place,
+        view: &View,
+        held: &mut Option<Instant>,
+    ) -> Vec<Value> {
+        let filter = view.filter.as_ref().expect("a filter");
+        let until = Instant::now() + PATIENCE;
+        loop {
+            let is_late = filter.count(view.id).expect("it is open").is_late;
+            follow_and_look(&place.files, &place.tab, view, &mut Pace::new(), held);
+            if !is_late {
+                return events(place, "view.count");
+            }
+            assert!(Instant::now() < until, "nobody looks at the step");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// No thread has looked at the step yet: the numbers from before are not told as those of
+    /// the new state, because the right ones would not follow.
+    #[test]
+    fn a_stopped_count_has_no_old_numbers_after_a_step() {
+        in_runtime(async {
+            // What is told after each step: the records that are counted, and those that match.
+            type Case = (&'static str, fn(&Place), Option<(u64, u64)>);
+            let steps: [Case; 3] = [
+                ("no match", |place| all_lines(place, "0"), Some((1, 0))),
+                ("still a match", |place| all_lines(place, "8"), None),
+                ("one more", one_more, Some((2, 2))),
+            ];
+            for (what, make, expected) in steps {
+                let (place, view, call, other, before) = with_one_chunk().await;
+                stop_counts(&place.files, &place.tab, call.id());
+                place.drain();
+                make(&place);
+                for view in [&view, &other] {
+                    assert_eq!(go_on(&place, view), Reached::Newest);
+                }
+                let mut held = None;
+                follow_and_look(&place.files, &place.tab, &view, &mut Pace::new(), &mut held);
+                assert_eq!(events(&place, "view.count"), [Value::Null; 0], "{what}");
+                drop(before);
+                let told = told_until_right(&place, &view, &mut held).await;
+                let numbers = |count: &Value| (count["checked"].clone(), count["matched"].clone());
+                let expected = expected.map(|(checked, matched)| (json!(checked), json!(matched)));
+                let told_numbers: Vec<_> = told.iter().map(numbers).collect();
+                assert_eq!(told_numbers, Vec::from_iter(expected), "{what}");
+                assert!(told.iter().all(|count| count["cancelled"] == true));
+
+                // The other view counts on, and that is not told here.
+                place.gate.as_ref().expect("a gate").open();
+                place.files.start_track(&other.track);
+                place.counted(&other).await;
+                follow_and_look(&place.files, &place.tab, &view, &mut Pace::new(), &mut held);
+                assert_eq!(events(&place, "view.count"), [Value::Null; 0], "{what}");
+            }
+        });
+    }
+
+    /// The user stops the count just after a step.
+    #[test]
+    fn a_count_that_is_stopped_with_old_numbers_is_put_right() {
+        in_runtime(async {
+            let (place, view, call, other, before) = with_one_chunk().await;
+            drop(other);
+            all_lines(&place, "0");
+            assert_eq!(go_on(&place, &view), Reached::Newest);
+            place.drain();
+            stop_counts(&place.files, &place.tab, call.id());
+            let told = events(&place, "view.count");
+            assert_eq!((told.len(), &told[0]["matched"]), (1, &json!(1)));
+            drop(before);
+            let told = told_until_right(&place, &view, &mut None).await;
+            assert_eq!((told.len(), &told[0]["matched"]), (1, &json!(0)));
+            assert_eq!(told[0]["cancelled"], true);
         });
     }
 

@@ -626,6 +626,13 @@ impl Filtered {
         })
     }
 
+    /// Whether the count still has numbers from before a change, which a thread will put right,
+    /// also when the count was stopped. News come then. Whoever wants to know it of a count
+    /// asks this first. `false` for a pass that has failed.
+    pub fn is_late(&self) -> bool {
+        self.with(|pass| pass.is_late())
+    }
+
     /// The same view after a change of the file: a pass of its own for `rev`, or the one that
     /// another view has got already. What this one has found out is taken over, and only the
     /// records that `differs` names are read and tested again. This one goes on for those
