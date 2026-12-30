@@ -159,16 +159,16 @@ g2 * page | the file on the screen has a view, and the connection is open | the 
 g3 * not_open | the view is there | ViewHint.view | text files.list_not_open | fn files::hub::Hub::view
 
 ## rules
-R-1 | the system watches the folder of each open file, not the folders below it, and each folder once; opening and closing of a file are not reported | fn files::watch::Watcher::watch; files::watch::watch_folders
+R-1 | the system watches the folder of each open file, not the folders below it, and each folder once; opening and closing of a file are not reported | fn files::watch::Watcher::watch; files::watch::watch_folders | at T-1; T-2; T-3; T-4; T-6; T-7
 R-2 | a notice marks the files at its paths; one without a path, or that says notices were lost, marks all open files | fn files::watch::mark | at T-1; T-2; T-3; T-6
 R-3 | when a folder begins to be watched, its open files are marked, so a change from before is found | fn files::watch::watch_folders
-R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed | fn files::watch::look_at_marked
+R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed | fn files::watch::look_at_marked | at T-1; T-2; T-3; T-4; T-6; T-7
 R-5 | one thread looks at a file at a time; a change during a look causes another one | fn files::watch::Files::check
 R-6 | files are also looked at after they are read again, when reading shows that the file is another one, before a save and after one that has failed, and after bigjson writes into its copy of piped data | fn files::Files::start_again; session::requests::Context::note_change; files::watch::Files::look_now; files::save::Files::why_not_saved; files::Files::write_own_copy
-R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused
-R-8 | a folder that cannot be watched, or a watcher that cannot start, is only written to the log; nothing is shown | fn files::watch::watch_folders; files::watch::Watcher::start
+R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused | at T-1; T-2; T-3; T-4; T-6; T-7
+R-8 | a folder that cannot be watched, or a watcher that cannot start, is only written to the log; nothing is shown | fn files::watch::watch_folders; files::watch::Watcher::start | at T-1; T-2; T-3; T-4; T-6; T-7
 R-9 | a path that now is a link leading elsewhere, or outside of the folders of --root, counts as changed; one that leads nowhere as gone | fn files::watch::Files::state_on_disk | at T-2; T-3; T-6
-R-10 | when the disk cannot be asked, or the file at the path may no longer be read, nothing is told and only the log has it | fn files::watch::Files::state_on_disk; files::watch::Files::look
+R-10 | when the disk cannot be asked, or the file at the path may no longer be read, nothing is told and only the log has it | fn files::watch::Files::state_on_disk; files::watch::Files::look | at T-1; T-2; T-3; T-4; T-6; T-7
 R-11 | a folder, or anything that is no file, at the path counts as changed | fn core::source::compare | at T-2; T-3
 R-12 | a JSON Lines file that was empty has grown with the first bytes that are written to it; a file below 4 bytes, also an empty one, has changed when its first bytes are now a byte-order mark or no UTF-8 text | fn core::source::compare; core::source::has_grown | at T-1; T-2
 R-13 | `changed` and `gone` are told once for each new pair of state and `canSaveAs`; a tab that connects later is told the present one | fn files::watch::Files::tell_disk; files::hub::Hub::tell_missed | at T-2; T-3; T-4; T-5; T-6
