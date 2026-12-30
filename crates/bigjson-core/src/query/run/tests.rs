@@ -1772,8 +1772,10 @@ fn an_output_costs_no_steps() {
     }
 }
 
-/// How often an operation may take as long for a step as the slowest that is known.
-const SLOWER_MAX: u32 = 4;
+/// How often an operation may take as long for a step as the slowest that is known. The slowest of
+/// all is compared with the next one, and honestly takes up to 3.4 times as long on a busy
+/// machine. One that takes ten times as long is found.
+const SLOWER_MAX: u32 = 6;
 
 /// Honest operations that take the longest for a step.
 const SLOWEST: [&str; 4] = [
