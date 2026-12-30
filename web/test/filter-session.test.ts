@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
-import type { FileTab, Place } from '../src/files.ts';
+import type { FileTab, Place, TabPlace } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { Stage } from '../src/protocol/index.ts';
 import * as filesTexts from '../src/texts/files.ts';
@@ -1291,5 +1291,464 @@ describe('on a stage', () => {
       ...['', 'n > 3', 'n > 3 and n < 50', 'n > 5', 'n > 6'],
     ]);
     expect(applyEdit).not.toHaveBeenCalled();
+  });
+});
+
+describe('a search', () => {
+  /** What each `view.open` asks for: the search, or `null`, and the filter. */
+  const opened = ({ backend }: Shown) =>
+    backend.requests('view.open').map(({ spec }) => {
+      if (spec?.mode !== 'filter') return [null, ''];
+      return [spec.within?.find(({ search }) => search)?.text ?? null, spec.text];
+    });
+  /** `n` and a word: `red`, `green` or `blue`. */
+  const COLOURS: SampleFile = {
+    ...fileOf(
+      Array.from({ length: 300 }, (_, n) => JSON.stringify({ n, is: ['red', 'green', 'blue'][n % 3] })),
+    ),
+    name: 'colours.jsonl',
+  };
+  const open = (options: DemoOptions = {}, more: SampleFile[] = []) => show([COLOURS, ...more], options);
+  const isNow = true;
+
+  it('the search waits for a pause', async () => {
+    const shown = await open();
+    const { session } = shown;
+    vi.useFakeTimers();
+    try {
+      const keys: Promise<boolean>[] = [];
+      for (const text of ['r', 're', 'red']) {
+        await vi.advanceTimersByTimeAsync(100);
+        keys.push(session.setSearch(text));
+      }
+      expect(session.place).toMatchObject({ search: 'red', filter: null });
+      await vi.advanceTimersByTimeAsync(299);
+      expect(opened(shown)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(opened(shown)).toEqual([['red', '']]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await Promise.all(keys)).toEqual([false, false, true]);
+      expect(opened(shown)).toEqual([['red', '']]);
+
+      void session.setSearch('blue', { isNow });
+      expect(opened(shown).at(-1)).toEqual(['blue', '']);
+      // Nothing of the pause is left.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(opened(shown)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('it keeps the top record, and shows what it finds', async () => {
+    const shown = await open();
+    const { session, numbers, counted, history } = shown;
+    session.goTo({ number: 101 });
+    await until(() => numbers()[0] === '101', 'the jump');
+    expect(await session.setSearch('GREEN', { isNow })).toBe(true);
+    await until(() => numbers()[0] === '101', 'the next record'); // `n` is 100
+    await counted();
+    expect(session.place).toMatchObject({
+      ...{ search: 'GREEN', filter: { text: '', search: 'GREEN' }, isDraft: false },
+      count: { matched: 100, total: 300 },
+    });
+    await until(() => numbers()[1] === '104', 'the match after it');
+    // It is no filter.
+    expect(await history()).toEqual([]);
+    expect(await session.setSearch('', { isNow })).toBe(true);
+    expect(session.place).toMatchObject({ search: '', filter: null, count: null });
+  });
+
+  it('blanks alone are no search', async () => {
+    const shown = await open();
+    const { session } = shown;
+    expect(await session.setSearch('  ', { isNow })).toBe(true);
+    expect(session.place).toMatchObject({ search: '  ', filter: null });
+    expect(opened(shown)).toEqual([]);
+    expect(await session.setSearch(' red ', { isNow })).toBe(true);
+    expect(opened(shown)).toEqual([[' red ', '']]);
+  });
+
+  it('a new key stops the search before it', async () => {
+    const shown = await open();
+    const { session, backend, numbers } = shown;
+    const { windows } = session.place as Place;
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const first = session.setSearch('red', { isNow });
+    const second = session.setSearch('blue');
+    backend.release(); // the old one is there before the pause is over
+    await until(() => backend.count('view.close') === 1, 'the end of the old one');
+    expect(session.place).toMatchObject({ windows, filter: null });
+    expect(opened(shown)).toEqual([['red', '']]);
+    expect(await Promise.all([first, second])).toEqual([false, true]);
+    expect(opened(shown)).toEqual([
+      ['red', ''],
+      ['blue', ''],
+    ]);
+    await until(() => numbers()[0] === '3', 'the rows of the new one');
+  });
+
+  it('a key that is taken back leaves the view', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    await session.setSearch('red', { isNow });
+    const { windows } = session.place as Place;
+    backend.sent.length = 0;
+    void session.setSearch('redd');
+    expect(await session.setSearch('red')).toBe(true);
+    expect(session.place).toMatchObject({ windows, opening: null, pause: null });
+    expect(opened(shown)).toEqual([]);
+  });
+
+  it('search and filter do not end each other', async () => {
+    const shown = await open();
+    const { session } = shown;
+    const last = () => opened(shown).at(-1);
+    const steps: [what: 'search' | 'filter', text: string, spec: (string | null)[]][] = [
+      ['search', 'red', ['red', '']],
+      ['filter', 'n > 9', ['red', 'n > 9']],
+      ['search', 'blue', ['blue', 'n > 9']],
+      ['filter', 'n > 20', ['blue', 'n > 20']],
+      ['search', '', [null, 'n > 20']],
+      ['search', 'green', ['green', 'n > 20']],
+      ['filter', '', ['green', '']],
+      ['search', '', [null, '']],
+      ['filter', 'n > 5', [null, 'n > 5']],
+      ['search', 'red', ['red', 'n > 5']],
+      ['search', '', [null, 'n > 5']],
+      ['filter', '', [null, '']],
+    ];
+    for (const [what, text, spec] of steps) {
+      const isApplied = what === 'search' ? session.setSearch(text, { isNow }) : session.setFilter(text);
+      expect(await isApplied, `${what} ${text}`).toBe(true);
+      expect(last(), `${what} ${text}`).toEqual(spec);
+    }
+    expect(session.place?.filter).toBeNull();
+    expect(opened(shown)).toHaveLength(steps.length);
+  });
+
+  it('a filter within the pause takes the search with it', async () => {
+    const shown = await open();
+    const { session } = shown;
+    const search = session.setSearch('red');
+    expect(await session.setFilter('n > 9')).toBe(true);
+    expect(await search).toBe(true);
+    expect(opened(shown)).toEqual([['red', 'n > 9']]);
+    expect(session.place).toMatchObject({ filter: { text: 'n > 9', search: 'red' }, pause: null });
+  });
+
+  it('a key while a filter is on its way takes the filter with it', async () => {
+    const shown = await open();
+    const { session, backend, history, notices } = { notices: vi.fn(), ...shown };
+    session.on('notice', notices);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const filter = session.setFilter('n > 9');
+    const search = session.setSearch('red');
+    backend.release();
+    expect(await Promise.all([filter, search])).toEqual([true, true]);
+    expect(opened(shown)).toEqual([
+      [null, 'n > 9'],
+      ['red', 'n > 9'],
+    ]);
+    expect(await history()).toEqual(['n > 9']);
+    expect(notices).not.toHaveBeenCalled();
+  });
+
+  it('of two filters around a key only the last one counts', async () => {
+    const shown = await open();
+    const { session, backend, history, notices } = { notices: vi.fn(), ...shown };
+    session.on('notice', notices);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const first = session.setFilter('n > 9');
+    const search = session.setSearch('red');
+    const second = session.setFilter('n > 20');
+    backend.release();
+    expect(await Promise.all([first, search, second])).toEqual([false, true, true]);
+    expect(session.place?.filter).toMatchObject({ text: 'n > 20', search: 'red' });
+    expect(await history()).toEqual(['n > 20']);
+    expect(notices).not.toHaveBeenCalled();
+  });
+
+  it('a refused filter keeps the search', async () => {
+    const shown = await open();
+    const { session, numbers } = shown;
+    await session.setSearch('blue', { isNow });
+    await until(() => numbers()[0] === '3', 'the matches');
+    const { windows } = session.place as Place;
+    expect(await session.setFilter('level ==')).toBe(false);
+    expect(session.place).toMatchObject({
+      ...{ windows, search: 'blue', filter: { text: '', search: 'blue' } },
+      refused: { message: 'Expected a value after "=="' },
+    });
+    expect(numbers()[0]).toBe('3');
+  });
+
+  it('nor is a search lost that came with it', async () => {
+    const shown = await open();
+    const { session } = shown;
+    await session.setFilter('n > 9');
+    const search = session.setSearch('blue');
+    expect(await session.setFilter('level ==')).toBe(false);
+    expect(await search).toBe(true);
+    expect(opened(shown)).toEqual([
+      [null, 'n > 9'],
+      ['blue', 'level =='],
+      ['blue', 'n > 9'],
+    ]);
+    expect(session.place).toMatchObject({
+      ...{ draft: 'level ==', refused: { message: 'Expected a value after "=="' } },
+      filter: { text: 'n > 9', search: 'blue' },
+    });
+  });
+
+  it('calling a filter back leaves the search on its way', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const search = session.setSearch('blue', { isNow });
+    session.callBackFilter(); // no filter is on its way
+    expect(session.place).toMatchObject({ opening: { wanted: { search: 'blue' } } });
+    const filter = session.setFilter('n > 9');
+    session.callBackFilter();
+    backend.release();
+    expect(await Promise.all([search, filter])).toEqual([true, false]);
+    expect(session.place?.filter).toMatchObject({ text: '', search: 'blue' });
+  });
+
+  it('show in context ends both', async () => {
+    const shown = await open();
+    const { session, y, line, numbers } = shown;
+    await session.setSearch('green', { isNow });
+    await session.setFilter('n > 50');
+    await until(() => numbers()[0] === '53', 'the matches');
+    const target = line(4);
+    const at = y(target);
+    await session.showInContext(target);
+    await drawn(shown);
+    expect(opened(shown).at(-1)).toEqual([null, '']);
+    expect(session.place).toMatchObject({ search: '', filter: null, draft: '', count: null });
+    expect(y(target)).toBe(at);
+    const now = numbers().indexOf('65');
+    expect(numbers()[now + 1]).toBe('66');
+  });
+
+  it('show in context leaves a search that is typed meanwhile', async () => {
+    const shown = await open();
+    const { session, backend, line } = shown;
+    await session.setSearch('green', { isNow });
+    await session.setFilter('n > 50');
+    await drawn(shown);
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const context = session.showInContext(line(4));
+    const search = session.setSearch('red');
+    backend.release();
+    await context;
+    expect(await search).toBe(true);
+    expect(session.place).toMatchObject({ search: 'red', draft: '', filter: { text: '', search: 'red' } });
+  });
+
+  it('it stays with a stage, and comes before it', async () => {
+    const { session, backend } = await open();
+    const stages: Stage[] = [{ id: 1, text: 'n > 9' }];
+    vi.spyOn(session.stages, 'load').mockResolvedValue();
+    const place = session.place as TabPlace;
+    await session.setSearch('red', { isNow });
+    Object.assign(place, { stages });
+    await session.stages.show(1);
+    const { spec } = backend.requests('view.open').at(-1) as { spec: unknown };
+    expect(spec).toEqual({
+      ...{ mode: 'filter', text: '' },
+      within: [{ text: 'red', search: true }, { text: 'n > 9' }],
+    });
+    expect(place).toMatchObject({ stage: 1, search: 'red', filter: { text: '', search: 'red' } });
+  });
+
+  describe('a search survives', () => {
+    it('a lost connection', async () => {
+      const shown = await open();
+      const { session, client, backend } = shown;
+      await session.setFilter('n > 9');
+      await session.setSearch('red', { isNow });
+      await settle();
+      void session.setSearch('blue'); // within the pause
+      backend.lose();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.windows !== null, 'the view');
+      expect(opened(shown).at(-1)).toEqual(['blue', 'n > 9']);
+      expect(session.place?.filter).toMatchObject({ text: 'n > 9', search: 'blue' });
+    });
+
+    it('a reload of the file', async () => {
+      const shown = await open();
+      const { session, file } = shown;
+      await session.setSearch('red', { isNow });
+      const { windows } = session.place as Place;
+      await session.reload(file(0));
+      await until(() => Boolean(session.place?.windows && session.place.windows !== windows), 'the view');
+      expect(opened(shown).at(-1)).toEqual(['red', '']);
+    });
+
+    it('another file and back, also within the pause', async () => {
+      const shown = await open({}, [numbered(20, 'other.jsonl')]);
+      const { session, file } = shown;
+      const search = session.setSearch('red');
+      session.activate(file(1));
+      expect(session.place).toMatchObject({ search: '', filter: null });
+      expect(await search).toBe(true);
+      expect(session.place).toMatchObject({ search: '', filter: null });
+      session.activate(file(0));
+      expect(session.place).toMatchObject({ search: 'red', filter: { search: 'red' } });
+    });
+
+    it('but not the file', async () => {
+      const shown = await open({}, [numbered(20, 'other.jsonl')]);
+      const { session, file } = shown;
+      const search = session.setSearch('red');
+      await session.close(file(0));
+      expect(await search).toBe(false);
+      expect(opened(shown)).not.toContainEqual(['red', '']);
+    });
+  });
+});
+
+describe('the draft of the popup', () => {
+  /** A page with an applied filter, and its draft. */
+  const drafted = async (filter: string, samples?: SampleFile[], options: DemoOptions = {}) => {
+    const shown = await show(samples, options);
+    const { session } = shown;
+    if (filter) await session.setFilter(filter);
+    const place = session.place as Place;
+    const draft = session.draftOf(place);
+    await until(() => draft.state.is !== 'asking', 'the answer');
+    return { ...shown, place, draft };
+  };
+
+  it('begins with the applied filter, and is one for each list', async () => {
+    const { session, place, draft, file, backend } = await drafted('n > 9', [
+      numbered(20),
+      numbered(10, 'other.jsonl'),
+    ]);
+    expect(draft).toMatchObject({ text: 'n > 9', state: { is: 'right' } });
+    expect(draft.tree?.nodes).toHaveLength(1);
+    expect(backend.requests('analyze').at(-1)).toMatchObject({ file: 1, text: 'n > 9', tree: true });
+    expect(session.draftOf(place)).toBe(draft);
+    expect(place.filterDraft).toBe(draft);
+    session.activate(file(1));
+    const other = session.draftOf(session.place as Place);
+    expect(other).not.toBe(draft);
+    expect(other.state).toEqual({ is: 'empty' });
+  });
+
+  it('typing in it applies nothing, and is told', async () => {
+    const { session, place, draft, topics, filters } = await drafted('n > 9');
+    const asked = filters().length;
+    topics.length = 0;
+    await draft.setText('n > 10');
+    expect(topics).toContain('filter');
+    expect(place).toMatchObject({ filter: { text: 'n > 9' }, isDraft: false });
+    expect(filters()).toHaveLength(asked);
+    expect(session.place?.filterDraft?.text).toBe('n > 10');
+  });
+
+  it('as it is applied, it begins anew with another filter', async () => {
+    const { session, draft } = await drafted('n > 9 and odd');
+    await draft.layOut(); // only white space
+    expect(draft.text).toBe('n > 9\nand odd');
+    await session.useCondition('n < 50', true);
+    expect(draft.text).toBe('n > 9 and odd and n < 50');
+    await until(() => draft.state.is === 'right', 'the answer');
+    await draft.undo(); // the applied filter is no step
+    expect(draft.text).toBe('n > 9 and odd and n < 50');
+    // Taken away from the bar.
+    await session.setFilter('');
+    expect(draft).toMatchObject({ text: '', state: { is: 'empty' } });
+    await session.useCondition('odd', true);
+    expect(draft.text).toBe('odd');
+  });
+
+  it('one that differs stays', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10');
+    await session.useCondition('odd', true);
+    expect(draft.text).toBe('n > 10');
+    await session.setFilter('');
+    expect(draft.text).toBe('n > 10');
+  });
+
+  it('one with a row that is not finished stays', async () => {
+    const { session, draft } = await drafted('n > 9');
+    const { tree } = draft;
+    if (!tree) throw new Error('there is no tree');
+    const row = { not: false, field: 'odd', op: '==', right: [], rightIs: 'value' as const };
+    await draft.setTree({ ...tree, nodes: [...tree.nodes, row] });
+    expect(draft.state).toMatchObject({ is: 'unfinished', field: 'odd' });
+    await session.setFilter('n > 20');
+    expect(draft.tree?.nodes).toHaveLength(2);
+  });
+
+  it('applied from the popup, it keeps its steps', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10  and odd');
+    expect(await session.setFilter(draft.text)).toBe(true);
+    expect(draft.text).toBe('n > 10  and odd');
+    await draft.layOut();
+    await draft.undo();
+    expect(draft.text).toBe('n > 9');
+    await draft.undo(true);
+    // The words are known, so it is as it is applied.
+    await session.setFilter('n > 11');
+    expect(draft.text).toBe('n > 11');
+  });
+
+  it('a search leaves it', async () => {
+    const { session, draft } = await drafted('n > 9');
+    await draft.setText('n > 10');
+    await draft.setText('n > 9');
+    await session.setSearch('true', { isNow: true });
+    await draft.undo();
+    expect(draft.text).toBe('n > 9'); // one step for what is typed
+    await draft.undo(true);
+    expect(draft).toMatchObject({ text: 'n > 9' });
+  });
+
+  it('an answer that was lost is asked for again', async () => {
+    const samples = [numbered(20), numbered(10, 'other.jsonl')];
+    const { session, backend, client, draft, file } = await drafted('n > 9', samples);
+    backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+    const typed = draft.setText('n > 10');
+    session.activate(file(1));
+    session.draftOf(session.place as Place);
+    void session.analyze('odd', 3); // its own request ends the one before
+    backend.release();
+    await typed;
+    expect(draft.state).toEqual({ is: 'asking' });
+    session.activate(file(0));
+    await until(() => draft.state.is === 'right', 'the answer');
+
+    backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+    void draft.setText('n > 11');
+    backend.lose();
+    backend.reply = () => undefined;
+    await until(() => client.state === 'open', 'the connection');
+    await until(() => draft.state.is === 'right', 'the answer after the connection');
+    expect(draft.text).toBe('n > 11');
+  });
+
+  it('a list under a box and the draft', async () => {
+    const { session, backend } = await drafted('n > 9');
+    backend.sent.length = 0;
+    const analyzed = session.analyze('n > 10', 6);
+    const older = session.complete('n == ', 5);
+    const completed = session.complete('odd == ', 7);
+    expect((await analyzed)?.tree).toMatchObject({ kind: 'level' });
+    expect(await older).toBeNull();
+    const list = await completed;
+    expect(list?.completions.map(({ label }) => label)).toContain('true');
+    expect(list).not.toHaveProperty('tree');
+    expect(backend.requests('analyze').map(({ text, tree }) => [text, tree])).toEqual([
+      ['n > 10', true],
+      ['n == ', undefined],
+      ['odd == ', undefined],
+    ]);
   });
 });

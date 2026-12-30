@@ -2,9 +2,10 @@
 // points of `tests/form.rs` in the core. `contract/filters.test.ts` asks the program itself.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type FilterNode, formOf } from '../src/demo/form.ts';
+import { formOf } from '../src/demo/form.ts';
 import { FORM_NODES } from '../src/demo/limits.ts';
 import { parse, tokenize } from '../src/demo/query.ts';
+import type { FilterNode } from '../src/protocol/index.ts';
 import { randomFilter, randomFrom, shapeOf } from './queries/filters.ts';
 
 const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
