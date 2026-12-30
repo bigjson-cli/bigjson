@@ -18,7 +18,7 @@ command line | --session, --session-dir, --sessions
 --yes | lets a manifest, folders and a list of paths name more than 100 files, at most 500
 --as | the kind of the files of the command line; the session keeps it
 --from-pipe | with a session, the copy of the data belongs to it and stays when bigjson ends; without one it is deleted then
---clear-cache | deletes nothing in a session; it empties the index cache, the copies outside of sessions and the downloads, and ends the program when no file, --session or --sessions is given
+--clear-cache | empties the index cache, the copies outside of sessions and the downloads, and nothing in a session; without files, --session and --sessions it then ends the program
 --no-cache | changes nothing here: the indexes of a session are read and kept as without it
 
 ## objects
@@ -636,10 +636,11 @@ screen: the row "Indexes not used for 30 days" of the dialog `Storage`
 fn: session::storage::clear; session::storage::clear_unused; session::storage::unused_of
 read: storage.get [unused]
 look: the size in this row
-g1 * page | the size in the row is not zero, and it is not being cleared | StorageGetAnswer.unused | text - | fn storagepanel#showStorage
-g2 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
-w: indexes=<all of a free session not used for 30 days, else those of files that a session does not have any more; none of a session that is damaged or open elsewhere>
-fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when the session is opened (indexes)
+g1 * page | the size in the row is not zero and it is not being cleared | StorageGetAnswer.unused | text - | fn storagepanel#showStorage
+g2 * page | the page is connected to bigjson | - | text common.connection_lost | fn client#ProtocolClient.#send
+g3 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
+w: indexes=<deleted: all of a free session that was not used for 30 days, else those of files that the session does not have any more; none of a session that is damaged or open elsewhere>
+fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when they are needed (indexes)
 
 ### A-14 none
 actor: system
@@ -734,7 +735,7 @@ R-72 | before Ctrl+C ends bigjson while something is being saved, pending or on 
 R-73 | a file that is opened while a save is giving its path a new file waits for that | fn files::Files::try_to_add | at A-11
 R-74 | a file that was saved and cannot be read again is closed, and stays in the session | fn files::save::Files::close_saved | at A-15
 R-75 | a query of a place that is too long, and a schema check that is too long, are not kept | fn session::saved::keep_view; saved_sessions::content::view_of | at A-5; A-7
-R-76 | without a connection, or when it is lost before the answer, the page says "The connection to bigjson was lost"; what was asked goes on in bigjson, but a session that is being made from the open files, and is not open yet, is given up and deleted again; once connected again, the page shows the session that is open then | fn client#ProtocolClient.#send; client#ProtocolClient.#failAll; session#Session.#connectionChanged; files::switch::Files::make_from_open | at T-1; T-2; T-4; T-5; T-7; T-17; A-1; A-3; A-4; A-8; A-9; A-10; A-13
+R-76 | without a connection, or when it is lost before the answer, the page says "The connection to bigjson was lost"; what was asked goes on in bigjson, but a session that is being made from the open files, and is not open yet, is given up and deleted again; once connected again, the page shows the session that is open then | fn client#ProtocolClient.#send; client#ProtocolClient.#failAll; session#Session.#connectionChanged; files::switch::Files::make_from_open | at T-1; T-2; T-4; T-5; T-7; T-17; A-1; A-3; A-4; A-8; A-9; A-10
 R-77 | a session that is not open and is deleted, duplicated or renamed in one tab is told to no other tab: their lists show it when they are read again | fn session::switch::delete; session::switch::duplicate; session::switch::rename | at T-4; T-17; A-1; A-3
 
 ## effects

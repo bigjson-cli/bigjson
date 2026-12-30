@@ -585,12 +585,14 @@ session-free.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-free.png constant STAGES_INTERVAL 15b6cfbd62e03cdb
 session-free.png constant START_COMMAND 3b353f98653af1da
 session-free.png constant STATES 4c4619b2719a5293
+session-free.png function client#ProtocolClient.#send 97fe3b8e2ea59072
 session-free.png function sessionspanel#canOpen dc3baf1e404e6bdf
 session-free.png function sessionspanel#confirmDelete 54c3faa5f69ec079
 session-free.png function sessionspanel#nameField 92795bd658aab05f
 session-free.png function sessionspanel#openList 6f531efc6714595c
 session-free.png function sessionspanel#switchTo 493081de202e0184
 session-free.png function storagepanel#showStorage 1e820d89ec4cdb57
+session-free.png text common.connection_lost d6743b4fab15928b
 session-free.png text editing.discard_all_and_switch ab7c0f0de1122b62
 session-free.png text editing.discard_and_switch 5eb1a567abcff08e
 session-free.png text editing.stop_save_and_switch 1134da57caf78ad1
