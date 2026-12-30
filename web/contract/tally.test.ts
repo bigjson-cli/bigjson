@@ -8,7 +8,7 @@ import { demo, type Name, program, RECORDS, Refused, type Server, type Tab } fro
  * What the program does not answer yet. When it does, `the program does not know these yet` fails:
  * take the name out here, and the tests of it run.
  */
-const NOT_YET: readonly ('tally' | 'export')[] = ['tally', 'export'];
+const NOT_YET: readonly ('tally' | 'export')[] = ['export'];
 const on = (what: (typeof NOT_YET)[number]) => it.skipIf(NOT_YET.includes(what));
 
 let servers: Server[] = [];
