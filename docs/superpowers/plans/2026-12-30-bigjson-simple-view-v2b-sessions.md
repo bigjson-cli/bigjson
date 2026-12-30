@@ -6,7 +6,7 @@
 - [x] 2. What a page sends, and the files that move: `session/saved.rs`, `files/restore.rs`, `files/switch.rs`
 - [x] 3. `filterView` in `prefs.rs`
 - [x] 4. The real older program against the states of this one, and back
-- [ ] 5. All checks on the merged tree
+- [x] 5. All checks on the merged tree
 
 ## Decisions
 
