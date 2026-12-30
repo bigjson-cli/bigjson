@@ -5,7 +5,7 @@
 
 import type { AppliedFilter, Pause, Refused } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
-import type { ContainerPath } from './protocol/index.ts';
+import type { ContainerPath, SessionWanted } from './protocol/index.ts';
 
 /** A filter as it holds for every file: what has no index is another thing in each. */
 type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
@@ -27,6 +27,14 @@ export class Scope {
   refused: Refused | null = null;
   /** One of its lists shows another search or filter: the views of the others are old now. */
   onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
+
+  /** What a session remembers of it. */
+  restore({ search = '', filter = '' }: SessionWanted): void {
+    this.clear();
+    Object.assign(this, { search, draft: filter });
+    if (!filter && !search.trim()) return;
+    this.filter = { text: filter, ...(search.trim() && { search }), highlights: [] };
+  }
 
   /** As at first. A search that waits for a key ends. */
   clear(): void {

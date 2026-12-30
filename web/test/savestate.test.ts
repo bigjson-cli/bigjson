@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { TabFile } from '../src/files.ts';
 import type { OpenFile, SessionView, Stage } from '../src/protocol/index.ts';
-import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf } from '../src/savestate.ts';
+import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf, wantedOf } from '../src/savestate.ts';
 
 const file = (id: number, name: string): TabFile => {
   const info: OpenFile = {
@@ -33,11 +33,14 @@ function tabs(): [TabFile, TabFile] {
 
 it('a view of all places', () => {
   const [one, two] = tabs();
-  const view = viewOf([one, two], two);
-  expect(view.active).toBe('/two.json');
-  expect(view.places[0]).toEqual({
-    ...{ file: '/one.json', container: [], filter: 'a == 1', fraction: 0.25 },
-    anchor: { id: '7', line: 1, px: 2.5 },
+  const view = viewOf([one, two], two, [one, two]);
+  expect(view).toMatchObject({ active: '/two.json', chosen: ['/one.json', '/two.json'], wanted: {} });
+  // The filter is that of the files in view, and not of this one.
+  const ofOne = { file: '/one.json', container: [], fraction: 0.25, anchor: { id: '7', line: 1, px: 2.5 } };
+  expect(view.places[0]).toEqual(ofOne);
+  expect(viewOf([one, two], one)).toMatchObject({
+    ...{ active: '/one.json', chosen: ['/one.json'], wanted: { filter: 'a == 1' } },
+    places: [{ ...ofOne, filter: 'a == 1' }, ...view.places.slice(1)],
   });
   const inTwo = view.places.slice(1);
   expect(inTwo.map(({ container }) => container[1])).toEqual([
@@ -69,14 +72,18 @@ it('it comes back as it was', () => {
     expect(after.place.path).toEqual(before.place.path);
     const places = view.places.filter((place) => place.file === before.info.path);
     expect(placesFor(view, before.info.path)).toEqual(places);
-    expect(viewOf([after], null).places).toEqual(places);
+    after.view.restore(before === one ? { filter: 'a == 1' } : {});
+    expect(viewOf([after], before === one ? after : null).places).toEqual(places);
   }
   expect(placesFor(view, '/three.json')).toEqual([]);
 });
 
 it('a file that nobody has looked at is left out', () => {
   const [one, two] = [file(1, 'one.json'), file(2, 'two.json')];
-  expect(viewOf([one, two], one)).toEqual({ active: '/one.json', places: [] });
+  expect(viewOf([one, two], one)).toEqual({
+    ...{ active: '/one.json', places: [], chosen: ['/one.json'], wanted: {} },
+  });
+  expect(viewOf([one, two], null)).toEqual({ active: null, places: [] });
   // But the file itself is told when it is what a file shows, and a list was looked at.
   look(two, ['0']);
   two.place = two.placeAt([], 2);
@@ -118,14 +125,16 @@ it('a query goes with its place', () => {
   expect(viewOf([after], after)).toEqual(view);
 });
 
-it('a search goes with its place, and only the applied one', () => {
+it('a search goes with its list, and only the applied one', () => {
   const tab = file(1, 'one.json');
-  look(tab, []);
+  look(tab, ['0']);
   tab.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
   tab.place.search = ' red and more';
   const view = viewOf([tab], tab);
   const anchor = { id: '7', line: 1, px: 2.5 };
-  expect(view.places).toEqual([{ file: '/one.json', container: [], search: ' red', fraction: 0.25, anchor }]);
+  expect(view.places).toEqual([
+    { file: '/one.json', container: ['0'], search: ' red', fraction: 0.25, anchor },
+  ]);
   const after = file(9, 'one.json');
   after.restore(view.places, 2);
   expect(after.place).toMatchObject({ search: ' red', filter: { text: '', search: ' red' }, draft: '' });
@@ -137,8 +146,60 @@ it('a search goes with its place, and only the applied one', () => {
   after.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
   expect(viewOf([after], after).places[0]).not.toHaveProperty('search');
   // Anybody can have written the state: blanks alone are none.
-  after.restore([{ file: '/one.json', container: [], search: '  ', fraction: 0.5 }], 2);
+  after.restore([{ file: '/one.json', container: ['0'], search: '  ', fraction: 0.5 }], 2);
   expect(after.place).toMatchObject({ search: '  ', filter: null });
+});
+
+it('a search of whole files is that of the files in view', () => {
+  const tab = file(1, 'one.json');
+  look(tab, []);
+  tab.place.filter = { text: 'a == 1', search: ' red', highlights: [], unindexed: [] };
+  const view = viewOf([tab], tab);
+  expect(view.wanted).toEqual({ search: ' red', filter: 'a == 1' });
+  expect(view.places[0]).toMatchObject({ filter: 'a == 1' });
+  expect(view.places[0]).not.toHaveProperty('search');
+  // Also while a list inside of the file is on the screen.
+  look(tab, ['0']);
+  const inside = viewOf([tab], tab);
+  expect(inside.wanted).toEqual({ search: ' red', filter: 'a == 1' });
+  expect(inside.places.map(({ container, filter }) => [container, filter])).toEqual([
+    [['0'], undefined],
+    [[], 'a == 1'],
+  ]);
+  const after = file(9, 'one.json');
+  after.restore(view.places, 2);
+  expect(after.place.filter).toBeNull();
+});
+
+it('the filter of the file is never dropped, or an older bigjson has changed it', () => {
+  const tab = file(1, 'one.json');
+  tab.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
+  for (let n = 0; n < 25; n++) look(tab, ['0', n]);
+  const whole = (view: SessionView) => view.places.filter(({ container }) => container.length === 0);
+  expect(viewOf([tab], tab).places).toHaveLength(20);
+  expect(whole(viewOf([tab], tab))).toMatchObject([{ filter: 'a == 1' }]);
+  // Also with more trees than there is room for.
+  for (const place of tab.places) if (place.path.length > 0) place.stages = [{ id: 1, text: 'b == 1' }];
+  expect(viewOf([tab], tab).places).toHaveLength(20);
+  expect(whole(viewOf([tab], tab))).toMatchObject([{ filter: 'a == 1' }]);
+});
+
+it('what a session wants of the files in view', () => {
+  const place = (name: string, more: object) => ({ file: name, container: [], fraction: 0, ...more });
+  const places = [
+    place('/one.json', { filter: 'a == 1', search: 'x' }),
+    place('/two.json', { filter: 'b == 1' }),
+    place('/three.json', { filter: 'b == 1' }),
+    place('/four.json', { filter: 'a == 1' }),
+    { file: '/two.json', container: ['0'], filter: 'c == 1', fraction: 0 },
+  ];
+  const before: SessionView = { active: '/one.json', places };
+  expect(wantedOf(before, '/one.json')).toEqual({
+    ...{ wanted: { search: 'x', filter: 'a == 1' }, others: ['b == 1'] },
+  });
+  expect(wantedOf(before, null)).toEqual({ wanted: {}, others: ['a == 1', 'b == 1'] });
+  const wanted = { filter: 'd == 1' };
+  expect(wantedOf({ ...before, wanted }, '/one.json')).toEqual({ wanted, others: [] });
 });
 
 it('what is saved has the tree', () => {
@@ -222,6 +283,7 @@ it('a stage that is not in the tree is not on the screen', () => {
   for (const more of [{ stage: 9 }, { stage: 9, stages }, { stage: 9, filter: 'a == 1' }]) {
     const tab = file(1, 'one.json');
     tab.restore([{ ...place, ...more }], 2);
+    tab.view.restore('filter' in more ? { filter: more.filter } : {});
     expect(tab.place.joins).toBeNull();
     expect(tab.place.filter?.text).toBe('filter' in more ? 'a == 1' : undefined);
     expect(viewOf([tab], tab).places[0]).not.toHaveProperty('stage');

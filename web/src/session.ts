@@ -1,6 +1,7 @@
 // The state of the page and everything that can be done to it. The panels and the
 // data view call these actions and listen for topics; they never talk to each other.
 import { type ChangeHost, Changes } from './changes.ts';
+import { type Chosen, type Listed, listChanged, NONE, viewOnly } from './chosen.ts';
 import { type Client, RequestError } from './client.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
@@ -59,7 +60,7 @@ import type {
   ViewRecord,
   ViewSpec,
 } from './protocol/index.ts';
-import { placesFor, viewOf } from './savestate.ts';
+import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
 import { data, type Text } from './text.ts';
@@ -240,6 +241,12 @@ export class Session {
   #files: TabFile[] = [];
   /** What narrows the records of the files in view. */
   readonly #scope = new Scope();
+  /** The view that was on its way with another search or filter when its file was closed. */
+  #orphan: Opening | null = null;
+  /** Which files are in view. The active one is among them. */
+  #choice: Chosen = NONE;
+  /** What was in view before a list inside of a file was. */
+  #zoomedFrom: Chosen | null = null;
   #editors: Editors | null = null;
   #active: TabFile | null = null;
   #theme: Theme;
@@ -499,6 +506,18 @@ export class Session {
   get active(): FileTab | null {
     return this.#active;
   }
+  /** Which files are in view: see `chosen.ts`. */
+  get chosen(): Chosen {
+    return this.#choice;
+  }
+  /** The files in view, in the order of the list. */
+  get inView(): readonly FileTab[] {
+    return this.#choice.files.flatMap((id) => this.#fileOf(id) ?? []);
+  }
+  /** The open files, for a click on the list of files. */
+  get listed(): readonly Listed[] {
+    return this.#files.map(({ info: { id, holds } }) => ({ id, isList: holds === 'list' }));
+  }
   /** Of the active file. */
   get place(): Place | null {
     return this.#place;
@@ -677,8 +696,41 @@ export class Session {
     return errors;
   }
 
+  /** Puts one file in view, alone. */
   activate(file: FileTab): void {
-    this.#activate(file);
+    const { id } = file.info;
+    const isAlone = this.#choice.files.length === 1 && this.#choice.files[0] === id;
+    if (this.#fileOf(id) && !isAlone) this.choose(viewOnly(this.#choice, id));
+    this.#chosen = this.#active;
+    this.#moved();
+  }
+
+  /** Puts other files in view. On the screen is the one that was clicked last. */
+  choose(next: Chosen): void {
+    const before = this.#choice;
+    this.#isUsed = true;
+    if (next !== before) {
+      this.#act(() => {
+        this.#choice = next;
+        this.#zoomedFrom = null;
+        const { files, last } = next;
+        const shown = this.#place;
+        // Of several files whole ones are in view.
+        if (files.length > 1) {
+          for (const id of files) {
+            const file = this.#fileOf(id);
+            if (file && file.place.path.length > 0) file.place = file.placeAt([], this.#depth);
+          }
+        }
+        const isIn = (id: FileId | null | undefined): id is FileId => id != null && files.includes(id);
+        const active = this.#active?.info.id;
+        this.#active = this.#fileOf((isIn(last) ? last : isIn(active) ? active : files[0]) ?? null);
+        if (files !== before.files) this.emit('files');
+        if (this.#place === shown) return;
+        this.stopGoing();
+        this.#show();
+      });
+    }
     this.#chosen = this.#active;
     this.#moved();
   }
@@ -689,9 +741,17 @@ export class Session {
     this.#act(() => {
       this.stopGoing();
       this.#active = next;
+      this.#keepInView(next);
       this.emit('files');
       this.#show();
     });
+  }
+
+  /** A file that is shown is in view, if need be alone. */
+  #keepInView({ info: { id } }: TabFile): void {
+    if (this.#choice.files.includes(id)) return;
+    this.#choice = { files: [id], before: null, last: id };
+    this.#zoomedFrom = null;
   }
 
   close(file: FileTab, asked?: Asked): Promise<void> {
@@ -702,8 +762,13 @@ export class Session {
   async closeAll(files: readonly FileTab[], asked: Asked = {}): Promise<void> {
     this.#isUsed = true;
     // Otherwise one that is about to be closed could become active and be read.
-    const stays = this.#files.find((file) => !files.includes(file));
-    if (files.length > 1 && stays && this.#active && files.includes(this.#active)) this.activate(stays);
+    const isLeaving = this.#active !== null && files.includes(this.#active);
+    const stays = [...this.inView, ...this.#files].find((file) => !files.includes(file));
+    if (files.length > 1 && stays && isLeaving) {
+      this.#activate(stays);
+      this.#chosen = this.#active;
+      this.#moved();
+    }
     this.#closings += 1;
     const busy: FileTab[] = [];
     for (let at = 0; at < files.length; at += CLOSED_TOGETHER) {
@@ -835,10 +900,13 @@ export class Session {
       for (const file of before) {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
+        const root = file.knownPlace([]);
+        if (root) this.#orphan = this.#newsOf(root) ?? this.#orphan;
         for (const place of file.places) this.#drop(place);
       }
       // The next file that is opened begins with all of its records.
-      if (before.length > 0 && this.#files.length === 0) this.#scope.clear();
+      if (before.length > 0 && this.#files.length === 0) this.#clearScope();
+      this.#choice = listChanged(this.#choice, this.listed, null);
       if (isNew) this.emit('files');
       const active = this.#active;
       if (active && !this.#files.includes(active)) {
@@ -847,6 +915,10 @@ export class Session {
         this.emit('place');
         this.#showAny(before.indexOf(active));
       } else {
+        // It can have become one object, which stands beside no other file.
+        const [first = null] = this.#choice.files;
+        const next = this.#fileOf(first);
+        if (active && next && !this.#choice.files.includes(active.info.id)) this.#activate(next);
         this.#showAny();
       }
     });
@@ -856,7 +928,7 @@ export class Session {
   #showAny(position = 0): void {
     if (this.#active || !this.#isReady || this.#openings > 0 || this.#held > 0) return;
     const first = this.#files.find((file) => file === this.#first);
-    const file = first ?? this.#files[Math.min(position, this.#files.length - 1)];
+    const file = first ?? this.inView[0] ?? this.#files[Math.min(position, this.#files.length - 1)];
     this.#first = null;
     if (file) this.#activate(file);
   }
@@ -914,6 +986,7 @@ export class Session {
       const isFree = !active || (isSwitch && !active.isOwn && active !== this.#chosen);
       const wanted = isFree && this.#files.find(({ info }) => info.path === saved?.view.active);
       const first = wanted || active || this.#files[0] || null;
+      this.#takeWanted(saved, isSwitch && !active?.isOwn, restored, first);
       if (!this.#isReady) this.#first = first;
       else if (first && first !== active) this.#activate(first);
       else if (first && restored.has(first)) this.#show();
@@ -925,6 +998,47 @@ export class Session {
       if (isOther && saved && !isAsked) this.tell(statusBar.sessionElsewhere(saved.name));
       if (isOther) this.#asked = null;
     });
+  }
+
+  /**
+   * What narrows the files in view, and which they are, by a session. `isAll`: it has brought all
+   * files, and not some that were missing.
+   */
+  #takeWanted(
+    saved: OpenSession | null,
+    isAll: boolean,
+    restored: ReadonlySet<TabFile>,
+    first: TabFile | null,
+  ): void {
+    const shown = saved?.view.active ?? first?.info.path ?? null;
+    // Only the file on the screen goes on in the stage that a session has shown. For the others
+    // their stages are in the tree, as before.
+    for (const file of restored) {
+      const root = file.knownPlace([]);
+      if (root && (file.info.path !== shown || !isAll)) root.joins = null;
+    }
+    if (saved && restored.size > 0) {
+      const { others } = wantedOf(saved.view, shown);
+      if (others.length > 0) void this.#keepFilters(others);
+    }
+    if (!isAll) return;
+    this.#orphan = null;
+    this.#scope.restore(saved ? wantedOf(saved.view, shown).wanted : {});
+    const chosen = new Set(saved?.view.chosen);
+    const files = this.#files.filter(({ info }) => chosen.has(info.path)).map(({ info }) => info.id);
+    const last = first?.info.id ?? null;
+    const isIn = last !== null && files.includes(last);
+    this.#zoomedFrom = null;
+    this.#choice = listChanged({ ...NONE, files: isIn ? files : [], last }, this.listed, last);
+  }
+
+  /** Puts filters into the history that have no other place any more. */
+  async #keepFilters(texts: readonly string[]): Promise<void> {
+    const session = this.#saved?.id;
+    await this.#askHistories();
+    const known = new Set(this.#history.map(({ text }) => text));
+    if (session !== this.#saved?.id) return;
+    for (const text of texts) if (!known.has(text)) this.#remember('filter', text);
   }
 
   /** Says whether the file has other places now. */
@@ -1030,6 +1144,7 @@ export class Session {
       ? JSON.stringify([
           place.file.info.path,
           place.path,
+          this.#choice.files,
           place.filter?.text,
           place.filter?.search,
           place.anchor,
@@ -1083,7 +1198,7 @@ export class Session {
     this.#hasNewStages = false;
     this.#sentAt = performance.now();
     const session = this.#saved?.id;
-    const view = viewOf(this.#files, this.#active);
+    const view = viewOf(this.#files, this.#active, this.inView);
     // The server may have opened another one meanwhile.
     const fields = { ...(session !== undefined && { session }), view };
     await this.client.request('session.save', fields).catch((error: RequestError) => {
@@ -1194,8 +1309,22 @@ export class Session {
     this.#act(() => {
       this.stopGoing();
       file.place = place;
+      this.#zoomChoice(file, path.length > 0);
       this.#show();
     });
+  }
+
+  /** A list inside of a file is in view alone. Back at the file, the others are there again. */
+  #zoomChoice({ info: { id } }: TabFile, isInside: boolean): void {
+    const before = this.#choice;
+    if (isInside && before.files.length > 1) {
+      this.#zoomedFrom = before;
+      this.#choice = { files: [id], before: before.files, last: id };
+    } else if (!isInside && this.#zoomedFrom) {
+      this.#choice = listChanged(this.#zoomedFrom, this.listed, id);
+      this.#zoomedFrom = null;
+    }
+    if (this.#choice !== before) this.emit('files');
   }
 
   /** Zooms into the value of a line. Tells the user when it cannot. */
@@ -1347,41 +1476,53 @@ export class Session {
     if (by !== this.#place && this.#place?.scope === this.#scope) this.emit('filter');
   }
 
+  #clearScope(): void {
+    this.#orphan = null;
+    this.#scope.clear();
+  }
+
+  /** The view that is on its way, when it has another search or filter than is applied. */
+  #newsOf(place: TabPlace): Opening | null {
+    const { opening, stage, joins } = place;
+    // The filter of a stage is for its own list, and the first view after a session joins them.
+    const isNews =
+      opening?.stage === stage &&
+      joins === null &&
+      keyOfWanted(opening.wanted) !== keyOfWanted(place.applied);
+    return isNews ? opening : null;
+  }
+
   /**
    * Another file is shown while a search or a filter was on its way: it goes along. `false`: none
    * was, or the view here has it already.
    */
   #takeOver(place: TabPlace): boolean {
     if (place.scope !== this.#scope) return false;
-    const from = this.#roots.find(
-      (other) =>
-        other !== place &&
-        other.opening &&
-        // The filter of a stage is for its own list, and the first view after a session joins them.
-        other.opening.stage === other.stage &&
-        other.joins === null &&
-        keyOfWanted(other.opening.wanted) !== keyOfWanted(other.applied),
-    );
-    const before = from?.opening;
+    const others = this.#roots.filter((other) => other !== place);
     const { pause } = place;
+    // After a key in the search the view that is on its way here is old, too.
+    const own = pause && this.#newsOf(place);
+    const before = own || others.map((other) => this.#newsOf(other)).find(Boolean) || this.#orphan;
     if (!before && !pause) return false;
-    if (from) from.opening = null;
     if (before?.held) {
       // "Show in context" ends both. Its record is not in this file.
       place.search = '';
       if (place.draft === before.bar.draft) place.draft = '';
     }
     const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
-    if (this.#isShown(place, wanted, place.stage)) {
+    // Whatever is on its way in another file would bring back what was before.
+    const old = new Set([before, ...[place, ...others].map(({ opening }) => opening)]);
+    for (const other of others) other.opening = null;
+    const isShown = this.#isShown(place, wanted, place.stage);
+    let isOpen = Promise.resolve(true);
+    if (isShown) {
+      place.opening = null;
       clearTimeout(pause?.timer);
       place.pause = null;
       pause?.end(true);
-      if (before) before.next = Promise.resolve(true);
-      return false;
-    }
-    const isOpen = this.#open(place, wanted);
-    if (before) before.next = isOpen;
-    return true;
+    } else isOpen = this.#open(place, wanted);
+    for (const opening of old) if (opening) opening.next = isOpen;
+    return !isShown;
   }
 
   /**
@@ -1396,6 +1537,7 @@ export class Session {
       place.opening = null;
       return Promise.resolve(false);
     }
+    if (place.scope === this.#scope) this.#orphan = null;
     // It has the search of now, or ends it: nothing is left to wait for.
     const { pause } = place;
     clearTimeout(pause?.timer);
@@ -1422,11 +1564,13 @@ export class Session {
     // The bar says that the filter is being applied: this can take seconds.
     if (place === this.#place) this.emit('filter');
     const { info } = place.file;
-    const isWanted = () => place.opening === request && !place.pause;
+    // The files share a pause. That of another file is no news for this view.
+    const pauseHere = () => (place === this.#place ? place.pause : null);
+    const isWanted = () => place.opening === request && !pauseHere();
     /** A key in the search has made it old, or the user has gone on in another way. */
     const isOpenLater = () => {
-      const isPaused = place.opening === request && place.pause;
-      return request.next ?? (isPaused ? isPaused.isOpen : false);
+      const pause = place.opening === request && pauseHere();
+      return request.next ?? (pause ? pause.isOpen : false);
     };
     // The server reads the file up to a list deep in it, which can take long.
     const slow = setTimeout(() => {
@@ -1662,8 +1806,13 @@ export class Session {
   }
 
   #openFailed(place: TabPlace, { filter: text }: Wanted, error: RequestError): void {
-    place.opening = null;
     const { code, message, span, link } = error;
+    if (code === 'not_open' && place.scope === this.#scope && this.#newsOf(place)) {
+      // The next file has it, and the user nothing to hear of.
+      this.#orphan = place.opening;
+      this.#wishes.delete(place.scope);
+    }
+    place.opening = null;
     if (code === 'container_gone' && place.path.length > 0) {
       this.#gone(place);
       return;

@@ -673,7 +673,8 @@ export class TabFile implements FileTab {
   }
 
   /**
-   * Puts the places of a session in the place of those that are here, without a view.
+   * Puts the places of a session in the place of those that are here, without a view. What narrows
+   * the file itself is not among them: `Scope.restore`.
    * `false`: these are here already.
    */
   restore(places: readonly SessionPlace[], depth: number): boolean {
@@ -693,12 +694,9 @@ export class TabFile implements FileTab {
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }
-      const isFiltered = Boolean(filter) || Boolean(search?.trim());
-      place.filter = isFiltered
-        ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }
-        : null;
-      place.search = search ?? '';
-      place.draft = filter ?? '';
+      if (container.length > 0) {
+        place.scope.restore({ ...(search && { search }), ...(filter && { filter }) });
+      }
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;
       place.fraction = fraction;
