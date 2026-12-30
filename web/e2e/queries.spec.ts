@@ -139,7 +139,7 @@ test('shows where a query is wrong', async ({ page, run }) => {
   await expect(preview(page)).toContainText('{"level":"info"}');
   await expect(button(page, exportTexts.doExport)).toBeEnabled();
   await field(page).fill(query('x'));
-  await expect(error(page)).toHaveText('Unknown name "x". (line 2, column 10)');
+  await expect(error(page)).toHaveText('Unknown name "x" (line 2, column 10)');
   await expect(dialog(page).locator('.query-copy .wrong')).toHaveText('x');
   await expect(button(page, exportTexts.doExport)).toBeDisabled();
   await expect(button(page, common.download)).toBeDisabled();
@@ -153,7 +153,7 @@ test('shows where a query is wrong', async ({ page, run }) => {
   await field(page).fill('$.map(r => r.level)');
   await format(page).selectOption('tsv');
   await expect(error(page)).toHaveText(
-    'A table needs a query that ends in {…} with fixed names. (line 1, column 3)',
+    'A table needs a query that ends in {…} with fixed names (line 1, column 3)',
   );
   await expect(button(page, exportTexts.doExport)).toBeDisabled();
 });

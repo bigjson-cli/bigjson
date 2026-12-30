@@ -482,11 +482,11 @@ fn what_is_wrong_is_told_with_its_place() {
         ),
         (
             &["a.jsonl", "--query", "$.map(r => ({a: x}))"],
-            "--query: Unknown name \"x\". (line 1, column 17)",
+            "--query: Unknown name \"x\" (line 1, column 17)",
         ),
         (
             &["a.jsonl", "--query-file", "q.txt"],
-            "--query-file: Unknown name \"x\". (line 3, column 12)",
+            "--query-file: Unknown name \"x\" (line 3, column 12)",
         ),
         (
             &["a.jsonl", "--query-file", "bytes.txt"],
@@ -505,7 +505,7 @@ fn what_is_wrong_is_told_with_its_place() {
         (&["a.jsonl", "--missing", "OMIT"], not_json(1).as_str()),
         (
             &["a.jsonl", "--format", "csv", "--query", "$.map(r => r.a)"],
-            "--query: A table needs a query that ends in {…} with fixed names. \
+            "--query: A table needs a query that ends in {…} with fixed names \
              (line 1, column 3)",
         ),
         (&["numbers.jsonl", "--format", "csv"], &unknown),

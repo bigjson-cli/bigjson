@@ -1676,10 +1676,10 @@ it('a start that answers after a refusal still has the query checked', async () 
   await pass();
   backend.release(); // the question of the field, which the start has overtaken
   await pass(1_000);
-  expect(fieldSays()).toContain('Unknown name "nothing".');
+  expect(fieldSays()).toContain('Unknown name "nothing"');
   backend.letIn();
   await pass(1_000);
-  expect([enabled(), fieldSays()?.includes('Unknown name "nothing".')]).toEqual([[false, false], true]);
+  expect([enabled(), fieldSays()?.includes('Unknown name "nothing"')]).toEqual([[false, false], true]);
 });
 
 it('a late refusal of a table with the fields of before is not shown', async () => {

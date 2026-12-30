@@ -18,8 +18,8 @@ export const bothMustPass: Text = /* @__PURE__ */ made(`both must pass`);
 /** part: either may pass */
 export const eitherMayPass: Text = /* @__PURE__ */ made(`either may pass`);
 
-/** part: every element passes */
-export const everyElement: Text = /* @__PURE__ */ made(`every element passes`);
+/** part: every item passes */
+export const everyElement: Text = /* @__PURE__ */ made(`every item passes`);
 
 /** error: Expected "and" or "or" before {source} */
 export const expectedAndOrBefore = (source: string): Text => made(`Expected "and" or "or" before ${source}`);
@@ -51,8 +51,8 @@ export const expectedValueAfter = (before: string): Text => made(`Expected a val
 /** error: Expected a value in the list */
 export const expectedValueInList: Text = /* @__PURE__ */ made(`Expected a value in the list`);
 
-/** part: false for broken lines */
-export const falseForBroken: Text = /* @__PURE__ */ made(`false for broken lines`);
+/** part: false for broken records */
+export const falseForBroken: Text = /* @__PURE__ */ made(`false for broken records`);
 
 /** part: the field is absent */
 export const fieldAbsent: Text = /* @__PURE__ */ made(`the field is absent`);
@@ -60,8 +60,8 @@ export const fieldAbsent: Text = /* @__PURE__ */ made(`the field is absent`);
 /** part: the field is present */
 export const fieldPresent: Text = /* @__PURE__ */ made(`the field is present`);
 
-/** error: The flag "{flag}" is not supported. Use i, m, s or x */
-export const flagNotSupported = (flag: string): Text => made(`The flag "${flag}" is not supported. Use i, m, s or x`);
+/** error: The flag "{flag}" is not supported. Use i, m, s or x. */
+export const flagNotSupported = (flag: string): Text => made(`The flag "${flag}" is not supported. Use i, m, s or x.`);
 
 /** error: "{name}" is written {signature} */
 export const functionSignature = (name: string, signature: string): Text => made(`"${name}" is written ${signature}`);
@@ -69,8 +69,8 @@ export const functionSignature = (name: string, signature: string): Text => made
 /** error: The filter history is full. Remove a starred filter first. */
 export const historyFull: Text = /* @__PURE__ */ made(`The filter history is full. Remove a starred filter first.`);
 
-/** part: how many elements pass */
-export const howManyElements: Text = /* @__PURE__ */ made(`how many elements pass`);
+/** part: how many items pass */
+export const howManyElements: Text = /* @__PURE__ */ made(`how many items pass`);
 
 /** error: Write ."{run}" for a field with a hyphen in its name, or put spaces around "-" to subtract */
 export const hyphenInName = (run: string): Text => made(`Write ."${run}" for a field with a hyphen in its name, or put spaces around "-" to subtract`);
@@ -90,8 +90,8 @@ export const lookAround: Text = /* @__PURE__ */ made(`Look-around such as (?=…
 /** part: text in lower case */
 export const lowerCase: Text = /* @__PURE__ */ made(`text in lower case`);
 
-/** error: "matches" needs a pattern such as /time ?out/i */
-export const matchesNeedsPattern: Text = /* @__PURE__ */ made(`"matches" needs a pattern such as /time ?out/i`);
+/** error: "matches" needs a regular expression such as /time ?out/i */
+export const matchesNeedsPattern: Text = /* @__PURE__ */ made(`"matches" needs a regular expression such as /time ?out/i`);
 
 /** part: maximum */
 export const maximum: Text = /* @__PURE__ */ made(`maximum`);
@@ -99,8 +99,8 @@ export const maximum: Text = /* @__PURE__ */ made(`maximum`);
 /** part: median */
 export const median: Text = /* @__PURE__ */ made(`median`);
 
-/** part: name of the member */
-export const memberName: Text = /* @__PURE__ */ made(`name of the member`);
+/** part: the key, in an object */
+export const memberName: Text = /* @__PURE__ */ made(`the key, in an object`);
 
 /** part: minimum */
 export const minimum: Text = /* @__PURE__ */ made(`minimum`);
@@ -117,20 +117,20 @@ export const missingSlash: Text = /* @__PURE__ */ made(`Missing closing "/"`);
 /** error: "{name}" needs a field name */
 export const needsFieldName = (name: string): Text => made(`"${name}" needs a field name`);
 
-/** error: "{name}" needs text, use "matches" for a pattern */
-export const needsTextNotPattern = (name: string): Text => made(`"${name}" needs text, use "matches" for a pattern`);
+/** error: "{name}" needs a text. Use "matches" for a regular expression. */
+export const needsTextNotPattern = (name: string): Text => made(`"${name}" needs a text. Use "matches" for a regular expression.`);
 
 /** error: This filter needs too much memory. Use fewer or simpler regular expressions. */
 export const needsTooMuchMemory: Text = /* @__PURE__ */ made(`This filter needs too much memory. Use fewer or simpler regular expressions.`);
 
-/** error: This condition is nested too deeply */
-export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This condition is nested too deeply`);
+/** error: This filter has too many levels of ( ) */
+export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This filter has too many levels of ( )`);
 
 /** error: The open filters need too much memory. Clear one of them first. */
 export const noRoom: Text = /* @__PURE__ */ made(`The open filters need too much memory. Clear one of them first.`);
 
-/** error: "{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract */
-export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract`);
+/** error: "{run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract. */
+export const notADateOrNumber = (run: string): Text => made(`"${run}" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract.`);
 
 /** error: "{source}" is not a real date */
 export const notARealDate = (source: string): Text => made(`"${source}" is not a real date`);
@@ -186,8 +186,8 @@ export const positionFrom0: Text = /* @__PURE__ */ made(`position, from 0`);
 /** part: readable records */
 export const readableRecords: Text = /* @__PURE__ */ made(`readable records`);
 
-/** part: some element passes */
-export const someElement: Text = /* @__PURE__ */ made(`some element passes`);
+/** part: some item passes */
+export const someElement: Text = /* @__PURE__ */ made(`some item passes`);
 
 /** part: a text as a number */
 export const textAsNumber: Text = /* @__PURE__ */ made(`a text as a number`);
@@ -228,23 +228,23 @@ export const typeStr: Text = /* @__PURE__ */ made(`str`);
 /** error: Unexpected "{sign}" */
 export const unexpected = (sign: string): Text => made(`Unexpected "${sign}"`);
 
-/** error: Unknown field "{source}". Use {known} */
-export const unknownField = (known: string, source: string): Text => made(`Unknown field "${source}". Use ${known}`);
+/** error: Unknown field "{source}". Use {known}. */
+export const unknownField = (known: string, source: string): Text => made(`Unknown field "${source}". Use ${known}.`);
 
-/** error: Unknown function "{source}". */
-export const unknownFunction = (source: string): Text => made(`Unknown function "${source}".`);
+/** error: Unknown function "{source}" */
+export const unknownFunction = (source: string): Text => made(`Unknown function "${source}"`);
 
 /** error: Unknown function "{source}". Did you mean "{meant}"? */
 export const unknownFunctionMeant = (meant: string, source: string): Text => made(`Unknown function "${source}". Did you mean "${meant}"?`);
 
-/** error: Unknown operator "{source}". */
-export const unknownOperator = (source: string): Text => made(`Unknown operator "${source}".`);
+/** error: Unknown operator "{source}" */
+export const unknownOperator = (source: string): Text => made(`Unknown operator "${source}"`);
 
 /** error: Unknown operator "{source}". Did you mean "{meant}"? */
 export const unknownOperatorMeant = (meant: string, source: string): Text => made(`Unknown operator "${source}". Did you mean "${meant}"?`);
 
-/** error: Unknown type "{name}". */
-export const unknownType = (name: string): Text => made(`Unknown type "${name}".`);
+/** error: Unknown type "{name}" */
+export const unknownType = (name: string): Text => made(`Unknown type "${name}"`);
 
 /** error: Unknown type "{name}". Did you mean "{meant}"? */
 export const unknownTypeMeant = (meant: string, name: string): Text => made(`Unknown type "${name}". Did you mean "${meant}"?`);
