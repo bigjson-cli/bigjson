@@ -1232,8 +1232,9 @@ impl Play {
             }
             // A deleted one takes a separator with it, and it is not said which one.
             let is_beside = match (at(one), at(next)) {
-                (None, None | Some(0)) => true,
-                (Some(own), Some(other)) => own == other || own + 1 == other && is_new(one),
+                (None, None) => true,
+                (None, Some(other)) => other == 0 && !is_new(next),
+                (Some(own), Some(other)) => own == other || own + 1 == other && !is_new(next),
                 _ => false,
             };
             let own = at(one).unwrap_or(0);
