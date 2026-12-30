@@ -497,6 +497,12 @@ impl Field {
         self.message = Some(message.to_owned());
     }
 
+    /// It has lost chunks.
+    fn is_built_again(&mut self) {
+        tracing::warn!("The index on {} is damaged, and is built again", self.path);
+        (self.state, self.share) = (IndexState::Building, 0.0);
+    }
+
     fn info(&self) -> FieldIndexInfo {
         FieldIndexInfo {
             path: self.path.to_string(),
@@ -1586,6 +1592,9 @@ impl Files {
         if !self.are_proven(file, indexed) {
             return Next::Wait;
         }
+        if Self::has_lost_chunks(indexed, opened) {
+            return Next::Again;
+        }
         let now = Instant::now();
         let has_ended = {
             let state = lock(&indexed.state);
@@ -1727,6 +1736,33 @@ impl Files {
         Next::Again
     }
 
+    /// Whether the indexes have lost chunks that the pass was done with already: a filter has
+    /// met damage while the file grew, or somebody has deleted one of their files. Then they
+    /// are built again, once.
+    fn has_lost_chunks(indexed: &Indexed, opened: &Opened) -> bool {
+        if lock(&indexed.state).has_repaired {
+            return false;
+        }
+        let list = opened.indexes.list();
+        let mut state = lock(&indexed.state);
+        if state.epoch != opened.epoch {
+            return false;
+        }
+        let mut is_damaged = false;
+        for field in &mut state.fields {
+            let is_wanted = matches!(field.state, IndexState::Building | IndexState::Ready);
+            let has_lost = |index: &FieldIndex| index.field == field.path && index.lost > 0;
+            if is_wanted && list.iter().any(has_lost) {
+                field.is_built_again();
+                is_damaged = true;
+            }
+        }
+        if is_damaged {
+            (state.is_stale, state.has_repaired) = (true, true);
+        }
+        is_damaged
+    }
+
     /// Whether a filter has met damage: then there are fewer chunks than before. They are
     /// built again, once.
     fn look_for_lost_chunks(&self, indexed: &Indexed) {
@@ -1746,8 +1782,7 @@ impl Files {
             let now = list.iter().find(|index| index.field == field.path);
             let now = now.map_or(0, |index| index.chunks);
             if field.state == IndexState::Ready && now < field.chunks {
-                tracing::warn!("The index on {} is damaged, and is built again", field.path);
-                (field.state, field.share) = (IndexState::Building, 0.0);
+                field.is_built_again();
                 is_damaged = true;
             } else if field.state == IndexState::Ready {
                 // What was built after the file had grown counts later.

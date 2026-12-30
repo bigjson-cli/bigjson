@@ -411,14 +411,21 @@ fn the_guard() {
             ("\r=1", "\r=1", "\\r=1"),
         ] {
             let is_csv = format == Format::Csv;
-            let quote = if is_csv && value.starts_with('\r') { "\"" } else { "" };
+            let quote = if is_csv && value.starts_with('\r') {
+                "\""
+            } else {
+                ""
+            };
             let written = if is_csv { csv } else { tsv };
             for value in [text(value), raw(&format!("\"{tsv}\""))] {
                 assert_eq!(
                     cell(&form(true), value.clone()),
                     format!("{quote}'{written}{quote}")
                 );
-                assert_eq!(cell(&form(false), value), format!("{quote}{written}{quote}"));
+                assert_eq!(
+                    cell(&form(false), value),
+                    format!("{quote}{written}{quote}")
+                );
             }
         }
         assert!(!cell(&form(true), text("\na")).contains('\''));
