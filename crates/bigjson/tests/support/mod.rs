@@ -3,6 +3,7 @@
 //! Each test file is a program of its own and uses only a part of this.
 #![allow(dead_code)]
 
+pub mod counts;
 pub mod http;
 pub mod indexes;
 pub mod page;

@@ -13,6 +13,8 @@ use bigjson::server::testing::{Gate, Hooks, PassGate, load};
 use bigjson_core::limits::WINDOW_MAX_TEXT_BYTES;
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
+use support::counts::late_count_that;
 use support::indexes::{field_files, index, logs, pass_threads, with_logs};
 #[cfg(target_os = "linux")]
 use support::program::Program;
@@ -113,6 +115,12 @@ impl Page {
     /// The next count that is done.
     fn counted(&mut self, view: &Value) -> Value {
         self.tab.counted(view)
+    }
+
+    /// The same on a very large file.
+    #[cfg(target_os = "linux")]
+    fn counted_at_last(&mut self, view: &Value) -> Value {
+        late_count_that(&mut self.tab, view, |count| count["done"] == true)
     }
 
     fn get(&mut self, container: Value, record: &str, path: Value) -> Value {
@@ -1670,10 +1678,10 @@ fn a_million_records_change_at_once() {
     const LINES: u64 = LINES_OF_MILLION;
     let (program, mut page) = with_a_million_lines();
     let view = page.filter("n > 0");
-    assert_eq!(page.counted(&view)["matched"], LINES);
+    assert_eq!(page.counted_at_last(&view)["matched"], LINES);
     let before = system_number(&program, "status", "VmRSS:") << 10;
     let counts = |page: &mut Page, matched: u64| {
-        let count = page.counted(&view);
+        let count = page.counted_at_last(&view);
         let seen = [
             &count["matched"],
             &count["checked"],
@@ -1723,14 +1731,14 @@ fn one_edit_after_a_bulk_change() {
     page.add(set("0", json!(["n"]), "0"));
     let views = ["n > 0", "n < 5", "n == 1", "n != 7"].map(|text| {
         let view = page.filter(text);
-        page.counted(&view);
+        page.counted_at_last(&view);
         view
     });
     // To mark records deleted takes no look at them, so this is quick.
     page.add(bulk(&views[0], json!({ "op": "delete" })));
     for view in &views {
         let last = |count: &Value| count["done"] == true && count["total"] == 1;
-        page.tab.count_that(view, "the count of what is left", last);
+        late_count_that(&mut page.tab, view, last);
     }
     page.tab.settle();
     let read = || system_number(&program, "io", "rchar:");

@@ -15,6 +15,8 @@ use bigjson_core::profile::Profile;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{editing, files, saving};
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
+use support::counts::late_count_that;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::Tab;
 
@@ -195,23 +197,10 @@ impl Page {
         }
     }
 
-    /// The last count of a view on a very large file. On a busy machine a debug build can take
-    /// longer than others wait until there is any news of it.
+    /// The last count of a view on a very large file.
     #[cfg(target_os = "linux")]
     fn counted_at_last(&mut self, view: &Value) -> Value {
-        let until = std::time::Instant::now() + 15 * support::PATIENCE;
-        let is_last = |message: &Value| {
-            message["ev"] == "view.count"
-                && message["view"] == view["id"]
-                && message["done"] == true
-        };
-        loop {
-            if let Some(at) = self.tab.waiting.iter().position(is_last) {
-                return self.tab.waiting.remove(at).expect("it was just there");
-            }
-            assert!(std::time::Instant::now() < until, "no last count in time");
-            self.tab.listen(Duration::from_millis(20));
-        }
+        late_count_that(&mut self.tab, view, |count| count["done"] == true)
     }
 
     /// The texts of all records of the file.
