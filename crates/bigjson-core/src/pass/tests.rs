@@ -571,6 +571,25 @@ fn kept_results_stay_within_their_limit() {
     assert!(passes.kept_bytes() <= LIMIT);
 }
 
+/// Hundreds of files, each counted once: nobody asks for the bytes, and still the oldest results
+/// go. [`Passes::kept_bytes`] would clean up by itself, so it is not asked here.
+#[test]
+fn the_limit_holds_over_many_files() {
+    const LIMIT: u64 = 6_000;
+    let passes = Passes::with_limit(LIMIT);
+    let _workers = workers(&passes, 1);
+    let files: Vec<_> = (0..200)
+        .map(|_| lines(numbered(2, |n| n % 3 == 0)))
+        .collect();
+    for file in &files {
+        let filtered = open(&passes, file, "a", starts_with_x());
+        wait_until_done(&filtered);
+        drop(filtered);
+        let bytes = passes.state().bytes();
+        assert!((1..=LIMIT).contains(&bytes), "{bytes}");
+    }
+}
+
 /// The sum of the bytes is right whatever happens to the passes: [`Passes::kept_bytes`] and
 /// each look at the limit compare it with the passes. And of what nobody uses the newest stays.
 #[test]
