@@ -566,6 +566,20 @@ fn a_text_is_put_in_as_it_was_typed() {
     assert_eq!(open.saved(), expected);
 }
 
+/// At the start as behind a record: that of the record beside it, as it looks now.
+#[test]
+fn a_new_record_takes_the_spacing_of_a_bulk_change() {
+    let mut open = document("[{\"a\": 1},{\"a\": 2}]");
+    let root = open.root();
+    let new = "{\"b\" : [1 ,2]}";
+    open.bulk(&root, &[0], set_all(".", "{\"c\":1}"));
+    for after in [None, Some(RecordId::File(1))] {
+        open.new_record(&root, after, insert(new));
+    }
+    let expected = "[{\"b\":[1,2]},{\"c\":1},{\"b\":[1,2]},{\"a\": 2}]";
+    assert_eq!(open.saved(), expected);
+}
+
 /// `1` in the place of a value that is broken makes a line whole, so what stands beside it can
 /// be renamed. When the line breaks again, the name stays the new one.
 #[test]

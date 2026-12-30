@@ -562,7 +562,12 @@ impl<'a> Maker<'a> {
             NewChange::Duplicate | NewChange::Delete => {}
         }
         let list = list_of(at);
-        let scope = match (change, record) {
+        // A new record at the start takes the spacing of the first one, as that looks now.
+        let beside = match (change, record) {
+            (NewChange::Insert { .. }, None) if self.has_bulks() => self.first(at)?,
+            _ => record,
+        };
+        let scope = match (change, beside) {
             _ if !self.has_bulks() => Scope::Nothing,
             (NewChange::Rename { path, .. }, _) if path.is_empty() => Scope::Names(at),
             // A list that is gone is told first.
@@ -596,6 +601,19 @@ impl<'a> Maker<'a> {
             Some(Fate::Deleted) => Err(Refused::IsDeleted),
             Some(Fate::Replaced) => Err(Error::ContainerGone.into()),
         }
+    }
+
+    /// The first record of a container that the index knows.
+    fn first(&self, at: &Place) -> Result<Option<RecordId>, Error> {
+        let query = Query {
+            from: At::Offset(at.container.extent().span.start),
+            direction: Direction::Forward,
+            count: 1,
+            inclusive: true,
+        };
+        let found = at.container.records(&query, self.cancel)?;
+        let first = found.records.first();
+        Ok(first.map(|first| RecordId::File(first.start)))
     }
 
     /// A record of the file, with its end.
@@ -1418,17 +1436,7 @@ impl<'a> Maker<'a> {
             }
             None if typed.is_none() => return Err(no_record("start".to_owned())),
             None => {
-                let query = Query {
-                    from: At::Offset(extent.start),
-                    direction: Direction::Forward,
-                    count: 1,
-                    inclusive: true,
-                };
-                let found = at.container.records(&query, self.cancel)?;
-                let first = found
-                    .records
-                    .first()
-                    .map(|first| RecordId::File(first.start));
+                let first = self.first(at)?;
                 let first = first.map(|first| self.target(at, first)).transpose()?;
                 let first = first.map(|(target, _)| target);
                 (
