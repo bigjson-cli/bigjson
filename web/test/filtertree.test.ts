@@ -589,7 +589,7 @@ describe('an edit', () => {
     twice.host.replaceChildren(full.host);
     expect(twice.rows()).toEqual(['level | == | a', 'code | == | ', 'level | == | ']);
     // Nothing is missing in this one.
-    const whole = await popup('code exists', { field: 'code' });
+    const whole = await popup('exists(code)', { field: 'code' });
     expect(whole.rows()).toHaveLength(2);
     const empty = await popup('', { field: 'code' });
     expect(empty.rows()).toEqual(['code | == | ']);
