@@ -66,6 +66,7 @@ impl Chained {
             .map(|(text, is_rest)| Link {
                 text,
                 is_rest: *is_rest,
+                is_search: false,
             })
             .collect()
     }

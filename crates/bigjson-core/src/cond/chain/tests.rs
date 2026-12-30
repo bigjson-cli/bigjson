@@ -10,6 +10,7 @@ fn link(text: &str) -> Link<'_> {
     Link {
         text,
         is_rest: false,
+        is_search: false,
     }
 }
 
@@ -17,6 +18,7 @@ fn rest(text: &str) -> Link<'_> {
     Link {
         text,
         is_rest: true,
+        is_search: false,
     }
 }
 

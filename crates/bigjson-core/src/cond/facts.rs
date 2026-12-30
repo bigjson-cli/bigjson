@@ -149,6 +149,10 @@ impl<'t> Facts<'t> {
                 self.search(place);
                 self.mark_pattern(pattern);
             }
+            Tree::Seen(text, _) => {
+                self.search(place);
+                self.mark(text, true);
+            }
             other => self.value(other, place),
         }
     }
@@ -200,7 +204,7 @@ impl<'t> Facts<'t> {
                 }
             }
             Tree::Call(function, arguments) => self.call(*function, arguments, place),
-            Tree::Literal(_) | Tree::Regex(_) | Tree::Item(_) => {}
+            Tree::Literal(_) | Tree::Regex(_) | Tree::Item(_) | Tree::Seen(..) => {}
         }
     }
 

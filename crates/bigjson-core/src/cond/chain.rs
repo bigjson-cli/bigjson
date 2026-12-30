@@ -1,4 +1,5 @@
-//! Several conditions as one: the stages of design spec, section 8b.
+//! Several conditions as one: the stages of design spec, section 8b, and the search of the
+//! page beside them.
 //!
 //! A chain is no text. Its parts are compiled one by one and joined in the tree, so an
 //! error stays in the part that has it. [`joined_text`] writes a chain as one text.
@@ -12,6 +13,7 @@ use super::lexer::{Lexical, PATTERNS_MAX, tokens};
 use super::needs::Needs;
 use super::outside::{Core, Outside};
 use super::parser::parse;
+use super::pattern::Pattern;
 use super::program::program;
 use super::tree::Tree;
 use super::{Condition, ConditionError, TextSpan};
@@ -26,6 +28,13 @@ pub struct Link<'a> {
     /// The records for which the condition is **not true** go on: also those for which
     /// it is unknown.
     pub is_rest: bool,
+    /// The text is no condition: it is looked for in the record, in any letter case, as
+    /// `/…/i` looks. It is found in the record as it is written, or in the same text with
+    /// every escape of JSON read. `is_rest` is not looked at then.
+    ///
+    /// Every blank counts. An empty text is in every record: the caller treats it as "no
+    /// search" and makes no link of it.
+    pub is_search: bool,
 }
 
 /// Why a chain does not compile.
@@ -40,20 +49,38 @@ pub struct ChainError {
 
 /// Compiles a chain. A record matches when every link lets it through; they are asked
 /// from the first one on, and the first `false` ends it. The texts to mark are those of
-/// the last link. With one link that is no rest it is [`compile`](super::compile).
+/// every search, and then those of the last link. With one link that is neither a rest nor
+/// a search it is [`compile`](super::compile).
 ///
-/// The limit for regular expressions holds for the whole chain.
+/// The limit for regular expressions holds for the whole chain. A search is none of them.
 ///
 /// # Errors
 ///
 /// That of the first link that has one. A chain without links is an error, as an empty
-/// text is.
+/// text is. A search that is too long is refused as a regular expression that is too large.
 pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
     let mut patterns = 0;
     let mut trees = Vec::with_capacity(links.len());
-    for (link, Link { text, is_rest }) in links.iter().enumerate() {
+    for (link, one) in links.iter().enumerate() {
+        let Link {
+            text,
+            is_rest,
+            is_search,
+        } = *one;
+        if is_search {
+            let pattern = Pattern::new(&regex::escape(text), "i");
+            let pattern = pattern.map_err(|message| ChainError {
+                link,
+                error: ConditionError::Pattern {
+                    message,
+                    span: TextSpan { start: 0, end: 0 },
+                },
+            })?;
+            trees.push(Tree::Seen(text.to_owned(), Box::new(pattern)));
+            continue;
+        }
         let tree = parsed(text, &mut patterns).map_err(|error| ChainError { link, error })?;
-        trees.push(if *is_rest {
+        trees.push(if is_rest {
             Tree::Rest(Box::new(tree))
         } else {
             tree
@@ -69,7 +96,14 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
         });
         return Err(ChainError { link: 0, error });
     };
-    let (_, highlights) = facts(last);
+    let mut highlights: Vec<_> = trees
+        .iter()
+        .filter(|tree| matches!(tree, Tree::Seen(..)))
+        .flat_map(|tree| facts(tree).1)
+        .collect();
+    if !matches!(last, Tree::Seen(..)) {
+        highlights.extend(facts(last).1);
+    }
     let tree = if trees.len() == 1 {
         trees.remove(0)
     } else {

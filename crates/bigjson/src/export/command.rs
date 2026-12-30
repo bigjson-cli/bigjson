@@ -140,6 +140,8 @@ struct Refused {
     code: u8,
     /// Empty when there is nothing to say.
     message: String,
+    /// Said in a line below it.
+    reason: Option<String>,
 }
 
 impl Refused {
@@ -148,6 +150,7 @@ impl Refused {
         Self {
             code: 2,
             message: message.into(),
+            reason: None,
         }
     }
 
@@ -156,6 +159,7 @@ impl Refused {
         Self {
             code: 1,
             message: message.into(),
+            reason: None,
         }
     }
 
@@ -273,7 +277,10 @@ async fn run(options: ExportOptions, hooks: Hooks, hears_hangup: bool) -> ExitCo
             let code = done.code();
             (sentences(done), code)
         }
-        (Some(Err(refused)), None) => (vec![refused.message], refused.code),
+        (Some(Err(refused)), None) => {
+            let lines = [refused.message].into_iter().chain(refused.reason);
+            (lines.collect(), refused.code)
+        }
         // Nobody knows how many records it has: the export has not said it.
         (None, Some(Left::Finished)) => (vec![exporting::STOPPED_COMPLETE.to_string()], 1),
         // The new file may have its name or not: the disk does not answer.
@@ -694,14 +701,9 @@ async fn track_at(
             .map(shown)
     })
     .await?;
-    let gone = || {
-        let given = cut(given.unwrap_or_default().to_owned());
-        let name = file.name();
-        Refused::option(exporting::in_nothing(given, name))
-    };
     let path = match found {
         Ok(path) => path,
-        Err(Error::ContainerGone) => return Err(gone()),
+        Err(Error::ContainerGone) => return Err(leads_to_nothing(files, file, &root, given).await),
         Err(error) => return Err(error.into()),
     };
     let mut waiter = Waiter::new(&root);
@@ -714,9 +716,36 @@ async fn track_at(
             Err(failure) if failure.code == ErrorCode::ContainerGone && !is_all_known => {
                 waiter.wait(files).await?;
             }
-            Err(failure) if failure.code == ErrorCode::ContainerGone => return Err(gone()),
+            Err(failure) if failure.code == ErrorCode::ContainerGone => {
+                return Err(leads_to_nothing(files, file, &root, given).await);
+            }
             track => return Ok(track?),
         }
+    }
+}
+
+/// `--in` leads to no list. The option is wrong, unless the document breaks off: then the list
+/// can stand behind that place, and the file is what cannot be read.
+async fn leads_to_nothing(
+    files: &Files,
+    file: &OpenFile,
+    root: &Arc<Track>,
+    given: Option<&str>,
+) -> Refused {
+    if let Err(failure) = Waiter::new(root).wait_until_done(files).await {
+        return failure.into();
+    }
+    let given = cut(given.unwrap_or_default().to_owned());
+    let said = exporting::in_nothing(given, file.name());
+    match root.syntax_error() {
+        Some(broken) => {
+            let (offset, reason) = (broken.error.offset, broken.error.fault.text());
+            Refused {
+                reason: Some(exporting::document_broken(offset, &reason).into()),
+                ..Refused::file(said)
+            }
+        }
+        None => Refused::option(said),
     }
 }
 

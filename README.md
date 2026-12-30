@@ -259,10 +259,10 @@ was the first.
 - **Without a query** the columns are the fields of the records. They come from a sample of
   the file, so a field that few records have can be missing; bigjson says when it has not
   seen every record. Name the columns in a query to be sure.
-- **Formulas.** Spreadsheets run a cell that begins with `=`, `+`, `-` or `@`, and a file can
-  hold such a text on purpose. bigjson puts a `'` before it, in names of columns too, and
-  never before a number. A text that begins with a tab or a line break gets none.
-  `--no-guard`, or `Write texts as they are`, turns this off.
+- **Formulas.** Spreadsheets run a cell that begins with `=`, `+`, `-` or `@`, some also
+  one with a tab or a carriage return before it, and a file can hold such a text on
+  purpose. bigjson puts a `'` before it, in names of columns too, and never before a
+  number. `--no-guard`, or `Write texts as they are`, turns this off.
 - `--excel`, or `For Excel`, adds the mark that Excel needs to read letters such as `é`.
 
 ## Editing and saving

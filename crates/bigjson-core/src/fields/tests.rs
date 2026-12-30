@@ -806,6 +806,75 @@ fn one_changed_byte_costs_one_chunk() {
     }
 }
 
+/// Growth can bring as many chunks as damage takes, so their number tells no loss.
+#[test]
+fn a_lost_chunk_is_told_until_it_is_written_again() {
+    for field in [Some("b"), None] {
+        let container = lines(numbered(0..45), TEN);
+        let all = dynamic(&container);
+        let workers = workers(1);
+        let site = Site::new();
+        site.save_state(45 * 40);
+        let indexes = site.open();
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        let facts = || {
+            let index = index_of(&indexes, "b");
+            (index.chunks, index.lost)
+        };
+        let kept = facts().0;
+        assert_eq!(facts().1, 0);
+        let path = site.data_of(field);
+        let mut bytes = fs::read(&path).expect("it reads");
+        let at = usize::try_from(site.pieces_of(field)[1].at).expect("it is small");
+        bytes[at] ^= 0x10;
+        fs::write(&path, &bytes).expect("it writes");
+        same_as_the_pass(&workers, &all, "b contains \"1\"", &indexes);
+        assert_eq!(facts(), (kept - 1, 1), "{field:?}");
+        if field.is_some() {
+            grow(&container, numbered(0..55));
+            site.save_state(55 * 40);
+            let one_more = all.chunks().known - 2;
+            let test = indexes.build(&paths(&["b"])).expect("it is open");
+            do_chunk(&*test, &*all, one_more, &Cancel::new()).expect("it is done");
+            assert_eq!(facts(), (kept, 1), "growth hides nothing");
+        }
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        assert_eq!(facts().1, 0);
+        assert_eq!(facts().0, all.chunks().known - 1);
+    }
+}
+
+/// Another program can delete a file here while bigjson runs.
+#[test]
+fn a_data_file_that_is_deleted_is_made_again() {
+    for field in [Some("b"), None] {
+        let container = lines(numbered(0..45), TEN);
+        let all = dynamic(&container);
+        let workers = workers(1);
+        let mut site = Site::new();
+        site.save_state(45 * 40);
+        let indexes = site.open();
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        indexes.save().expect("it writes");
+        fs::remove_file(site.data_of(field)).expect("it is there");
+        // Whoever has it open can still read it.
+        assert_eq!(answered(&indexes, &*all, "b contains \"1\"").len(), 4);
+        grow(&container, numbered(0..75));
+        site.save_state(75 * 40);
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        assert!(index_of(&indexes, "b").lost > 0, "{field:?}");
+        same_as_the_pass(&workers, &all, "b contains \"1\"", &indexes);
+        workers.build(&indexes, &all, &["b"]).expect("it builds");
+        let index = index_of(&indexes, "b");
+        assert_eq!((index.chunks, index.lost), (7, 0), "{field:?}");
+        indexes.save().expect("it writes");
+        assert_eq!(site.room.used(), site.on_disk());
+        drop(indexes);
+        site.start_again();
+        assert_eq!(index_of(&site.open(), "b").chunks, 7);
+    }
+}
+
 #[test]
 fn an_index_of_somebody_else_is_deleted() {
     let text = numbered(0..45);

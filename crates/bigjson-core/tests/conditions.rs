@@ -32,7 +32,7 @@ fn the_copy_is_the_same_as_the_original() {
 
 #[test]
 fn every_case_has_the_fields_of_the_reference() {
-    let names = HashSet::from(["condition", "record", "expect", "note", "preview"]);
+    let names = HashSet::from(["condition", "record", "expect", "note", "preview", "tree"]);
     for (at, case) in cases().iter().enumerate() {
         let case = case
             .as_object()
@@ -51,6 +51,13 @@ fn every_case_has_the_fields_of_the_reference() {
             expect.is_boolean() || expect == "error",
             "case {at}: expect is {expect}"
         );
+        // `form.rs` compares them.
+        let is_tree = if expect == "error" {
+            case["tree"].is_null()
+        } else {
+            case["tree"].is_string()
+        };
+        assert!(is_tree, "case {at}: tree is {}", case["tree"]);
     }
 }
 

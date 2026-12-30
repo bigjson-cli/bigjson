@@ -657,7 +657,7 @@ The place is found from the tokens before the typed part. The first line that fi
 | operator | operators that fit the field (13.4) and start with the typed part | operator and a space |
 | connector | nothing while nothing is typed, so that Enter applies the filter. Else `and`, `or` | word and a space |
 | kind | all kinds that start with the typed part | the kind |
-| value | values from the profile | the value as JSON. As a list: `["info"]` |
+| value | values from the profile, **[product]** then fields | the value as JSON. As a list: `["info"]`. A field as at an operand |
 
 Details:
 
@@ -667,6 +667,7 @@ Details:
 - **`$` fields.** They fit with and without the `$`: `l` finds `$line`.
 - **A finished field name.** When the typed part is a whole field and nothing else fits, the operators for it are offered at the cursor with a space on both sides: `level` offers ` == `. The typed text is not replaced.
 - **Values.** Those of the profile, at most 12, most frequent first, whose text contains the typed text. `detail` is the share. After a text operator only text values. After `matches` nothing. For a number field without listed values, and only while nothing is typed: minimum, median, p95 and maximum. After `$valid ==`: `false` ("broken lines"), then `true` ("readable records").
+- **[product] Fields behind a comparison.** After a comparison, `contains`, `icontains`, `startswith` and `endswith` the fields come behind the values, at most 50: none in a list, after `matches` and `is`, and while a text in quotes is typed. They fit the typed text as at an operand. First come those that were seen with a type of the left side, where whole and other numbers are one type and null is none, and text after an operator on text; then all others. In each half those that start with the typed text come first, otherwise the order is that of the profile. The left side itself is left out. They are the fields that can be named at this place without `$record.` or another beginning. When the left side begins with `$record` or with a name of a query, the fields from there come too, behind the others of the same rank.
 - **Inside `any`, `all`, `count`**, after the comma, only the fields of the items are offered, relative to the item: `any(items, pr` offers `price`. For `.` the values of the items are used.
 - **[product]** The same holds inside `sum`, and over an object for the fields of its members. In these places, and only there, the `$` fields begin with `$record.`, `$index` and, over an object, `$name`. `$record.` is put in without a space behind it.
 - **[product]** Behind `$record.` come the fields of the record. Behind `json(…).` comes nothing.
@@ -708,7 +709,7 @@ Texts in `detail`:
 
 - The profile writes `items[].price`. While `items[*].pr` is being typed no field fits; `items[].pr` works. After the finished path both work.
 - In a nested call the scope is only that of the inner one: in `any(items, any(tags, ` the fields of `tags[]` are offered, not those of `items[].tags[]`.
-- After a comparison, field names are not offered: `level == lev` gives nothing.
+- After a comparison, field names are not offered: `level == lev` gives nothing. **[product]** They are, see 13.3.
 
 The product may do better here; it must not do worse.
 
@@ -1105,6 +1106,7 @@ The kinds follow section 6, not the options and details of validator.js. Checks 
 | `expect` | `true` or `false`: whether the record matches. `"error"`: the condition does not parse |
 | `note` | what the case shows; for most errors, the message |
 | `preview` | `true`: the approved preview gives this result too. `false`: the case rests on a product rule, which the note names |
+| `tree` | the shape of the tree that the filter popup shows, see 17.2. `null` for an error |
 
 For an error, `preview: true` says only that both refuse the condition. The messages can differ; the note says so.
 
@@ -1132,3 +1134,24 @@ A condition means the same in the filter bar and in a query, and the cases prove
   4. **[filled in]** Conditions beyond a limit that only queries have: more than 16 regular expressions, one of more than 8 KiB, or a query of more than 256 KiB with the condition in it (Queries reference, 14). No case is one.
 
 Random conditions on random records are compared in the same way in both programs: the filter, `$.filter(…)`, and `$.map(r => [r].some(…))`, the method on a list that holds the record; the name of the function is one that no path of the condition begins with. The method leaves out text search, which looks at the text of the record in one place and at compact JSON in the other, and `$index` and `$name` outside of the four functions.
+
+### 17.2 The tree of a condition
+
+The filter popup shows a condition as levels of `and` and `or` with one test in each row ([design](2026-12-30-bigjson-filter-popup-design.md), section 5). The program gives this tree, and a text that is written from it is the same condition. It is cut from the tokens of section 2, of a text that parses:
+
+- **Levels.** The text is cut at each `or` that stands in no bracket, else at each `and`. Two or more parts are a level. A level inside of a level with the same word is a part of it, unless it has a `not`. The top is always a level: one that has a single node says `and`.
+- **`not` and parentheses.** Two `not` are none. Parentheses around a whole part are left out.
+- **A row** is `exists` or `missing` of a path; or a field, an operator, and what stands at its right. A field is a path, a `$` name, or a call of `len type lower upper number text json` around one of them. At the right stands one literal, one regular expression, one kind or one field; after `in` and `not in` a list of literals.
+- **Code** is every other part, without its `not` and the parentheses around it.
+- Each level, row and piece of code is one node, counted before levels are joined. **More than 500 give no tree.**
+
+The cases write the shape so:
+
+| Node | Text |
+|---|---|
+| level | `and[…]` or `or[…]`, with `, ` between the nodes |
+| row | `{field op value}`: the field as it is written; the operator in small letters, with `==` for `=`; each value as it is written, behind its kind, with `, ` between them. `{a exists}`, `{a in}` for an empty list |
+| code | `<…>`, as it is written |
+| any of them with a `not` | `not ` before it |
+
+The kinds of a value are `text`, `number`, `bool`, `null`, `date`, `pattern`, `kind` and `field`. So `a = 1 and not (b in ["x", -2] or c + 1 > 2)` is `and[{a == number 1}, not or[{b in text "x", number -2}, <c + 1 > 2>]]`.

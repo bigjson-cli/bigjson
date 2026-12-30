@@ -101,6 +101,8 @@ pub(super) enum TestKind<P> {
     Search(Finder<'static>),
     /// A regular expression alone.
     SearchPattern(Arc<Search>),
+    /// See [`Tree::Seen`].
+    Seen(Arc<Search>),
     /// Any other value alone.
     Bare(Operand<P>),
 }
@@ -320,6 +322,10 @@ impl<O: Outside> Builder<O> {
             Tree::Regex(pattern) => {
                 self.note(|uses| uses.content = true);
                 TestKind::SearchPattern(pattern.search.clone())
+            }
+            Tree::Seen(_, pattern) => {
+                self.note(|uses| uses.content = true);
+                TestKind::Seen(pattern.search.clone())
             }
             other => TestKind::Bare(self.operand(other)),
         }

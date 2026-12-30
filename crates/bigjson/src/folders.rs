@@ -198,7 +198,7 @@ impl Folders {
     /// Empties `index`, `copies` and [`downloads`](Self::downloads). A folder
     /// that is not there is no error. One that is a link is left as it is: what
     /// lies behind it need not be bigjson's. A copy of standard input stays while
-    /// the bigjson that made it runs.
+    /// the bigjson that made it runs, and any other one while a bigjson has it open.
     ///
     /// # Errors
     ///
@@ -265,6 +265,19 @@ impl Folders {
         self.index.with_file_name("copies")
     }
 
+    /// Keeps other programs from deleting a copy that is open here, as long as the result is
+    /// held. Several can hold one. `None` for a file that is none of these copies, for that of
+    /// standard input, which has a lock already, and on a drive that knows no locks.
+    pub(crate) fn hold_copy(&self, path: &Path) -> Option<File> {
+        if path.parent() != Some(self.own_copies()?) || is_beside_a_copy(path) {
+            return None;
+        }
+        let path = lock_file(path);
+        let lock = create_private_file(&path);
+        let lock = lock.or_else(|_| OpenOptions::new().write(true).open(&path));
+        lock.ok().filter(|lock| lock.try_lock_shared().is_ok())
+    }
+
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
     /// each together with its name file. Returns how many copies; name files
     /// are not counted. A copy that cannot be deleted is skipped, and so is one
@@ -274,8 +287,8 @@ impl Folders {
         self.remove_old(now, |_| true)
     }
 
-    /// The same, but only for copies of standard input that a crash has left. Those of
-    /// dropped files have no lock file, and a server that runs can still need one.
+    /// The same, but only for copies that a bigjson had open and has left. One of a dropped
+    /// file that nobody has opened has no lock file, and somebody can be about to do so.
     pub(crate) fn remove_old_pipes(&self, now: SystemTime) -> usize {
         self.remove_old(now, |copy| {
             !is_beside_a_copy(copy) && lock_file(copy).symlink_metadata().is_ok()
@@ -319,8 +332,8 @@ pub(crate) fn name_file(copy: &Path) -> PathBuf {
     beside(copy, NAME_FILE_EXTENSION)
 }
 
-/// The file beside the copy of standard input that its bigjson keeps locked. The
-/// system gives the lock back when that program ends, in whatever way. The copy
+/// The file beside a copy that a bigjson keeps locked as long as it writes the copy or has it
+/// open. The system gives the lock back when that program ends, in whatever way. The copy
 /// itself is not locked: on Windows nobody could read it then.
 pub(crate) fn lock_file(copy: &Path) -> PathBuf {
     beside(copy, LOCK_FILE_EXTENSION)
@@ -340,7 +353,7 @@ fn is_beside_a_copy(path: &Path) -> bool {
         .any(|extension| path.extension() == Some(OsStr::new(extension)))
 }
 
-/// Whether a bigjson still writes this copy, or the one that this file lies
+/// Whether a bigjson still writes this copy or has it open, or the one that this file lies
 /// beside.
 fn is_in_use(path: &Path) -> bool {
     let copy = if is_beside_a_copy(path) {

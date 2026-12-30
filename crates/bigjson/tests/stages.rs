@@ -372,7 +372,11 @@ fn a_chain_as_one_text() {
     ];
     let within = json!(chain.map(|(text, rest)| json!({ "text": text, "rest": rest })));
     let text = tab.ask("stages.text", json!({ "within": within }))["text"].take();
-    let links = chain.map(|(text, is_rest)| Link { text, is_rest });
+    let links = chain.map(|(text, is_rest)| Link {
+        text,
+        is_rest,
+        is_search: false,
+    });
     assert_eq!(text, joined_text(&links).expect("a text"));
 
     let file = tab.open(&path);

@@ -21,6 +21,9 @@ use crate::limits::TESTED_RECORD_MAX_BYTES;
 /// levels for one: the caller compiles it to find out. It is at most about ten times as
 /// long as the chain, so the caller looks at its length first.
 ///
+/// A search is not known here: no condition says the same. The caller refuses a chain that
+/// has one.
+///
 /// Like compiling, this needs a stack of [`STACK_BYTES`](crate::cond::STACK_BYTES).
 ///
 /// # Errors
