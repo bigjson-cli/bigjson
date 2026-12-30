@@ -1,0 +1,300 @@
+<!-- @dsCard group="Planned" height=950 width=960 subtitle="Approved in the preview, not built yet" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FilterPopup</title>
+<style>
+.fp * { box-sizing: border-box; min-width: 0; }
+.fp button, .fp input, .fp textarea { font: inherit; color: inherit; }
+.fp button { margin: 0; padding: 0; border: 0; background: none; }
+.fp svg { display: block; flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.fp code { font: 12px/18px var(--font-data); font-variant-ligatures: none; }
+.fp .fp-grow { flex:1 }
+.fp .fp-ib { display:inline-grid; place-items:center; flex:none; width:26px; height:26px; border-radius:var(--radius-control); color:var(--text-muted) }
+.fp .fp-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:none; height:28px; padding:0 9px; border:1px solid var(--border); border-radius:var(--radius-control); white-space:nowrap }
+.fp .fp-btn svg { width:12px; height:12px }
+.fp .fp-btn.fp-go { border-color:var(--accent); background:var(--accent); color:var(--accent-fg) }
+.fp .fp-seg { display:inline-flex; flex:none; height:28px; padding:2px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--bg) }
+.fp .fp-seg button { padding:0 10px; border-radius:var(--radius-small); color:var(--text-muted) }
+.fp .fp-seg [aria-pressed=true], .fp .fp-seg [aria-selected=true] { background:var(--bg-active); color:var(--text) }
+.fp .fp-k { color:var(--syn-key) }
+.fp .fp-s { color:var(--syn-string) }
+.fp .fp-n { color:var(--syn-number) }
+.fp .fp-b { color:var(--syn-bool) }
+.fp .fp-u { color:var(--text-faint); font-style:italic }
+.fp .fp-p { color:var(--text-muted) }
+.fp .fp-pop { position:absolute; z-index:5; top:46px; left:8px; width:min(920px,calc(100% - 16px)); max-height:calc(100% - 56px); display:flex; flex-direction:column; border:1px solid var(--border-strong); border-radius:var(--radius-float); background:var(--bg-float); box-shadow:var(--shadow-float) }
+.fp .fp-head, .fp .fp-foot { display:flex; align-items:center; gap:8px; flex:none; padding:8px 10px }
+.fp .fp-head { border-bottom:1px solid var(--border) }
+.fp .fp-foot { border-top:1px solid var(--border) }
+.fp .fp-state { flex:1; color:var(--text-muted); font-size:12px; overflow-wrap:anywhere }
+.fp .fp-body { display:grid; grid-template-columns:minmax(0,1fr) 288px; min-height:0; flex:1 1 auto }
+.fp .fp-edit { min-height:250px; overflow:auto; padding:10px }
+.fp .fp-side { display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--border); background:var(--bg-raised); border-radius:0 }
+.fp .fp-tabs { display:flex; gap:2px; padding:8px 8px 4px }
+.fp .fp-tabs button { height:26px; padding:0 8px; border-radius:var(--radius-control); color:var(--text-muted); font-size:12px }
+.fp .fp-tabs [aria-selected=true] { background:var(--bg-active); color:var(--text) }
+.fp .fp-list { flex:1; overflow:auto; padding:0 6px 8px; max-height:340px }
+.fp .fp-list h3 { margin:8px 6px 2px; color:var(--text-muted); font-size:12px; font-weight:600 }
+.fp .fp-list button { display:flex; gap:10px; align-items:baseline; width:100%; min-height:26px; padding:3px 6px; border-radius:var(--radius-control); text-align:left }
+.fp .fp-list code { flex:1; overflow-wrap:anywhere }
+.fp .fp-list span { flex:none; color:var(--text-muted); font-size:12px; font-variant-numeric:tabular-nums }
+.fp .fp-pad { position:relative; min-height:100%; display:grid; border:1px solid var(--border-field); border-radius:var(--radius-control); background:var(--bg-input) }
+.fp .fp-pad:focus-within { border-color:var(--accent); outline:1px solid var(--accent) }
+.fp .fp-pad pre, .fp .fp-pad textarea { margin:0; padding:8px 10px; border:0; font:13px/21px var(--font-data); font-variant-ligatures:none; letter-spacing:0; tab-size:2; white-space:pre-wrap; overflow-wrap:break-word; width:100% }
+.fp .fp-pad pre { pointer-events:none }
+.fp .fp-pad textarea { position:absolute; inset:0; height:100%; resize:none; overflow:hidden; background:none; color:transparent; caret-color:var(--text); outline:0 }
+.fp .fp-group>.fp-top { display:flex; align-items:center; gap:8px; min-height:30px }
+.fp .fp-group .fp-seg { height:26px }
+.fp .fp-group .fp-seg button { padding:0 9px; font:12px var(--font-data) }
+.fp .fp-group .fp-seg [aria-pressed=true] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
+.fp .fp-group>.fp-top small { color:var(--text-muted); font-size:12px }
+.fp .fp-not { height:26px; padding:0 8px; border:1px solid transparent; border-radius:var(--radius-control); color:var(--text-faint); font:12px var(--font-data) }
+.fp .fp-not[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.fp .fp-kids { margin:0 0 0 14px; padding:0; list-style:none }
+.fp .fp-kids>li { position:relative; padding:5px 0 0 20px }
+.fp .fp-kids>li::before { content:""; position:absolute; left:0; top:0; bottom:0; border-left:1px solid var(--border-strong) }
+.fp .fp-kids>li::after { content:""; position:absolute; left:0; top:20px; width:15px; border-top:1px solid var(--border-strong) }
+.fp .fp-kids>li:last-child::before { bottom:auto; height:20px }
+.fp .fp-row { display:grid; grid-template-columns:minmax(0,1.15fr) 128px minmax(0,1fr) auto; gap:6px; align-items:center }
+.fp .fp-fld { position:relative; display:block }
+.fp .fp-fld input, .fp .fp-pick { width:100%; height:30px; padding:0 24px 0 8px; border:1px solid var(--border-field); border-radius:var(--radius-control); background:var(--bg-input); font:12.5px var(--font-data); text-align:left; text-overflow:ellipsis }
+.fp .fp-pick { display:flex; align-items:center; color:var(--text-muted); white-space:nowrap; overflow:hidden }
+.fp .fp-fld input:focus, .fp .fp-pick:focus { border-color:var(--accent); outline:1px solid var(--accent) }
+.fp .fp-fld svg { position:absolute; right:7px; top:9px; width:12px; height:12px; color:var(--text-muted); pointer-events:none }
+.fp .fp-key input { color:var(--syn-key) }
+.fp .fp-val.fp-s input { color:var(--syn-string) }
+.fp .fp-val.fp-n input { color:var(--syn-number) }
+.fp .fp-val.fp-b input { color:var(--syn-bool) }
+.fp .fp-val.fp-k input { color:var(--syn-key) }
+.fp .fp-val.fp-two input { padding-left:52px }
+.fp .fp-as { position:absolute; z-index:1; left:4px; top:4px; height:22px; width:42px; border-radius:var(--radius-small); background:var(--bg-active); color:var(--text-muted); font-size:11px }
+.fp .fp-as i { font-style:normal }
+.fp .fp-val.fp-k .fp-as { color:var(--syn-key) }
+.fp .fp-act { display:flex; opacity:.55 }
+.fp .fp-act:focus-within { opacity:1 }
+.fp .fp-add { display:flex; gap:4px; height:30px; align-items:center }
+.fp .fp-add button { height:26px; padding:0 8px; border-radius:var(--radius-control); color:var(--text-muted); font-size:12px }
+.fp .fp-pop { position: static; width: 100%; max-height: none; }
+.fp .fp-list { max-height: 300px; overflow: hidden; }
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><symbol id="down" viewbox="0 0 16 16"><path d="M4 6l4 4 4-4"></path></symbol><symbol id="x" viewbox="0 0 16 16"><path d="M4.500 4.500l7 7M11.500 4.500l-7 7"></path></symbol><symbol id="wrap" viewbox="0 0 16 16"><path d="M5 2.500H3v11h2M11 2.500h2v11h-2M6 8h4M8 6v4"></path></symbol><symbol id="sun" viewbox="0 0 16 16"><circle cx="8" cy="8" r="2.750"></circle><path d="M8 1.750v1M8 13.250v1M1.750 8h1M13.250 8h1M3.600 3.600l.7.7M11.700 11.700l.7.7M3.600 12.400l.7-.7M11.700 4.300l.7-.7"></path></symbol></svg>
+<div class="ds col fp"><div class="ds-cell"><p class="ds-note">Tree: one field, one comparison and one value in each row</p><section aria-label="Filter" class="fp-pop" role="dialog">
+<div class="fp-head">
+<div aria-label="View" class="fp-seg" role="tablist">
+<button aria-selected="false" class="fp-t-code" role="tab" tabindex="-1">Code</button>
+<button aria-selected="true" class="fp-t-tree" role="tab" tabindex="-1">Tree</button></div>
+<span class="fp-grow"></span>
+<button class="fp-btn fp-tidy" hidden="" tabindex="-1" title="Lay the text out again"></button>
+<button aria-label="Close" class="fp-ib fp-close" tabindex="-1" title="Close (Esc)">
+<svg><use href="#x"></use></svg></button></div>
+<div class="fp-body"><div class="fp-edit fp-edit">
+<div class="fp-group" data-id="30">
+<div class="fp-top">
+<span aria-label="How these filters join" class="fp-seg" role="group">
+<button aria-pressed="true" data-do="and" tabindex="-1">and</button>
+<button aria-pressed="false" data-do="or" tabindex="-1">or</button></span>
+<button aria-pressed="false" class="fp-not" data-do="not" tabindex="-1" title="Turn the result of this level around">not</button>
+<small>all must pass</small></div>
+<ul class="fp-kids">
+<li>
+<div class="fp-row" data-id="25" style="--f:6fr;--v:8fr">
+<span class="fp-fld fp-key"><input aria-label="Field" autocapitalize="off" autocomplete="off" data-p="key" placeholder="Field" spellcheck="false" tabindex="-1" value="level"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-op">
+<button aria-haspopup="listbox" aria-label="Comparison" class="fp-pick" data-p="op" tabindex="-1">==</button>
+<svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-val fp-s fp-two"><button aria-label="Compare with a value. Change to a field" class="fp-as" data-do="as" tabindex="-1" title="Compares with a value. Click for another field">v<i>alue</i></button><input aria-label="Value" autocapitalize="off" autocomplete="off" data-p="value" placeholder="Value" spellcheck="false" tabindex="-1" value="error"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-act">
+<button aria-label="Put into a new level" class="fp-ib" data-do="wrap" tabindex="-1" title="Put into a new level">
+<svg aria-hidden="true"><use href="#wrap"></use></svg></button>
+<button aria-label="Remove" class="fp-ib" data-do="del" tabindex="-1" title="Remove">
+<svg aria-hidden="true"><use href="#x"></use></svg></button></span></div></li>
+<li>
+<div class="fp-row" data-id="26" style="--f:10fr;--v:13fr">
+<span class="fp-fld fp-key"><input aria-label="Field" autocapitalize="off" autocomplete="off" data-p="key" placeholder="Field" spellcheck="false" tabindex="-1" value="latency_ms"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-op">
+<button aria-haspopup="listbox" aria-label="Comparison" class="fp-pick" data-p="op" tabindex="-1">&gt;</button>
+<svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-val fp-k fp-two"><button aria-label="Compare with a field. Change to a value" class="fp-as" data-do="as" tabindex="-1" title="Compares with another field. Click for a value">f<i>ield</i></button><input aria-label="Field to compare with" autocapitalize="off" autocomplete="off" data-p="value" placeholder="Field" spellcheck="false" tabindex="-1" value="timeout_ms"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-act">
+<button aria-label="Put into a new level" class="fp-ib" data-do="wrap" tabindex="-1" title="Put into a new level">
+<svg aria-hidden="true"><use href="#wrap"></use></svg></button>
+<button aria-label="Remove" class="fp-ib" data-do="del" tabindex="-1" title="Remove">
+<svg aria-hidden="true"><use href="#x"></use></svg></button></span></div></li>
+<li>
+<div class="fp-group" data-id="29">
+<div class="fp-top">
+<span aria-label="How these filters join" class="fp-seg" role="group">
+<button aria-pressed="false" data-do="and" tabindex="-1">and</button>
+<button aria-pressed="true" data-do="or" tabindex="-1">or</button></span>
+<button aria-pressed="false" class="fp-not" data-do="not" tabindex="-1" title="Turn the result of this level around">not</button>
+<small>one is enough</small>
+<span class="fp-grow"></span>
+<span class="fp-act">
+<button aria-label="Remove this level" class="fp-ib" data-do="del" tabindex="-1" title="Remove this level">
+<svg aria-hidden="true"><use href="#x"></use></svg></button></span></div>
+<ul class="fp-kids">
+<li>
+<div class="fp-row" data-id="27" style="--f:7fr;--v:6fr">
+<span class="fp-fld fp-key"><input aria-label="Field" autocapitalize="off" autocomplete="off" data-p="key" placeholder="Field" spellcheck="false" tabindex="-1" value="service"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-op">
+<button aria-haspopup="listbox" aria-label="Comparison" class="fp-pick" data-p="op" tabindex="-1">==</button>
+<svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-val fp-s fp-two"><button aria-label="Compare with a value. Change to a field" class="fp-as" data-do="as" tabindex="-1" title="Compares with a value. Click for another field">v<i>alue</i></button><input aria-label="Value" autocapitalize="off" autocomplete="off" data-p="value" placeholder="Value" spellcheck="false" tabindex="-1" value="api"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-act">
+<button aria-label="Put into a new level" class="fp-ib" data-do="wrap" tabindex="-1" title="Put into a new level">
+<svg aria-hidden="true"><use href="#wrap"></use></svg></button>
+<button aria-label="Remove" class="fp-ib" data-do="del" tabindex="-1" title="Remove">
+<svg aria-hidden="true"><use href="#x"></use></svg></button></span></div></li>
+<li>
+<div class="fp-row" data-id="28" style="--f:6fr;--v:13fr">
+<span class="fp-fld fp-key"><input aria-label="Field" autocapitalize="off" autocomplete="off" data-p="key" placeholder="Field" spellcheck="false" tabindex="-1" value="path"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-op">
+<button aria-haspopup="listbox" aria-label="Comparison" class="fp-pick" data-p="op" tabindex="-1">startswith</button>
+<svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-fld fp-val fp-s fp-two"><button aria-label="Compare with a value. Change to a field" class="fp-as" data-do="as" tabindex="-1" title="Compares with a value. Click for another field">v<i>alue</i></button><input aria-label="Value" autocapitalize="off" autocomplete="off" data-p="value" placeholder="Value" spellcheck="false" tabindex="-1" value="/v1/orders"/><svg aria-hidden="true"><use href="#down"></use></svg></span>
+<span class="fp-act">
+<button aria-label="Put into a new level" class="fp-ib" data-do="wrap" tabindex="-1" title="Put into a new level">
+<svg aria-hidden="true"><use href="#wrap"></use></svg></button>
+<button aria-label="Remove" class="fp-ib" data-do="del" tabindex="-1" title="Remove">
+<svg aria-hidden="true"><use href="#x"></use></svg></button></span></div></li>
+<li class="fp-add">
+<button data-do="add" tabindex="-1">+ Filter</button>
+<button data-do="nest" tabindex="-1">+ and/or level</button></li></ul></div></li>
+<li class="fp-add">
+<button data-do="add" tabindex="-1">+ Filter</button>
+<button data-do="nest" tabindex="-1">+ and/or level</button></li></ul></div></div>
+<div class="fp-side">
+<div aria-label="Add to the filter" class="fp-tabs" role="tablist">
+<button aria-selected="true" role="tab" tabindex="-1">Suggested</button>
+<button aria-selected="false" role="tab" tabindex="-1">Recent</button>
+<button aria-selected="false" role="tab" tabindex="-1">Syntax</button></div>
+<div class="fp-list">
+<h3>Values</h3>
+<button data-c='level == "error"' tabindex="-1">
+<code><span class="fp-k">level</span> <span class="fp-p">==</span> <span class="fp-s">"error"</span></code>
+<span>5.6%</span></button>
+<button data-c='level == "debug"' tabindex="-1">
+<code><span class="fp-k">level</span> <span class="fp-p">==</span> <span class="fp-s">"debug"</span></code>
+<span>2%</span></button>
+<button data-c='user.plan == "team"' tabindex="-1">
+<code><span class="fp-k">user.plan</span> <span class="fp-p">==</span> <span class="fp-s">"team"</span></code>
+<span>8.6%</span></button>
+<button data-c='method == "DELETE"' tabindex="-1">
+<code><span class="fp-k">method</span> <span class="fp-p">==</span> <span class="fp-s">"DELETE"</span></code>
+<span>3.9%</span></button>
+<button data-c="status == 503" tabindex="-1">
+<code><span class="fp-k">status</span> <span class="fp-p">==</span> <span class="fp-n">503</span></code>
+<span>1.3%</span></button>
+<button data-c='service == "billing"' tabindex="-1">
+<code><span class="fp-k">service</span> <span class="fp-p">==</span> <span class="fp-s">"billing"</span></code>
+<span>15.4%</span></button>
+<h3>Missing fields</h3>
+<button data-c="missing(trace_id)" tabindex="-1">
+<code><span class="fp-k">missing</span><span class="fp-p">(</span><span class="fp-k">trace_id</span><span class="fp-p">)</span></code>
+<span>16.8%</span></button>
+<h3>Type outliers</h3>
+<button data-c="latency_ms is string" tabindex="-1">
+<code><span class="fp-k">latency_ms</span> <span class="fp-b">is</span> <span class="fp-n">string</span></code>
+<span>0.5%</span></button>
+<h3>Format outliers</h3>
+<button data-c="not (user.email is email)" tabindex="-1">
+<code><span class="fp-b">not</span> <span class="fp-p">(</span><span class="fp-k">user.email</span> <span class="fp-b">is</span> <span class="fp-n">email</span><span class="fp-p">)</span></code>
+<span>0.3%</span></button>
+<h3>Numbers</h3>
+<button data-c="latency_ms &gt; 3116" tabindex="-1">
+<code><span class="fp-k">latency_ms</span> <span class="fp-p">&gt;</span> <span class="fp-n">3116</span></code>
+<span>5%</span></button>
+<h3>Nulls and empties</h3>
+<button data-c="user.plan == null" tabindex="-1">
+<code><span class="fp-k">user.plan</span> <span class="fp-p">==</span> <span class="fp-u">null</span></code>
+<span>3%</span></button>
+<button data-c="len(tags) == 0" tabindex="-1">
+<code><span class="fp-k">len</span><span class="fp-p">(</span><span class="fp-k">tags</span><span class="fp-p">)</span> <span class="fp-p">==</span> <span class="fp-n">0</span></code>
+<span>5.4%</span></button></div></div></div>
+<div class="fp-foot">
+<span class="fp-state" role="status">Applied</span>
+<button class="fp-btn fp-empty" tabindex="-1">Clear</button>
+<button class="fp-btn fp-go fp-apply" tabindex="-1">Apply <kbd class="fp-key">Enter</kbd></button></div>
+</section></div><div class="ds-cell"><p class="ds-note">Code: one test in each line</p><section aria-label="Filter" class="fp-pop" role="dialog">
+<div class="fp-head">
+<div aria-label="View" class="fp-seg" role="tablist">
+<button aria-selected="true" class="fp-t-code" role="tab" tabindex="-1">Code</button>
+<button aria-selected="false" class="fp-t-tree" role="tab" tabindex="-1">Tree</button></div>
+<span class="fp-grow"></span>
+<button class="fp-btn fp-tidy" tabindex="-1" title="Lay the text out again">Tidy up</button>
+<button aria-label="Close" class="fp-ib fp-close" tabindex="-1" title="Close (Esc)">
+<svg><use href="#x"></use></svg></button></div>
+<div class="fp-body"><div class="fp-edit fp-edit">
+<div class="fp-pad">
+<pre aria-hidden="true" class="fp-mirror"><span class="fp-k">level</span> <span class="fp-p">==</span> <span class="fp-s">"error"</span>
+<span class="fp-b">and</span> <span class="fp-k">latency_ms</span> <span class="fp-p">&gt;</span> <span class="fp-k">timeout_ms</span>
+<span class="fp-b">and</span> <span class="fp-p">(</span>
+  <span class="fp-k">service</span> <span class="fp-p">==</span> <span class="fp-s">"api"</span>
+  <span class="fp-b">or</span> <span class="fp-k">path</span> <span class="fp-b">startswith</span> <span class="fp-s">"/v1/orders"</span>
+<span class="fp-p">)</span>
+ </pre>
+<textarea aria-label="Filter as code" autocapitalize="off" autocomplete="off" class="fp-area" placeholder='level == "error" and latency_ms &gt; 500' spellcheck="false" tabindex="-1">level == "error"
+and latency_ms &gt; timeout_ms
+and (
+  service == "api"
+  or path startswith "/v1/orders"
+)</textarea></div></div>
+<div class="fp-side">
+<div aria-label="Add to the filter" class="fp-tabs" role="tablist">
+<button aria-selected="true" role="tab" tabindex="-1">Suggested</button>
+<button aria-selected="false" role="tab" tabindex="-1">Recent</button>
+<button aria-selected="false" role="tab" tabindex="-1">Syntax</button></div>
+<div class="fp-list">
+<h3>Values</h3>
+<button data-c='level == "error"' tabindex="-1">
+<code><span class="fp-k">level</span> <span class="fp-p">==</span> <span class="fp-s">"error"</span></code>
+<span>5.6%</span></button>
+<button data-c='level == "debug"' tabindex="-1">
+<code><span class="fp-k">level</span> <span class="fp-p">==</span> <span class="fp-s">"debug"</span></code>
+<span>2%</span></button>
+<button data-c='user.plan == "team"' tabindex="-1">
+<code><span class="fp-k">user.plan</span> <span class="fp-p">==</span> <span class="fp-s">"team"</span></code>
+<span>8.6%</span></button>
+<button data-c='method == "DELETE"' tabindex="-1">
+<code><span class="fp-k">method</span> <span class="fp-p">==</span> <span class="fp-s">"DELETE"</span></code>
+<span>3.9%</span></button>
+<button data-c="status == 503" tabindex="-1">
+<code><span class="fp-k">status</span> <span class="fp-p">==</span> <span class="fp-n">503</span></code>
+<span>1.3%</span></button>
+<button data-c='service == "billing"' tabindex="-1">
+<code><span class="fp-k">service</span> <span class="fp-p">==</span> <span class="fp-s">"billing"</span></code>
+<span>15.4%</span></button>
+<h3>Missing fields</h3>
+<button data-c="missing(trace_id)" tabindex="-1">
+<code><span class="fp-k">missing</span><span class="fp-p">(</span><span class="fp-k">trace_id</span><span class="fp-p">)</span></code>
+<span>16.8%</span></button>
+<h3>Type outliers</h3>
+<button data-c="latency_ms is string" tabindex="-1">
+<code><span class="fp-k">latency_ms</span> <span class="fp-b">is</span> <span class="fp-n">string</span></code>
+<span>0.5%</span></button>
+<h3>Format outliers</h3>
+<button data-c="not (user.email is email)" tabindex="-1">
+<code><span class="fp-b">not</span> <span class="fp-p">(</span><span class="fp-k">user.email</span> <span class="fp-b">is</span> <span class="fp-n">email</span><span class="fp-p">)</span></code>
+<span>0.3%</span></button>
+<h3>Numbers</h3>
+<button data-c="latency_ms &gt; 3116" tabindex="-1">
+<code><span class="fp-k">latency_ms</span> <span class="fp-p">&gt;</span> <span class="fp-n">3116</span></code>
+<span>5%</span></button>
+<h3>Nulls and empties</h3>
+<button data-c="user.plan == null" tabindex="-1">
+<code><span class="fp-k">user.plan</span> <span class="fp-p">==</span> <span class="fp-u">null</span></code>
+<span>3%</span></button>
+<button data-c="len(tags) == 0" tabindex="-1">
+<code><span class="fp-k">len</span><span class="fp-p">(</span><span class="fp-k">tags</span><span class="fp-p">)</span> <span class="fp-p">==</span> <span class="fp-n">0</span></code>
+<span>5.4%</span></button></div></div></div>
+<div class="fp-foot">
+<span class="fp-state" role="status">Applied</span>
+<button class="fp-btn fp-empty" tabindex="-1">Clear</button>
+<button class="fp-btn fp-go fp-apply" tabindex="-1">Apply <kbd class="fp-key">Ctrl Enter</kbd></button></div>
+</section></div></div>
+</body>
+</html>

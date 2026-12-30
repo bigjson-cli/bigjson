@@ -17,7 +17,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
 use crate::failure::Failure;
-use crate::files::{Asked, File, NotOpen, lock, not_open};
+use crate::files::{File, NotOpen, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
     FileId, IndexState, RecordId, ServerEvent, ViewId,
@@ -60,9 +60,6 @@ pub(crate) struct Tab {
     news: Notify,
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
-    asked: Mutex<Vec<(FileId, u64)>>,
-    /// Before the open files were to be closed for another session.
-    pub switch_asked: Asked,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
 }
@@ -178,6 +175,11 @@ impl Call {
         *lock(&self.holder) = Some(holder);
     }
 
+    /// Only the requests that make a step can be stopped in this way.
+    fn is_step(&self) -> bool {
+        self.stops == Stops::WhenItCan
+    }
+
     fn is_export(&self) -> bool {
         matches!(*lock(&self.holder), Some(Holder::File(_)))
     }
@@ -198,8 +200,6 @@ impl Tab {
             news: Notify::new(),
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
-            asked: Mutex::default(),
-            switch_asked: Asked::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
         }
     }
@@ -350,17 +350,19 @@ impl Tab {
         calls.open.values().any(|call| call.is_export())
     }
 
-    /// The server has asked this tab whether the changes of these files may be lost.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub fn was_asked(&self, files: Vec<(FileId, u64)>) {
-        *lock(&self.asked) = files;
+    /// Whether a step of changes was asked for and has no answer yet. It counts from the moment
+    /// in which its request was read, and ends in the step in which its change is shown.
+    pub fn has_step(&self) -> bool {
+        let calls = lock(&self.calls);
+        calls.open.values().any(|call| call.is_step())
     }
 
-    /// Whether this tab was asked about these changes of a file, and no newer ones. `force`
-    /// says yes to that question and to no other.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub fn knows_of(&self, file: FileId, rev: u64) -> bool {
-        lock(&self.asked).contains(&(file, rev))
+    /// Ends the steps and the saves that are on their way: their files are closed.
+    pub fn stop_steps(&self) {
+        let is_save = |call: &Call| call.stops == Stops::WhenItCanAndOnlyIfTold;
+        self.stop_all(&not_open(NotOpen::File), |call| {
+            call.is_step() || is_save(call)
+        });
     }
 
     /// Ends the exports as `cancel` does.
@@ -548,6 +550,11 @@ enum Topic {
         file: FileId,
         container: String,
     },
+    /// How far a save is. The last one is always sent.
+    Saving {
+        file: FileId,
+        is_last: bool,
+    },
     Files,
     /// The open session. It follows the list of files that belongs to it.
     Session,
@@ -599,9 +606,16 @@ impl Topic {
                     is_last: old_is_last,
                 },
             ) => view == old_view && (*is_last || !old_is_last),
+            (
+                Self::Saving { file, .. },
+                Self::Saving {
+                    file: old_file,
+                    is_last: false,
+                },
+            ) => file == old_file,
             (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
             (Self::Changes(new), Self::Changes(old)) => new.file == old.file,
-            (Self::Other, _) => false,
+            (Self::Saving { .. } | Self::Other, _) => false,
             (new, old) => new == old,
         }
     }
@@ -636,6 +650,10 @@ impl Event {
             ServerEvent::StagesUpdated(tree) => Topic::Stages {
                 file: tree.file,
                 container: container(&tree.container),
+            },
+            ServerEvent::SaveProgress(progress) => Topic::Saving {
+                file: progress.file,
+                is_last: progress.done,
             },
             ServerEvent::FilesUpdated(_) => Topic::Files,
             ServerEvent::SessionUpdated(_) => Topic::Session,
@@ -721,8 +739,8 @@ mod tests {
 
     use super::*;
     use crate::protocol::{
-        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep, Stage,
-        StageId, StagesUpdated, TextRange, ViewCount,
+        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep,
+        SaveProgress, Stage, StageId, StagesUpdated, TextRange, ViewCount,
     };
 
     fn progress(records: u64, done: bool) -> Event {
@@ -792,6 +810,40 @@ mod tests {
 
         tab.tell(&grown(None));
         assert_eq!(in_line(&tab)[3].get("added"), None);
+    }
+
+    /// A save of hours tells ten times a second how far it is.
+    #[test]
+    fn the_progress_of_a_save_is_one_event_in_line() {
+        let tab = Tab::new(1);
+        let progress = |file, written, done| {
+            Event::new(ServerEvent::SaveProgress(SaveProgress {
+                file: FileId(file),
+                written,
+                total: 9,
+                done,
+                failed: false,
+                anchors: None,
+            }))
+        };
+        for (file, written, done) in [
+            (1, 1, false),
+            (2, 1, false),
+            (1, 2, false),
+            (1, 9, true),
+            (1, 3, false),
+            (1, 4, false),
+            (1, 9, true),
+        ] {
+            tab.tell(&progress(file, written, done));
+        }
+        let lines = in_line(&tab);
+        let told: Vec<_> = lines
+            .iter()
+            .map(|line| (line["file"].as_u64(), line["written"].as_u64()))
+            .collect();
+        let expected = [(2, 1), (1, 9), (1, 9)];
+        assert_eq!(told, expected.map(|(file, at)| (Some(file), Some(at))));
     }
 
     fn changed(file: u64, rev: u64, touched: Option<&[&str]>) -> Event {
@@ -1055,6 +1107,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_answer_that_is_too_large_says_its_size_and_the_limit() {
+        let tab = Tab::new(1);
+        let call = tab.begin(7, Stops::AtOnce).expect("there is room");
+        let limit = usize::try_from(MESSAGE_MAX_BYTES).expect("it fits");
+        let answer = serde_json::json!({ "text": "x".repeat(limit) });
+        let around = serde_json::json!({ "re": 7, "text": "" }).to_string();
+        let bytes = MESSAGE_MAX_BYTES + around.len() as u64;
+        let failure = written(&call, &answer).expect_err("it is too large");
+        assert_eq!(failure.code, ErrorCode::TooLarge);
+        let sentence = sessions::message_too_large(bytes, MESSAGE_MAX_BYTES);
+        assert_eq!(failure.message, sentence.as_str());
+    }
+
     #[tokio::test]
     async fn a_kind_of_work_does_not_hold_up_the_others() {
         let tab = Tab::new(1);
@@ -1143,19 +1209,5 @@ mod tests {
             let is_stopped = call.cancel.is_cancelled();
             assert_eq!(is_stopped, is_stopped_with_its_tab, "{stops:?}");
         }
-    }
-
-    /// `force` says yes to what the user has read, and to no newer change.
-    #[test]
-    fn a_tab_knows_what_it_was_asked() {
-        let tab = Tab::new(1);
-        assert!(!tab.knows_of(FileId(1), 0));
-        tab.was_asked(vec![(FileId(1), 4), (FileId(2), 9)]);
-        assert!(tab.knows_of(FileId(1), 4) && tab.knows_of(FileId(2), 9));
-        assert!(!tab.knows_of(FileId(1), 5) && !tab.knows_of(FileId(3), 4));
-        // Only the last question counts.
-        tab.was_asked(vec![(FileId(1), 5)]);
-        assert!(tab.knows_of(FileId(1), 5));
-        assert!(!tab.knows_of(FileId(1), 4) && !tab.knows_of(FileId(2), 9));
     }
 }

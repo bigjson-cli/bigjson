@@ -90,7 +90,7 @@ text = "nothing in it is used or deleted, and exports cannot be downloaded"
 
 [about]
 kind = "help"
-text = "View, filter and export very large JSON and JSONL files in the browser"
+text = "View, filter, edit and export very large JSON and JSONL files in the browser"
 
 [after_help]
 kind = "help"
@@ -154,7 +154,7 @@ text = "Only the records that match this filter, written as in the filter bar. O
 
 [help_query]
 kind = "help"
-text = "Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are"
+text = "Write what this query makes of the records, such as '$.filter(level == \"error\").map(r => r.id)'. Without a query they are written as they are"
 
 [help_query_file]
 kind = "help"
@@ -328,3 +328,13 @@ text = "The system gives no random numbers: {error:system}"
 kind = "error"
 code = "internal"
 text = "The address cannot be used: {error:system}. Choose another with --host or --port."
+
+[message_not_text]
+kind = "reason"
+where = "behind `The message cannot be read:`"
+text = "it is not text"
+
+[too_many_kept_ids]
+kind = "reason"
+where = "behind `The message cannot be read:`"
+text = "`keep` has too many ids"

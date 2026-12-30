@@ -1,0 +1,13 @@
+<!-- @dsCard group="Controls" height=199 subtitle="Quiet, primary, destructive; with a menu; with a shortcut" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Button</title>
+<style>.st{border-collapse:collapse}.st th{padding:0 24px 0 0;color:var(--text-muted);font-size:12px;font-weight:400;text-align:left}.st td{padding:5px 24px 5px 0}</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true"><symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol></svg>
+<div class="ds col"><table class="st"><thead><tr><th></th><th>At rest</th><th>Pointer on it</th><th>Focus</th><th>Cannot be used</th></tr></thead><tbody><tr><th>Quiet</th><td><button class="btn" type="button" tabindex="-1">Export…</button></td><td><button class="btn" type="button" tabindex="-1" style="background:var(--bg-hover);border-color:var(--border-strong)">Export…</button></td><td><button class="btn" type="button" tabindex="-1" style="outline:2px solid var(--focus);outline-offset:1px">Export…</button></td><td><button class="btn" type="button" tabindex="-1" disabled>Export…</button></td></tr><tr><th>Primary</th><td><button class="btn primary" type="button" tabindex="-1">Save</button></td><td><button class="btn primary" type="button" tabindex="-1" style="background:var(--accent-hover);border-color:var(--accent-hover)">Save</button></td><td><button class="btn primary" type="button" tabindex="-1" style="outline:2px solid var(--focus);outline-offset:1px">Save</button></td><td><button class="btn primary" type="button" tabindex="-1" disabled>Save</button></td></tr><tr><th>Destructive</th><td><button class="btn destructive" type="button" tabindex="-1">Discard all</button></td><td><button class="btn destructive" type="button" tabindex="-1" style="background:var(--bg-hover);border-color:var(--border-strong)">Discard all</button></td><td><button class="btn destructive" type="button" tabindex="-1" style="outline:2px solid var(--focus);outline-offset:1px">Discard all</button></td><td><button class="btn destructive" type="button" tabindex="-1" disabled>Discard all</button></td></tr></tbody></table><div class="ds-row"><button class="btn" type="button" tabindex="-1">Bulk edit <svg class="i"><use href="#i-down"/></svg></button><button class="btn" type="button" tabindex="-1">Open…<kbd>Ctrl O</kbd></button><button class="btn primary" type="button" tabindex="-1">Save<kbd>Ctrl S</kbd></button><span class="muted" style="font-size:12px">with a menu, with its shortcut</span></div></div>
+</body>
+</html>

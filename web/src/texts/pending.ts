@@ -37,6 +37,15 @@ export const closeFiles = (files: number): Text => made(`Close ${plural(files, '
 /** action: Close without saving */
 export const closeWithoutSaving: Text = /* @__PURE__ */ made(`Close without saving`);
 
+/** warning: After the save, bigjson deletes its copy of the piped data */
+export const deletesCopy: Text = /* @__PURE__ */ made(`After the save, bigjson deletes its copy of the piped data`);
+
+/** notification: The file was saved or read again. Open the dialog again. */
+export const dialogClosed: Text = /* @__PURE__ */ made(`The file was saved or read again. Open the dialog again.`);
+
+/** notification: The records were opened again. Open the dialog again. */
+export const dialogOutdated: Text = /* @__PURE__ */ made(`The records were opened again. Open the dialog again.`);
+
 /** action: Discard all */
 export const discardAll: Text = /* @__PURE__ */ made(`Discard all`);
 
@@ -52,11 +61,17 @@ export const discardText = (count: number, file: string): Text => made(`This dis
 /** question: Discard all changes? */
 export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
 
+/** notification: Nothing was saved. First apply the record that you are editing. */
+export const draftNotSaved: Text = /* @__PURE__ */ made(`Nothing was saved. First apply the record that you are editing.`);
+
+/** warning: What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data. */
+export const endsReading: Text = /* @__PURE__ */ made(`What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.`);
+
 /** action: Export pending changes */
 export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
 
-/** hint: The file on disk stays as it is */
-export const fileStays: Text = /* @__PURE__ */ made(`The file on disk stays as it is`);
+/** notification: The export was stopped. Start it again. */
+export const exportStopped: Text = /* @__PURE__ */ made(`The export was stopped. Start it again.`);
 
 /** hint: The files on disk stay as they are */
 export const filesStay: Text = /* @__PURE__ */ made(`The files on disk stay as they are`);
@@ -72,6 +87,9 @@ export const keyRenamed = (path: string): Text => made(`${`\u2068${path}\u2069`}
 
 /** warning: Another program still writes to the old {file:apart}. What it writes is not in the saved file. */
 export const lateChanges = (file: string): Text => made(`Another program still writes to the old ${`\u2068${file}\u2069`}. What it writes is not in the saved file.`);
+
+/** warning: It has {count:change}. It will be lost. The file on disk stays as it is. | It has {count:change}. They will be lost. The file on disk stays as it is. */
+export const lostButNotTheFile = (count: number): Text => count === 1 ? made(`It has ${plural(count, 'pending change', 'pending changes')}. It will be lost. The file on disk stays as it is.`) : made(`It has ${plural(count, 'pending change', 'pending changes')}. They will be lost. The file on disk stays as it is.`);
 
 /** warning: {count:change} in {files:file} will be lost */
 export const lostInFiles = (count: number, files: number): Text => made(`${plural(count, 'pending change', 'pending changes')} in ${plural(files, 'file', 'files')} will be lost`);
@@ -156,6 +174,9 @@ export const saved: Text = /* @__PURE__ */ made(`Saved`);
 
 /** notification: Saved as {file:apart} */
 export const savedAs = (file: string): Text => made(`Saved as ${`\u2068${file}\u2069`}`);
+
+/** notification: Saved, but not the record that you are editing. Apply it and save again. */
+export const savedWithoutDraft: Text = /* @__PURE__ */ made(`Saved, but not the record that you are editing. Apply it and save again.`);
 
 /** action: Show older */
 export const showOlder: Text = /* @__PURE__ */ made(`Show older`);

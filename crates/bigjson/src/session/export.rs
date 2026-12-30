@@ -18,7 +18,7 @@ use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::export::{Plan, Settings, Taken, beside_index};
 use crate::failure::Failure;
-use crate::files::{File, Files, View, Waiter};
+use crate::files::{File, View, Waiter};
 use crate::prefs::check_query_length;
 use crate::protocol::{ErrorCode, Export, ExportAnswer, ExportFormat, ExportTarget, MissingValue};
 use crate::server::App;
@@ -53,10 +53,9 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         view
     };
     // From here on nothing depends on the view: the user may close it.
-    let taken = taken_of(&app.files, &view)?;
     let name = download_name(&view, format);
     let (file, track) = (Arc::clone(&view.file), Arc::clone(&view.track));
-    drop(view);
+    let taken = taken_of(app, view).await?;
     // After the pass was opened, as for a view: an index that fails ends it.
     app.files.start_track(&track);
 
@@ -78,7 +77,7 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     let plan = match plan {
         Some(plan) => plan,
         None => {
-            let profile = app.files.final_profile(&track).await;
+            let profile = app.files.profile_at(&track, taken.moment(), true).await;
             context.note_change(&file, &profile);
             read_plan(&app.work, settings, Some(profile?)).await?
         }
@@ -112,13 +111,21 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
     Ok(())
 }
 
-/// The records of a view, for somebody who goes on without it.
-pub(super) fn taken_of(files: &Files, view: &View) -> Result<Taken, Failure> {
-    let track = Arc::clone(&view.track);
-    match &view.filter {
-        Some(filter) => Taken::matching(files, track, filter),
-        None => Ok(Taken::every(track)),
-    }
+/// The records of a view as they look now, for somebody who goes on without it.
+pub(super) async fn taken_of(app: &App, view: Arc<View>) -> Result<Taken, Failure> {
+    let files = app.files.clone();
+    let take = move || {
+        let track = Arc::clone(&view.track);
+        match &view.filter {
+            Some(filter) => Taken::matching(&files, track, filter),
+            None => {
+                let moment = files.moment(&view.file, &track);
+                Ok(Taken::every(&files, track, moment))
+            }
+        }
+    };
+    // It can wait for another request that takes the filter to a new state.
+    app.work.run(&app.work.records, take).await?
 }
 
 /// What is to be made of the records, and the place of its query.
@@ -173,6 +180,7 @@ fn download_name(view: &View, format: ExportFormat) -> String {
 fn target(app: &App, path: &str) -> Result<PathBuf, Failure> {
     let target = app.browser.access().resolve_new(Path::new(path))?;
     // Also without `overwrite`: the user would be asked, and refused after that.
+    app.files.is_for_the_user(&target)?;
     if app.files.is_open_at(&target) {
         return Err(is_open(&target));
     }
@@ -251,10 +259,8 @@ impl Job {
             }
             None => {
                 let path = app.downloads.place()?;
-                let counted = write(&path, false).map_err(|error| match error {
-                    Error::Changed => taken.failure_of(error),
-                    error => Failure::of_download(error),
-                })?;
+                let counted = write(&path, false);
+                let counted = counted.map_err(|error| taken.failure_of_download(error))?;
                 if let Some(gate) = &app.hooks.offer_gate {
                     gate.wait(&Cancel::new());
                 }
@@ -280,5 +286,298 @@ impl Job {
             first_failed,
             target,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bigjson_core::container::{Chunk, Container, Record};
+    use bigjson_core::limits::{CURRENT_SPLICES_MAX, TESTED_RECORD_MAX_BYTES};
+    use bigjson_core::overlay::{Current, Inserted, Laid, Look, Mark, Marks, Now};
+    use bigjson_core::span::Span;
+
+    use super::super::chain::Chain;
+    use super::super::filter::{CompiledFilter, Filter};
+    use super::*;
+    use crate::browse::Access;
+    use crate::files::conditions::List;
+    use crate::files::{Files, Moment, Track};
+    use crate::folders::Folders;
+    use crate::protocol::{ContainerPath, FileId};
+    use crate::server::testing::{Hooks, runtime};
+
+    /// Stands in for changes that take minutes to make: a million places in one record.
+    struct TooMany {
+        container: Arc<dyn Container>,
+        /// By their places in the first chunk.
+        touched: u64,
+        deleted: u64,
+        /// Where the record with too many changes starts.
+        too_many: u64,
+        /// The first record has this text now.
+        first: Option<Arc<Vec<u8>>>,
+    }
+
+    impl Laid for TooMany {
+        fn is_empty(&self) -> bool {
+            false
+        }
+
+        fn marks(&self, chunk: &Chunk, _cancel: &Cancel) -> Result<Option<Arc<Marks>>, Error> {
+            Ok((chunk.index == 0).then(|| {
+                Arc::new(Marks {
+                    touched: vec![self.touched],
+                    deleted: vec![self.deleted],
+                })
+            }))
+        }
+
+        fn now(&self, record: &Record, look: Look, _: &Cancel) -> Result<Option<Now>, Error> {
+            if record.start == self.too_many && look == Look::Whole {
+                let limit = CURRENT_SPLICES_MAX as u64;
+                let bytes = limit + 1;
+                return Err(Error::TooLarge { bytes, limit });
+            }
+            let place = record.number.exact().expect("it is indexed") - 1;
+            if let (0, Some(text)) = (place, &self.first) {
+                let span = Span::new(0, text.len() as u64);
+                return Ok(Some(Now {
+                    mark: Mark::Edited,
+                    text: Current::new(Arc::<Vec<u8>>::clone(text), span, Arc::default()),
+                    key: None,
+                    changed: Vec::new(),
+                }));
+            }
+            if place > 63 || self.touched >> place & 1 == 0 {
+                return Ok(None);
+            }
+            let span = record.text().expect("it has an end");
+            let mark = if self.deleted >> place & 1 == 1 {
+                Mark::Deleted
+            } else {
+                Mark::Edited
+            };
+            Ok(Some(Now {
+                mark,
+                text: Current::new(self.container.bytes(), span, Arc::default()),
+                key: None,
+                changed: Vec::new(),
+            }))
+        }
+
+        fn inserted(&self, _cancel: &Cancel) -> Result<&[Inserted], Error> {
+            Ok(&[])
+        }
+
+        fn deleted(&self) -> u64 {
+            u64::from(self.deleted.count_ones())
+        }
+    }
+
+    struct Place {
+        _folder: tempfile::TempDir,
+        files: Files,
+        work: Work,
+        _file: Arc<File>,
+        track: Arc<Track>,
+    }
+
+    impl Place {
+        async fn new(content: &str) -> Self {
+            let folder = tempfile::tempdir().expect("a temporary folder");
+            let path = folder.path().join("a.jsonl");
+            std::fs::write(&path, content).expect("it is written");
+            let folders = Folders::under(&folder.path().join("data"), folder.path());
+            let access = Access::new(&[], &folders).expect("no roots");
+            let hooks = Hooks {
+                no_watcher: true,
+                ..Hooks::default()
+            };
+            let work = Work::new();
+            let files = Files::new(folders, access, false, work.clone(), hooks);
+            let file = files.open(&path, None).expect("it opens");
+            let track = file.track(&ContainerPath(Vec::new()), &Cancel::new());
+            let track = track.expect("a container");
+            files.start_track(&track);
+            let mut waiter = Waiter::new(&track);
+            waiter.wait_until_done(&files).await.expect("it is indexed");
+            Self {
+                _folder: folder,
+                files,
+                work,
+                _file: file,
+                track,
+            }
+        }
+
+        fn moment(&self, touched: u64, deleted: u64, too_many: u64) -> Moment {
+            let container: Arc<dyn Container> = Arc::<Track>::clone(&self.track);
+            Moment {
+                laid: Arc::new(TooMany {
+                    container,
+                    touched,
+                    deleted,
+                    too_many,
+                    first: None,
+                }),
+                // Else a pass would take over what one of other changes has found.
+                ..Moment::of_file(1 + deleted)
+            }
+        }
+
+        /// The first record has another text, and the second one too many changes.
+        fn grown(&self, text: Vec<u8>) -> Moment {
+            let container: Arc<dyn Container> = Arc::<Track>::clone(&self.track);
+            Moment {
+                laid: Arc::new(TooMany {
+                    container,
+                    touched: 0b11,
+                    deleted: 0,
+                    too_many: 2,
+                    first: Some(Arc::new(text)),
+                }),
+                ..Moment::of_file(100)
+            }
+        }
+
+        /// The records that a filter takes at a moment.
+        fn matching(
+            &self,
+            runtime: &tokio::runtime::Runtime,
+            filter: &str,
+            moment: Moment,
+        ) -> Taken {
+            let taken = runtime.block_on(async {
+                let list = List {
+                    tab: 0,
+                    file: FileId(0),
+                    container: ContainerPath(Vec::new()),
+                };
+                let chain = Chain::of(filter.to_owned(), Vec::new());
+                let chain = chain.expect("it is short").expect("a filter");
+                let compiled = CompiledFilter::new(&self.files, &self.work, chain, &list).await;
+                let compiled = compiled.expect("it compiles");
+                let filter = Filter::open_at(&self.files, &self.track, compiled, moment);
+                let filter = filter.expect("a pass");
+                Taken::matching(&self.files, Arc::clone(&self.track), &filter)
+            });
+            taken.expect("a pass")
+        }
+    }
+
+    fn as_they_are(format: ExportFormat) -> Plan {
+        let settings = Settings {
+            format,
+            query: None,
+            missing: MissingValue::Omit,
+            guard: true,
+            excel: false,
+        };
+        settings.plan(None).expect("a plan")
+    }
+
+    /// An export can only leave out a record that is too large. One with more changes than can
+    /// be looked at would be left out without a word, or be written as it is in the file.
+    #[test]
+    fn a_record_with_too_many_changes_ends_an_export() {
+        let runtime = runtime().expect("a runtime");
+        let place = runtime.block_on(Place::new("1\n2\n3\n"));
+        let moment = place.moment(0b10, 0, 2);
+        let mut taken = Taken::every(&place.files, Arc::clone(&place.track), moment);
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("out");
+        for format in [ExportFormat::Jsonl, ExportFormat::Json] {
+            for of_download in [false, true] {
+                let to = To::File {
+                    path: &path,
+                    overwrite: false,
+                };
+                let finish = &mut || panic!("it does not come to its end");
+                let done = taken.write(
+                    &as_they_are(format),
+                    to,
+                    &mut |_| (),
+                    finish,
+                    &Cancel::new(),
+                );
+                let error = done.expect_err("it ends");
+                let failure = if of_download {
+                    taken.failure_of_download(error)
+                } else {
+                    taken.failure_of(error)
+                };
+                assert_eq!(failure.code, ErrorCode::TooLarge);
+                let limit = CURRENT_SPLICES_MAX as u64;
+                let words = exporting::too_many_changes(limit);
+                assert_eq!(failure.message, words.as_str());
+                // Neither the file nor a part of it.
+                let left = std::fs::read_dir(folder.path()).expect("the folder");
+                assert_eq!(left.count(), 0);
+            }
+        }
+        runtime.block_on(async { place.files.stop() });
+    }
+
+    /// Of the records in the chunk of one that the filter cannot test, each is looked at as it
+    /// is now: one with too many changes was not tested, one marked deleted does not count, and
+    /// all others were tested.
+    #[test]
+    fn each_record_that_cannot_be_tested_is_counted_as_it_looks() {
+        let runtime = runtime().expect("a runtime");
+        let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
+        let large = "x".repeat(most);
+        let content = format!("1\n1\n1\n\"{large}\"\n{}", "1\n".repeat(30));
+        let place = runtime.block_on(Place::new(&content));
+        // The second one has too many changes, and the third one is edited.
+        for (touched, deleted, failed) in [(0b0110, 0, 2), (0b1110, 0b1000, 1)] {
+            let moment = place.moment(touched, deleted, 2);
+            let mut taken = place.matching(&runtime, ". == 1", moment);
+            let mut out = Vec::new();
+            let done = taken.write(
+                &as_they_are(ExportFormat::Jsonl),
+                To::Stream(&mut out),
+                &mut |_| (),
+                &mut || Ok(()),
+                &Cancel::new(),
+            );
+            let done = done.expect("it is written");
+            assert_eq!(out, b"1\n".repeat(32));
+            assert_eq!((done.failed, done.first_failed), (failed, Some(2)));
+            // A preview that ends before the last record counts one by one.
+            let end = content.len() as u64 - 20;
+            let before = taken.untested_before(Some(end), &Cancel::new());
+            assert_eq!(before.expect("it reads"), failed);
+            let before = taken.untested_before(Some(2), &Cancel::new());
+            assert_eq!(before.expect("it reads"), 0);
+        }
+        runtime.block_on(async { place.files.stop() });
+    }
+    /// The size alone says no to one that was small and has grown, and that is its size of now.
+    /// The pass keeps no places, so it is looked at again beside one that nobody can test.
+    #[test]
+    fn a_record_that_has_grown_is_tested_by_its_size_of_now() {
+        let runtime = runtime().expect("a runtime");
+        let place = runtime.block_on(Place::new("1\n1\n1\n"));
+        let most = usize::try_from(TESTED_RECORD_MAX_BYTES).expect("it fits in memory");
+        for (filter, expected) in [
+            (format!(". == 1 and $bytes <= {most}"), (1, Some(2))),
+            // Here nobody can test the first one, either.
+            (". == 1".to_owned(), (2, Some(1))),
+        ] {
+            let moment = place.grown(vec![b'x'; most + 1]);
+            let mut taken = place.matching(&runtime, &filter, moment);
+            let mut out = Vec::new();
+            let done = taken.write(
+                &as_they_are(ExportFormat::Jsonl),
+                To::Stream(&mut out),
+                &mut |_| (),
+                &mut || Ok(()),
+                &Cancel::new(),
+            );
+            let done = done.expect("it is written");
+            assert_eq!((done.failed, done.first_failed), expected, "{filter}");
+            assert_eq!(out, b"1\n");
+        }
+        runtime.block_on(async { place.files.stop() });
     }
 }

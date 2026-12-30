@@ -560,6 +560,23 @@ it('trees belong to a container', async () => {
   expect(await texts(2, lists[1])).toEqual(['. > 2']);
 });
 
+it('a file has so many lists with stages', async () => {
+  const server = new DemoServer({ samples: [fileOf(Array.from({ length: 102 }, () => '[1,2]'))] });
+  const tab = connect(server);
+  const list = (at: number): ContainerPath => [server.file(1).root.record(at).id];
+  for (let at = 0; at < 100; at++) await add(tab, '. > 1', 1, list(at));
+  const full = refusal('stage_refused', stageTexts.tooManyLists(100));
+  await expect(add(tab, '. > 1', 1, list(100))).rejects.toEqual(full);
+  // What cannot be read is told first. A list with stages takes more.
+  await expect(add(tab, '. >', 1, list(100))).rejects.toMatchObject({ code: 'filter' });
+  await add(tab, '. > 2', 1, list(7));
+  for (const stage of [1, 2]) {
+    await tab.ask('stages.change', { file: 1, container: list(7), change: { kind: 'delete', stage } });
+  }
+  await add(tab, '. > 1', 1, list(100));
+  await expect(add(tab, '. > 1', 1, list(7))).rejects.toEqual(full);
+});
+
 it('a closed file has no tree', async () => {
   const { tab } = start([work([])]);
   await add(tab, 'n > 1');

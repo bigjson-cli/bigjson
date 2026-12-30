@@ -7,6 +7,7 @@
 use std::collections::{BinaryHeap, HashMap};
 
 use super::number::{Equal, Number};
+use super::shape::{self, Shape};
 use super::suggest::{self, Evidence, NumberEvidence, Suggestions};
 use super::{Field, Numbers, Scalar, SeenType, SeenValue};
 use crate::cancel::Cancel;
@@ -14,8 +15,9 @@ use crate::error::Error;
 use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::limits::{
-    DISTINCT_VALUES_MAX, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
-    PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
+    DISTINCT_VALUES_MAX, INFERRED_ENUM_MAX_VALUES, INFERRED_FORMAT_MIN_SHARE,
+    INFERRED_TEXT_MAX_CHARS, INFERRED_TYPE_MIN_SHARE, KIB, MIB, NUMBERS_PERCENTILE,
+    ONE_LINE_MAX_BYTES, PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
 };
 use crate::path::{FieldPath, FieldStep};
 use crate::scan::machine::{Machine, Step};
@@ -144,6 +146,9 @@ struct Node {
     types: Vec<(SeenType, u64)>,
     /// `None` when there are too many different ones.
     values: Option<Values>,
+    /// The different texts for an `enum`, when [`values`](Self::values) were dropped for
+    /// other values than texts. `None`: there is no `enum`, or `values` has the texts.
+    texts: Option<Vec<String>>,
     numbers: Option<Box<Kept>>,
     /// Counted for every number, so that thinning does not change them.
     zeros: u64,
@@ -170,6 +175,7 @@ impl Node {
             children: Vec::new(),
             types: Vec::new(),
             values: Some(Values::default()),
+            texts: None,
             numbers: None,
             zeros: 0,
             negatives: 0,
@@ -234,6 +240,10 @@ pub(super) struct Tree {
     /// No new field is made at this depth or deeper.
     closed_depth: usize,
     values_bytes: u64,
+    /// What the `texts` of all fields take.
+    texts_bytes: u64,
+    /// [`VALUES_MAX_BYTES`], or less in a test.
+    texts_max: u64,
     numbers_bytes: u64,
     numbers_limit: u64,
     /// [`NUMBERS_MAX_BYTES`], or less in a test.
@@ -260,6 +270,8 @@ impl Tree {
             free: Vec::new(),
             closed_depth: DEPTH_MAX + 1,
             values_bytes: 0,
+            texts_bytes: 0,
+            texts_max: VALUES_MAX_BYTES,
             numbers_bytes: 0,
             numbers_limit: NUMBERS_MAX_BYTES,
             numbers_max: NUMBERS_MAX_BYTES,
@@ -540,6 +552,7 @@ impl Tree {
     /// Takes a field out, which the caller has taken out of its depth.
     fn remove(&mut self, node: usize) {
         self.drop_values(node);
+        self.drop_texts(node);
         let dropped = std::mem::replace(&mut self.nodes[node], Node::new(RECORD, None, 0, 0));
         if let Some(kept) = &dropped.numbers {
             self.numbers_bytes -= kept.held();
@@ -604,13 +617,14 @@ impl Tree {
                     });
                     (seen, scalar)
                 } else {
-                    self.drop_values(node);
+                    self.drop_values_for_others(node);
                     self.nodes[node].long_numbers.push(number.equal);
                     (seen, None)
                 }
             }
             ValueKind::String if is_long_with_blanks(literal) => {
                 self.drop_values(node);
+                self.drop_texts(node);
                 (SeenType::String, None)
             }
             ValueKind::String => {
@@ -622,6 +636,7 @@ impl Tree {
                     *matches += u64::from(format.matches(&text));
                 }
                 if text.len() as u64 <= ONE_LINE_MAX_BYTES {
+                    self.note_text(node, &text);
                     let scalar = is_listed.then(|| {
                         let text = text.into_owned();
                         (ValueKey::String(text.clone()), Scalar::String(text))
@@ -629,6 +644,7 @@ impl Tree {
                     (SeenType::String, scalar)
                 } else {
                     self.drop_values(node);
+                    self.drop_texts(node);
                     (SeenType::String, None)
                 }
             }
@@ -661,6 +677,50 @@ impl Tree {
         }
     }
 
+    /// As [`drop_values`](Self::drop_values), when not the texts are the reason: a text can
+    /// still get an `enum` from them.
+    fn drop_values_for_others(&mut self, node: usize) {
+        let Some(values) = &self.nodes[node].values else {
+            return;
+        };
+        let texts = enum_texts(&values.list);
+        self.drop_values(node);
+        if let Some(texts) = texts {
+            let bytes: u64 = texts.iter().map(|text| allocated(text)).sum();
+            if self.texts_bytes + bytes <= self.texts_max {
+                self.texts_bytes += bytes;
+                self.nodes[node].texts = Some(texts);
+            }
+        }
+    }
+
+    /// Adds `text` to those that are kept for an `enum`, if any are.
+    fn note_text(&mut self, node: usize, text: &str) {
+        let Some(texts) = &mut self.nodes[node].texts else {
+            return;
+        };
+        if texts.iter().any(|other| other == text) {
+            return;
+        }
+        let bytes = allocated(text);
+        if texts.len() == INFERRED_ENUM_MAX_VALUES
+            || !fits_an_enum(text)
+            || self.texts_bytes + bytes > self.texts_max
+        {
+            self.drop_texts(node);
+        } else {
+            texts.push(text.to_owned());
+            self.texts_bytes += bytes;
+        }
+    }
+
+    /// Keeps no texts for an `enum`, now or later.
+    fn drop_texts(&mut self, node: usize) {
+        if let Some(texts) = self.nodes[node].texts.take() {
+            self.texts_bytes -= texts.iter().map(|text| allocated(text)).sum::<u64>();
+        }
+    }
+
     fn keep_value(&mut self, node: usize, key: ValueKey, scalar: Scalar) {
         let Some(values) = &mut self.nodes[node].values else {
             return;
@@ -670,7 +730,11 @@ impl Tree {
             return;
         }
         if values.list.len() == DISTINCT_VALUES_MAX {
-            self.drop_values(node);
+            self.drop_values_for_others(node);
+            // The one that found no place was not noted: the list was still there.
+            if let Scalar::String(text) = &scalar {
+                self.note_text(node, text);
+            }
             return;
         }
         // A text is held twice, in the list and in the map.
@@ -761,6 +825,90 @@ impl Tree {
             .max(self.numbers_bytes + self.numbers_max / 4);
     }
 
+    /// What a schema is made from. `is_partly`: fields were left out.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Cancelled`] soon after `cancel` is set.
+    pub(super) fn shape(&self, is_partly: bool, cancel: &Cancel) -> Result<Shape, Error> {
+        let mut nodes = Vec::new();
+        // The fields that get a place, level by level: each with the place of the one around it
+        // done before.
+        let mut queue = Vec::new();
+        if self.nodes[RECORD].total() > 0 {
+            queue.push(RECORD);
+        }
+        let mut at = 0;
+        while let Some(&node) = queue.get(at) {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let found = &self.nodes[node];
+            let types = inferred_types(found);
+            // A field that counted nothing, because its only value was left out later,
+            // would have no type.
+            let counted = |&child: &usize| self.nodes[child].total() > 0;
+            let children = || {
+                found
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|child| counted(child))
+            };
+            let first = queue.len();
+            if types.contains(&SeenType::Object) {
+                queue.extend(children().filter(|&c| self.nodes[c].step != Some(FieldStep::Each)));
+            }
+            let properties = first..queue.len();
+            let mut items = None;
+            if types.contains(&SeenType::Array)
+                && let Some(child) =
+                    children().find(|&c| self.nodes[c].step == Some(FieldStep::Each))
+            {
+                items = Some(queue.len());
+                queue.push(child);
+            }
+            let texts = self.inferred_enum(node, &types);
+            let is_text = texts.is_empty() && types.contains(&SeenType::String);
+            let format = is_text.then(|| inferred_format(found)).flatten();
+            let name = match &found.step {
+                Some(FieldStep::Key(name)) => Some(name.as_str().into()),
+                _ => None,
+            };
+            let around = self.nodes[found.parent].count(SeenType::Object);
+            nodes.push(shape::Node {
+                name,
+                // Only read for a field with a name.
+                is_always: found.total() == around,
+                types,
+                texts,
+                format,
+                properties,
+                items,
+            });
+            at += 1;
+        }
+        Ok(Shape { nodes, is_partly })
+    }
+
+    /// The texts of an `enum` of a field whose types are `types`. Empty: it gets none.
+    fn inferred_enum(&self, node: usize, types: &[SeenType]) -> Vec<String> {
+        let is_text = types.contains(&SeenType::String)
+            && types
+                .iter()
+                .all(|seen| matches!(seen, SeenType::String | SeenType::Null));
+        // The record itself never gets one.
+        if node == RECORD || !is_text {
+            return Vec::new();
+        }
+        let found = &self.nodes[node];
+        let texts = match &found.values {
+            Some(values) => enum_texts(&values.list),
+            None => found.texts.clone(),
+        };
+        texts.unwrap_or_default()
+    }
+
     /// The fields, depth first. The conditions on each are given to
     /// `suggestions`.
     ///
@@ -840,16 +988,7 @@ impl Tree {
         let node = &mut self.nodes[node];
         let total = node.total();
 
-        let mut types = node.types.clone();
-        if node.count(SeenType::Number) > 0 {
-            let numbers = node.count(SeenType::Number) + node.count(SeenType::Integer);
-            let number = |seen| matches!(seen, SeenType::Number | SeenType::Integer);
-            let place = types.iter().position(|&(seen, _)| number(seen));
-            types.retain(|&(seen, _)| !number(seen));
-            types.insert(place.unwrap_or(0), (SeenType::Number, numbers));
-        }
-        // Stable, so that the first seen stays first on a tie.
-        types.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+        let types = merged_types(node);
 
         let mut values = values.map(|values| values.list);
         if let Some(values) = &mut values {
@@ -906,6 +1045,68 @@ impl Tree {
             format: format.map(|(format, matches)| (format, share(matches, texts))),
         }
     }
+}
+
+/// The types of the values of a field as the field list has them: whole and other numbers
+/// are one type when both occur, the more frequent type comes first, and of two that are
+/// equally frequent the one that was seen first.
+fn merged_types(node: &Node) -> Vec<(SeenType, u64)> {
+    let mut types = node.types.clone();
+    if node.count(SeenType::Number) > 0 {
+        let numbers = node.count(SeenType::Number) + node.count(SeenType::Integer);
+        let number = |seen| matches!(seen, SeenType::Number | SeenType::Integer);
+        let place = types.iter().position(|&(seen, _)| number(seen));
+        types.retain(|&(seen, _)| !number(seen));
+        types.insert(place.unwrap_or(0), (SeenType::Number, numbers));
+    }
+    // Stable, so that the first seen stays first on a tie.
+    types.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    types
+}
+
+/// The types that a schema names: the one that nearly all values have, or all of them.
+fn inferred_types(node: &Node) -> Vec<SeenType> {
+    let types = merged_types(node);
+    let total = node.total();
+    let most = types
+        .first()
+        .filter(|&&(_, count)| share(count, total) >= INFERRED_TYPE_MIN_SHARE);
+    match most {
+        Some(&(only, _)) => vec![only],
+        None => types.into_iter().map(|(seen, _)| seen).collect(),
+    }
+}
+
+/// The first of the three formats that nearly all texts of a field have.
+fn inferred_format(node: &Node) -> Option<Format> {
+    let texts = node.count(SeenType::String);
+    let mut formats = TRIED.into_iter().zip(node.formats);
+    let found = formats.find(|&(format, matches)| {
+        matches!(format, Format::Email | Format::Uuid | Format::DateTime)
+            && share(matches, texts) >= INFERRED_FORMAT_MIN_SHARE
+    });
+    found.map(|(format, _)| format)
+}
+
+/// Whether a text is short enough for an `enum`.
+fn fits_an_enum(text: &str) -> bool {
+    // A character has at least one byte, so a short text is not counted.
+    text.len() <= INFERRED_TEXT_MAX_CHARS || text.chars().count() <= INFERRED_TEXT_MAX_CHARS
+}
+
+/// The texts among `values`, in the order in which they were seen. `None` when they are too
+/// many or too long for an `enum`.
+fn enum_texts(values: &[(Scalar, u64)]) -> Option<Vec<String>> {
+    let mut texts = Vec::new();
+    for (value, _) in values {
+        if let Scalar::String(text) = value {
+            if texts.len() == INFERRED_ENUM_MAX_VALUES || !fits_an_enum(text) {
+                return None;
+            }
+            texts.push(text.clone());
+        }
+    }
+    Some(texts)
 }
 
 /// Whether a text is so long that it is no value, and shows at its start that it has none of
@@ -1054,6 +1255,68 @@ mod tests {
             let held = held_by_numbers(&tree);
             assert!(held <= NUMBERS_MAX_BYTES, "{held} bytes are held");
         }
+    }
+
+    #[test]
+    fn the_shape_can_be_cancelled() {
+        let mut tree = Tree::new();
+        add(&mut tree, r#"{"a":1}"#);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(matches!(tree.shape(false, &cancel), Err(Error::Cancelled)));
+    }
+
+    /// The kept texts of an `enum` have a budget of their own.
+    #[test]
+    fn the_texts_for_an_enum_stay_within_their_budget() {
+        // Adds a text and then more numbers than values are listed.
+        let filled = |tree: &mut Tree, texts: &[&str]| {
+            for text in texts {
+                add(tree, &format!("{{\"f\":\"{text}\"}}"));
+            }
+            for number in 0..=DISTINCT_VALUES_MAX {
+                add(tree, &format!("{{\"f\":{number}}}"));
+            }
+        };
+        let room = allocated("x");
+        let mut tree = Tree::new();
+        tree.texts_max = room;
+        filled(&mut tree, &["x"]);
+        assert_eq!(tree.nodes[1].texts, Some(vec!["x".to_owned()]));
+        assert_eq!(tree.texts_bytes, room);
+        // Seen already: nothing more is needed.
+        add(&mut tree, r#"{"f":"x"}"#);
+        assert_eq!(tree.texts_bytes, room);
+        add(&mut tree, r#"{"f":"y"}"#);
+        assert_eq!((tree.nodes[1].texts.clone(), tree.texts_bytes), (None, 0));
+
+        // Already too many bytes when the values are dropped.
+        let mut tree = Tree::new();
+        tree.texts_max = room;
+        filled(&mut tree, &["x", "y"]);
+        assert_eq!((tree.nodes[1].texts.clone(), tree.texts_bytes), (None, 0));
+    }
+
+    #[test]
+    fn a_long_text_and_a_removed_field_give_the_kept_texts_back() {
+        let kept = || {
+            let mut tree = Tree::new();
+            add(&mut tree, r#"{"f":"x"}"#);
+            for number in 0..=DISTINCT_VALUES_MAX {
+                add(&mut tree, &format!("{{\"f\":{number}}}"));
+            }
+            assert!(tree.texts_bytes > 0);
+            tree
+        };
+        let long = usize::try_from(ONE_LINE_MAX_BYTES).expect("small") + 1;
+        for text in ["x".repeat(long), "a ".repeat(FIRST_TEXT_BYTES)] {
+            let mut tree = kept();
+            add(&mut tree, &format!("{{\"f\":\"{text}\"}}"));
+            assert_eq!((tree.nodes[1].texts.clone(), tree.texts_bytes), (None, 0));
+        }
+        let mut tree = kept();
+        tree.remove(1);
+        assert_eq!(tree.texts_bytes, 0);
     }
 
     #[test]

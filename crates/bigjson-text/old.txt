@@ -17,7 +17,6 @@ copies.stdin_not_stored
 copies.stdin_read_no_further
 copies.stdin_unreadable
 demo.no_copies
-demo.no_handler
 demo.reads_only_as
 dropping.connection_lost
 dropping.copy_note
@@ -49,7 +48,6 @@ filter_bar.how_many_elements
 filter_bar.not_applied_lost
 filter_bar.not_removed_lost
 filter_bar.one_element_both
-filter_bar.query_placeholder
 filters.every_element
 filters.false_for_broken
 filters.flag_not_supported
@@ -181,7 +179,6 @@ terminal.cache_not_emptied
 terminal.fault_at
 terminal.help_clear_cache
 terminal.help_from_file
-terminal.help_query
 terminal.joined_to_option
 terminal.left_alone
 terminal.missing_none
@@ -198,5 +195,6 @@ terminal.open_to_network
 terminal.press_to_stop
 terminal.secret_damaged
 terminal.server_stopped
+terminal.too_many_kept_ids
 top_bar.go_on_with
 units.member

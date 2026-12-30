@@ -1,8 +1,8 @@
 //! `stages.*`, and the stages in `view.open`, in a place of a session and in an error.
 
 use bigjson::protocol::{
-    ClientRequest, ServerEvent, SessionPlace, SessionStage, Stage, StageChange, StageFilter,
-    StageId, StagesChange, StagesGet, StagesText, ViewOpen, ViewSpec,
+    ClientRequest, SchemaShow, ServerEvent, SessionCheck, SessionPlace, SessionStage, Stage,
+    StageChange, StageFilter, StageId, StagesChange, StagesGet, StagesText, ViewOpen, ViewSpec,
 };
 use serde_json::{Value, json};
 
@@ -51,6 +51,36 @@ fn a_chain_is_a_list_from_the_top() {
         panic!("not a stages.text");
     };
     assert_eq!(within, links());
+}
+
+#[test]
+fn a_check_without_stages_is_as_before() {
+    let text = r#"{"mode": "schema", "schema": "{}", "show": "violations"}"#;
+    let spec: ViewSpec = round_trip(text);
+    let expected = ViewSpec::Schema {
+        schema: "{}".to_owned(),
+        show: SchemaShow::Violations,
+        kind: None,
+        within: Vec::new(),
+    };
+    assert_eq!(spec, expected);
+    let fields = json!({"mode": "schema", "schema": "{}", "show": "violations"});
+    assert_eq!(written(spec), fields);
+}
+
+#[test]
+fn a_check_can_be_within_stages() {
+    let spec: ViewSpec = round_trip(
+        r#"{"mode": "schema", "schema": "{}", "show": "matches", "kind": "a · type",
+            "within": [{"text": "a"}, {"text": "b", "rest": true}]}"#,
+    );
+    let expected = ViewSpec::Schema {
+        schema: "{}".to_owned(),
+        show: SchemaShow::Matches,
+        kind: Some("a · type".to_owned()),
+        within: links(),
+    };
+    assert_eq!(spec, expected);
 }
 
 #[test]
@@ -170,6 +200,41 @@ fn an_old_place_has_no_stages() {
             "stages": [{"id": 1, "text": "a", "fraction": 0.0}]}"#,
     );
     assert_eq!((place.stages.len(), place.stage), (1, Some(StageId(1))));
+}
+
+#[test]
+fn a_place_has_its_check() {
+    let place = |check: &str| {
+        let start = r#"{"file": "/data/a.jsonl", "container": [], "fraction": 0.5"#;
+        let place: SessionPlace = round_trip(&format!(r#"{start}, "check": {check}}}"#));
+        place.check.expect("it has one")
+    };
+    let whole = SessionCheck {
+        on: true,
+        schema: Some("{ }".to_owned()),
+        show: SchemaShow::Violations,
+        kind: Some("a · type".to_owned()),
+    };
+    let text = r#"{"on": true, "schema": "{ }", "show": "violations", "kind": "a · type"}"#;
+    assert_eq!(place(text), whole);
+    let least = SessionCheck {
+        on: false,
+        schema: None,
+        show: SchemaShow::Matches,
+        kind: None,
+    };
+    assert_eq!(place(r#"{"show": "matches"}"#), least);
+    assert_eq!(written(least), json!({"show": "matches"}));
+}
+
+#[test]
+fn an_old_place_has_no_check() {
+    let place: SessionPlace = round_trip(
+        r#"{"file": "/data/a.jsonl", "container": [], "filter": "a", "query": "$",
+            "anchor": {"id": "0", "line": 0, "px": 0.0}, "fraction": 0.5, "stage": 1,
+            "stages": [{"id": 1, "text": "a", "fraction": 0.0}]}"#,
+    );
+    assert_eq!(place.check, None);
 }
 
 #[test]

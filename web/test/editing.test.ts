@@ -109,6 +109,13 @@ const setOf = (page: Page, path: ValuePath, text: string): Change => ({
   ...{ kind: 'set', container: [], id: page.id(0), path, text },
 });
 
+it('a new record goes into a list without one', async () => {
+  const page = await show();
+  page.editing.insertAbove(null);
+  await settle();
+  expect(page.session.place?.editor).toMatchObject({ id: null, isNew: true });
+});
+
 describe('a value becomes a field', () => {
   it('by a double-click', async () => {
     const page = await show();
@@ -881,7 +888,8 @@ describe('a value that is gone is not added as a new one', () => {
     const isAdded = how === 'undo';
     const texts = [`{${start}"m":1${isAdded ? '' : ',"n":2'}}`];
     const page = await show([...texts, ...Array.from({ length: 5_000 }, (_, n) => `{"k":${n}}`)]);
-    if (isAdded) await page.fromOther(setOf(page, ['n'], '2'));
+    const text = `{${start}"m":1,"n":2}`;
+    if (isAdded) await page.fromOther({ kind: 'replace', container: [], id: page.id(0), text });
     if (isCut) page.session.toggleFold(page.line(0));
     await settle();
     expect(page.session.place?.windows?.record(page.id(0))?.cut ?? false).toBe(isCut);

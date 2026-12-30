@@ -68,7 +68,7 @@ impl InRows {
         inclusive: bool,
     ) -> Result<Self, Error> {
         let (container, laid) = filtered.over();
-        let inserted = laid.inserted();
+        let inserted = laid.inserted(&Cancel::new())?;
         let is_forward = direction == Direction::Forward;
         // The first new one behind the place, where the search starts, and what follows.
         let (border, search, follows) = match from {
@@ -133,11 +133,12 @@ impl InRows {
         let mut rows: Vec<Row> = Vec::new();
         let mut known = Known::default();
         let laid = Arc::clone(&self.laid);
+        let inserted = laid.inserted(cancel)?;
         // It moves on only when all has been read.
         let mut at = self.at;
         let end = loop {
             let new = self.news.get(at.new).copied();
-            let new = new.map(|(index, is_kept)| (&laid.inserted()[index], is_kept));
+            let new = new.map(|(index, is_kept)| (&inserted[index], is_kept));
             let record = self.found.get(at.file).copied();
             let is_end = self.end == End::End;
             if rows.len() == most {

@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
 use bigjson_core::container::Container;
-use bigjson_core::source::{DiskState, SourceFile, compare};
+use bigjson_core::source::{DiskState, ReadAt, SourceFile, compare};
 use notify::event::EventKindMask;
 use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode, Watcher as _};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
+use super::pending::{NoStep, STEP_PAUSE};
 use super::{File, Files, Shared, lock, to_core};
+use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileChange, FileChanged, ServerEvent};
 use crate::session::tab::Event;
 
@@ -35,6 +37,9 @@ pub(super) struct Disk {
     /// The state that the pages were told last, with `canSaveAs`. `None` as long
     /// as the file is the one that was opened.
     told: Option<(FileChange, bool)>,
+    /// A save has found other bytes in it, although its size and its time are the same. So no
+    /// look can find out that it is the same file again.
+    is_proven_changed: bool,
     /// Bytes were added that are not indexed yet.
     pub growth: Option<Growth>,
     look: Look,
@@ -63,9 +68,25 @@ impl Disk {
         Self {
             source,
             told: None,
+            is_proven_changed: false,
             growth: None,
             look: Look::Idle,
             is_marked: false,
+        }
+    }
+}
+
+/// Nobody else looks at a file as long as this is there.
+struct LookAlone<'a> {
+    files: &'a Files,
+    file: &'a Arc<File>,
+}
+
+impl Drop for LookAlone<'_> {
+    fn drop(&mut self) {
+        let look = std::mem::replace(&mut lock(&self.file.disk).look, Look::Idle);
+        if look == Look::RunningAndAgain {
+            self.files.check(self.file);
         }
     }
 }
@@ -250,6 +271,28 @@ impl File {
         lock(&self.disk).told == Some((FileChange::Changed, false))
     }
 
+    /// Whether the open handle does not read the bytes any more that were opened, wherever the
+    /// file is now, as far as was noticed: then no copy of it can be written.
+    pub(super) fn has_lost_its_bytes(&self) -> bool {
+        matches!(lock(&self.disk).told, Some((_, false)))
+    }
+
+    /// Whether it is another file on the disk now, or none, as far as was noticed.
+    pub(super) fn is_known_lost(&self) -> bool {
+        lock(&self.disk).told.is_some()
+    }
+
+    /// Whether what is added to the file goes on in its last line, which has no end. Also
+    /// `true` when nobody can tell. Blocks.
+    fn last_line_goes_on(&self) -> bool {
+        let source = Arc::clone(&lock(&self.disk).source);
+        let mut last = [0];
+        match source.identity().size.checked_sub(1) {
+            None => false,
+            Some(at) => !matches!(source.read_at(at, &mut last), Ok(1)) || last != *b"\n",
+        }
+    }
+
     /// `file.changed` for a file that is no longer the one that was opened. The
     /// caller holds the hub.
     pub(super) fn disk_event(&self) -> Option<Event> {
@@ -296,43 +339,97 @@ impl Files {
         });
     }
 
+    /// The same on this thread: when it returns, what is on the disk now is known and told.
+    /// Blocks.
+    pub(super) fn look_now(&self, file: &Arc<File>) {
+        let _alone = self.alone_at(file);
+        self.look(file);
+    }
+
+    /// A save has found that the file was changed in its place, although neither its size nor
+    /// its time says so. Blocks.
+    pub(super) fn has_changed(&self, file: &Arc<File>) {
+        let _alone = self.alone_at(file);
+        if !file.is_closed() {
+            lock(&file.disk).is_proven_changed = true;
+            self.tell_disk(file, FileChange::Changed);
+        }
+    }
+
+    /// Waits until nobody looks at a file. Until the result is dropped nobody else does.
+    fn alone_at<'a>(&'a self, file: &'a Arc<File>) -> LookAlone<'a> {
+        loop {
+            {
+                let mut disk = lock(&file.disk);
+                if disk.look == Look::Idle {
+                    disk.look = Look::Running;
+                    return LookAlone { files: self, file };
+                }
+            }
+            std::thread::sleep(STEP_PAUSE);
+        }
+    }
+
     /// Blocks.
     fn look(&self, file: &Arc<File>) {
-        if file.is_closed() || !file.is_started.load(Ordering::Acquire) {
-            return;
+        loop {
+            // A save gives the path another file, and until that is in the hub it would be a
+            // change of this one. From its last moment on a save holds the steps, and as long as
+            // it runs, nobody else needs them.
+            let no_step = file.is_saving().then(|| file.steps_of_save());
+            if file.is_closed() || !file.is_started.load(Ordering::Acquire) {
+                return;
+            }
+            let state = self.state_on_disk(file);
+            if no_step.is_none() && file.is_saving() {
+                // It has begun meanwhile, so nobody knows which file this was.
+                continue;
+            }
+            return match state {
+                Ok(DiskState::Same) => {
+                    {
+                        let mut disk = lock(&file.disk);
+                        if disk.is_proven_changed {
+                            return;
+                        }
+                        disk.told = None;
+                    }
+                    file.go_on_with_indexes();
+                }
+                Ok(DiskState::Grown(now)) => {
+                    if !self.grow(file, now, no_step) {
+                        self.tell_disk(file, FileChange::Changed);
+                    }
+                }
+                Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
+                Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
+                Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
+            };
         }
+    }
+
+    /// An error: the disk cannot be asked now, so nothing is known.
+    fn state_on_disk(&self, file: &File) -> Result<DiskState, Failure> {
         // A link can lie at the path now, and lead out of the roots.
         match self.shared.access.resolve(&file.path) {
             Ok(real) if real == file.path => {}
-            Ok(_) => return self.tell_disk(file, FileChange::Changed),
+            Ok(_) => return Ok(DiskState::Changed),
             Err(failure) => match failure.code {
-                ErrorCode::NotFound => return self.tell_disk(file, FileChange::Gone),
-                ErrorCode::OutsideRoot => return self.tell_disk(file, FileChange::Changed),
-                // The disk cannot be asked now, so nothing is known.
-                _ => return,
+                ErrorCode::NotFound => return Ok(DiskState::Gone),
+                ErrorCode::OutsideRoot => return Ok(DiskState::Changed),
+                _ => return Err(failure),
             },
         }
         let source = Arc::clone(&lock(&file.disk).source);
-        let state = {
-            let _still = self.shared.own_copy.hold(&file.path);
-            compare(&file.path, source.identity(), to_core(file.kind))
-        };
-        match state {
-            Ok(DiskState::Same) => {
-                lock(&file.disk).told = None;
-                file.go_on_with_indexes();
-            }
-            Ok(DiskState::Grown(now)) => self.grow(file, now),
-            Ok(DiskState::Changed) => self.tell_disk(file, FileChange::Changed),
-            Ok(DiskState::Gone) => self.tell_disk(file, FileChange::Gone),
-            Err(error) => tracing::warn!("{:?} cannot be compared: {error}", file.path),
-        }
+        let _still = self.shared.own_copy.hold(&file.path);
+        Ok(compare(&file.path, source.identity(), to_core(file.kind))?)
     }
 
     /// `file.changed` with `changed` or `gone`, once for each new state.
     fn tell_disk(&self, file: &File, what: FileChange) {
         let source = Arc::clone(&lock(&file.disk).source);
-        let can_save_as = source.is_intact().unwrap_or(false);
+        let is_proven = lock(&file.disk).is_proven_changed;
+        let can_save_as = !is_proven && source.is_intact().unwrap_or(false);
         {
             let _hub = self.hub();
             let now = Some((what, can_save_as));
@@ -362,9 +459,16 @@ impl Files {
     }
 
     /// Goes on with a file to which lines were added. The pages are told when
-    /// the new part is indexed.
-    pub(super) fn grow(&self, file: &File, now: SourceFile) {
-        let Some(lines) = &file.lines else { return };
+    /// the new part is indexed. `false`: the pending changes do not fit it any more, so it
+    /// counts as changed. That is so when they need the last line, and that had no end and goes
+    /// on now. `no_step`: from a caller who has the steps already. Blocks.
+    pub(super) fn grow(&self, file: &File, now: SourceFile, no_step: Option<NoStep<'_>>) -> bool {
+        let Some(lines) = &file.lines else {
+            return true;
+        };
+        // A step can be about just this line, and nobody has seen it yet.
+        let goes_on = file.last_line_goes_on();
+        let no_step = no_step.or_else(|| goes_on.then(|| file.steps_of_save()));
         let identity = now.identity().clone();
         let now = Arc::new(now);
         {
@@ -373,7 +477,10 @@ impl Files {
             let _hub = self.hub();
             // Its last state may be on its way into the session.
             if file.is_closed() {
-                return;
+                return true;
+            }
+            if goes_on && file.pending_now().overlay.needs_last_record() {
+                return false;
             }
             let before = lines.progress();
             lines.grow(now.clone(), identity);
@@ -385,11 +492,13 @@ impl Files {
                 records_before: before.done.then_some(before.records),
             });
         }
+        drop(no_step);
         file.grown.fetch_add(1, Ordering::AcqRel);
         file.go_on_with_indexes();
         // One that was too small can have become large enough.
         file.wake_indexes();
         file.root.job().start_index(self);
+        true
     }
 }
 
@@ -398,6 +507,8 @@ mod tests {
     use std::fs::OpenOptions;
     use std::io::Write;
     use std::time::{Instant, SystemTime};
+
+    use bigjson_core::cancel::Cancel;
 
     use super::*;
     use crate::browse::Access;
@@ -447,6 +558,89 @@ mod tests {
         wait_until("the look", PATIENCE, &|| !is_looked_at());
         assert_eq!(lock(&file.disk).told, None);
         assert_eq!(lock(&file.disk).source.identity().size, 4);
+        files.stop();
+    }
+
+    /// A step can be about the last line, and nobody has seen it yet. When that line has no
+    /// end, growth waits for the step.
+    #[test]
+    fn a_last_line_does_not_go_on_during_a_step() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n2").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let size = || lock(&file.disk).source.identity().size;
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        writer.write_all(b"3\n").expect("it is written");
+        let grown = |most: Duration| {
+            let until = Instant::now() + most;
+            while size() == 3 && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            size() == 5
+        };
+        {
+            let _step = file.steps_of_save();
+            files.check(&file);
+            assert!(
+                !grown(Duration::from_millis(300)),
+                "the step has lost its line"
+            );
+        }
+        assert!(grown(PATIENCE), "it does not go on after the step");
+        files.stop();
+    }
+
+    /// The look begins before the save, and is so slow that it finds the file of the save.
+    #[test]
+    fn a_slow_look_does_not_find_our_own_save() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&[], &folders).expect("no roots");
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        files.set_own_copy(&path, Place::default());
+        let file = files.open(&path, None).expect("it opens");
+        let mut saving = None;
+        let mut steps = None;
+        files.write_own_copy(&path, || {
+            files.check(&file);
+            // It waits for the end of this before it compares.
+            std::thread::sleep(Duration::from_millis(100));
+            let begun = file.begin_save(&Cancel::new()).expect("none runs");
+            saving = Some(begun.1);
+            steps = Some(file.steps_of_save());
+            let new = path.with_extension("new");
+            std::fs::write(&new, "the new file\n").expect("it is written");
+            std::fs::rename(&new, &path).expect("it takes the name");
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(lock(&file.disk).told, None);
+        // It is in the hub now.
+        file.is_closed.store(true, Ordering::Release);
+        drop((steps, saving));
+        let until = Instant::now() + PATIENCE;
+        while lock(&file.disk).look != Look::Idle {
+            assert!(Instant::now() < until, "the look does not end");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(lock(&file.disk).told, None);
         files.stop();
     }
 }

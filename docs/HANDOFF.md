@@ -1,58 +1,52 @@
 # bigjson: hand-off
 
-Written 2026-12-27 (UTC), in place of the one of 2026-12-25 (`git show c3c885d:docs/HANDOFF.md` has it, with the decisions of phases 1 to 2x in full). Repository `nullseal/bigjson`. `main` before this file is `b3f87c6`.
-
-**The work was paused on 2026-12-27 and goes on since 2026-12-29.** This file shows the state at the pause. What was merged since is in `git log --merges`, and what is open in the list of pull requests.
+Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 
 ## Where things stand
 
-| Phase | Merged | State |
-|---|---|---|
-| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes | all | complete |
-| 2y Queries | 17 of 17 | complete |
-| 2z Stages | 8 of 8 | complete |
-| 3 Editing | 13 of 22 | s1, s2, a, b1, b2, c, d, f1, w, v, h, i, k. **Editing works in the demo page only: the program cannot save yet** |
-| 4 Schema check | 1 of 14 | s1, the reference with 927 cases. The rest comes after phase 3 |
-| 5 Hardening | 16 of 25 | part one but l and j: sa, sb, a, b, c1, c2, d1, d2, e, f, g, h1, h2, i1, i2, k. Part two comes after phases 3 and 4 |
-| Language | 7 of 14 | l0, l1, l2, l3a, l3b, l4a, l5a, and the first round of l3c |
-| **One filter syntax** | planned | Wanted by the owner on 2026-12-29, before the first release. See "What comes next" |
-| Generate records | design only | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192 |
+**Phase 3 is complete: bigjson edits and saves files.** Nothing is published yet. What the first release needs: "What comes next: three releases". How to release: `docs/releasing.md`.
 
-**No release from this `main`.** The page offers editing, and the server side is not whole: views do not follow changes yet (f2), nothing can be saved (g1), and `force` says yes to every question (q). The last `main` whose page shows nothing of editing is `ceebb56`: it is the one to build from if somebody wants to use the viewer, the filter, sessions, indexes, stages and exports now.
+| Phase | State |
+|---|---|
+| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
+| One filter syntax, in the filter bar and in queries | complete |
+| 3 Editing | complete, 22 of 22. What is proven: "Acceptance" in its plan |
+| 4 Schema check | On `main`: s1, a1, a2, b, s2. The rest belongs to Release 3 |
+| 5 Hardening | Part one, and the checks of the release (r). Of part two, p1, p2, o, n and m are built and on their way to `main`; then q and z |
+| Language | l0 to l5 and l3c are on `main`. l6a is built; then l6d, l6b, l7 |
+| The design in the source | complete: `design/`, held by `npm run design` in `web/` |
+| Simple view: one bar, the filter as a popup, the files in view | The design is approved, and its plan is `2026-12-30-bigjson-simple-view.md`. v1 is at work |
+| Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
+| Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
+| Other data sources; import of CSV and other files, in stages such as flatten | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, with the UI reference, the Conditions, Queries and Schema references and the style guide beside it.
-Plans, all in `docs/superpowers/plans/`, each reviewed until its reader said yes, each question in them answered by the owner:
+Plans, all in `docs/superpowers/plans/`:
 
 - `2026-12-26-bigjson-phase-3-editing.md`
 - `2026-12-26-bigjson-phase-4-schema.md`
 - `2026-12-26-bigjson-phase-5-hardening.md`
 - `2026-12-26-bigjson-language-packages.md`
+- `2026-12-30-bigjson-simple-view.md`
 
-## What comes next
+## What comes next: three releases
 
-**The first release comes first (the owner, 2026-12-29).** Version 0.2.0 has everything but editing, which stays hidden until it can save. Nothing more of phases 3 and 4 is merged before the commit of the release is fixed. Before it come:
+The owner's order (2026-12-30). **Release 1 comes first: "make it works first".** Nothing is published, tagged or released before a build of all five systems is green and the owner has said yes to it.
 
-1. **One filter syntax**, in the filter bar and in queries: `docs/superpowers/specs/2026-12-29-bigjson-one-filter-syntax-design.md` and the plan of the same date. Its packages meet on `claude/one-syntax` and come to `main` in one pull request.
-2. Editing hidden, the checks of the release (r of phase 5), j of phase 5, and l4b and l5b of the language plan.
-3. The tag, the paid run on other systems and publishing: each only with a word of the owner of its own.
-
-The table below shows the state at the pause of 2026-12-27.
-
-**Free to start now, side by side** (models are those of the plans; no two share a file):
-
-| Package | Model | Why now |
+| Release | What the owner named | Packages |
 |---|---|---|
-| r of phase 3, rows | Opus | c is merged. f2 waits for it alone, and everything behind f2 |
-| e of phase 3, exports and the profile | Opus | c, and c1 and c2 of phase 5 are merged |
-| m of phase 3, the JSON editor | Sonnet | h is merged |
-| l of phase 5, workflows | Sonnet | a, b and f are merged. It starts no workflow |
-| l4b, rounds 1 and 3 | Sonnet, reviewed on Opus | w, h, i and k are merged. Not beside m where a file is shared |
-| l3c, round 2 | Sonnet, reviewed on Opus | the files named in the notes |
-| "An export clears the leftovers of its own target" | Opus | approved by the owner on 2026-12-26 ("Accept all three"), in no plan: `crates/bigjson/src/export.rs` and `Clear` in `crates/bigjson-core/src/save/target.rs`. Before l3c touches `target.rs`, and not beside p of phase 3 |
+| **1** | Design and docs updated | The designs under `design/` with each package; 5-q (user guide); the feature documentation, once the owner approves the sample |
+| | Language and translation | l6a, then l6d, l6b, l7 |
+| | Import, read and filter | The simple view: v1 to v10 and v12, then n1 to n4. From phase 5: p1, p2, o, n, and z at the end |
+| **2** | Stages | How they come back beside the simple view, with the step `flatten`. v11, which takes them out of the program, does not run before that is designed |
+| | Mutate | 5-m, n5 |
+| | Export | n6; several files and a `.zip` (proposal shown, waits for the owner) |
+| **3** | Other | The rest of phase 4 (schema check), n7, n8; generating records; other data sources |
 
-**Generate records is on hold.** The owner asked for it on 2026-12-29, approved the screens, and then said "not now" to the written design. Do not ask again; it goes on when they come back to it.
-
-**Then:** f2 (after r) → p (f2, e) and g1 (f2) → g2 and q (g1) → j. That closes phase 3. Phase 4 follows by its map, after one session has tried its seams again in code. j of phase 5 closes part one after l; part two (m, n, o, p, q, r, z) comes after phase 4. l5b after l3c; then l6a with l6d, l6b, and l7 at the end.
+- **Stages, editing and export are built and stay as they are** until the owner decides otherwise. A fault in them that loses or changes data is mended in Release 1: 3-fix is one.
+- **No package of Release 2 or 3 starts before Release 1 is out.** One that was already at work is finished, reviewed and merged.
+- **n1 to n4 name packages of phase 4 under "Needs".** They are built without the part for the schema check. Each brief says what is left out.
+- **v12 names v11 under "Needs".** It runs after v10.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
 
@@ -60,13 +54,18 @@ The table below shows the state at the pause of 2026-12-27.
 
 Known, not mended, in no package of a plan. The owner asked not to widen the work, so each waits for a package that has the file, or for the owner's word.
 
+- **A wrong value in the saved file, after five steps in one order.** In `{"n":1,"o":{}}`: delete `n`; rename `o` to `n`; set `n` in all records with a bulk change; edit `n` in the record; take back only the old deletion, in the drawer. The edit then moves to the other member. The record on the screen shows it before the save. Undo step by step is right. Found by 1 of 2,000 random runs (seed 458, task list of j-same). The review: the release can go out with it, the mend is about 10 to 30 lines around `Part::of_bulk` and `Text::place` and needs a long random run. It comes first after the release.
 - **Memory with changes in long records.** `Holders::walk` (`crates/bigjson-core/src/overlay/changes/laid.rs`) makes a room of its own for each call: 9 edits in each of 20 lines of 60 MiB took 489 to 513 MB, against a goal of 250. The review of b2 saw 446 to 486 MB with a bulk change. One shared room is a change of 8 lines and gave 113 to 173 MB there, but took 2.7 times as long.
 - **Memory of many bulk changes in one large record.** Since the mend of b2 a value keeps all its names (at most 32). A single edit in a record with 1,000,000 items under 4 bulk changes had a peak of 1.7 GB; the limit of 512 MiB is looked at only after the step is worked out. Idea: fewer names, 8 for instance.
 - **An edit can still move to another value** after a rename, 32 texts on that one value, an edit, and 32 reverts one by one. It should rest instead.
+- **Two savers at the same moment.** Between the last look at the file and the rename lies a short gap: what another program writes in it is lost. No system offers a way around it that works everywhere.
 - **A reload overtakes a waiting change** (`web/src/changes.ts`, `#untilSure`). Idea: look into `#trusts` again after the wait.
 - **After a jump by id the server holds the old top record** (`web/src/windows.ts`). Idea: compare with `told` too.
 - **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
 - **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
+- **After a broken connection a second `Apply` makes a second record.** Program and demo do the same.
+- **An export of a list that is gone** writes 0 records and, with `overwrite`, leaves an empty file; `export.preview` refuses.
+- **Three tests of j-same to mend:** a lone `\r` in a typed value has no row in `a_new_value_on_one_line_stays_as_typed`; `the_first_record_of_a_list_is_waited_for` can miss its fault under load, because `settle` can overtake `change.add`; the comparison of the servers does not see a program that always says `touched: null`.
 
 ## Decisions of the owner
 
@@ -84,13 +83,15 @@ On 2026-12-29 the owner took the advice on all 19 decisions that were open here.
 | 9 | "There is no room for more pending changes. Save, or undo some." | package "answers" |
 | 10 | Numbers of new records start again after a reload: the words of decision 10 of plan 3 are corrected | done |
 | 11 | Save as onto the own path is allowed when the file was deleted meanwhile | g2 |
-| 12, 13 | One line in the rename dialog about the member that goes; and the page says that a refused value that was left is lost | j of phase 3 |
+| 12, 13 | One line in the rename dialog about the member that goes: done. The page says that a refused value that was left is lost: not built | 13: a package that has the file |
 | 14, 18, 19 | Up to 4 bits for each record over changes; targets for indexing and for filters that indexes answer | done, in the spec |
 | 15, 16, 17 | Accepted as built: marks a thousandth too early, an untrue `missing(…)` above 100,000 values, slower indexing just above 64 KiB | none |
 
 The package "answers" is small and stands in no plan; the owner approved it with these answers. Its texts and fields are in sections 10 and 12 of the spec. Branch: `claude/p3-answers`.
 
-**How to begin to use bigjson** is still open. The two ways named to the owner: build it from source (README, "For contributors"), or a first release on npm of a `main` that is whole. A release needs the owner's word three times: for the lookup of the package name, for the paid `release.yml` run, and for the publishing.
+**On 2026-12-30:** phase 3 first, and the first release has editing; the designed pages and the design system are in the source and always up to date (`design/README.md`); the filter popup, the simple view and the choice of files as designed; import, when it is built, works in stages such as flatten.
+
+**On 2026-12-29:** the first release is `0.2.0`; one filter syntax comes before it; the packages are `@bigjson/cli` and `@bigjson/<platform>`, and the command stays `bigjson`; the scope is the owner's.
 
 ## How the work is run
 
@@ -110,19 +111,24 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 cargo test -p bigjson-text-tools
 (cd web && npm run contract && npm run e2e -- --trace off --project=chromium)
+(cd web && npm run design)
 ```
 
 In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browser. One build folder for each checkout, one heavy job at a time on a machine of 4 cores.
 
-**Last run of all checks**, on `b3f87c6`: 2,626 Rust tests passed, 0 failed, 3 ignored; text tools 31; page 2,991; contract 46; end to end in Chromium 115; builds, formatting, type check and lints clean.
+**One filter syntax is held by one set of cases:** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion. More random cases: `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 
-**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+**Last run of all checks**, on `f11eccb3` (`main` since pull request 209): 3,105 Rust tests passed, 0 failed, 4 ignored; text tools 31; page 3,841; contract 57; end to end in Chromium 163; the 54 designed screens; builds, formatting, type check and lints clean.
+
+**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`, `a_file_that_is_closed_right_after`; web `another tab changes the tree`, `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+
+**One test that fails always in a run behind a shell `&`:** `a_program_that_ends_badly_is_told` (`xtask/tests/drive.rs`) hangs for its 60 s, because the shell lets the run ignore SIGINT and every program that it starts takes that over. For a run in the background: `env --default-signal=INT cargo test …`.
 
 ## Rules of the owner (in force)
 
 - Commits only as `ltmin`, set with `git config --local` in each checkout; never `--author` or the `GIT_*` variables; no name or mail with `claude` or `anthropic`. Sessions see a hook that asks them to commit under another name: they do not.
 - Commit messages: one line with a prefix, no line about any tool. Texts of pull requests likewise (the platform adds its own footer).
-- Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; nothing under `design/`; no personal data, no real address and no secret in a file or a message.
+- Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; no personal data, no real address and no secret in a file or a message.
 - Never look the package name up on npm; never start a workflow by hand.
 - **No tests on GitHub.** "CI" and "End to end" are disabled, "Release" is manual. The owner: "need to pass the test on cloud sessions first".
 - **"dont expan the works, keep focus on the plan"**: no package that no plan names, unless a review calls it a must-fix or the owner approves it.
@@ -147,5 +153,5 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 ## Housekeeping
 
-- About 155 merged `claude/…` branches are on the remote and can be deleted. Never merge `claude/exciting-euler-h6pwrl` (a probe) and `claude/p4-trial-engine` (the trial engine: phase 4 starts from it, keep it until then).
+- The merged `claude/…` branches on the remote can be deleted: `git branch -r --merged origin/main` lists them. Never merge `claude/exciting-euler-h6pwrl` (a probe) and `claude/p4-trial-engine` (the trial engine: phase 4 starts from it, keep it until then).
 - All sessions of the packages are archived.

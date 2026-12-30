@@ -21,17 +21,17 @@ pub(super) struct Changed<'a> {
 
 impl<'a> Changed<'a> {
     /// `None`: nothing is touched, and nobody has to ask for each chunk.
-    pub(super) fn of(laid: &'a dyn Laid) -> Option<Self> {
+    pub(super) fn of(laid: &'a dyn Laid, cancel: &Cancel) -> Result<Option<Self>, Error> {
         if laid.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let new = laid.inserted();
+        let new = laid.inserted(cancel)?;
         let (first, others) = new.split_at(new.partition_point(|new| new.after.is_none()));
-        Some(Self {
+        Ok(Some(Self {
             laid,
             first,
             others,
-        })
+        }))
     }
 
     pub(super) fn first(&self) -> &'a [Inserted] {

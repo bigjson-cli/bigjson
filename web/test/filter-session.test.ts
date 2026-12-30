@@ -770,7 +770,7 @@ it('an export names the view', async () => {
   const { session, backend } = await show();
   await session.setFilter('n < 10');
   const { signal } = new AbortController();
-  const to = { format: 'jsonl', path: '/tmp/out.jsonl' } as const;
+  const to = { format: 'jsonl', path: '/out.jsonl' } as const;
   expect(await session.exportMatches(to, signal)).toMatchObject({ records: 10, path: to.path });
   expect(backend.requests('export')).toMatchObject([{ view: viewOf(session.place as Place), ...to }]);
   await expect(session.exportMatches(to, signal)).rejects.toMatchObject({ code: 'exists' });
@@ -788,7 +788,7 @@ it('a stopped export says how it ended', async () => {
   const step = new Stepper();
   const { session, backend } = await show(undefined, { filtering: { records: 1_000, step } });
   await session.setFilter('n < 10');
-  const path = '/tmp/out.jsonl';
+  const path = '/out.jsonl';
   const start = () => {
     const stop = new AbortController();
     return { stop, answer: session.exportMatches({ format: 'jsonl', path }, stop.signal) };
@@ -834,7 +834,6 @@ it('the strip stays folded', async () => {
       version: '',
       run: server.run,
       readOnly: true,
-      editing: true,
       roots: [],
       limits: {},
       files: [],

@@ -69,7 +69,13 @@ pub(super) fn of(text: &[u8], line_start: Option<&[u8]>) -> Style {
                 depth += 1;
                 before_child = true;
             }
-            b']' | b'}' => depth = depth.saturating_sub(1),
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                // Whatever stands behind the text is not a part of it.
+                if depth == 0 {
+                    break;
+                }
+            }
             b',' => before_child = true,
             _ => {}
         }

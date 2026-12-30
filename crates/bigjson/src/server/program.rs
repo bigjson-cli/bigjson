@@ -4,22 +4,46 @@
 use std::fmt::Display;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use bigjson_core::cond::STACK_BYTES;
-use bigjson_text::{Text, terminal};
+use bigjson_core::save::{Left, delete_unfinished};
+use bigjson_text::{Text, quitting, terminal};
 use tokio::runtime::{Builder, Runtime};
+use tokio::sync::oneshot;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use super::{Running, StartError, list_sessions, start};
 use crate::cli::Options;
+use crate::failure::Failure;
+use crate::files::{Changed, Loss};
 use crate::folders::Folders;
 
 /// How long the runtime waits for its threads at the end. One that hangs in a
 /// network drive does not hold up the program.
 pub(crate) const END_TIME_MAX: Duration = Duration::from_millis(200);
+
+/// An interrupt that comes so soon after a question is the one that was asked about: without
+/// a terminal the npm launcher passes on an interrupt that the program has got already.
+const SAME_INTERRUPT_MAX: Duration = Duration::from_millis(500);
+
+/// Files that a question in the terminal names. Of the others it says how many there are.
+const NAMES_MAX: usize = 10;
+
+/// How long the end waits for saves and exports that were stopped. What one of them has not
+/// finished then is deleted, so only the rename of a file needs more. On Windows nobody can
+/// delete a file that is being written.
+const WRITERS_TIME_MAX: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 1 });
+
+/// How long it waits for a file that is just getting its name. On a disk that hangs that
+/// never ends.
+const NAMING_TIME_MAX: Duration = Duration::from_secs(10);
+
+/// How long it waits for the last line. Nobody may read it.
+const SAY_TIME_MAX: Duration = Duration::from_millis(200);
 
 pub(super) fn run(mut options: Options) -> ExitCode {
     // Before anything else is done, and never a wait for somebody who types.
@@ -95,9 +119,8 @@ pub fn runtime() -> io::Result<Runtime> {
 
 async fn serve(options: Options, folders: Folders) -> ExitCode {
     // Listens before the first link is printed. From then on a signal never ends
-    // the program at once: without a terminal the npm launcher passes on an
-    // interrupt that the program has got already, and the second one must not
-    // cut off the clean end.
+    // the program by itself: the clean end must not be cut off, and pending changes
+    // are asked about first.
     let mut interrupted = match Interrupts::listen() {
         Ok(interrupts) => interrupts,
         Err(error) => return fail(&terminal::cannot_start(error)),
@@ -123,14 +146,179 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
         say_problem(&terminal::OPEN_TO_NETWORK);
     }
     announce(&running, opens_browser);
+    let speaker = Speaker::start();
+    let begun = Instant::now();
+    let mut ending = Ending::default();
     loop {
         tokio::select! {
-            () = interrupted.next() => break,
-            notice = running.notice() => complain(notice),
+            interrupt = interrupted.heard() => {
+                match ending.hear(interrupt, begun.elapsed(), running.changes_at_risk()) {
+                    Next::End => break,
+                    Next::GoOn => {}
+                    Next::Ask(question) => speaker.say(for_terminal(&question)),
+                }
+            }
+            notice = running.notice() => speaker.say(notice),
         }
     }
-    running.stop().await.iter().for_each(complain);
+    let told = end(running).await;
+    for failure in told {
+        speaker.say(failure.to_string());
+    }
+    speaker.end().await;
     ExitCode::SUCCESS
+}
+
+/// The end of the server, with no unfinished file left. For the program: this is about all
+/// files of the process. Gives what to say in the terminal.
+async fn end(running: Running) -> Vec<Failure> {
+    let told = running.stop_within(WRITERS_TIME_MAX).await;
+    after_naming(delete_unfinished, NAMING_TIME_MAX).await;
+    told
+}
+
+/// Waits for a file that is just getting its name. `look` deletes what is unfinished, and says
+/// what it has found.
+async fn after_naming(mut look: impl FnMut() -> Left, most: Duration) {
+    let until = Instant::now() + most;
+    while look() == Left::Finishing && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Prints about problems on a thread of its own. A terminal that takes nothing, or a pipe that
+/// nobody reads, must not keep the program from hearing the next interrupt.
+struct Speaker {
+    lines: mpsc::Sender<String>,
+    /// Ends when all of them are printed.
+    has_ended: oneshot::Receiver<()>,
+}
+
+impl Speaker {
+    fn start() -> Self {
+        let (lines, line) = mpsc::channel::<String>();
+        let (ends, has_ended) = oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            line.iter().for_each(complain);
+            drop(ends);
+        });
+        Self { lines, has_ended }
+    }
+
+    fn say(&self, line: String) {
+        // The thread ends only with this.
+        let _ = self.lines.send(line);
+    }
+
+    async fn end(self) {
+        drop(self.lines);
+        let _ = tokio::time::timeout(SAY_TIME_MAX, self.has_ended).await;
+    }
+}
+
+/// What asks the program to end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Interrupt {
+    /// Somebody at the keyboard: Ctrl+C, or Ctrl+\ on Linux and macOS.
+    Key,
+    /// The system, or a terminal that closes. Nobody is there to answer.
+    System,
+}
+
+/// What follows an interrupt.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    End,
+    GoOn,
+    Ask(Text),
+}
+
+/// When an interrupt ends the program (design spec, section 13). It knows no clock and no
+/// signal, so a test can turn both.
+#[derive(Default)]
+struct Ending {
+    /// The last question, and when it was asked.
+    asked: Option<(Duration, Loss)>,
+}
+
+impl Ending {
+    /// `now` is the time since any moment that is always the same, and `loss` what would be lost
+    /// now.
+    fn hear(&mut self, interrupt: Interrupt, now: Duration, loss: Loss) -> Next {
+        if interrupt == Interrupt::System || loss.is_nothing() {
+            return Next::End;
+        }
+        if let Some((at, known)) = &self.asked {
+            if now.saturating_sub(*at) <= SAME_INTERRUPT_MAX {
+                return Next::GoOn;
+            }
+            if known.covers(&loss) {
+                return Next::End;
+            }
+        }
+        let question = question_about(&loss);
+        self.asked = Some((now, loss));
+        Next::Ask(question)
+    }
+}
+
+/// What to say in the terminal before changes are lost.
+fn question_about(loss: &Loss) -> Text {
+    let facts = [
+        of_files(
+            &loss.saving,
+            |name| quitting::is_saved(name),
+            quitting::are_saved,
+        ),
+        of_files(
+            &loss.changed,
+            |name| quitting::has_changes(name),
+            quitting::have_changes,
+        ),
+    ];
+    let mut facts = facts.into_iter().flatten();
+    let (first, second) = (facts.next(), facts.next());
+    let (before, last) = match (first, second, loss.is_changing) {
+        (Some(first), None, false) => {
+            let how = if loss.saving.is_empty() {
+                &quitting::END_WITHOUT_SAVING
+            } else {
+                &quitting::STOP_SAVE_AND_END
+            };
+            return quitting::in_terminal(how, &first);
+        }
+        (None, ..) => {
+            return quitting::in_terminal(&quitting::END_WITHOUT_CHANGE, &quitting::CHANGE_RUNS);
+        }
+        (Some(first), Some(second), false) => (first, second),
+        (Some(first), None, true) => (first, quitting::A_CHANGE_RUNS.clone()),
+        (Some(first), Some(second), true) => (
+            quitting::listed(first, &second),
+            quitting::A_CHANGE_RUNS.clone(),
+        ),
+    };
+    let lost = quitting::and_last(before, &last);
+    quitting::in_terminal(&quitting::END_AND_LOSE_ALL, &lost)
+}
+
+/// `None` without files.
+fn of_files(
+    files: &[Changed],
+    one: impl Fn(&str) -> Text,
+    more: impl Fn(&Text) -> Text,
+) -> Option<Text> {
+    let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+    let (last, before) = names.split_last()?;
+    if before.is_empty() {
+        return Some(one(last));
+    }
+    let names = if names.len() > NAMES_MAX {
+        let others = (names.len() - NAMES_MAX) as u64;
+        quitting::names_and_more(names[..NAMES_MAX].join(", "), others)
+    } else {
+        quitting::names(before.join(", "), last)
+    };
+    Some(more(&names))
 }
 
 fn announce(running: &Running, opens_browser: bool) {
@@ -289,8 +477,13 @@ impl Interrupts {
         })
     }
 
-    #[cfg(unix)]
+    /// Any of them.
     pub(crate) async fn next(&mut self) {
+        self.heard().await;
+    }
+
+    #[cfg(unix)]
+    async fn heard(&mut self) -> Interrupt {
         let [interrupt, terminate, quit] = &mut self.signals;
         let hangup = async {
             match &mut self.hangup {
@@ -299,18 +492,21 @@ impl Interrupts {
             }
         };
         tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-            _ = quit.recv() => {}
-            _ = hangup => {}
+            // When both have come, nobody is there to answer.
+            biased;
+            _ = terminate.recv() => Interrupt::System,
+            _ = hangup => Interrupt::System,
+            _ = interrupt.recv() => Interrupt::Key,
+            _ = quit.recv() => Interrupt::Key,
         }
     }
 
     #[cfg(windows)]
-    pub(crate) async fn next(&mut self) {
+    async fn heard(&mut self) -> Interrupt {
         tokio::select! {
-            _ = self.ctrl_c.recv() => {}
-            _ = self.ctrl_break.recv() => {}
+            biased;
+            _ = self.ctrl_break.recv() => Interrupt::System,
+            _ = self.ctrl_c.recv() => Interrupt::Key,
         }
     }
 }
@@ -326,8 +522,16 @@ fn ignores_hangup(facts: &str) -> bool {
 #[cfg(test)]
 pub(super) mod tests {
     use std::hint::black_box;
+    use std::sync::Arc;
+
+    use bigjson_core::cancel::Cancel;
+    use bigjson_core::save::{SaveStep, SaveWatch};
+    use clap::Parser;
 
     use super::*;
+    use crate::files::pending::pretend;
+    use crate::protocol::FileId;
+    use crate::server::testing::{Gate, Hooks};
 
     /// Calls itself until so much of the stack is in use. More than a thread has
     /// that nobody asked for. A stack that is too small ends the test program.
@@ -342,6 +546,293 @@ pub(super) mod tests {
         }
         // The frame is needed after the call, so it stays.
         use_the_stack(Some(from)).max(usize::from(frame[0]))
+    }
+
+    fn files(names: &[&str]) -> Vec<Changed> {
+        let file = |(id, name): (u64, &&str)| Changed {
+            id: FileId(id),
+            rev: 1,
+            is_changed: true,
+            name: (*name).to_owned(),
+        };
+        (1..).zip(names).map(file).collect()
+    }
+
+    fn changed(names: &[&str]) -> Loss {
+        Loss {
+            changed: files(names),
+            ..Loss::default()
+        }
+    }
+
+    fn at(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
+    }
+
+    /// What is asked, without the signs that a terminal would act on.
+    fn asked(next: &Next) -> String {
+        match next {
+            Next::Ask(question) => printable(&for_terminal(question)),
+            other => panic!("nothing is asked: {other:?}"),
+        }
+    }
+
+    const KEY: Interrupt = Interrupt::Key;
+
+    #[test]
+    fn without_changes_one_interrupt_ends() {
+        let mut ending = Ending::default();
+        assert_eq!(ending.hear(KEY, at(0), Loss::default()), Next::End);
+    }
+
+    #[test]
+    fn the_second_interrupt_ends() {
+        let mut ending = Ending::default();
+        let question = asked(&ending.hear(KEY, at(7), changed(&["a.jsonl"])));
+        assert_eq!(
+            question,
+            "a.jsonl has pending changes. Press Ctrl+C again to end bigjson without saving them."
+        );
+        assert_eq!(
+            ending.hear(KEY, at(9_000), changed(&["a.jsonl"])),
+            Next::End
+        );
+    }
+
+    #[test]
+    fn one_interrupt_that_comes_twice_is_one() {
+        let mut ending = Ending::default();
+        asked(&ending.hear(KEY, at(1_000), changed(&["a.jsonl"])));
+        // None of them makes the pause longer.
+        for now in [1_000, 1_250, 1_500] {
+            let next = ending.hear(KEY, at(now), changed(&["a.jsonl"]));
+            assert_eq!(next, Next::GoOn, "{now}");
+        }
+        assert_eq!(
+            ending.hear(KEY, at(1_501), changed(&["a.jsonl"])),
+            Next::End
+        );
+    }
+
+    #[test]
+    fn after_the_changes_are_gone_one_is_enough() {
+        for now in [1, 5_000] {
+            let mut ending = Ending::default();
+            asked(&ending.hear(KEY, at(0), changed(&["a.jsonl"])));
+            assert_eq!(ending.hear(KEY, at(now), Loss::default()), Next::End);
+        }
+    }
+
+    /// Of something else there is a new question, with a pause of its own.
+    #[test]
+    fn a_yes_is_for_the_question_that_was_asked() {
+        let more = |rev| {
+            let mut loss = changed(&["a.jsonl"]);
+            loss.changed[0].rev = rev;
+            loss
+        };
+        let saving = Loss {
+            saving: files(&["a.jsonl"]),
+            ..Loss::default()
+        };
+        let on_its_way = Loss {
+            is_changing: true,
+            ..more(1)
+        };
+        for other in [more(2), changed(&["a.jsonl", "b"]), saving, on_its_way] {
+            let mut ending = Ending::default();
+            asked(&ending.hear(KEY, at(0), more(1)));
+            assert_eq!(ending.hear(KEY, at(500), other.clone()), Next::GoOn);
+            asked(&ending.hear(KEY, at(501), other.clone()));
+            assert_eq!(ending.hear(KEY, at(1_001), other.clone()), Next::GoOn);
+            assert_eq!(ending.hear(KEY, at(1_002), other), Next::End);
+        }
+    }
+
+    #[test]
+    fn a_system_that_asks_is_obeyed() {
+        let mut ending = Ending::default();
+        let system = Interrupt::System;
+        assert_eq!(ending.hear(system, at(0), changed(&["a"])), Next::End);
+        asked(&ending.hear(KEY, at(0), changed(&["a"])));
+        assert_eq!(ending.hear(system, at(1), changed(&["a", "b"])), Next::End);
+    }
+
+    /// A rename that hangs cannot be brought about here, so its end is told.
+    #[test]
+    fn a_file_that_gets_its_name_is_waited_for() {
+        let runtime = runtime().expect("a runtime");
+        let mut left = vec![Left::Finished, Left::Finishing, Left::Finishing];
+        let look = || left.pop().expect("nobody looks after the end");
+        runtime.block_on(after_naming(look, Duration::from_secs(20)));
+        assert!(left.is_empty(), "nobody has waited");
+        // And not for ever.
+        let ended = async {
+            let hangs = after_naming(|| Left::Finishing, Duration::from_millis(20));
+            tokio::time::timeout(Duration::from_secs(20), hangs).await
+        };
+        assert!(runtime.block_on(ended).is_ok());
+    }
+
+    /// Holds a save as a disk that does not answer.
+    struct Hangs(SaveStep, Gate);
+
+    impl SaveWatch for Hangs {
+        fn before(&self, step: SaveStep) -> io::Result<()> {
+            if step == self.0 {
+                self.1.wait(&Cancel::new());
+            }
+            Ok(())
+        }
+    }
+
+    /// Also when the test fails: the runtime waits for the thread.
+    struct OpenAtEnd(Gate);
+
+    impl Drop for OpenAtEnd {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    /// The program does not wait for such a disk, and leaves nothing on it. In a process of its
+    /// own: the others have unfinished files too.
+    #[test]
+    fn what_a_slow_disk_holds_is_deleted() {
+        const OWN_PROCESS: &str = "BIGJSON_TEST_NO_FILE_IS_LEFT";
+        if std::env::var_os(OWN_PROCESS).is_none() {
+            let name = "server::program::tests::what_a_slow_disk_holds_is_deleted";
+            let program = std::env::current_exe().expect("this program");
+            let run = std::process::Command::new(program)
+                .args(["--exact", name])
+                .env(OWN_PROCESS, "1")
+                .output()
+                .expect("it starts");
+            let said = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        // Before the last one nobody can stop a save any more.
+        for step in [SaveStep::Sync, SaveStep::Rename] {
+            ends_while_a_save_hangs(step);
+        }
+    }
+
+    fn ends_while_a_save_hangs(step: SaveStep) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let start = folder.path().join("files");
+        std::fs::create_dir(&start).expect("a folder");
+        let path = start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("a file");
+        let files_there = || std::fs::read_dir(&start).expect("the folder").count();
+        let gate = Gate::new();
+        let hooks = Hooks {
+            save_watch: Some(Arc::new(Hangs(step, gate.clone()))),
+            ..Hooks::default()
+        };
+        let arguments = ["bigjson", "--port", "0", "a.jsonl"];
+        let options = Options::try_parse_from(arguments).expect("the options are right");
+        let folders = Folders::under(&folder.path().join("data"), &start);
+        let runtime = runtime().expect("a runtime");
+        let _open = OpenAtEnd(gate.clone());
+        let running = runtime.block_on(super::super::start_with(options, folders, hooks));
+        let running = running.expect("it starts");
+        let app = Arc::clone(&running.app);
+        let id = app.files.list()[0].id;
+        pretend(&app.files.get(id).expect("it is open"), 1, 1);
+        let work = app.work.clone();
+        let saves = Arc::clone(&work.saves);
+        runtime.spawn(async move {
+            let save = move || {
+                let cancel = Cancel::new();
+                app.files.save_file(id, false, || (), |_| (), &cancel);
+            };
+            work.run(&saves, save).await
+        });
+        let until = Instant::now() + Duration::from_secs(20);
+        while gate.waiting() == 0 {
+            assert!(Instant::now() < until, "the save does not begin");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(running.changes_at_risk().saving.len() == 1 && files_there() == 2);
+        runtime.block_on(end(running));
+        // It still hangs there.
+        assert_eq!((gate.waiting(), files_there()), (1, 1));
+        assert_eq!(std::fs::read(&path).expect("a file"), b"1\n");
+    }
+
+    #[test]
+    fn many_and_odd_names() {
+        let names: Vec<String> = (1..=12).map(|name| name.to_string()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let question = |loss: &Loss| {
+            let next = Next::Ask(question_about(loss));
+            let question = asked(&next);
+            assert!(!question.contains(char::is_control));
+            question
+        };
+        let how = "Press Ctrl+C again to end bigjson without saving them.";
+        for (count, begins) in [
+            (2, "1 and 2"),
+            (3, "1, 2 and 3"),
+            (10, "1, 2, 3, 4, 5, 6, 7, 8, 9 and 10"),
+            (11, "1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 1 more"),
+            (12, "1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more"),
+        ] {
+            assert_eq!(
+                question(&changed(&names[..count])),
+                format!("{begins} have pending changes. {how}")
+            );
+        }
+        let odd = question(&changed(&["a\nb", "c\u{202e}d", "e\u{1b}[2Jf"]));
+        assert_eq!(
+            odd,
+            format!("a\u{fffd}b, c\u{fffd}d and e\u{fffd}[2Jf have pending changes. {how}")
+        );
+        // Several things at once.
+        let stop = "Press Ctrl+C again to stop the save and end bigjson.";
+        let all = "Press Ctrl+C again to end bigjson and lose all of it.";
+        let loss = |saving: &[&str], names: &[&str], is_changing| Loss {
+            saving: files(saving),
+            is_changing,
+            ..changed(names)
+        };
+        let mut unchanged = loss(&["a", "b"], &[], false);
+        for file in &mut unchanged.saving {
+            file.is_changed = false;
+        }
+        for (loss, expected) in [
+            (unchanged, format!("a and b are being saved. {stop}")),
+            (
+                loss(&["a"], &[], false),
+                format!("a is being saved. {stop}"),
+            ),
+            (
+                loss(&["a", "b"], &[], false),
+                format!("a and b are being saved. {stop}"),
+            ),
+            (
+                loss(&["a"], &["b"], false),
+                format!("a is being saved, and b has pending changes. {all}"),
+            ),
+            (
+                loss(&[], &["b"], true),
+                format!("b has pending changes, and a change is being made. {all}"),
+            ),
+            (
+                loss(&["a"], &["b", "c"], true),
+                format!(
+                    "a is being saved, b and c have pending changes, and a change is being made. \
+                     {all}"
+                ),
+            ),
+            (
+                loss(&[], &[], true),
+                "A change is being made. Press Ctrl+C again to end bigjson without it.".to_owned(),
+            ),
+        ] {
+            assert_eq!(question(&loss), expected);
+        }
     }
 
     /// What the generator writes for `{name:apart}`. No message has such a place yet.

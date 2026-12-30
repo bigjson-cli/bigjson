@@ -166,6 +166,12 @@ impl SourceFile {
         Ok(Self { file, identity })
     }
 
+    /// The file has another name now than the one by which it was opened. One with a temporary
+    /// name of ours is kept from being cleared away, as if it was opened by that.
+    pub(crate) fn has_name(&self, path: &Path) {
+        save::keep(&self.file, path);
+    }
+
     /// The identity taken by [`open`](Self::open). It is not read again.
     #[must_use]
     pub fn identity(&self) -> &Identity {

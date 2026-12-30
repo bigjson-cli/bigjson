@@ -35,6 +35,9 @@ pub(crate) struct Watch<'c> {
     /// With a limit: the units that may follow those in `left`.
     kept_back: Cell<Option<u64>>,
     is_spent: Cell<bool>,
+    /// So many bytes of a text count at most. More make no difference to the signal, which
+    /// is asked for each chunk anyway.
+    counted_max: usize,
 }
 
 impl<'c> Watch<'c> {
@@ -44,21 +47,24 @@ impl<'c> Watch<'c> {
             left: Cell::new(UNITS),
             kept_back: Cell::new(None),
             is_spent: Cell::new(false),
+            counted_max: CHUNK_BYTES as usize,
         }
     }
 
     /// As [`new`](Self::new), and after so many units it says "stop" for good, as if
-    /// the signal were set. Work that has more units than are left is not begun.
-    #[allow(dead_code, reason = "queries need it")]
+    /// the signal were set. Work that has more units than are left is not begun. A text
+    /// counts with its whole length here.
     pub(crate) fn limited(cancel: &'c Cancel, units: u64) -> Self {
-        let watch = Self::new(cancel);
+        let watch = Self {
+            counted_max: usize::MAX,
+            ..Self::new(cancel)
+        };
         watch.share_out(units);
         watch
     }
 
     /// Whether the units are used up: whether it has said "stop" because of them. Tells
     /// a limit from a signal.
-    #[allow(dead_code, reason = "queries need it")]
     pub(crate) fn is_spent(&self) -> bool {
         self.is_spent.get()
     }
@@ -91,7 +97,7 @@ impl<'c> Watch<'c> {
     /// other operation, and says whether to do it.
     #[inline]
     pub(crate) fn scans(&self, text: &[u8]) -> bool {
-        self.go_on(text.len().min(CHUNK_BYTES as usize) / UNIT_BYTES + 1)
+        self.go_on(text.len().min(self.counted_max) / UNIT_BYTES + 1)
     }
 
     #[cold]
@@ -118,6 +124,17 @@ impl<'c> Watch<'c> {
         self.is_spent.set(rest.is_none());
         self.share_out(rest.unwrap_or(0));
         rest.is_some()
+    }
+}
+
+impl Watch<'_> {
+    /// How many units are left before a limit: 0 when they are spent, and `u64::MAX` when
+    /// there is no limit.
+    pub(crate) fn units_left(&self) -> u64 {
+        match self.kept_back.get() {
+            Some(kept_back) => self.left.get() as u64 + kept_back,
+            None => u64::MAX,
+        }
     }
 }
 
@@ -182,6 +199,17 @@ mod tests {
         assert!(!watch.is_spent() && !plain.is_spent());
     }
 
+    #[test]
+    fn a_long_text_counts_in_full_within_a_limit() {
+        let cancel = Cancel::new();
+        let chunks = 16;
+        let long = vec![b' '; chunks * CHUNK_BYTES as usize];
+        let units = chunks * UNITS + 1;
+        assert!(!Watch::limited(&cancel, units as u64 - 1).scans(&long));
+        let watch = Watch::limited(&cancel, units as u64);
+        assert!(watch.scans(&long) && !watch.go_on(1));
+    }
+
     /// The same through what a condition does.
     #[test]
     fn a_comparison_without_units_says_no() {
@@ -191,5 +219,28 @@ mod tests {
         assert!(super::super::equal(&text("a"), &text("a"), &watch));
         assert!(!super::super::equal(&text("a"), &text("a"), &watch));
         assert!(watch.is_spent());
+    }
+
+    #[test]
+    fn it_tells_how_much_is_left() {
+        let cancel = Cancel::new();
+        let units = 3 * UNITS as u64 + 5;
+        let watch = Watch::limited(&cancel, units);
+        assert_eq!(watch.units_left(), units);
+        for done in 1..=units {
+            assert!(watch.go_on(1));
+            assert_eq!(watch.units_left(), units - done);
+        }
+        assert!(!watch.go_on(1) && watch.is_spent());
+        assert_eq!(watch.units_left(), 0);
+
+        // Work that did not fit takes all that was left with it.
+        let watch = Watch::limited(&cancel, units);
+        assert!(!watch.go_on(units as usize + 1));
+        assert_eq!(watch.units_left(), 0);
+
+        let plain = Watch::new(&cancel);
+        assert!(plain.go_on(7));
+        assert_eq!(plain.units_left(), u64::MAX);
     }
 }

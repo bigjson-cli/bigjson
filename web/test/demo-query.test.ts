@@ -16,9 +16,10 @@ interface Case {
 }
 
 const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
-const cases = (JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as Case[]).filter(
-  ({ preview }) => preview,
-);
+const all = JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as Case[];
+const cases = all.filter(({ preview }) => preview);
+/** The first case that came with one filter syntax: all behind it are of it. */
+const NEWEST_BEGIN = 'any(items, owner == $record.user)';
 
 /** The text as record 1 of a list. */
 function recordOf(raw: string): Tested {
@@ -39,12 +40,32 @@ function resultOf({ condition, record }: Case): boolean | 'error' {
   }
 }
 
-it('there are 257 of them', () => {
-  expect(cases).toHaveLength(257);
+it('there are 294 of them', () => {
+  expect(cases).toHaveLength(294);
 });
 
 describe('the cases that the preview passes', () => {
   it.each(cases.map((one) => [`${one.condition} — ${one.note}`, one] as const))('%s', (_, one) => {
+    expect(resultOf(one)).toBe(one.expect);
+  });
+});
+
+/** The cases of one filter syntax, which the preview cannot run. */
+const newer = all.slice(all.findIndex(({ condition }) => condition === NEWEST_BEGIN));
+/** The demo keeps the parsed values, so it writes `1.0` as `1` (difference 17 in `query.ts`). */
+const WRITTEN_ANEW = ['text(n) == "1.0"', 'text(l) == "[1.0,{\\"a\\":2}]"'];
+/** As the other cases that rest on a product rule, with the differences 6 and on of `query.ts`. */
+const OF_THE_PROGRAM = ['sum(n, .) == 9007199254740992'];
+
+describe('the cases of one filter syntax', () => {
+  const run = newer.filter(({ condition }) => ![...WRITTEN_ANEW, ...OF_THE_PROGRAM].includes(condition));
+
+  it('are most of those behind the first of them', () => {
+    expect(newer.length - run.length).toBe(WRITTEN_ANEW.length + OF_THE_PROGRAM.length);
+    expect(run.length).toBeGreaterThan(150);
+  });
+
+  it.each(run.map((one) => [`${one.condition} — ${one.note}`, one] as const))('%s', (_, one) => {
     expect(resultOf(one)).toBe(one.expect);
   });
 });
@@ -107,11 +128,11 @@ it('a record that is too large to test', () => {
 
 it('the texts to mark', () => {
   const { highlights } = compile(
-    'not "a" or m matches /b+/gi or m contains "c" or m icontains "D" or /e/ or m startswith "f" or l == "g"',
+    'not "a" or m matches /b+/i or m contains "c" or m icontains "D" or /e/ or m startswith "f" or l == "g"',
   );
   expect(highlights).toEqual([
     { kind: 'text', text: 'a', ignoreCase: false },
-    { kind: 'pattern', pattern: 'b+', flags: 'gi' },
+    { kind: 'pattern', pattern: 'b+', flags: 'i' },
     { kind: 'text', text: 'c', ignoreCase: false },
     { kind: 'text', text: 'D', ignoreCase: true },
     { kind: 'pattern', pattern: 'e', flags: '' },

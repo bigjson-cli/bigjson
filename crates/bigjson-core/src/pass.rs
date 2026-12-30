@@ -20,6 +20,7 @@
 //! | `state` | All that the threads share, behind one lock, and which work comes next |
 //! | `chunk` | The work of a thread: a chunk, or what differs in chunks that were counted |
 //! | `board` | What was found in a chunk, while it is made and as it is kept |
+//! | `notes` | What a test notes beside its verdicts, and how many records have it |
 //! | `new` | The records that are not in the file |
 //! | `past` | What a pass still needs of earlier moments |
 //! | `matches`, `density` | Which records of a chunk match, and where they lie |
@@ -32,6 +33,7 @@ mod chunk;
 mod density;
 mod matches;
 mod new;
+mod notes;
 mod past;
 #[cfg(test)]
 pub(crate) mod property_tests;
@@ -61,6 +63,7 @@ use crate::truth::Truth;
 
 pub(crate) use self::chunk::{PICKED_MAX, has_bit, ones, read_into, read_record};
 pub(crate) use self::matches::Matches;
+pub use self::notes::Notes;
 pub use self::search::{InOrder, Search};
 
 /// Nobody tells a pass that the index of its container has moved, so a thread
@@ -76,7 +79,7 @@ const CONTAINER_CHECK_INTERVAL: Duration = Duration::from_millis(20);
 /// thread in [`Passes::work`] that was about to.
 pub type News = Arc<dyn Fn() + Send + Sync>;
 
-/// What a pass asks about each record: a condition now, a schema check in phase 4.
+/// What a pass asks about each record: a condition, or whether it fits a schema.
 /// The caller makes it; `pass` does not know what it looks for.
 ///
 /// The same record always gets the same answer. The pass believes the test: it
@@ -91,9 +94,24 @@ pub trait RecordTest: Send + Sync {
     /// pass.
     fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error>;
 
+    /// The same, for a pass: the test can note more about the record than its verdict. The
+    /// same record always gets the same notes, too.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`test`](Self::test).
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        _notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        self.test(record, cancel)
+    }
+
     /// Whether a record with this text surely does not match, found without
     /// reading it as JSON. `false` says nothing. After `true` the record is not
-    /// tested, and it is no match.
+    /// tested, it is no match, and nothing is noted about it.
     fn cannot_match(&self, _text: &[u8]) -> bool {
         false
     }
@@ -105,7 +123,8 @@ pub trait RecordTest: Send + Sync {
 
     /// Does a whole chunk in its own way, for example from an index. `None`: the
     /// pass reads the records of the chunk and tests each. What is said here must be
-    /// what [`test`](Self::test) would say.
+    /// what [`test`](Self::test) would say. A record about which there is something to note
+    /// is one of those that the answer leaves [`open`](Answered::open).
     ///
     /// It is asked for each chunk, on the threads in [`Passes::work`], in any order,
     /// and again when the chunk has other records after the file has grown. It may
@@ -545,27 +564,35 @@ impl Filtered {
 
     /// What is known so far, of the records as they look now: `total`, `checked` and
     /// `matched` count the new ones too, and not those that are marked deleted.
+    ///
+    /// It reads nothing. So `total` can be missing until a thread has read the record around
+    /// the container ([`Laid::is_known`]).
     pub fn count(&self) -> Count {
         let asked = guarded(|| {
             let extent = self.container.extent().span;
-            let (new, deleted) = (self.laid.inserted().len() as u64, self.laid.deleted());
-            (extent, self.container.progress(), new, deleted)
+            // Whoever asks can hold a lock, so nothing is read. The pass finds it out.
+            let known = self.laid.is_known().then(|| {
+                let new = self.laid.inserted(&Cancel::new()).ok()?;
+                Some((new.len() as u64, self.laid.deleted()))
+            });
+            (extent, self.container.progress(), known.flatten())
         });
         self.with(|pass| {
-            let (extent, progress, inserted, deleted) = asked.unwrap_or_else(|| {
+            let (extent, progress, known) = asked.unwrap_or_else(|| {
                 pass.fault();
-                (Span::new(0, 0), Progress::default(), 0, 0)
+                (Span::new(0, 0), Progress::default(), None)
             });
             pass.refresh(&*self.container);
-            let tally = pass.tally;
+            let tally = &pass.tally;
             let done = pass.is_done();
             let new = pass.new_records().map(|new| &**new);
             let of_new = |number: fn(&New) -> u64| new.map_or(0, number);
             let checked = tally.checked + of_new(New::count);
-            let total = if progress.done {
-                Some(progress.records.saturating_sub(deleted) + inserted)
-            } else {
-                done.then_some(checked)
+            let total = match known {
+                Some((inserted, deleted)) if progress.done => {
+                    Some(progress.records.saturating_sub(deleted) + inserted)
+                }
+                _ => done.then_some(checked),
             };
             // File sizes are below 2^53, so this is exact.
             let part = |bytes: u64| (bytes as f64 / extent.len().max(1) as f64).min(1.0);
@@ -586,6 +613,7 @@ impl Filtered {
                 share,
                 done,
                 too_large: tally.too_large + of_new(|new| new.too_large),
+                large: tally.large + of_new(|new| new.large),
                 broken: tally.broken + of_new(|new| new.broken),
                 elapsed: pass.worked(),
                 density: draw(
@@ -593,6 +621,7 @@ impl Filtered {
                     extent,
                 ),
                 from_index: part(tally.answered),
+                kinds: pass.kinds(),
             }
         })
     }
@@ -706,9 +735,10 @@ impl Filtered {
     }
 
     /// What the pass has found out about a chunk. `None` when it has not tested it, when
-    /// the chunk has other records by now, and when a record in it was too large to test:
-    /// nobody knows then which one. Also `None` when the pass has failed, and when a change
-    /// is not looked at yet. The matches are the records that count, as they look now.
+    /// the chunk has other records by now, and when a record in it was too large to test or
+    /// not tested to its end: nobody knows then which one. Also `None` when the pass has
+    /// failed, and when a change is not looked at yet. The matches are the records that count,
+    /// as they look now.
     #[must_use]
     pub fn tested(&self, chunk: &Chunk) -> Option<TestedChunk> {
         let (records, matches) = self.with(|pass| pass.tested(chunk, &*self.container))?;
@@ -783,8 +813,11 @@ pub struct Count {
     pub done: bool,
     /// Records above
     /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) with an
-    /// unknown result.
+    /// unknown result, and those that the test has [not tested](Notes::is_not_tested) to
+    /// their end.
     pub too_large: u64,
+    /// Of those that match, the records above that size.
+    pub large: u64,
     /// Matches that are broken records. One above that size is not read, so it
     /// does not count here. An export does read it, so this is no upper bound for
     /// what [`export`](crate::save::export) leaves out of a JSON array.
@@ -798,4 +831,7 @@ pub struct Count {
     /// The part of the container's bytes that [`RecordTest::whole_chunk`] answered,
     /// from 0 to 1. A chunk counts also when the test left records of it open.
     pub from_index: f64,
+    /// How many of the records have each kind that the test has [noted](Notes::add_kind),
+    /// going up by the number of the kind. None has 0. Empty for a test that notes none.
+    pub kinds: Vec<(u32, u64)>,
 }

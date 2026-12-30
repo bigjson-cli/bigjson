@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DemoServer, DemoTab } from '../src/demo/server.ts';
 import { createDemoTransport } from '../src/demo/transport.ts';
 import type { RequestMessage } from '../src/protocol/index.ts';
+import * as terminal from '../src/texts/terminal.ts';
 import type { ConnectionState, ServerMessage, Transport } from '../src/transport.ts';
 import { connect, settle } from './connect.ts';
 
@@ -63,11 +64,11 @@ describe('answers', () => {
 });
 
 describe('failed requests', () => {
-  it('an `op` without a handler gets the error `internal`, which names it', async () => {
+  it('an `op` without a handler gets the error `internal`, as in the program', async () => {
     const { ask, lastId } = connect();
     const error = await ask('schema.infer', { file: 1, container: [] }).catch((event) => event);
     expect(error).toMatchObject({ ev: 'error', re: lastId(), code: 'internal' });
-    expect(error.message).toContain('`schema.infer`');
+    expect(error.message).toBe(terminal.notYet);
   });
 
   it.each([

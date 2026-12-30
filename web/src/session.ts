@@ -316,11 +316,16 @@ export class Session {
       else if (place) this.stages.take(place, stages);
     });
     client.on('changes.updated', (event) => this.changes.take(event));
-    client.on('save.progress', (event) => this.changes.progress(event));
+    client.on('save.progress', (event) => {
+      const saved = this.#fileOf(event.file);
+      // Before its new name is told.
+      if (saved) saved.nameAtSave = saved.info.name;
+      this.changes.progress(event);
+    });
     client.on('save.late', ({ file }) => {
       const late = this.#fileOf(file);
       if (!late) return;
-      late.isLate = true;
+      late.late = late.nameAtSave ?? late.info.name;
       this.emit('changes');
     });
     client.on('index.progress', (event) => this.#indexed(event));
@@ -402,6 +407,9 @@ export class Session {
           // Lines are counted while they are written. A document is indexed again, and until then
           // a list in it that the server does not find is not gone.
           this.#reloaded(file, info.kind === 'json' ? { ...info, records: null } : info);
+          // The session has forgotten which records stood at the top. Here they look the same when
+          // no id has changed, so it would never be told again.
+          this.#saveSoon();
         }),
       restart: (file) =>
         this.#act(() => {
@@ -486,11 +494,11 @@ export class Session {
   }
 
   /**
-   * Whether the page offers editing: the server does, and bigjson was not started with
-   * `--read-only`. All that changes records asks this; what writes a file asks `readOnly`.
+   * Whether the page offers editing: not with `--read-only`, and not before the server has
+   * said that. All that changes records asks this; what writes a file asks `readOnly`.
    */
   get canEdit(): boolean {
-    return (this.client.hello?.editing ?? false) && !this.readOnly;
+    return this.client.hello !== null && !this.readOnly;
   }
   get isStripFolded(): boolean {
     return this.#isStripFolded;
@@ -733,6 +741,7 @@ export class Session {
   #reloaded(file: TabFile, info: OpenFile): void {
     for (const place of file.places) this.#drop(place);
     file.take(info, this.#depth);
+    file.readings += 1;
     file.disk = null;
     this.#forgetLate(file);
     this.#forgetChange(file);
@@ -743,8 +752,8 @@ export class Session {
 
   /** The file is another one than that to which somebody has written too late. */
   #forgetLate(file: TabFile): void {
-    if (!file.isLate) return;
-    file.isLate = false;
+    if (file.late === null) return;
+    file.late = null;
     this.emit('changes');
   }
 

@@ -26,6 +26,8 @@ export interface PendingActions {
   readonly drawers: Drawers;
   /** Before a save: `Editing.commit`. With `false` nothing is saved. */
   commit(): Promise<boolean>;
+  /** `RecordEditor.hasDraft`: a save does not take that text, and says so. */
+  hasDraft(file: FileTab): boolean;
 }
 
 const NONE: readonly ChangeEntry[] = [];
@@ -108,7 +110,9 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   async function write(file: FileTab, force = false): Promise<void> {
     try {
       const isWritten = await runSave(session, file, () => session.changes.save(file, force));
-      if (isWritten) tellOf(session, file, pending.saved);
+      const hasDraft = actions.hasDraft(file);
+      if (isWritten) tellOf(session, file, hasDraft ? pending.savedWithoutDraft : pending.saved);
+      else if (hasDraft) tellOf(session, file, pending.draftNotSaved);
     } catch (error) {
       const { saveAs } = actions;
       saveFailed(session, file, error, { saveAs, saveAnyway: () => void write(file, true) });

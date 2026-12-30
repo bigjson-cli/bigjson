@@ -131,6 +131,50 @@ mod tests {
         }
     }
 
+    /// Two states of a file can have the same size, time and ends. The index that is kept for
+    /// the one before must not stay for the new one.
+    #[test]
+    fn a_count_takes_the_place_of_what_is_kept() {
+        use crate::jsonl::{CacheEntry, Kept};
+        use crate::limits::CACHED_INDEX_MIN_FILE_BYTES;
+        use crate::source::SourceFile;
+
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("a.jsonl");
+        let half = usize::try_from(CACHED_INDEX_MIN_FILE_BYTES / 2).expect("it is small");
+        let file = |line: &[u8]| {
+            let mut file = b"1234567\n".repeat(half / 4);
+            file[half..half + line.len()].copy_from_slice(line);
+            file
+        };
+        let (old, new) = (file(b""), file(&b"1\n".repeat(4_000)));
+        std::fs::write(&path, &old).expect("it is written");
+        let identity = SourceFile::open(&path)
+            .expect("it opens")
+            .identity()
+            .clone();
+        let kept = || {
+            Some(Kept::Cache(CacheEntry {
+                folder: folder.path().join("cache"),
+                file: path.clone(),
+                identity: identity.clone(),
+            }))
+        };
+        let index = |lines: Lines| lines.index(&Cancel::new()).expect("it reads");
+        index(Lines::new(Arc::new(old), 0, kept()));
+        let mut counter = Counter::new(0);
+        counter.add(&new);
+        let new = Arc::new(new);
+        index(Lines::counted(new.clone(), 0, kept(), counter.finish()));
+        let again = Lines::new(new.clone(), 0, kept());
+        assert!(again.progress().done, "nothing is kept");
+        let plain = Lines::new(new, 0, None);
+        plain.index(&Cancel::new()).expect("it reads");
+        for index in 0..plain.chunks().known {
+            assert_eq!(again.chunk(index), plain.chunk(index));
+        }
+    }
+
     proptest! {
         /// However the bytes are cut, the index is the one that reading the file gives.
         #[test]

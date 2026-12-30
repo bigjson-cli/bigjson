@@ -338,7 +338,8 @@ pub fn new_ones(overlay: &Arc<Overlay>, at: &Place) -> Vec<(String, String)> {
     let laid = overlay.over(at);
     let one =
         |new: &bigjson_core::overlay::Inserted| (new.id.to_string(), written(&new.text.to_vec()));
-    laid.inserted().iter().map(one).collect()
+    let all = laid.inserted(&Cancel::new()).expect("it reads");
+    all.iter().map(one).collect()
 }
 
 pub fn records(at: &Place) -> Vec<Record> {
@@ -419,7 +420,7 @@ pub fn seen(overlay: &Arc<Overlay>, at: &Place) -> Vec<Seen> {
     assert_eq!(laid.deleted(), count as u64, "{all:?}");
     if laid.is_empty() {
         assert!(all.iter().all(|(mark, _)| mark.is_none()));
-        assert!(laid.inserted().is_empty());
+        assert!(laid.inserted(&Cancel::new()).expect("it reads").is_empty());
     }
     all
 }

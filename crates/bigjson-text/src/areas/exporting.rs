@@ -50,6 +50,9 @@ pub fn left_large(count: u64) -> Text { let is_one = count == 1; let count = for
 /// part: {count:number} that is too large or took too much work: it is record {first:number} | {count:number} that are too large or took too much work: the first is record {first:number}
 pub fn left_large_from(count: u64, first: u64) -> Text { let is_one = count == 1; let count = format::number(count); let first = format::number(first); if is_one { Text::made(format!("{count} that is too large or took too much work: it is record {first}")) } else { Text::made(format!("{count} that are too large or took too much work: the first is record {first}")) } }
 
+/// label: {name}.changes.json
+pub fn name_changes(name: impl Display) -> Text { Text::made(format!("{name}.changes.json")) }
+
 /// label: {stem}.export.{extension}
 pub fn name_export(extension: impl Display, stem: impl Display) -> Text { Text::made(format!("{stem}.export.{extension}")) }
 
@@ -109,6 +112,9 @@ pub static STOPPED_UNSAID: Text = Text::fixed("Stopped.");
 
 /// error: {option}: This query is too long
 pub fn too_long_query(option: impl Display) -> Text { Text::made(format!("{option}: This query is too long")) }
+
+/// error: A record has changes at more than {limit:number} places, so it cannot be exported. Save the changes, then export.
+pub fn too_many_changes(limit: u64) -> Text { let limit = format::number(limit); Text::made(format!("A record has changes at more than {limit} places, so it cannot be exported. Save the changes, then export.")) }
 
 /// error: {max:plain} downloads are waiting already. Try again in a minute.
 pub fn too_many_downloads(max: u64) -> Text { Text::made(format!("{max} downloads are waiting already. Try again in a minute.")) }

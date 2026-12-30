@@ -59,6 +59,9 @@ pub static INSERT_ABOVE: Text = Text::fixed("Insert record above");
 /// action: Insert record below
 pub static INSERT_BELOW: Text = Text::fixed("Insert record below");
 
+/// action: Insert record
+pub static INSERT_RECORD: Text = Text::fixed("Insert record");
+
 /// error: This record is not valid JSON. Edit it as a whole.
 pub static IS_BROKEN: Text = Text::fixed("This record is not valid JSON. Edit it as a whole.");
 
@@ -70,6 +73,9 @@ pub static IS_OBJECT: Text = Text::fixed("A new value in an object needs a key. 
 
 /// error: This file holds one single value, so there is no place for another one
 pub static IS_ONE_VALUE: Text = Text::fixed("This file holds one single value, so there is no place for another one");
+
+/// notification: This menu is out of date. Open it again.
+pub static MENU_OUTDATED: Text = Text::fixed("This menu is out of date. Open it again.");
 
 /// error: This object has this key already
 pub static NAME_TAKEN: Text = Text::fixed("This object has this key already");

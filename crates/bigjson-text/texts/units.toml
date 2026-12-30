@@ -12,3 +12,4 @@ hour = { one = "hour", other = "hours" }
 day = { one = "day", other = "days" }
 week = { one = "week", other = "weeks" }
 output = { one = "output", other = "outputs" }
+character = { one = "character", other = "characters" }

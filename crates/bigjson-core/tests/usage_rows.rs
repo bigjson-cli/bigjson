@@ -6,16 +6,21 @@ mod ordered_support;
 mod overlay_support;
 mod pass_support;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use Direction::{Backward, Forward};
 use bigjson_core::cancel::Cancel;
-use bigjson_core::container::{Chunk, Container, Direction, End, Place as At, Record};
+use bigjson_core::container::{
+    Chunk, Chunks, Container, Direction, End, Extent, Found, Place as At, Progress, Query, Record,
+    SyntaxError, Walk, Walked,
+};
 use bigjson_core::doc::{Content, OutlinePart, draw};
 use bigjson_core::error::{Error, ErrorCode};
+use bigjson_core::kind::{ContainerKind, FileKind};
 use bigjson_core::limits::{
     CHANGED_PATHS_MAX, COPY_MAX_BYTES, CURRENT_SPLICES_MAX, KIB, MIB, ONE_LINE_MAX_BYTES,
 };
@@ -23,11 +28,13 @@ use bigjson_core::overlay::changes::{Action, NewChange, Overlay, Place};
 use bigjson_core::overlay::{Frozen, Inserted, Laid, Look, Mark, Marks, Now};
 use bigjson_core::pass::{Candidate, Filtered, Passes, Question, RecordTest, Verdict};
 use bigjson_core::path::PathStep;
+use bigjson_core::profile::profile_over;
 use bigjson_core::record::RecordId;
 use bigjson_core::rows::{
     DrawnRow, FoundRows, Row, RowOf, RowPlace, RowQuery, RowSearch, RowsInOrder, draw_row,
     every_row, matching_rows, read_row, rows,
 };
+use bigjson_core::save::{AsIs, Choice, Ordered, To, export_made};
 use bigjson_core::scan::Validity;
 use bigjson_core::source::ReadAt;
 use bigjson_core::span::Span;
@@ -728,8 +735,8 @@ impl Laid for Failing {
         self.laid.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.laid.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.laid.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -860,6 +867,189 @@ impl ReadAt for Counted {
     fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0.read_at(offset, buffer)
+    }
+}
+
+/// Bytes of which one read fails when it is said.
+struct FailsOnce(Vec<u8>, AtomicBool);
+
+impl ReadAt for FailsOnce {
+    fn size(&self) -> u64 {
+        self.0.size()
+    }
+
+    fn read_at(&self, offset: u64, buffer: &mut [u8]) -> Result<usize, Error> {
+        if self.1.swap(false, Ordering::SeqCst) {
+            return Err(Error::Changed);
+        }
+        self.0.read_at(offset, buffer)
+    }
+}
+
+/// Whether a new record in a list is there hangs on the bulk change of the record around it.
+/// When that cannot be read, nobody is told that there are no new records.
+#[test]
+fn new_records_that_cannot_be_read_are_an_error() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    let new = open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let (passes, _workers) = pass();
+    let all = ["0+", "1", "2"];
+    // Each moment looks once.
+    let view = || {
+        let view = View::of(&open, &list);
+        bytes.1.store(true, Ordering::SeqCst);
+        view
+    };
+    let is_error = |error: Error| assert_eq!(error.code(), ErrorCode::Changed);
+
+    let now = view();
+    is_error(now.ask(TOP, (Forward, true), 9).expect_err("one read"));
+    assert_eq!(now.window(TOP, (Forward, true), 9).0, all);
+
+    let now = view();
+    let mut every = every_row(Arc::clone(&list.container), Arc::clone(&now.laid));
+    is_error(every.next(&Cancel::new()).expect_err("one read"));
+    assert_eq!(now.labels(&collected(&mut *every)), all);
+
+    // What a filter lists and counts.
+    let now = view();
+    bytes.1.store(false, Ordering::SeqCst);
+    let filtered = now.filter(&passes, b'0');
+    wait_until_done(&filtered);
+    assert_eq!(filtered.count().total, Some(3));
+    let place = RowPlace::New(new);
+    assert_eq!(now.found(&filtered, place, (Forward, true), 9), ["0+"]);
+
+    // A signal ends it, too.
+    let now = View::of(&open, &list);
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let error = now.laid.inserted(&cancel).expect_err("it was stopped");
+    assert_eq!(error.code(), ErrorCode::Cancelled);
+    assert_eq!(
+        now.laid.inserted(&Cancel::new()).expect("it reads").len(),
+        1
+    );
+}
+
+/// A pass that cannot read whether there are new records ends, and does not count without them.
+#[test]
+fn a_pass_needs_the_new_records() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let view = View::of(&open, &list);
+    // Nobody works for it, so all is read on this thread.
+    let passes = Passes::new();
+    let filtered = view.filter(&passes, b'0');
+    for _ in 0..2 {
+        bytes.1.store(true, Ordering::SeqCst);
+        let begun = RowSearch::new(&filtered, TOP, Forward, true);
+        assert_eq!(
+            begun.err().map(|error| error.code()),
+            Some(ErrorCode::Changed)
+        );
+        bytes.1.store(true, Ordering::SeqCst);
+        let mut rows = matching_rows(&filtered);
+        let error = rows.next(&Cancel::new()).expect_err("one read");
+        assert_eq!(error.code(), ErrorCode::Changed);
+    }
+}
+
+/// An export that cannot read whether there are new records fails, and a profile, too: a file
+/// without them would look like a whole one.
+#[test]
+fn an_export_needs_the_new_records() {
+    let text = "{\"list\":[1,2],\"n\":1}\n";
+    let bytes = Arc::new(FailsOnce(text.into(), AtomicBool::new(false)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let laid = View::of(&open, &list).laid;
+    let export = || {
+        let mut out = Vec::new();
+        let work = Ordered {
+            container: &list.container,
+            laid: &laid,
+            choice: Choice::Every,
+            maker: &AsIs(FileKind::Jsonl),
+            frame: &ordered_support::of_lines(),
+            threads: NonZeroUsize::MIN,
+            progress: &mut |_| (),
+            before_finish: &mut || Ok(()),
+        };
+        let done = export_made(work, To::Stream(&mut out), &Cancel::new());
+        done.map(|_| String::from_utf8(out).expect("UTF-8"))
+    };
+    let profile = || profile_over(&*list.container, &*laid, &Cancel::new());
+    let code = |error: Error| error.code();
+    bytes.1.store(true, Ordering::SeqCst);
+    assert_eq!(export().map_err(code), Err(ErrorCode::Changed));
+    bytes.1.store(true, Ordering::SeqCst);
+    let refused = profile().map(|profile| profile.sampled);
+    assert_eq!(refused.map_err(code), Err(ErrorCode::Changed));
+    assert_eq!(export().map_err(code), Ok("0\n1\n2\n".to_owned()));
+    assert_eq!(profile().expect("it reads").sampled, 3);
+
+    // Without a record of the file nothing else is read before them.
+    let bytes = Arc::new(FailsOnce(
+        text.replace("1,2", "").into(),
+        AtomicBool::new(false),
+    ));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let laid = View::of(&open, &list).laid;
+    bytes.1.store(true, Ordering::SeqCst);
+    let refused = profile_over(&*list.container, &*laid, &Cancel::new());
+    let refused = refused.map(|profile| profile.sampled);
+    assert_eq!(refused.map_err(code), Err(ErrorCode::Changed));
+}
+
+/// Whoever asks for a count can hold a lock, and the disk can hang. So also the record around
+/// a list is only read by the threads of the pass.
+#[test]
+fn a_count_reads_nothing() {
+    let text = "{\"list\":[1,2,10],\"n\":1}\n";
+    let bytes = Arc::new(Counted(text.into(), AtomicUsize::new(0)));
+    let mut open = overlay_support::lines_of(Arc::clone(&bytes) as Arc<dyn ReadAt>);
+    let (root, list) = (open.root(), open.inside(0, &[key("list")]));
+    open.new_record(&list, None, insert("0"));
+    open.bulk(&root, &[0], set_all("n", "2"));
+    let before = open.changes.overlay();
+    let second = u64::try_from(text.find("2,10").expect("it is there")).expect("a place");
+    open.change(&list, second, NewChange::Delete);
+    let after = open.changes.overlay();
+    let read = || bytes.1.load(Ordering::SeqCst);
+
+    let passes = Passes::new();
+    let (first, next) = (View::over(&before, &list), View::over(&after, &list));
+    let begun = read();
+    let filtered = first.filter(&passes, b'0');
+    let count = filtered.count();
+    assert_eq!((count.total, count.done), (None, false));
+    let differs = after.differs_from(&before, &list);
+    let laid = Arc::clone(&next.laid);
+    let changed = filtered.after_change(laid, differs, 1, false, Arc::new(|| ()));
+    let count = changed.count();
+    assert_eq!((count.total, count.done), (None, false));
+    assert_eq!(read(), begun, "it was read on this thread");
+
+    let _workers = workers(&passes, 2);
+    for (filtered, total) in [(&filtered, 4), (&changed, 3)] {
+        wait_until_done(filtered);
+        let count = filtered.count();
+        assert_eq!((count.total, count.checked), (Some(total), total));
+        assert_eq!(count.matched, 2);
     }
 }
 
@@ -1084,6 +1274,127 @@ fn an_export_ends_with_its_pass() {
     for _ in 0..2 {
         let error = rows.next(&Cancel::new()).expect_err("the pass has ended");
         assert_eq!(error.code(), ErrorCode::Changed);
+    }
+}
+
+/// What is wrong with a [`NotTheSame`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wrong {
+    /// A chunk that has not been counted has fewer records than its marks say.
+    Fewer,
+    /// The record from which the next ones are asked for is not there.
+    Gone,
+    /// There is no next record, and yet it is not the end.
+    NoEnd(End),
+}
+
+/// A container that is not any more what its index says.
+struct NotTheSame(Arc<dyn Container>, Wrong);
+
+impl Container for NotTheSame {
+    fn kind(&self) -> ContainerKind {
+        self.0.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.0.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.0.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.0.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.0.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.0.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        match (self.1, query.from) {
+            (Wrong::Gone, At::Record(start)) => Err(Error::BadId {
+                place: start.to_string(),
+            }),
+            (Wrong::NoEnd(end), At::Record(_)) => Ok(Found {
+                records: Vec::new(),
+                end,
+            }),
+            _ => self.0.records(query, cancel),
+        }
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.0.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let chunk = self.0.chunk(index)?;
+        let first = chunk.first.filter(|_| self.1 != Wrong::Fewer);
+        Some(Chunk { first, ..chunk })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.0.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.0.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        let mut records = self.0.pick(chunk, positions, cancel)?;
+        if self.1 == Wrong::Fewer {
+            records.pop();
+        }
+        Ok(records)
+    }
+}
+
+/// It must not end as if that were all, nor take a changed record for one that is not.
+#[test]
+fn an_export_ends_when_the_file_is_another_one() {
+    let mut open = lines("1\n2\n3\n");
+    let root = open.root();
+    open.change(&root, 2, replace("22"));
+    open.change(&root, 4, replace("33"));
+    let laid = View::of(&open, &root).laid;
+    let wrong = [
+        Wrong::Fewer,
+        Wrong::Gone,
+        Wrong::NoEnd(End::More),
+        Wrong::NoEnd(End::Pending),
+    ];
+    for wrong in wrong {
+        let container = Arc::new(NotTheSame(Arc::clone(&root.container), wrong));
+        let mut rows = every_row(container, Arc::clone(&laid));
+        let error = loop {
+            match rows.next(&Cancel::new()) {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("it ends without a word: {wrong:?}"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(error.code(), ErrorCode::Changed, "{wrong:?}");
     }
 }
 
@@ -1493,6 +1804,19 @@ fn a_row_never_shows_an_old_value() {
     assert!(!drawn.line.text.contains('1'), "{}", drawn.line.text);
     assert!(drawn.line.text.starts_with("{\"a\":0") && drawn.line.cut);
 
+    // When they make the text longer, a row needs none of those that are missing. But then its
+    // size is not known.
+    let text = format!("{{\"b\":[{items}1]}}\n");
+    let mut open = lines(&text);
+    let root = open.root();
+    let list = open.inside(0, &[key("b")]);
+    open.try_bulk(&list, every(&list), set_all("", "22"))
+        .expect("made");
+    let view = View::of(&open, &root);
+    let drawn = view.draw(&view.first(1)[0], false).drawn;
+    assert!(drawn.line.text.starts_with("{\"b\":[22,22,") && drawn.line.cut);
+    assert_eq!(drawn.bytes, Some(text.len() as u64 - 1));
+
     // One that is known whole is shown whole, however much shorter it has got.
     let mut open = lines(&format!("{{\"a\":\"{head}\",\"b\":1}}\n"));
     let root = open.root();
@@ -1505,6 +1829,23 @@ fn a_row_never_shows_an_old_value() {
         ("{\"a\":0,\"b\":1}", false)
     );
     assert_eq!((drawn.bytes, drawn.validity), (Some(13), Validity::Valid));
+}
+
+/// The size is the one of now, wherever in the record its changes are.
+#[test]
+fn a_row_of_a_large_record_has_its_size() {
+    let long = "p".repeat(size(2 * MIB));
+    let text = format!("{{\"a\":1,\"b\":\"{long}\",\"c\":1}}\n");
+    for (names, more) in [(&["a"][..], 3), (&["c"], 3), (&["a", "c"], 6)] {
+        let mut open = lines(&text);
+        let root = open.root();
+        for name in names {
+            open.change(&root, 0, set(&[key(name)], "1000"));
+        }
+        let view = View::of(&open, &root);
+        let drawn = view.draw(&view.first(1)[0], false).drawn;
+        assert_eq!(drawn.bytes, Some(text.len() as u64 - 1 + more), "{names:?}");
+    }
 }
 
 /// All records of a container. `set_of` is slow for so many.

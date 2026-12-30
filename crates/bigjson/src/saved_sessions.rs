@@ -41,7 +41,7 @@ use bigjson_text::{Text, sessions};
 use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
-pub(crate) use self::content::{hold_view, length_of};
+pub(crate) use self::content::{check_with_room, hold_view, length_of};
 use self::disk::Disk;
 use self::lock::{Lock, Share, TryLock};
 pub(crate) use self::locked::Locked;
@@ -863,6 +863,15 @@ fn new_id(name: &str) -> Result<SessionId, Failure> {
 /// Whether a folder is one of a session, when its name is right. No link is followed.
 fn is_session(folder: &Path) -> bool {
     is_real_folder(folder) && is_file(&folder.join(STATE_FILE))
+}
+
+/// Whether a canonical path lies in the folder of a session, wherever that is: it can also be
+/// in a project, or of a session that is not open.
+pub(crate) fn is_in_session_folder(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|folder| {
+        let name = folder.file_name().and_then(|name| name.to_str());
+        name.is_some_and(is_folder_name) && is_session(folder)
+    })
 }
 
 /// Whether there is a file at the path itself, and not a link to one.

@@ -16,6 +16,7 @@ use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
     RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
 };
+use bigjson_text::terminal;
 use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::sync::oneshot::error::TryRecvError;
@@ -71,7 +72,7 @@ impl Reader {
     }
 
     pub fn refuse_binary(&self) {
-        let failure = bad_request("it is not text");
+        let failure = bad_request(terminal::MESSAGE_NOT_TEXT.as_str());
         self.tab.push_failure(None, &failure);
     }
 
@@ -238,20 +239,6 @@ impl Context {
         drop(lock(&self.turn).take());
     }
 
-    /// Until a handler is written: `internal`, or what a test does in its place.
-    pub async fn stub(&self, op: &'static str) -> Result<(), Failure> {
-        let Some(stub) = self.app.hooks.stub.clone() else {
-            return Err(Failure::not_yet());
-        };
-        let (cancel, turn) = (self.call.cancel.clone(), Arc::clone(&self.turn));
-        apart(move || stub(op, &cancel, &|| drop(lock(&turn).take()))).await;
-        if self.call.cancel.is_cancelled() {
-            return Err(bigjson_core::error::Error::Cancelled.into());
-        }
-        self.answer(&Empty {});
-        Ok(())
-    }
-
     /// Answers the request, or gives the reason why it cannot be answered.
     /// `charge` is given back when the message is no longer needed.
     async fn work(
@@ -383,7 +370,6 @@ impl Context {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             run: app.run.clone(),
             read_only: app.read_only,
-            editing: app.editing,
             roots: roots.iter().map(|root| shown_path(root)).collect(),
             limits: limits(),
             files: hub.list(),
@@ -568,6 +554,14 @@ impl Context {
         };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;
+        let laid = files.moment(&file, &track).laid;
+        if !laid.is_empty() {
+            let (work, cancel) = (&self.app.work, self.call.cancel.clone());
+            let ask = move || laid.is_gone(&cancel);
+            if work.run(&work.records, ask).await?? {
+                return Err(bigjson_core::error::Error::ContainerGone.into());
+            }
+        }
         if condition.is_some() {
             // So that the pass has them from its first chunk on.
             let work = &self.app.work;
@@ -578,7 +572,11 @@ impl Context {
         // Everything that is opened here is also dropped here, without the lock
         // of the hub, when the request has ended meanwhile.
         let filter = match condition {
-            Some(condition) => Some(Filter::open(files, &track, condition, file.rev())?),
+            Some(condition) => {
+                // A step that comes before the answer is seen in the turn of the answer.
+                let moment = files.moment(&file, &track);
+                Some(Filter::open_at(files, &track, condition, moment)?)
+            }
             None => None,
         };
         let (view, is_wanted) = {
@@ -611,8 +609,7 @@ impl Context {
         let view = files.hub().view(&self.tab, request.view)?;
         let keep = request.keep.as_ref();
         if keep.is_some_and(|keep| keep.len() > KEPT_IDS_MAX) {
-            // not a text: no page of bigjson sends this
-            return Err(bad_request("`keep` has too many ids"));
+            return Err(bad_request(terminal::TOO_MANY_KEPT_IDS.as_str()));
         }
         {
             let mut hinted = lock(&view.hinted);

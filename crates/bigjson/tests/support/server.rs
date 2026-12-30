@@ -23,7 +23,8 @@ use super::tab::Tab;
 /// A temporary folder with `files` in it, where bigjson is started, and `data`
 /// beside it.
 pub struct Place {
-    _folder: TempDir,
+    /// `None`: the folder belongs to somebody else.
+    _folder: Option<TempDir>,
     /// Canonical, and as the server shows it: macOS has its temporary files behind a link,
     /// and Windows gives a short name for theirs.
     path: PathBuf,
@@ -32,13 +33,24 @@ pub struct Place {
 impl Place {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder");
-        let path = fs::canonicalize(folder.path()).expect("it is there");
-        let path = PathBuf::from(shown_path(&path));
-        fs::create_dir(path.join("files")).expect("a folder");
         Self {
-            _folder: folder,
-            path,
+            path: Self::made(folder.path()),
+            _folder: Some(folder),
         }
+    }
+
+    /// In a folder that stays when this is dropped: for a server that is killed.
+    pub fn within(folder: &Path) -> Self {
+        Self {
+            path: Self::made(folder),
+            _folder: None,
+        }
+    }
+
+    fn made(folder: &Path) -> PathBuf {
+        fs::create_dir_all(folder.join("files")).expect("a folder");
+        let path = fs::canonicalize(folder).expect("it is there");
+        PathBuf::from(shown_path(&path))
     }
 
     pub fn folders(&self) -> Folders {

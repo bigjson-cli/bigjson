@@ -7,7 +7,7 @@
 mod ordered_support;
 mod pass_support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -24,7 +24,7 @@ use bigjson_core::limits::{
 use bigjson_core::overlay::changes::{self, Changes, NewChange, Step};
 use bigjson_core::overlay::{Inserted, Laid, Look, Marks, Now};
 use bigjson_core::pass::{
-    Answered, Candidate, Count, Filtered, Passes, Question, RecordTest, Verdict,
+    Answered, Candidate, Count, Filtered, Notes as Noted, Passes, Question, RecordTest, Verdict,
 };
 use bigjson_core::path::{ContainerPath, PathStep};
 use bigjson_core::record::RecordId;
@@ -34,7 +34,7 @@ use bigjson_core::source::{Identity, ReadAt};
 use bigjson_core::truth::Truth;
 use ordered_support::{Cut, Whole, document, lines, lock, mixed};
 use pass_support::changes::{
-    Act, Change, Once, World, all_records, assert_counts, follow, follow_with,
+    Act, Change, Once, State, World, all_records, assert_counts, follow, follow_with,
 };
 use pass_support::{ByCondition, PATIENCE, wait_until_done, wait_until_done_within, workers};
 
@@ -668,6 +668,39 @@ fn a_new_record_above_the_limit_is_too_large() {
     }
 }
 
+/// The matches that are too large to be read are counted as they look now.
+#[test]
+fn matches_above_the_limit_are_counted() {
+    let (cut, _) = file(4, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(ByCondition(
+        bigjson_core::cond::compile("$bytes > 20").expect("it compiles"),
+    ));
+    let mut view = open_over(&passes, &world, &test);
+    let text = |bytes: u64| format!("\"{}\"", "n".repeat(bytes as usize - 2)).into_bytes();
+    let (fits, above) = (TESTED_RECORD_MAX_BYTES, TESTED_RECORD_MAX_BYTES + 1);
+    for (acts, expected) in [
+        (vec![Act::Set(1, text(fits))], (1, 0)),
+        (vec![Act::Set(2, text(above))], (2, 1)),
+        (vec![Act::Set(1, text(above))], (2, 2)),
+        (vec![Act::Set(2, text(30))], (2, 1)),
+        (vec![Act::Delete(1)], (1, 0)),
+        (vec![Act::Restore(1)], (2, 1)),
+        (vec![Act::Insert(None, text(above))], (3, 2)),
+        (vec![Act::SetNew(0, text(fits)), Act::Revert(1)], (2, 0)),
+    ] {
+        view = follow(&view, &world.act(acts));
+        let count = wait_until_done(&view);
+        assert_eq!((count.matched, count.large), expected);
+        let new = Passes::new();
+        let _more = workers(&new, 1);
+        let count = wait_until_done(&open_over(&new, &world, &test));
+        assert_eq!((count.matched, count.large), expected, "a new pass");
+    }
+}
+
 /// Pending changes with one fault.
 struct Faulty {
     inner: Arc<dyn Laid>,
@@ -691,8 +724,8 @@ impl Laid for Faulty {
         }
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.inner.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.inner.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -900,8 +933,8 @@ impl Laid for Meeting {
         self.inner.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.inner.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.inner.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -1786,4 +1819,252 @@ fn a_step_names_what_it_changes() {
     let marks = laid.marks(&chunk, &cancel).expect("it reads nothing");
     let marks = marks.expect("two");
     assert_eq!((marks.touched[0], marks.deleted[0], rev), (0b110, 0b100, 1));
+}
+
+// ------------------------------------------------------------------- 6. kinds
+
+/// The kind of a text is its first digit, and that of one with an `x` is 100, too.
+fn kinds_of(text: &[u8]) -> Vec<u32> {
+    let digit = text.iter().find(|byte| byte.is_ascii_digit());
+    let digit = digit.map(|byte| u32::from(byte - b'0'));
+    let is_x = text.contains(&b'x').then_some(100);
+    digit.into_iter().chain(is_x).collect()
+}
+
+/// [`Notes`] that notes them, too. A signal can come when half of them are noted.
+struct WithKinds {
+    notes: Notes,
+    /// What it makes of a kind.
+    turn: Mutex<fn(u32) -> u32>,
+}
+
+impl Default for WithKinds {
+    fn default() -> Self {
+        Self {
+            notes: Notes::default(),
+            turn: Mutex::new(|kind| kind),
+        }
+    }
+}
+
+impl RecordTest for WithKinds {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test_noting(record, cancel, &mut Noted::default())
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Noted,
+    ) -> Result<Verdict, Error> {
+        let turn = *lock(&self.turn);
+        let kinds = kinds_of(record.text.expect("it is small"));
+        let mut kinds = kinds.into_iter().map(turn);
+        kinds
+            .next()
+            .into_iter()
+            .for_each(|kind| notes.add_kind(kind));
+        let verdict = self.notes.test(record, cancel)?;
+        kinds.for_each(|kind| notes.add_kind(kind));
+        Ok(verdict)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+/// After a step a view has the kinds of a loop, and of a pass from the start.
+#[track_caller]
+fn assert_kinds(view: &Filtered, world: &World, expected: &[(u32, u64)]) {
+    let kinds = wait_until_done(view).kinds;
+    assert_eq!(kinds, expected);
+    let of = |record: &Candidate<'_>| kinds_of(record.text.expect("it is small"));
+    assert_eq!(kinds, world.kinds(of), "a loop");
+    let new = Passes::new();
+    let _workers = workers(&new, 1);
+    let test = Arc::new(WithKinds::default());
+    let count = wait_until_done(&open_over(&new, world, &test));
+    assert_eq!(kinds, count.kinds, "a new pass");
+}
+
+#[test]
+fn kinds_of_every_kind_of_record_are_counted() {
+    // The numbers 0 to 9.
+    let (cut, _) = file(10, |_| false);
+    let mut world = world(&cut);
+    world.act([
+        Act::Set(1, b"\"x3\"".to_vec()),
+        Act::Insert(Some(4), b"\"x8\"".to_vec()),
+        Act::Delete(9),
+        // One that matches is on the screen, and does not count either.
+        Act::Set(5, b"\"x5\"".to_vec()),
+        Act::Delete(5),
+    ]);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let view = open_over(&passes, &world, &Arc::new(WithKinds::default()));
+    let expected = [
+        (0, 1),
+        (2, 1),
+        (3, 2),
+        (4, 1),
+        (6, 1),
+        (7, 1),
+        (8, 2),
+        (100, 2),
+    ];
+    assert_kinds(&view, &world, &expected);
+}
+
+#[test]
+fn kinds_follow_a_change() {
+    // Two chunks: 0 to 7, and 8 to 15, of which most begin with a 1.
+    let (cut, _) = file(16, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let view = open_over(&passes, &world, &Arc::new(WithKinds::default()));
+    let start = world.state.clone();
+    let of_file: BTreeMap<u32, u64> = (0..10)
+        .map(|kind| (kind, if kind == 1 { 7 } else { 1 }))
+        .collect();
+    // Those of the file, but for these. One without records is not in the list.
+    let but = |others: &[(u32, u64)]| {
+        let mut kinds = of_file.clone();
+        kinds.extend(others.iter().copied());
+        kinds.retain(|_, records| *records > 0);
+        kinds.into_iter().collect::<Vec<_>>()
+    };
+    assert_kinds(&view, &world, &but(&[]));
+    let text = |text: &str| format!("\"{text}\"").into_bytes();
+
+    // An edit, and its undo.
+    let change = world.act([Act::Set(2, text("x3"))]);
+    let view = follow(&view, &change);
+    assert_kinds(&view, &world, &but(&[(2, 0), (3, 2), (100, 1)]));
+    let view = follow(&view, &world.go_to(start));
+    assert_kinds(&view, &world, &but(&[]));
+    // A deleted record has none, and gets them back.
+    let view = follow(&view, &world.act([Act::Delete(9)]));
+    assert_kinds(&view, &world, &but(&[(9, 0)]));
+    let view = follow(&view, &world.act([Act::Restore(9)]));
+    assert_kinds(&view, &world, &but(&[]));
+    let view = follow(&view, &world.act([Act::Delete(9)]));
+    // A new one, its edit beside another one, and its end.
+    let view = follow(&view, &world.act([Act::Insert(Some(3), text("a9"))]));
+    assert_kinds(&view, &world, &but(&[(9, 1)]));
+    let acts = [Act::SetNew(0, text("x8")), Act::Insert(Some(4), text("a4"))];
+    let view = follow(&view, &world.act(acts));
+    assert_kinds(&view, &world, &but(&[(4, 2), (8, 2), (9, 0), (100, 1)]));
+    let view = follow(&view, &world.act([Act::DropNew(0)]));
+    assert_kinds(&view, &world, &but(&[(4, 2), (9, 0)]));
+    // A bulk change.
+    let bulk = (10..16).map(|record| Act::Set(record, text("x7")));
+    let view = follow(&view, &world.act(bulk));
+    let expected = but(&[(1, 1), (4, 2), (7, 7), (9, 0), (100, 6)]);
+    assert_kinds(&view, &world, &expected);
+    // All of it is discarded.
+    let change = world.go_to(State::default());
+    let view = follow_with(&view, &change, true, Arc::new(|| ()));
+    assert_kinds(&view, &world, &but(&[]));
+}
+
+#[test]
+fn an_old_text_is_asked_once() {
+    let (cut, _) = file(40, |_| false);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(WithKinds::default());
+    let first = open_over(&passes, &world, &test);
+    wait_until_done(&first);
+    let asked = || test.notes.take();
+    asked();
+    let second = follow(&first, &world.act([set(9, true)]));
+    wait_until_done(&second);
+    assert_eq!(asked(), [text(false, 9), text(true, 1_009)]);
+    // Of one that is not in the file, too.
+    let new = |number: usize| Act::Insert(Some(3), text(false, number).into_bytes());
+    let third = follow(&second, &world.act((60..70).map(new)));
+    wait_until_done(&third);
+    assert_eq!(asked().len(), 10);
+    let acts = [Act::SetNew(5, b"\"b1\"".to_vec()), Act::DropNew(6)];
+    let gone = [5, 6].map(|at: usize| world.state.new[at].text.to_vec());
+    let fourth = follow(&third, &world.act(acts));
+    wait_until_done(&fourth);
+    let gone = gone.map(|text| String::from_utf8(text).expect("a text"));
+    let mut expected = [gone.as_slice(), &["\"b1\"".to_owned()]].concat();
+    expected.sort_unstable();
+    assert_eq!(asked(), expected);
+    // A chunk in which nothing has a kind has nothing to take off.
+    let plain = Arc::new(Notes::default());
+    let other = Passes::new();
+    let _more = workers(&other, 2);
+    let first = open_over(&other, &world, &plain);
+    wait_until_done(&first);
+    plain.take();
+    wait_until_done(&follow(&first, &world.act([set(9, false)])));
+    assert_eq!(plain.take(), [text(false, 1_009)]);
+}
+
+/// The step after it does not wait, and the kinds that are half counted go with the work that
+/// is cancelled.
+#[test]
+fn a_cancelled_test_leaves_no_half_of_its_kinds() {
+    let (cut, _) = file(16, |_| true);
+    let mut world = world(&cut);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(WithKinds::default());
+    let mut view = open_over(&passes, &world, &test);
+    let before = wait_until_done(&view).kinds;
+    test.notes.shut();
+    // The old text of the first change, then the new one, and those of the second.
+    for go_on in 0..4 {
+        let old = follow(&view, &world.act([set(3, false), set(12, false)]));
+        test.notes.let_through(go_on);
+        test.notes.wait_for_one();
+        assert_eq!(old.count().kinds, before);
+        assert!(!old.count().done);
+        // Nobody holds the one in work any more.
+        view = follow(&old, &world.go_to(State::default()));
+        drop(old);
+        assert_eq!(view.count().kinds, before);
+    }
+    test.notes.open();
+    assert_eq!(wait_until_done(&view).kinds, before);
+    let of = |record: &Candidate<'_>| kinds_of(record.text.expect("it is small"));
+    assert_eq!(before, world.kinds(of));
+}
+
+/// The same text always has the same kinds. With others the file is not what was counted.
+#[test]
+fn kinds_that_were_never_counted_end_the_pass() {
+    let new = |text: &str| Act::Insert(Some(3), text.as_bytes().to_vec());
+    let plain = |record: usize| Act::Set(record, b"\"\"".to_vec());
+    let gone = |at: usize| Act::SetNew(at, b"\"\"".to_vec());
+    // One that nobody had, and one that only one record had.
+    let turns: [fn(u32) -> u32; 2] = [|kind| kind + 50, |_| 3];
+    for turn in turns {
+        for acts in [[plain(6), plain(7)], [gone(0), gone(1)]] {
+            let (cut, _) = file(16, |_| false);
+            let mut world = world(&cut);
+            world.act([new("\"a5\""), new("\"a3\""), new("\"a8\"")]);
+            let passes = Passes::new();
+            let _workers = workers(&passes, 2);
+            let test = Arc::new(WithKinds::default());
+            let first = open_over(&passes, &world, &test);
+            let before = wait_until_done(&first).kinds;
+            *lock(&test.turn) = turn;
+            // The new texts have no digit, so they have no kind.
+            let second = follow(&first, &world.act(acts));
+            wait_until("the failure", || second.failure().is_some());
+            let failure = second.failure().expect("it has failed");
+            assert_eq!(failure.code(), ErrorCode::Changed);
+            assert!(!second.count().done);
+            assert_eq!(first.count().kinds, before);
+        }
+    }
 }

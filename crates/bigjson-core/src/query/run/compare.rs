@@ -15,7 +15,7 @@ use super::read::{
 use super::work::{Res, Work};
 use crate::cond::{self, Arithmetic, Kind, Number, Val};
 use crate::kind::ValueKind;
-use crate::query::tree::{Node, Test};
+use crate::query::tree::{Expr, Node, Test};
 use crate::query::{Raw, Value};
 use crate::scan::text::is_space;
 
@@ -80,9 +80,17 @@ impl<'a> Run<'_, 'a> {
         let right = self.node(&sides[1], names)?;
         let ordered =
             |fits: fn(Ordering) -> bool| Ok(order(&left, &right, self.work)?.is_some_and(fits));
+        // What is not there equals nothing. Only the word `undefined` asks for it.
+        let asks = sides
+            .iter()
+            .any(|side| matches!(side.expr, Expr::Undefined));
+        let equals = || match (&*left, &*right) {
+            (Value::Missing, _) | (_, Value::Missing) if !asks => Ok(false),
+            (left, right) => equal(left, right, self.work),
+        };
         let is_so = match test {
-            Test::Equal => equal(&left, &right, self.work),
-            Test::NotEqual => equal(&left, &right, self.work).map(|is_equal| !is_equal),
+            Test::Equal => equals(),
+            Test::NotEqual => equals().map(|is_equal| !is_equal),
             Test::Less => ordered(Ordering::is_lt),
             Test::LessOrEqual => ordered(Ordering::is_le),
             Test::Greater => ordered(Ordering::is_gt),
@@ -107,8 +115,8 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-/// A value that is no made list and no made object, as `cond` has it. All of it is counted as
-/// read: `cond` counts only the pieces of a list, and no more than 4 MiB of a text.
+/// A value that is no made list and no made object, as `cond` has it. A list and an object are
+/// counted as read: `cond` counts only the pieces of one.
 fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
     Ok(Some(match value {
         Value::Missing => Val::Missing,
@@ -118,10 +126,7 @@ fn as_val<'v>(value: &'v Value<'_>, work: &Work<'_>) -> Res<Option<Val<'v>>> {
             number(value, work)?.map_or(Val::Missing, Val::Number)
         }
         Value::Text(_) | Value::Json(ValueKind::String, _) => match text(value, work)? {
-            Some(text) => {
-                work.read_beyond(text.len())?;
-                Val::Text(text.into_cow())
-            }
+            Some(text) => Val::Text(text.into_cow()),
             None => Val::Missing,
         },
         Value::Json(kind, raw) => {
@@ -204,7 +209,8 @@ fn order(a: &Value<'_>, b: &Value<'_>, work: &Work<'_>) -> Res<Option<Ordering>>
     Ok(order)
 }
 
-/// Whether two values are equal by `==`.
+/// Whether two values are equal by `==`, but for two that are not there: these are equal here,
+/// as they are inside of lists and objects and for `includes`.
 pub(super) fn equal<'a>(a: &Value<'a>, b: &Value<'a>, work: &Work<'_>) -> Res<bool> {
     // Made values can be a thousand levels deep, and JSON inside of them more, so nothing
     // here calls itself.

@@ -117,7 +117,7 @@ describe('view.window: from', () => {
   it('{id} of no record is refused: `bad_id`', async () => {
     const view = await open('users.jsonl');
     const { at } = await recordAt(view, 10);
-    for (const id of [String(at + 1), `0${at}`, `${at}+1`, 'start+1', '', String(view.end)]) {
+    for (const id of [String(at + 1), `0${at}`, `${at + 1}+1`, '', String(view.end)]) {
       const answer = windowOf(view, { from: { id } });
       await expect(answer, id).rejects.toMatchObject({ code: 'bad_id' });
     }

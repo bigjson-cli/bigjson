@@ -235,6 +235,10 @@ impl Steps<'_> {
 /// later, is not in the new one. No call closes this gap. [`Written::is_late`] says it, as
 /// far as it can be seen when this returns.
 ///
+/// Nor does a call close the other gap in the same moment: a file that another program renames
+/// into place between the last look and the rename vanishes, and nobody is told. No name leads to
+/// it after that, and what is held open here is the one before it.
+///
 /// A line that comes in `last_moment` is saved, too. It moves the times, so they no longer
 /// say whether something in the middle was changed with it. To read everything again before
 /// the rename would take time in which more comes, so that is done after the rename:
@@ -507,6 +511,8 @@ impl Work<'_> {
                     target.not_finished(error)
                 }
             })?;
+        // The lock of its writer is gone with the temporary name.
+        ready.has_name(steps.target);
         // What came with the last growth is looked for only now: before the rename it would
         // have taken time in which more comes.
         let is_late = watch.before(SaveStep::LookBack).is_ok()

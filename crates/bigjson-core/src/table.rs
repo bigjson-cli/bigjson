@@ -296,7 +296,7 @@ pub struct Frame {
 
 /// The JSON text of a value, as `JSON.stringify` of the language gives it. `Ok(None)` for
 /// one that is not there, `Err(TooLarge)` as soon as it takes more than `most` bytes.
-#[allow(dead_code, reason = "a query that runs needs it")]
+#[cfg(test)]
 pub(crate) fn json_text(value: &Value<'_>, most: usize) -> Result<Option<String>, TooLarge> {
     json_text_within(value, most, &mut { IDLE_MAX })
 }
@@ -306,7 +306,6 @@ pub(crate) fn json_text(value: &Value<'_>, most: usize) -> Result<Option<String>
 ///
 /// A query that runs calls this one, with the `idle` of the record that it works on, as
 /// [`Form::write_within`] says, and looks at its `cancel` between two calls.
-#[allow(dead_code, reason = "a query that runs needs it")]
 pub(crate) fn json_text_within(
     value: &Value<'_>,
     most: usize,

@@ -221,11 +221,53 @@ pub trait Laid: Send + Sync {
     /// [`CURRENT_SPLICES_MAX`](crate::limits::CURRENT_SPLICES_MAX) changes.
     fn now(&self, record: &Record, look: Look, cancel: &Cancel) -> Result<Option<Now>, Error>;
 
-    /// The records that are not in the file, in their order on the screen.
-    fn inserted(&self) -> &[Inserted];
+    /// The records that are not in the file, in their order on the screen. Whether they are
+    /// there can hang on a bulk change over a record around them, which is read for it once.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error>;
 
     /// How many records of the file are marked deleted.
     fn deleted(&self) -> u64;
+
+    /// Records of the file in which something was changed on its own, and not only by a bulk
+    /// change: in their order, and at most `most` of them. It costs what was changed, however
+    /// large the container is. One that is only marked deleted is not among them.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn changed_alone(&self, _most: usize, _cancel: &Cancel) -> Result<Vec<Record>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// The fields that the pending bulk changes of these records make: for each a record that has
+    /// nothing else. Which records have it is not looked up, so it may be that none has any more.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn made_by_bulks(&self, _cancel: &Cancel) -> Result<Vec<Vec<u8>>, Error> {
+        Ok(Vec::new())
+    }
+
+    /// Whether [`inserted`](Self::inserted) and [`deleted`](Self::deleted) answer without
+    /// reading the file. Reads nothing itself, so it can be asked under a lock.
+    fn is_known(&self) -> bool {
+        true
+    }
+
+    /// Whether the container lies in a record that is marked deleted, or in a value that is
+    /// another one now. Nobody can look into it then.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn is_gone(&self, _cancel: &Cancel) -> Result<bool, Error> {
+        Ok(false)
+    }
 }
 
 /// The records of a container that are not the same at two moments: touched, let go or
@@ -263,8 +305,8 @@ impl Laid for Untouched {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &[]
+    fn inserted(&self, _cancel: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&[])
     }
 
     fn deleted(&self) -> u64 {
@@ -394,7 +436,7 @@ mod tests {
             let now = laid.now(&record, look, &cancel);
             assert!(now.expect("it reads nothing").is_none());
         }
-        assert_eq!(laid.inserted(), []);
+        assert_eq!(laid.inserted(&cancel).expect("it reads nothing"), []);
         assert_eq!(laid.deleted(), 0);
     }
 

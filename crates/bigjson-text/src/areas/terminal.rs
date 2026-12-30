@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// part: a link
 pub static A_LINK: Text = Text::fixed("a link");
 
-/// help: View, filter and export very large JSON and JSONL files in the browser
-pub static ABOUT: Text = Text::fixed("View, filter and export very large JSON and JSONL files in the browser");
+/// help: View, filter, edit and export very large JSON and JSONL files in the browser
+pub static ABOUT: Text = Text::fixed("View, filter, edit and export very large JSON and JSONL files in the browser");
 
 /// error: The address cannot be used: {error:system}. Choose another with --host or --port.
 pub fn address_unusable(error: impl Display) -> Text { Text::made(format!("The address cannot be used: {error}. Choose another with --host or --port.")) }
@@ -101,8 +101,8 @@ pub static HELP_OUT: Text = Text::fixed("Write to this file instead of standard 
 /// help: Replace the file of --out if it exists
 pub static HELP_OVERWRITE: Text = Text::fixed("Replace the file of --out if it exists");
 
-/// help: Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are
-pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the records, such as '$.map(r => ({id: r.id}))'. Without a query they are written as they are");
+/// help: Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are
+pub static HELP_QUERY: Text = Text::fixed("Write what this query makes of the records, such as '$.filter(level == \"error\").map(r => r.id)'. Without a query they are written as they are");
 
 /// help: Read the query from this file
 pub static HELP_QUERY_FILE: Text = Text::fixed("Read the query from this file");
@@ -142,6 +142,9 @@ pub fn joined_to_option(option: impl Display) -> Text { Text::made(format!("a te
 
 /// warning: {path} is {kind:text}, so {effect:text}.
 pub fn left_alone(effect: &Text, kind: &Text, path: impl Display) -> Text { Text::made(format!("{path} is {kind}, so {effect}.")) }
+
+/// reason: it is not text
+pub static MESSAGE_NOT_TEXT: Text = Text::fixed("it is not text");
 
 /// error: The message cannot be read: {reason:system}
 pub fn message_unreadable(reason: impl Display) -> Text { Text::made(format!("The message cannot be read: {reason}")) }
@@ -241,6 +244,9 @@ pub static SERVER_STOPPED: Text = Text::fixed("bigjson has stopped.");
 
 /// error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list.
 pub fn too_many_files(max: u64) -> Text { Text::made(format!("These are more than {max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
+
+/// reason: `keep` has too many ids
+pub static TOO_MANY_KEPT_IDS: Text = Text::fixed("`keep` has too many ids");
 
 /// part: an unknown place
 pub static UNKNOWN_PLACE: Text = Text::fixed("an unknown place");

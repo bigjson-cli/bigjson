@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/bigjson-text", "crates/bigjson-text-tools", "crates/bigjson-core", "crates/bigjson", "xtask"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
@@ -26,6 +26,9 @@ fs4 = { version = "1.1.1", default-features = false, features = ["sync"] }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 if-addrs = "0.16.0"
+# For the tests of the core alone: another opinion on what fits a schema. Without the parts
+# that open files and connections.
+jsonschema = { version = "=0.67.0", default-features = false }
 libm = { version = "0.2.16", default-features = false }
 memchr = "2.8.4"
 # Without huge pages: with them, many open files hold twice as much memory.

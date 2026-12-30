@@ -100,3 +100,6 @@ pub static TAB_NOT_OPEN: Text = Text::fixed("This tab is not open");
 
 /// error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes.
 pub fn too_large(bytes: u64, limit: u64) -> Text { Text::made(format!("This has {bytes} bytes. The limit is {limit} bytes.")) }
+
+/// error: Too many lists are open in this tab. Close some files.
+pub static TOO_MANY_VIEWS: Text = Text::fixed("Too many lists are open in this tab. Close some files.");

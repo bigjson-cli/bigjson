@@ -1,0 +1,123 @@
+# Before bigjson ends, or another session is opened: what would be lost, and the question.
+#
+# A question about one thing has a text of its own, here or in `editing` and `sessions`. One
+# about several things names all of them in one sentence, which is made of the parts below.
+
+[has_changes]
+kind = "part"
+text = "{file} has pending changes"
+
+[have_changes]
+kind = "part"
+where = "`files` is one of the lists of names below"
+text = "{files:text} have pending changes"
+
+[is_saved]
+kind = "part"
+text = "{file} is being saved"
+
+[are_saved]
+kind = "part"
+where = "`files` is one of the lists of names below"
+text = "{files:text} are being saved"
+
+[names]
+kind = "part"
+where = "the terminal; `files` are all names but the last"
+text = "{files} and {last}"
+
+[names_and_more]
+kind = "part"
+where = "the terminal, when there are more files than it names"
+text = "{files} and {more:number} more"
+
+[name_and_others]
+kind = "part"
+where = "the page, before another session is opened"
+one = "{file} and {others:number} other file"
+other = "{file} and {others:number} other files"
+
+[change_runs]
+kind = "status"
+where = "another tab, or this one, has just changed something"
+text = "A change is being made"
+
+[a_change_runs]
+kind = "part"
+where = "the same inside the sentence"
+text = "a change is being made"
+
+[an_export_runs]
+kind = "part"
+where = "inside the sentence, behind another thing"
+text = "an export is running"
+
+[data_still_comes]
+kind = "part"
+where = "inside the sentence, behind another thing"
+text = "piped data is still coming"
+
+[piped_in_no_session]
+kind = "part"
+where = "inside the sentence, behind another thing"
+text = "the piped data is in no session"
+
+[listed]
+kind = "part"
+where = "three or more things that would be lost"
+text = "{before}, {next:text}"
+
+[and_last]
+kind = "part"
+where = "the last of several things that would be lost"
+text = "{before}, and {last:text}"
+
+[asked]
+kind = "warning"
+where = "the page: what would be lost, and whether to switch all the same"
+text = "{lost:text}. {question:text}"
+
+[in_terminal]
+kind = "warning"
+where = "the terminal: what would be lost, and how to end all the same"
+text = "{lost:text}. {how:text}."
+
+[lose_all]
+kind = "question"
+where = "before another session is opened, behind three or more things"
+text = "Switch, and lose all of it?"
+
+[stop_all_and_switch]
+kind = "question"
+where = "before another session is opened, while several files are being saved"
+text = "{files:text} are being saved. Stop the save, discard the changes and switch?"
+
+[stop_and_switch]
+kind = "question"
+where = "before another session is opened, behind files that are being saved and have no pending changes"
+text = "Stop the save and switch?"
+
+[stop_change_and_switch]
+kind = "question"
+where = "before another session is opened, while a change takes long"
+text = "A change is being made. Stop it and switch?"
+
+[end_without_saving]
+kind = "warning"
+where = "the terminal, behind the files with pending changes"
+text = "Press Ctrl+C again to end bigjson without saving them"
+
+[stop_save_and_end]
+kind = "warning"
+where = "the terminal, behind files that are being saved"
+text = "Press Ctrl+C again to stop the save and end bigjson"
+
+[end_without_change]
+kind = "warning"
+where = "the terminal, while a change is being made"
+text = "Press Ctrl+C again to end bigjson without it"
+
+[end_and_lose_all]
+kind = "warning"
+where = "the terminal, behind several things"
+text = "Press Ctrl+C again to end bigjson and lose all of it"

@@ -530,7 +530,8 @@ fn the_result_that_was_used_last_stays() {
 
 #[test]
 fn kept_results_stay_within_their_limit() {
-    let passes = Passes::with_limit(1_000);
+    const LIMIT: u64 = 2_000;
+    let passes = Passes::with_limit(LIMIT);
     let _workers = workers(&passes, 1);
     // Each on a file of its own, so that only the limit counts.
     let files: Vec<_> = (0..12)
@@ -543,12 +544,12 @@ fn kept_results_stay_within_their_limit() {
     };
     let used = run(0);
     let each = passes.kept_bytes();
-    assert!((100..500).contains(&each), "{each}");
+    assert!((100..LIMIT / 2).contains(&each), "{each}");
     for at in 1..12 {
         drop(run(at));
-        assert!(passes.kept_bytes() <= 1_000);
+        assert!(passes.kept_bytes() <= LIMIT);
     }
-    let fit = 1_000 / each;
+    let fit = LIMIT / each;
     assert_eq!(passes.kept_bytes(), fit * each);
     // The one in use and the newest ones are there, and no other.
     let is_kept = |at: usize| {
@@ -567,7 +568,39 @@ fn kept_results_stay_within_their_limit() {
     assert_eq!(passes.kept_bytes(), 12 * each);
     assert!(all.iter().all(|filtered| filtered.count().done));
     drop((all, used));
-    assert!(passes.kept_bytes() <= 1_000);
+    assert!(passes.kept_bytes() <= LIMIT);
+}
+
+#[test]
+fn kinds_take_part_in_the_limit_of_memory() {
+    const CHUNKS: u64 = 20;
+    const KINDS: u32 = 1_000;
+    // Each on a file of its own, so that only the limit counts.
+    let files: Vec<_> = (0..4).map(|_| lines(numbered(CHUNKS, |_| false))).collect();
+    let bytes_of = |passes: &Arc<Passes>, kinds| {
+        let _workers = workers(passes, 2);
+        let filtered = open(passes, &files[0], "a", Arc::new(ManyKinds(kinds)));
+        wait_until_done(&filtered);
+        passes.kept_bytes()
+    };
+    let without = bytes_of(&Passes::new(), 0);
+    let with = bytes_of(&Passes::new(), KINDS);
+    assert_eq!(with - without, 8 * u64::from(KINDS) * CHUNKS);
+
+    // Two have room, and the third pushes out the oldest one.
+    let passes = Passes::with_limit(2 * with + without);
+    let _workers = workers(&passes, 2);
+    for file in &files {
+        wait_until_done(&open(&passes, file, "a", Arc::new(ManyKinds(KINDS))));
+    }
+    assert_eq!(passes.kept_bytes(), 2 * with);
+    let state = passes.state();
+    let is_kept = |file: &Arc<crate::jsonl::Lines>| {
+        let mut passes = state.passes.values();
+        passes.any(|pass| pass.is_for(&dynamic(file)))
+    };
+    let kept: Vec<bool> = files.iter().map(is_kept).collect();
+    assert_eq!(kept, [false, false, true, true]);
 }
 
 #[test]
@@ -1429,17 +1462,18 @@ fn records_too_large_are_counted_apart() {
     ));
     let passes = Passes::new();
     let _workers = workers(&passes, 2);
-    for (condition, too_large, matched) in [
-        ("a = 1", 1, 1),
-        ("$bytes > 7", 0, 1),
-        ("$bytes < 8", 0, 2),
-        ("not (a = 1)", 1, 1),
+    for (condition, too_large, matched, large) in [
+        ("a = 1", 1, 1, 0),
+        ("$bytes > 7", 0, 1, 1),
+        ("$bytes < 8", 0, 2, 0),
+        ("$bytes > 0", 0, 3, 1),
+        ("not (a = 1)", 1, 1, 0),
     ] {
         let filtered = open(&passes, &file, condition, ByCondition::of(condition));
         let count = wait_until_done(&filtered);
         assert_eq!(
-            (count.too_large, count.matched),
-            (too_large, matched),
+            (count.too_large, count.matched, count.large),
+            (too_large, matched, large),
             "{condition}"
         );
         assert_eq!((count.checked, count.broken), (3, 0));
@@ -2687,6 +2721,7 @@ fn large_open_records_are_tested() {
     let passes = Passes::new();
     let _workers = workers(&passes, 1);
     for (condition, matched, too_large) in [("a == 1", 101, 1), ("$bytes > 100", 2, 0)] {
+        let large = 1 - too_large;
         let held = Arc::new(Mutex::new(Vec::new()));
         let test = ByCondition::of(condition);
         let (asks, seen) = (ByCondition::of(condition), Arc::clone(&held));
@@ -2718,6 +2753,7 @@ fn large_open_records_are_tested() {
                 (matched, too_large, 102, 0),
                 "{condition}, {name}"
             );
+            assert_eq!(count.large, large, "{condition}, {name}");
             assert_eq!(*lock(&held), [(17, true, true), (65, false, false)]);
             assert!((count.from_index - 1.0).abs() < 1e-9);
         }

@@ -10,7 +10,7 @@ use proptest::prelude::*;
 
 use super::desk::{Desk, Next};
 use super::work::Work;
-use super::{Choice, Counted, Made, Maker, Ordered, To, export_made};
+use super::{Choice, Counted, First, Made, Maker, Ordered, To, export_made, first_of_rows};
 use crate::cancel::Cancel;
 use crate::container::{Container, Direction, End, LongRecords, Place, Query, Use};
 use crate::doc::Containers;
@@ -20,6 +20,7 @@ use crate::jsonl::Lines;
 use crate::pass::property_tests::{File, conditions, document_file, lines_file};
 use crate::pass::test_support::*;
 use crate::pass::{Answered, Candidate, Passes, RecordTest};
+use crate::rows::every_row;
 use crate::scan::{decode_string, validate};
 use crate::table::Frame;
 
@@ -607,7 +608,8 @@ use changes::{Act, World};
 
 use super::now::Changed;
 use crate as base;
-use crate::container::{Chunk, Record, Walk};
+use crate::container::{Chunk, Chunks, Extent, Found, Progress, Record, SyntaxError, Walk, Walked};
+use crate::kind::ContainerKind;
 use crate::limits::LONG_RECORDS_AT_ONCE;
 use crate::overlay::{Inserted, Laid, Look, Marks, Now};
 use crate::source::ReadAt;
@@ -648,8 +650,8 @@ impl<F: Fn(Question) + Send + Sync> Laid for Told<F> {
         self.laid.now(record, look, cancel)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        self.laid.inserted()
+    fn inserted(&self, cancel: &Cancel) -> Result<&[Inserted], Error> {
+        self.laid.inserted(cancel)
     }
 
     fn deleted(&self) -> u64 {
@@ -755,7 +757,14 @@ fn a_long_changed_record_has_a_place() {
             long: &long,
             is_one_thread: true,
         };
-        write_all(&work, Some(&Changed::of(&laid).expect("there are some")));
+        write_all(
+            &work,
+            Some(
+                &Changed::of(&laid, &Cancel::new())
+                    .expect("it reads")
+                    .expect("there are some"),
+            ),
+        );
         assert_eq!(std::mem::take(&mut *lock(&made)), all);
         let asked = std::mem::take(&mut *lock(&asked));
         let of = |wanted| {
@@ -804,7 +813,15 @@ fn the_last_line_of_a_file_can_be_long() {
         long: &long,
         is_one_thread: true,
     };
-    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 46);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        46
+    );
     // The chunk of short lines, the one in which the long one starts, and the one in which it
     // ends: behind that nobody knows a number that would show that no record starts there.
     assert_eq!(*lock(&asked), [0, 1, 0]);
@@ -853,6 +870,12 @@ fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
         ("items, middle", of_items(middle), true),
         ("items, last", of_items(last), true),
         ("items, border", of_items(border), false),
+        // More than 5 MiB, and the middle lies in a short one.
+        (
+            "items, not in the middle",
+            of_items([slightly(9), slightly(0), slightly(0)].join(",")),
+            true,
+        ),
         ("items, ordinary", of_items(quoted), false),
     ] {
         container.index(&Cancel::new()).expect("it reads");
@@ -879,7 +902,12 @@ fn a_record_slightly_above_a_chunk_has_a_place_for_its_marks() {
             long: &room,
             is_one_thread: true,
         };
-        write_all(&work, Changed::of(&laid).as_ref());
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref(),
+        );
         assert_eq!(lock(&asked)[0], usize::from(is_long), "{what}");
     }
 }
@@ -915,7 +943,15 @@ fn a_changed_record_never_waits_for_a_second_place() {
     };
     let _places =
         [(); LONG_RECORDS_AT_ONCE - 1].map(|()| others.hold_long().expect("there is one"));
-    assert_eq!(write_all(&work, Changed::of(&*laid).as_ref()), 2);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&*laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        2
+    );
 }
 
 /// A record above 64 MiB is not read, and takes no place for that.
@@ -947,14 +983,26 @@ fn a_record_that_is_not_read_has_no_place() {
         long: &long,
         is_one_thread: true,
     };
-    assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 2);
+    assert_eq!(
+        write_all(
+            &work,
+            Changed::of(&laid, &Cancel::new())
+                .expect("it reads")
+                .as_ref()
+        ),
+        2
+    );
     assert_eq!(*lock(&asked), [0]);
 }
 
 /// Then nobody asks for each chunk.
 #[test]
 fn nothing_is_asked_without_changes() {
-    assert!(Changed::of(&crate::overlay::Untouched).is_none());
+    assert!(
+        Changed::of(&crate::overlay::Untouched, &Cancel::new())
+            .expect("it reads")
+            .is_none()
+    );
 }
 
 /// Runs one thread and writes what it makes, to nowhere.
@@ -1029,7 +1077,9 @@ fn threads_that_wait_before_a_changed_record_have_no_place() {
             long: &long,
             is_one_thread: false,
         };
-        let changed = Changed::of(&*laid).expect("there are some");
+        let changed = Changed::of(&*laid, &Cancel::new())
+            .expect("it reads")
+            .expect("there are some");
         let places = thread::scope(|scope| {
             let _ends = super::EndsThreads(&desk);
             for _ in 0..2 {
@@ -1088,7 +1138,12 @@ fn a_chunk_of_long_changed_records_is_read_once() {
         long: &long,
         is_one_thread: true,
     };
-    let written = write_all(&work, Changed::of(&*laid).as_ref());
+    let written = write_all(
+        &work,
+        Changed::of(&*laid, &Cancel::new())
+            .expect("it reads")
+            .as_ref(),
+    );
     assert_eq!(written, RECORDS);
     let read = counts.1.load(Ordering::SeqCst);
     assert!(read < 2 * size, "{read} of {size}");
@@ -1131,10 +1186,164 @@ fn growth_behind_a_long_changed_record() {
             desk: &desk,
             ..copy_of(&work)
         };
-        assert_eq!(write_all(&work, Changed::of(&laid).as_ref()), 3);
+        assert_eq!(
+            write_all(
+                &work,
+                Changed::of(&laid, &Cancel::new())
+                    .expect("it reads")
+                    .as_ref()
+            ),
+            3
+        );
     }
 }
 
 fn copy_of<'a>(work: &Work<'a>) -> Work<'a> {
     Work { ..*work }
+}
+
+/// A container whose chunks begin with lower numbers the further they are.
+struct Backwards(Arc<dyn Container>);
+
+impl Container for Backwards {
+    fn kind(&self) -> ContainerKind {
+        self.0.kind()
+    }
+
+    fn bytes(&self) -> Arc<dyn ReadAt> {
+        self.0.bytes()
+    }
+
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+
+    fn progress(&self) -> Progress {
+        self.0.progress()
+    }
+
+    fn syntax_error(&self) -> Option<SyntaxError> {
+        self.0.syntax_error()
+    }
+
+    fn focus(&self, offset: u64) {
+        self.0.focus(offset);
+    }
+
+    fn index(&self, cancel: &Cancel) -> Result<(), Error> {
+        self.0.index(cancel)
+    }
+
+    fn records(&self, query: &Query, cancel: &Cancel) -> Result<Found, Error> {
+        self.0.records(query, cancel)
+    }
+
+    fn chunks(&self) -> Chunks {
+        self.0.chunks()
+    }
+
+    fn chunk(&self, index: u64) -> Option<Chunk> {
+        let chunk = self.0.chunk(index)?;
+        Some(Chunk {
+            first: Some(1_000 - index),
+            ..chunk
+        })
+    }
+
+    fn chunk_at(&self, offset: u64) -> Option<u64> {
+        self.0.chunk_at(offset)
+    }
+
+    fn walk(
+        &self,
+        chunk: &Chunk,
+        how: Walk<'_>,
+        each: &mut dyn FnMut(Walked<'_>) -> Result<(), Error>,
+    ) -> Result<u32, Error> {
+        self.0.walk(chunk, how, each)
+    }
+
+    fn pick(
+        &self,
+        chunk: &Chunk,
+        positions: &[u32],
+        cancel: &Cancel,
+    ) -> Result<Vec<Record>, Error> {
+        self.0.pick(chunk, positions, cancel)
+    }
+}
+
+/// Numbers that go down are no chunk without a record: its changes would be left out without
+/// a word.
+#[test]
+fn numbers_that_go_down_are_a_fault() {
+    let file = vec![text(1 << 20); 9].join(&b'\n');
+    let lines: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&lines).act([Act::Set(0, text(1))]).laid;
+    let container: Arc<dyn Container> = Arc::new(Backwards(lines));
+    let work = Ordered {
+        container: &container,
+        laid: &laid,
+        choice: Choice::Every,
+        maker: &Makes(1),
+        frame: &Frame {
+            lead: b"",
+            ..frame()
+        },
+        threads: NonZeroUsize::MIN,
+        progress: &mut |_| (),
+        before_finish: &mut || Ok(()),
+    };
+    let done = export_made(work, To::Stream(&mut Vec::new()), &Cancel::new());
+    assert!(matches!(done, Err(Error::Fault)), "{done:?}");
+}
+
+/// A preview has a place for a long record, also for one with changes, and none for the others.
+#[test]
+fn a_long_record_of_a_preview_has_a_place() {
+    const MB: usize = 1 << 20;
+    let file = [text(9), text(5 * MB), text(17 * MB), text(9)].join(&b'\n');
+    let lines: Arc<dyn Container> = Arc::new(Lines::new(Arc::new(file), 0, None));
+    lines.index(&Cancel::new()).expect("it reads");
+    let laid = World::new(&lines).act([Act::Set(3, text(6 * MB))]).laid;
+    let held: Mutex<Vec<(u64, usize, bool)>> = Mutex::default();
+    let maker = Watches {
+        told: |record: &Candidate<'_>| {
+            let (alone, long) = &*super::preview::ROOM;
+            lock(&held).push((record.bytes, long.taken(), alone.try_lock().is_err()));
+        },
+        output: 1,
+    };
+    let mut rows = every_row(Arc::clone(&lines), Arc::clone(&laid));
+    let most = First {
+        records: 9,
+        outputs: 9,
+        bytes: 99,
+    };
+    let frame = Frame {
+        lead: b"",
+        ..frame()
+    };
+    let made = first_of_rows(
+        &*lines,
+        &*laid,
+        &mut *rows,
+        &maker,
+        &frame,
+        most,
+        &Cancel::new(),
+    );
+    assert_eq!(made.expect("it reads").looked, 4);
+    let [mb5, mb6, mb17] = [5, 6, 17].map(|size| (size * MB) as u64);
+    // No other test makes a preview of a long record in this process.
+    assert_eq!(
+        *lock(&held),
+        [
+            (9, 0, false),
+            (mb5, 1, false),
+            (mb17, 1, true),
+            (mb6, 1, false)
+        ]
+    );
 }

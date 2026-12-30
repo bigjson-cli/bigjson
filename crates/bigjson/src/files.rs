@@ -43,9 +43,9 @@ mod watch;
 pub(crate) use hub::{Ended, Hub, View};
 #[allow(unused_imports, reason = "the threads of an export with a query")]
 pub(crate) use passes::threads;
-pub(crate) use passes::{InUse, PassThreads};
+pub(crate) use passes::{Between, InUse, Moment, PassThreads, between};
 pub(crate) use restore::{Added, Moved, no_handles};
-pub(crate) use switch::{Asked, Histories};
+pub(crate) use switch::{Changed, Histories, Loss, NotLeft};
 pub(crate) use track::{Track, Waiter, is_walking};
 pub(crate) use watch::COLLECT_TIME;
 
@@ -98,6 +98,8 @@ struct Shared {
     /// The threads of the core start tasks here.
     runtime: Handle,
     watcher: Watcher,
+    /// Those files that were saved a moment ago.
+    lates: Mutex<Vec<Weak<save::Late>>>,
     own_copy: OwnCopy,
     /// A task is about to tell the list of files.
     is_list_due: AtomicBool,
@@ -314,6 +316,7 @@ impl Files {
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
             hooks,
             runtime,
+            lates: Mutex::default(),
             own_copy: OwnCopy::default(),
             is_list_due: AtomicBool::new(false),
             session: Mutex::default(),
@@ -415,11 +418,16 @@ impl Files {
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
                 return Ok(added);
             }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled.into());
+            }
+            // A save can be giving this path a new file, on a disk that takes long.
+            thread::sleep(STEP_PAUSE);
         }
     }
 
-    /// `None`: a session was made from the open files meanwhile. This one belongs to it,
-    /// too, so it has to be opened anew.
+    /// `None`: it has to be opened anew. A session was made from the open files meanwhile, and
+    /// this one belongs to it, too. Or a save is just giving the path a new file.
     fn try_to_add(
         &self,
         path: &Path,
@@ -434,6 +442,9 @@ impl Files {
             }
             if let Some(file) = hub.file_at(path) {
                 return Ok(Some((file, false)));
+            }
+            if hub.is_taken(path) {
+                return Ok(None);
             }
             // Once for all steps: they are about one session.
             (hub.new_file_id(), hub.switches(), self.current())
@@ -508,6 +519,9 @@ impl Files {
         // Another tab can have opened it meanwhile.
         if let Some(file) = hub.file_at(path) {
             return Ok(Some((file, false)));
+        }
+        if hub.is_taken(path) {
+            return Ok(None);
         }
         hub.add_file(Arc::clone(&file))?;
         // Only a message to the watcher. Under the lock, so that it comes before
@@ -653,8 +667,8 @@ impl Files {
         })
     }
 
-    /// The same on a thread that must not wait. `None`: a step of the file is being made, and
-    /// nothing has changed.
+    /// The same on a thread that must not wait. `None`: a step of the file is being made, or it
+    /// was saved a moment ago and the disk is asked first. Nothing has changed then.
     ///
     /// # Errors
     ///
@@ -666,6 +680,9 @@ impl Files {
         answer: impl FnOnce(),
     ) -> Result<Option<hub::Gone>, Failure> {
         let _step = self.in_one_step();
+        if self.was_just_saved(id) {
+            return Ok(None);
+        }
         let mut act = |file: &File, no_step: &NoStep<'_>| self.take_out_now(file, no_step, answer);
         loop {
             match self.if_at_rest(&*self.get(id)?, dropped, act)? {
@@ -741,9 +758,11 @@ impl Files {
         answer: impl FnOnce(),
     ) -> Result<hub::Gone, Failure> {
         let id = file.id();
+        let late = self.look_before_the_end(Some(id));
         // Before the answer: whoever hears it can rely on it.
         self.forget(file);
         let mut hub = self.hub();
+        Self::tell_late(&hub, &late);
         let gone = hub.remove_file(id)?;
         self.forget_copies_of_others(&hub);
         answer();
@@ -1020,10 +1039,14 @@ impl Files {
     /// Whether a path leads to a file that is open here, under whatever name. The
     /// system is asked, not the names: a hard link has a name of its own. Blocks.
     ///
-    /// An open file that is gone from its path is no such file.
+    /// An open file that is gone from its path is no such file. A path to which a save is just
+    /// giving a new file counts.
     pub(crate) fn is_open_at(&self, path: &Path) -> bool {
         // Opening a pipe would wait for the one who writes to it.
         let is_file = |path: &Path| std::fs::metadata(path).is_ok_and(|facts| facts.is_file());
+        if self.hub().is_taken(path) {
+            return true;
+        }
         is_file(path)
             && self.paths().iter().any(|open| {
                 // The system may refuse to open one that it has under this name.

@@ -13,11 +13,12 @@ use super::super::lexer::Lexical;
 use super::super::tree::Method;
 use super::super::{Completion, CompletionKind, Number, TextSpan};
 use super::first::{from_fields, is_word};
-use super::known::{Fields, Finder, Kinds, Known};
+use super::known::{Fields, Finder, Kinds, Known, note};
 use super::shown;
 use super::structure::{Callee, Role, Structure};
 use super::work::count;
-use crate::cond::{quoted, share_text, type_name};
+use crate::cond::inside::Looks;
+use crate::cond::{KnownName, Shape, Surroundings, complete_within, quoted, share_text, type_name};
 use crate::kind::ContainerKind;
 use crate::limits::TOP_VALUES_MAX;
 use crate::profile::{Field, Profile, Scalar};
@@ -35,6 +36,9 @@ pub(super) fn complete(
     profile: Option<&Profile>,
 ) -> Vec<Completion> {
     let structure = Structure::new(text);
+    if let Some(at) = structure.open_condition() {
+        return within(&structure, at, container, profile);
+    }
     let Some(typed) = Typed::new(&structure) else {
         return Vec::new();
     };
@@ -64,6 +68,64 @@ pub(super) fn complete(
         holds: Vec::new(),
     };
     offers.at(&place)
+}
+
+/// The offers inside of a condition, whose token is the last one: those of conditions, with what
+/// is known of its value and of the names around it (Queries reference, 15.3).
+fn within(
+    structure: &Structure<'_>,
+    at: usize,
+    container: ContainerKind,
+    profile: Option<&Profile>,
+) -> Vec<Completion> {
+    let call = at - 1;
+    let looks = match structure.callee(call) {
+        Callee::Step(true) if structure.gets_the_record(call) => Looks::Record,
+        Callee::Step(true) => Looks::Value,
+        Callee::Method(Some(_)) if is_in_a_function(structure, at) => Looks::Item,
+        _ => return Vec::new(),
+    };
+    let fields = profile.map(Fields::new);
+    let finder = Finder::new(structure, fields.as_ref());
+    let shape = |known: &Known| finder.shape(known, profile);
+    let functions = structure.functions(at);
+    let names = functions.flat_map(|arrow| structure.names(arrow));
+    let around = Surroundings {
+        looks,
+        value: shape(&finder.item_of(call, 0)),
+        record: profile.map_or(Shape::Nothing, Shape::Records),
+        names: names
+            .map(|name| KnownName {
+                name: name.text,
+                detail: detail_of(name.role),
+                value: match name.role {
+                    Role::Record | Role::Item => shape(&finder.item_of(name.call, 1)),
+                    Role::Position | Role::Result => Shape::Nothing,
+                },
+            })
+            .collect(),
+        container,
+    };
+    let (before, condition) = structure.text.split_at(structure.start(at));
+    let start = units(before);
+    let mut offers = complete_within(condition, &around);
+    offers.truncate(OFFERS_MAX);
+    for offer in &mut offers {
+        offer.label = shown(offer.label.chars());
+        offer.replace.start += start;
+        offer.replace.end += start;
+    }
+    offers
+}
+
+/// What stands beside a name.
+fn detail_of(role: Role) -> &'static str {
+    match role {
+        Role::Record => queries::NAME_RECORD.as_str(),
+        Role::Item => queries::NAME_ITEM.as_str(),
+        Role::Position => queries::NAME_POSITION.as_str(),
+        Role::Result => queries::NAME_RESULT.as_str(),
+    }
 }
 
 fn units(text: &str) -> usize {
@@ -283,7 +345,7 @@ fn takes_a_function(callee: Callee) -> Option<usize> {
         Callee::Method(Some(method)) => match method.what {
             MethodKind::Each(_) => Some(1),
             MethodKind::Reduce => Some(2),
-            MethodKind::Plain(_) => None,
+            MethodKind::Keep(_) | MethodKind::Plain(_) => None,
         },
         _ => None,
     }
@@ -477,7 +539,7 @@ impl<'a> Offers<'a> {
                 Offer::new(label, query, "")
             });
         }
-        for start in ["$.map(r => ", "$.filter(r => "] {
+        for start in ["$.map(r => ", "$.filter("] {
             self.offer(CompletionKind::Query, start, || Offer::plain(start, ""));
         }
     }
@@ -529,15 +591,13 @@ impl<'a> Offers<'a> {
     /// The type of a value, and how many records have it when the profile tells that.
     fn describe(&self, known: &Known) -> String {
         match known {
-            Known::Nothing | Known::Unsure => String::new(),
-            Known::Object(_) => filters::TYPE_OBJ.to_string(),
-            Known::List(_) => filters::TYPE_ARR.to_string(),
             Known::Field(node) => {
                 let field = self.finder.fields.and_then(|fields| fields.field(*node));
                 field.map_or_else(String::new, |field| {
                     format!("{} · {}", type_name(field), self.share(field.presence))
                 })
             }
+            known => note(known).to_owned(),
         }
     }
 
@@ -592,12 +652,7 @@ impl<'a> Offers<'a> {
             }
             for name in structure.names(arrow) {
                 if seen.insert(name.text) {
-                    let detail = match name.role {
-                        Role::Record => queries::NAME_RECORD.as_str(),
-                        Role::Item => queries::NAME_ITEM.as_str(),
-                        Role::Position => queries::NAME_POSITION.as_str(),
-                        Role::Result => queries::NAME_RESULT.as_str(),
-                    };
+                    let detail = detail_of(name.role);
                     self.offer(CompletionKind::Field, name.text, || {
                         Offer::plain(name.text, detail)
                     });
@@ -726,7 +781,7 @@ impl<'a> Offers<'a> {
 /// Whether a method works on lists, and whether on texts (Queries reference, 8).
 fn works_on(method: MethodKind) -> (bool, bool) {
     match method {
-        MethodKind::Each(_) | MethodKind::Reduce => (true, false),
+        MethodKind::Each(_) | MethodKind::Keep(_) | MethodKind::Reduce => (true, false),
         MethodKind::Plain(method) => match method {
             Method::Includes | Method::At | Method::Slice => (true, true),
             Method::Concat | Method::Join => (true, false),

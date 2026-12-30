@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::tree::{Function, Literal, TextTest, Tree};
+use super::tree::{Function, Literal, Origin, TextTest, Tree};
 use super::{Highlight, MetaField, Reads};
 use crate::path::{FieldPath, FieldStep};
 
@@ -29,6 +29,14 @@ pub(super) fn facts(tree: &Tree) -> (Reads, Vec<Highlight>) {
     (facts.reads, facts.highlights)
 }
 
+/// The meta fields that a condition reads whose `.` is something else than the record.
+pub(super) fn meta_of_value(tree: &Tree) -> Vec<MetaField> {
+    let mut facts = Facts::default();
+    facts.test(tree, Place::Computed);
+    facts.reads.meta.sort_by_key(|field| *field as u8);
+    facts.reads.meta
+}
+
 #[derive(Default)]
 struct Facts<'t> {
     reads: Reads,
@@ -43,12 +51,21 @@ struct Facts<'t> {
 #[derive(Clone, Copy)]
 enum Place {
     Record,
-    /// At the items of `any`, `all` or `count`, which this path of [`Paths`]
-    /// leads to.
+    /// At the items of `any`, `all`, `count` or `sum`, which this path of [`Paths`]
+    /// leads to. Those of an object have the same path as those of an array.
     Items(usize),
     /// At items that are not values of the record, such as those of
     /// `lower(tags[*])`.
     Computed,
+}
+
+/// Where a path begins that stands at this place.
+fn begin(origin: &Origin, place: Place) -> Place {
+    match origin {
+        Origin::Item => place,
+        Origin::Record => Place::Record,
+        Origin::Name(_) | Origin::Json(_) => Place::Computed,
+    }
 }
 
 /// The paths of a condition as a tree, in which paths that begin alike share
@@ -172,22 +189,30 @@ impl<'t> Facts<'t> {
                 }
             }
             Tree::Meta(field) => self.meta(*field),
-            Tree::Path(steps) => {
+            Tree::Path(origin, steps) => {
+                if let Origin::Json(call) = origin {
+                    // It reads what the text comes from.
+                    return self.value(call, place);
+                }
                 self.has_path = true;
-                if let Some(path) = self.path(steps, place) {
+                if let Some(path) = self.path(steps, begin(origin, place)) {
                     self.field(path);
                 }
             }
             Tree::Call(function, arguments) => self.call(*function, arguments, place),
-            Tree::Literal(_) | Tree::Regex(_) => {}
+            Tree::Literal(_) | Tree::Regex(_) | Tree::Item(_) => {}
         }
     }
 
     fn call(&mut self, function: Function, arguments: &'t [Tree], place: Place) {
         self.value(&arguments[0], place);
-        if function.tests_items() {
+        if function.goes_over_items() {
             let items = self.items_of(&arguments[0], place);
-            self.test(&arguments[1], items);
+            if function == Function::Sum {
+                self.value(&arguments[1], items);
+            } else {
+                self.test(&arguments[1], items);
+            }
         }
     }
 
@@ -210,9 +235,9 @@ impl<'t> Facts<'t> {
 
     /// Where the paths start that are tested on each item of `array`.
     fn items_of(&mut self, array: &'t Tree, place: Place) -> Place {
-        let steps = match array {
+        let (origin, steps) = match array {
             Tree::Group(inner) => return self.items_of(inner, place),
-            Tree::Path(steps) => steps,
+            Tree::Path(origin, steps) => (origin, steps),
             _ => return Place::Computed,
         };
         // The values of a path with `[*]` are the items themselves.
@@ -221,7 +246,8 @@ impl<'t> Facts<'t> {
         } else {
             &[FieldStep::Each]
         };
-        self.path(steps, place).map_or(Place::Computed, |path| {
+        let start = begin(origin, place);
+        self.path(steps, start).map_or(Place::Computed, |path| {
             Place::Items(self.paths.go(path, each))
         })
     }
@@ -291,6 +317,21 @@ mod tests {
             ("(a + -b) * 2 in [1]", vec!["a", "b"]),
             ("type(a or not b) == \"boolean\"", vec!["a", "b"]),
             ("$line == 1", vec![]),
+            // The record from inside of a call.
+            (
+                "any(items, owner == $record.user)",
+                vec!["items", "items[].owner", "user"],
+            ),
+            ("any(a, any($record.b, c))", vec!["a", "b", "b[].c"]),
+            ("any(a, any($record.b, $record.c.d))", vec!["a", "b", "c.d"]),
+            ("any(5, $record)", vec!["."]),
+            ("$record.a", vec!["a"]),
+            ("sum(a, b * $index)", vec!["a", "a[].b"]),
+            (".[0].a", vec!["[0].a"]),
+            // What stands in the text is no field.
+            ("json(p).a == 1 and json(p.q)[0]", vec!["p", "p.q"]),
+            ("any(json(p).items, qty > $record.min)", vec!["p", "min"]),
+            ("json($raw).a == 1", vec![]),
         ] {
             let found: Vec<_> = of(text).0.fields.iter().map(ToString::to_string).collect();
             assert_eq!(found, fields, "{text}");
@@ -364,6 +405,13 @@ mod tests {
             ("any(a, \"x\")", vec![]),
             ("any(a, $bytes > 1)", vec![MetaField::Bytes]),
             ("\"x\" == a", vec![]),
+            (
+                "json($raw).a and any(a, sum($record.b, $line))",
+                vec![MetaField::Line, MetaField::Raw],
+            ),
+            ("any(a, $index == 1 and $name == \"b\")", vec![]),
+            // A text alone is a value there, and no search.
+            ("sum(a, \"x\") == 1", vec![]),
         ] {
             assert_eq!(of(text).0.meta, meta, "{text}");
         }
@@ -388,6 +436,9 @@ mod tests {
             ["a\n false", "b false"]
         );
         assert!(shown("a startswith \"x\" or a endswith \"y\" or a == \"z\"").is_empty());
+        // In the text of JSON and in an item that is added.
+        assert_eq!(shown("json(a).b contains \"c\""), ["c false"]);
+        assert!(shown("sum(a, \"x\") == 1").is_empty());
         assert!(shown("a contains b or a contains 5 or len(\"x\") == 1").is_empty());
     }
 }

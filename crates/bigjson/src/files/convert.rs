@@ -2,20 +2,23 @@
 
 use std::io;
 
-use bigjson_core::container::{Record, SyntaxError};
-use bigjson_core::doc::{self, Content, Drawn, Opened};
+use bigjson_core::container::{Place, SyntaxError};
+use bigjson_core::doc::{self, Content, Opened};
 use bigjson_core::kind::{ContainerKind, ValueKind};
 use bigjson_core::limits::MIB;
+use bigjson_core::overlay::Mark;
 use bigjson_core::path;
 use bigjson_core::profile::{self, Profile, Scalar, SeenType};
 use bigjson_core::record::{self, RecordNumber};
+use bigjson_core::rows::{DrawnRow, Row, RowOf, RowPlace};
 use bigjson_core::scan::Validity;
 use serde::Serialize;
 
 use crate::protocol::{
     ContainerPath, DocumentError, Field, FormatShare, Member, NumberStats, Outline, OutlinePart,
-    PathStep, ProfileGetAnswer, RecordContent, RecordGetAnswer, RecordId, Stub, StubKind,
-    Suggestion, SuggestionGroup, TypeShare, ValuePath, ValueShare, ValueType, ViewKind, ViewRecord,
+    PathStep, ProfileGetAnswer, RecordContent, RecordGetAnswer, RecordId, RecordState, Stub,
+    StubKind, Suggestion, SuggestionGroup, TypeShare, ValuePath, ValueShare, ValueType, ViewKind,
+    ViewRecord,
 };
 
 /// `None` when the path does not start with the id of a record of the file.
@@ -33,6 +36,23 @@ pub(crate) fn container_path(path: &ContainerPath) -> Option<path::ContainerPath
 /// The offset of a record of the file. `None` for everything else.
 pub(crate) fn record_offset(id: &RecordId) -> Option<u64> {
     id.0.parse::<record::RecordId>().ok()?.file_offset()
+}
+
+/// Where a record with this id stands on the screen. `None`: no record can have it.
+pub(crate) fn row_place(id: &RecordId) -> Option<RowPlace> {
+    Some(place_of_id(id.0.parse().ok()?))
+}
+
+/// The same for a row.
+pub(crate) fn place_of(row: &Row) -> RowPlace {
+    place_of_id(row.id())
+}
+
+fn place_of_id(id: record::RecordId) -> RowPlace {
+    match id {
+        record::RecordId::File(start) => RowPlace::File(Place::Record(start)),
+        record::RecordId::Inserted { .. } => RowPlace::New(id),
+    }
 }
 
 pub(crate) fn value_path(path: &ValuePath) -> Vec<path::PathStep> {
@@ -69,16 +89,26 @@ fn validity(validity: Validity) -> (Option<bool>, Option<String>) {
     }
 }
 
-pub(crate) fn view_record(record: &Record, drawn: Drawn) -> ViewRecord {
-    let (number, estimate) = match record.number {
+pub(crate) fn view_record(row: &Row, drawn: DrawnRow) -> ViewRecord {
+    let DrawnRow { drawn, changed } = drawn;
+    let (at, number) = match &row.of {
+        RowOf::File(record) => (record.start, record.number),
+        RowOf::New(new) => (new.after.unwrap_or(0), RecordNumber::Unknown),
+    };
+    let (number, estimate) = match number {
         RecordNumber::Exact(number) => (Some(number), None),
         RecordNumber::Estimate(number) => (None, Some(number)),
         RecordNumber::Unknown => (None, None),
     };
     let (valid, reason) = validity(drawn.validity);
+    let state = row.mark.map(|mark| match mark {
+        Mark::Edited => RecordState::Edited,
+        Mark::Inserted => RecordState::Inserted,
+        Mark::Deleted => RecordState::Deleted,
+    });
     ViewRecord {
-        id: RecordId(record.id().to_string()),
-        at: record.start,
+        id: RecordId(row.id().to_string()),
+        at,
         number,
         estimate,
         key: drawn.key,
@@ -86,13 +116,21 @@ pub(crate) fn view_record(record: &Record, drawn: Drawn) -> ViewRecord {
         valid,
         reason,
         violations: Vec::new(),
-        state: None,
-        kept: false,
-        changed: Vec::new(),
+        state,
+        kept: row.is_kept,
+        changed: changed.into_iter().map(shown_path).collect(),
         kinds: Vec::new(),
         text: drawn.line.text,
         cut: drawn.line.cut,
     }
+}
+
+fn shown_path(path: Vec<path::PathStep>) -> ValuePath {
+    let step = |step| match step {
+        path::PathStep::Key(key) => PathStep::Key(key),
+        path::PathStep::Position(position) => PathStep::Position(position),
+    };
+    ValuePath(path.into_iter().map(step).collect())
 }
 
 pub(crate) fn opened(opened: Opened, rev: u64) -> RecordGetAnswer {
@@ -122,12 +160,8 @@ fn outline(outline: doc::Outline) -> Outline {
                 // No other value is large.
                 _ => (StubKind::String, None),
             };
-            let steps = stub.path.into_iter().map(|step| match step {
-                path::PathStep::Key(key) => PathStep::Key(key),
-                path::PathStep::Position(position) => PathStep::Position(position),
-            });
             OutlinePart::Stub(Stub {
-                path: ValuePath(steps.collect()),
+                path: shown_path(stub.path),
                 kind,
                 bytes: stub.bytes,
                 children,
@@ -280,7 +314,7 @@ pub(crate) fn first_that_fit<T: Serialize>(
 }
 
 /// How many bytes a part of a message takes.
-fn message_bytes(part: &impl Serialize) -> usize {
+pub(crate) fn message_bytes(part: &impl Serialize) -> usize {
     /// Counts what is written.
     struct Count(usize);
 
@@ -377,6 +411,7 @@ mod tests {
                 },
             ],
             partly: true,
+            shape: profile::Shape::default(),
         };
         let answer = serde_json::to_value(super::profile(&given)).expect("JSON");
         assert_eq!(

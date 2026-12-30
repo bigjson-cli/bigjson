@@ -180,6 +180,11 @@
   columns: 2;
   column-gap: 16px;
 }
+/* The syntax list is long: it has all the room below its button, and never lies over it.
+   (`layers.css` comes later, so the popover is named twice.) */
+.popover.popover.syntax {
+  max-height: calc(100vh - 88px);
+}
 .cheat section,
 .all-suggestions section {
   margin-bottom: 12px;

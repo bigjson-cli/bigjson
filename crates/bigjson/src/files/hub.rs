@@ -1,11 +1,31 @@
 //! Which files, tabs and views there are, and who is told what.
+//!
+//! # The order of the locks
+//!
+//! Whoever holds one of these takes only those behind it:
+//!
+//! 1. what lets one thing happen at a time: `Files::in_one_step`, then `FilePending::steps`,
+//!    then the turn for the trees of a session;
+//! 2. the turn of a view to go on to a new state, `Filter::turn`. One for each view, and nobody
+//!    has two of them;
+//! 3. the hub;
+//! 4. what is held only for a look or a change of a few values: the pass and the count of a
+//!    view, the route of the views with one filter, the state of the changes
+//!    (`FilePending::now`), the disk of a file, and the passes. Of these nobody holds two of
+//!    one kind.
+//!
+//! Under the first a thread can read a file and wait for a pass. **Under the others nobody
+//! reads a file, tests a record or waits**, and nothing large is dropped there. The threads of
+//! the passes take only the last kind, and tell of news without a lock, so whoever waits for a
+//! pass under `steps` waits for somebody who needs nothing of him.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bigjson_core::overlay::changes::Applied;
+use bigjson_text::{exporting, files};
 
 use super::save::Hinted;
 use super::{File, NotOpen, Track, lock, not_open};
@@ -30,6 +50,9 @@ pub(crate) struct Hub {
     views: HashMap<ViewId, Arc<View>>,
     /// The stages of the containers that some tab has shown.
     pub trees: Trees,
+    /// Paths to which a Save as is just giving a new file: see [`take_path`](Self::take_path).
+    taken: Vec<TakenPath>,
+    last_taken: u64,
     last_file: u64,
     last_view: u64,
     last_tab: u64,
@@ -44,6 +67,13 @@ pub(crate) struct Hub {
     /// They are closed, and those of the other session are not open yet. Until then no
     /// page hears of a part of them.
     is_switching: bool,
+}
+
+struct TakenPath {
+    /// The same file can be saved again before the end of its last save has let go.
+    ticket: u64,
+    by: FileId,
+    path: PathBuf,
 }
 
 /// A container on the screen of one tab.
@@ -114,10 +144,45 @@ impl Hub {
         &self.files
     }
 
+    /// Keeps a path for the new file that a Save as is about to give this name. Until
+    /// [`give_path_back`](Self::give_path_back) nobody else opens or takes it: what was read
+    /// there before is gone by then. Gives a ticket for [`let_go_of`](Self::let_go_of). `None`:
+    /// another file is open there, or somebody else has the path.
+    pub(super) fn take_path(&mut self, path: &Path, by: FileId) -> Option<u64> {
+        let is_open = self.files.iter().any(|it| it.path == path && it.id != by);
+        if is_open || self.is_taken(path) {
+            return None;
+        }
+        self.last_taken += 1;
+        self.taken.push(TakenPath {
+            ticket: self.last_taken,
+            by,
+            path: path.to_owned(),
+        });
+        Some(self.last_taken)
+    }
+
+    pub(super) fn is_taken(&self, path: &Path) -> bool {
+        self.taken.iter().any(|taken| taken.path == path)
+    }
+
+    /// In the step in which the save of this file is answered: whoever hears of it can open the
+    /// new file at once.
+    pub(super) fn give_path_back(&mut self, of: FileId) {
+        self.taken.retain(|taken| taken.by != of);
+    }
+
+    /// At the end of a save, whatever has become of it.
+    pub(super) fn let_go_of(&mut self, ticket: u64) {
+        self.taken.retain(|taken| taken.ticket != ticket);
+    }
+
+    /// The caller has looked whether the path is [taken](Self::is_taken).
     pub(super) fn add_file(&mut self, file: Arc<File>) -> Result<(), Failure> {
         if self.is_stopped {
             return Err(stopped());
         }
+        debug_assert!(!self.is_taken(&file.path), "a save has this path");
         self.files.push(file);
         Ok(())
     }
@@ -140,18 +205,34 @@ impl Hub {
         Ok(self.end_file(old, true))
     }
 
-    /// A step was made: each view of the file gets its pass for the new `rev`. The caller has
-    /// put the new state into the file, and tells the tabs afterwards.
-    #[allow(dead_code, reason = "package f1 calls it")]
-    pub(super) fn follow_change(&mut self, _file: &Arc<File>, _applied: &Applied) {
-        let _ = self.views.len();
+    /// A step was made: each view of the file with a filter is woken, and goes on to the new
+    /// state without the hub. The caller has put that state into the file, and tells the tabs
+    /// afterwards.
+    pub(super) fn follow_change(&mut self, file: &Arc<File>, _applied: &Applied) {
+        let now = file.pending_now();
+        // After "Discard all" the list is empty, and the step before can be taken back and not
+        // forward. So it is when the only change was reverted, which comes to the same.
+        let is_settled = now.count == 0 && now.is_undoable && !now.is_redoable;
+        let filters = self.views_of(file).filter_map(|view| view.filter.as_ref());
+        filters.for_each(|filter| filter.note_step(&now, is_settled));
     }
 
     /// The same after a save: the bytes of the old state are still there, so its exports go
-    /// on to their end.
-    #[allow(dead_code, reason = "package g1 calls it")]
+    /// on to their end, with their passes and the index that they wait for. The views end, as
+    /// after a reload. [`Files::let_go_of_saved`](super::Files::let_go_of_saved) follows
+    /// without the lock.
+    ///
+    /// # Errors
+    ///
+    /// `not_open`.
     pub fn replace_saved(&mut self, new: Arc<File>) -> Result<Gone, Failure> {
-        self.replace_file(new)
+        let old = self.files.iter_mut().find(|file| file.id == new.id);
+        let old = old.ok_or_else(|| not_open(NotOpen::File))?;
+        let old = std::mem::replace(old, new);
+        // Nothing new is opened on it. The work on its containers ends with the last one who
+        // holds them.
+        old.is_closed.store(true, Ordering::Release);
+        Ok(self.end_views(old))
     }
 
     fn end_file(&mut self, file: Arc<File>, is_read_again: bool) -> Gone {
@@ -162,6 +243,16 @@ impl Hub {
         for tab in &self.tabs {
             tab.end_file(file.id, is_read_again);
         }
+        self.end_views(file)
+    }
+
+    /// Ends the views of a file that stays as it is: for the pages, a save without a change
+    /// ends as every other one.
+    pub fn end_views_of(&mut self, file: &Arc<File>) -> Gone {
+        self.end_views(Arc::clone(file))
+    }
+
+    fn end_views(&mut self, file: Arc<File>) -> Gone {
         let ended: Vec<Arc<View>> = self
             .views
             .extract_if(|_, view| Arc::ptr_eq(&view.file, &file))
@@ -205,7 +296,22 @@ impl Hub {
         self.tabs.iter().any(|tab| tab.has_export())
     }
 
-    /// Stops the exports and closes all files. Until [`end_switch`](Self::end_switch),
+    /// Whether a step of changes is on its way in some tab.
+    pub(super) fn has_step(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.has_step())
+    }
+
+    /// Stops the saves that can still be stopped, also those whose tab is gone. For the moment in
+    /// which all files are closed.
+    fn stop_saves(&self) {
+        for file in &self.files {
+            if let Some(save) = file.pending_now().saving {
+                save.cancel();
+            }
+        }
+    }
+
+    /// Stops the exports, saves and steps, and closes all files. Until [`end_switch`](Self::end_switch),
     /// the pages are told nothing.
     pub(super) fn begin_switch(&mut self) -> Result<Vec<Gone>, Failure> {
         if self.is_stopped {
@@ -214,7 +320,9 @@ impl Hub {
         // Before the files: an export of a closed file would say that it is not open.
         for tab in &self.tabs {
             tab.stop_exports();
+            tab.stop_steps();
         }
+        self.stop_saves();
         self.switches += 1;
         self.is_switching = true;
         let files = std::mem::take(&mut self.files);
@@ -249,6 +357,10 @@ impl Hub {
         Ended(views.map(|(_, view)| view).collect())
     }
 
+    pub fn tabs(&self) -> usize {
+        self.tabs.len()
+    }
+
     /// The load of all tabs together.
     pub fn load(&self) -> Load {
         let loads = self.tabs.iter().map(|tab| tab.load());
@@ -276,6 +388,11 @@ impl Hub {
 
     pub fn tell_all(&self, event: &Event) {
         self.listening().for_each(|tab| tab.tell(event));
+    }
+
+    /// An event that is another one for each tab, which `event` gets by its number.
+    pub fn tell_each(&self, event: impl Fn(u64) -> Event) {
+        self.listening().for_each(|tab| tab.tell(&event(tab.id)));
     }
 
     pub fn tell_all_but(&self, event: &Event, others: &[u64]) {
@@ -373,9 +490,9 @@ impl Hub {
         }
         let views = self.views.values().filter(|view| view.tab == tab.id);
         if views.count() >= VIEWS_PER_TAB_MAX {
-            return Err(Failure::new(
+            return Err(Failure::said(
                 ErrorCode::Internal,
-                "Too many lists are open in this tab. Close some files.",
+                files::TOO_MANY_VIEWS.clone(),
             ));
         }
         self.last_view += 1;
@@ -424,6 +541,7 @@ impl Hub {
 
     pub(super) fn stop(&mut self) -> AllGone {
         self.is_stopped = true;
+        self.stop_saves();
         for file in &self.files {
             file.close();
         }
@@ -456,5 +574,5 @@ impl Track {
 }
 
 fn stopped() -> Failure {
-    Failure::new(ErrorCode::Internal, "bigjson has stopped")
+    Failure::said(ErrorCode::Internal, exporting::STOPPED.clone())
 }

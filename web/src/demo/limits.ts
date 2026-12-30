@@ -125,6 +125,9 @@ export const PREVIEW_TEXT_BYTES = 64 * KIB;
 /** Most stages in a chain: STAGE_DEPTH_MAX. */
 export const STAGE_DEPTH = 20;
 
+/** Most lists of a file that have stages: TREES_MAX. */
+export const STAGE_LISTS = 100;
+
 /** Most stages in the tree of a container: STAGES_MAX. */
 export const STAGES = 500;
 

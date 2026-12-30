@@ -39,7 +39,7 @@ use crate::browse::{Access, Browser, shown_path};
 use crate::cli::{Command, ExportOptions};
 use crate::failure::Failure;
 use crate::files::conditions::List;
-use crate::files::{File as OpenFile, Files, Track, Waiter, lock};
+use crate::files::{File as OpenFile, Files, Moment, Track, Waiter, lock};
 use crate::folders::Folders;
 use crate::pipe::{DeletedAtEnd, Place, copy_all};
 use crate::prefs::check_query_length;
@@ -481,7 +481,7 @@ async fn export(
             // The filter ends here: it would have each chunk tested for its count, too.
             Taken::matching(&files, Arc::clone(&track), &filter)?
         }
-        None => Taken::every(Arc::clone(&track)),
+        None => Taken::every(&files, Arc::clone(&track), Moment::of_file(file.rev())),
     };
     let mut is_sampled = false;
     let plan = match plan {
@@ -752,6 +752,7 @@ async fn target_of(
         };
         // Asked first: with `--overwrite` it would be replaced.
         let target = access.resolve_new(&out)?;
+        files.is_for_the_user(&target)?;
         if files.is_open_at(&target) || (is_piped && is_same(&target, Handle::stdin())) {
             return Err(Refused::file(exporting::out_is_input(name_of(&out))));
         }
@@ -1119,7 +1120,11 @@ mod tests {
                     excel: false,
                 };
                 let job = Job {
-                    taken: Taken::every(track.expect("the file itself")),
+                    taken: Taken::every(
+                        &prepared.files,
+                        track.expect("the file itself"),
+                        Moment::of_file(0),
+                    ),
                     plan: settings.plan(None).expect("a plan"),
                     target: Some(prepared.target.clone()),
                     overwrite: true,

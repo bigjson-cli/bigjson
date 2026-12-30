@@ -40,8 +40,8 @@ impl Laid for New {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &self.0
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&self.0)
     }
 
     fn deleted(&self) -> u64 {
@@ -195,8 +195,8 @@ impl Laid for AtGate {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &[]
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&[])
     }
 
     fn deleted(&self) -> u64 {
@@ -222,8 +222,8 @@ impl Laid for Notes {
         Ok(None)
     }
 
-    fn inserted(&self) -> &[Inserted] {
-        &[]
+    fn inserted(&self, _: &Cancel) -> Result<&[Inserted], Error> {
+        Ok(&[])
     }
 
     fn deleted(&self) -> u64 {

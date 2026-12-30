@@ -6,8 +6,8 @@ import { made, type Text } from '../text.ts';
 /** part: a link */
 export const aLink: Text = /* @__PURE__ */ made(`a link`);
 
-/** help: View, filter and export very large JSON and JSONL files in the browser */
-export const about: Text = /* @__PURE__ */ made(`View, filter and export very large JSON and JSONL files in the browser`);
+/** help: View, filter, edit and export very large JSON and JSONL files in the browser */
+export const about: Text = /* @__PURE__ */ made(`View, filter, edit and export very large JSON and JSONL files in the browser`);
 
 /** error: The address cannot be used: {error:system}. Choose another with --host or --port. */
 export const addressUnusable = (error: string): Text => made(`The address cannot be used: ${error}. Choose another with --host or --port.`);
@@ -96,8 +96,8 @@ export const helpOut: Text = /* @__PURE__ */ made(`Write to this file instead of
 /** help: Replace the file of --out if it exists */
 export const helpOverwrite: Text = /* @__PURE__ */ made(`Replace the file of --out if it exists`);
 
-/** help: Write what this query makes of the records, such as '$.map(r => ({{id: r.id}}))'. Without a query they are written as they are */
-export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes of the records, such as '$.map(r => ({id: r.id}))'. Without a query they are written as they are`);
+/** help: Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are */
+export const helpQuery: Text = /* @__PURE__ */ made(`Write what this query makes of the records, such as '$.filter(level == "error").map(r => r.id)'. Without a query they are written as they are`);
 
 /** help: Read the query from this file */
 export const helpQueryFile: Text = /* @__PURE__ */ made(`Read the query from this file`);
@@ -137,6 +137,9 @@ export const joinedToOption = (option: string): Text => made(`a text that begins
 
 /** warning: {path} is {kind:text}, so {effect:text}. */
 export const leftAlone = (effect: Text, kind: Text, path: string): Text => made(`${path} is ${kind}, so ${effect}.`);
+
+/** reason: it is not text */
+export const messageNotText: Text = /* @__PURE__ */ made(`it is not text`);
 
 /** error: The message cannot be read: {reason:system} */
 export const messageUnreadable = (reason: string): Text => made(`The message cannot be read: ${reason}`);
@@ -236,6 +239,9 @@ export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped.`);
 
 /** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
 export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
+
+/** reason: `keep` has too many ids */
+export const tooManyKeptIds: Text = /* @__PURE__ */ made(`\`keep\` has too many ids`);
 
 /** part: an unknown place */
 export const unknownPlace: Text = /* @__PURE__ */ made(`an unknown place`);

@@ -212,7 +212,8 @@ fn new_ones(overlay: &Arc<Overlay>, at: &Place) -> Vec<(String, String)> {
         assert_eq!(after, new.after);
         (new.id.to_string(), written(&new.text.to_vec()))
     };
-    laid.inserted().iter().map(one).collect()
+    let all = laid.inserted(&Cancel::new()).expect("it reads");
+    all.iter().map(one).collect()
 }
 
 fn records(at: &Place) -> Vec<Record> {
@@ -295,7 +296,7 @@ fn seen(overlay: &Arc<Overlay>, at: &Place) -> Vec<Seen> {
     );
     if laid.is_empty() {
         assert!(all.iter().all(|(mark, _)| mark.is_none()));
-        assert!(laid.inserted().is_empty());
+        assert!(laid.inserted(&Cancel::new()).expect("it reads").is_empty());
     }
     all
 }
@@ -963,6 +964,47 @@ fn a_new_text_is_spaced_like_its_place() {
     let nothing = open.add(&root, place, set(&[item(2), key("y")], " 0 "));
     assert!(!nothing.expect("no fault").is_changed);
     assert_eq!(open.changes.count(), 3);
+}
+
+/// Only a new value with line ends takes the spacing of its place (design spec, section 10).
+#[test]
+fn a_new_value_on_one_line_stays_as_typed() {
+    let typed = " {\"x\" : [1 ,2]} ";
+    let after = "{\"x\" : [1 ,2]}";
+    let mut open = lines("{\"a\":1}\n");
+    let root = open.root();
+    open.change(&root, 0, set(&[key("a")], typed));
+    assert_eq!(open.seen(&root)[0], edited(&format!("{{\"a\":{after}}}")));
+
+    let text = "{\n  \"list\": [\n    {\n      \"a\": 1\n    }\n  ]\n}\n";
+    let mut open = document(text);
+    let root = open.root();
+    let place = find(text, "\"list");
+    open.change(&root, place, set(&[item(0), key("a")], typed));
+    let shown = format!("[\n    {{\n      \"a\": {after}\n    }}\n  ]");
+    assert_eq!(open.seen(&root)[0], edited(&shown));
+    // No JSON is refused as before, and only another spacing is no change.
+    let refused = open.add(
+        &root,
+        Some(RecordId::File(place)),
+        set(&[item(0), key("a")], "{x"),
+    );
+    assert!(matches!(refused, Err(Refused::NotJson(_))));
+    let same = set(&[item(0), key("a")], "{\"x\":[1,2]}");
+    let nothing = open.add(&root, Some(RecordId::File(place)), same);
+    assert!(!nothing.expect("no fault").is_changed);
+}
+
+/// What stands behind an object on one line says nothing about it.
+#[test]
+fn an_object_on_one_line_keeps_its_spaces() {
+    let text = "{\n  \"o\": {\"m\": \"x\", \"n\": 1},\n  \"k\": 1\n}\n";
+    let mut open = document(text);
+    let object = open.inside(find(text, "\"o"), &[]);
+    open.change(&object, find(text, "\"m"), replace("{\"a\":[1,\n2]}"));
+    let after = "{\"m\": {\"a\": [1, 2]}, \"n\": 1}";
+    let root = open.root();
+    assert_eq!(open.seen(&root)[0], edited(after));
 }
 
 #[test]
@@ -2747,7 +2789,8 @@ const TEXTS: [&str; 9] = [
     "[4,[5],{\"k\":6}]",
     "[]",
     "{}",
-    " { \"a\" : [ 7 , 8 ] } ",
+    // Nothing behind a `:` and a `,`: later texts beside it are compact, as the model has them.
+    " { \"a\" :[ 7 ,8 ] } ",
     "{\"b\":0,\"b\":1}",
 ];
 
@@ -2908,7 +2951,9 @@ fn random_steps(seed: u64, tally: &mut Tally) {
                 let (doing, change) = match kind {
                     0..4 => {
                         let path = path(&mut chance);
-                        (model::Doing::Set(path.clone(), compact), set(&path, text))
+                        // A value on one line keeps its spacing.
+                        let after = text.trim().to_owned();
+                        (model::Doing::Set(path.clone(), after), set(&path, text))
                     }
                     4 | 5 => {
                         let is_member = list.is_none() || chance.below(2) == 0;

@@ -207,8 +207,70 @@ pub const PROFILE_FORMAT_MIN_SHARE: f64 = 0.9;
 /// Violation kinds that are counted separately (spec section 9).
 pub const VIOLATION_KINDS_MAX: usize = 1_000;
 
+/// Longest text of a schema, as of a filter (spec section 20).
+pub const SCHEMA_MAX_BYTES: u64 = MIB;
+
+/// Most regular expressions in a schema, as in a filter (spec section 20).
+pub const SCHEMA_PATTERNS_MAX: usize = 100;
+
+/// Longest regular expression in a schema. The limit for the compiled one does not bound
+/// what is built before it (Schema reference, "Limits").
+pub const SCHEMA_PATTERN_MAX_BYTES: u64 = 8 * KIB;
+
+/// Most bytes of all regular expressions of a schema together: they stay in memory, compiled.
+pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
+
+/// What a value in the text of a schema takes at most in memory, as a guess for the room that
+/// a schema needs before it is read.
+pub const SCHEMA_VALUE_BYTES: u64 = 384;
+
+/// Most steps of work on one record, beside [`SCHEMA_STEPS_PER_VALUE`] (spec section 20).
+pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;
+
+/// So many more steps for each value of the record.
+pub const SCHEMA_STEPS_PER_VALUE: u64 = 10;
+
+/// Most work of all searches with regular expressions in one record, in units of its own beside
+/// the steps (Schema reference, "Limits").
+pub const SCHEMA_SEARCH_MAX_UNITS: u64 = 100_000_000;
+
+/// So many steps is a text that is compiled for the format `regex` (Schema reference,
+/// "Formats").
+pub const SCHEMA_REGEX_FORMAT_STEPS: u64 = 1_000_000;
+
+/// Most values in a record that is checked: texts, numbers, lists and so on (spec section
+/// 20). Each takes 24 bytes while it is checked.
+pub const SCHEMA_VALUES_MAX: usize = 4_000_000;
+
+/// Deepest that schemas are applied inside each other (Schema reference, "Limits").
+pub const SCHEMA_CHECK_MAX_DEPTH: usize = 1_000;
+
+/// Longest name of a kind that is counted separately, in bytes (Schema reference, "Kinds").
+pub const VIOLATION_KIND_MAX_BYTES: usize = 256;
+
+/// Longest kind that a request or a state may name: the longest name of a kind, and its
+/// keyword behind it.
+pub const VIOLATION_KIND_ASKED_MAX_BYTES: usize = 512;
+
+/// Most kinds that are noted for one record. The others count as "other kinds".
+pub const KINDS_PER_RECORD_MAX: usize = VIOLATION_KINDS_MAX;
+
+/// Longest message of a violation, in characters (Schema reference, "Messages").
+pub const VIOLATION_MESSAGE_MAX_CHARS: usize = 400;
+
+/// Longest path of a violation that is sent, as the bytes of its names. A longer one ends
+/// earlier (spec section 12).
+pub const VIOLATION_PATH_MAX_BYTES: usize = 4 * 1_024;
+
 /// Most violations listed for one record (spec section 12, "Requests").
 pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;
+
+/// Most bytes of records that a window reads again to say why they break the schema
+/// (spec section 12, "Rules for windows").
+pub const EXPLAINED_MAX_BYTES: u64 = 32 * MIB;
+
+/// Most steps of that work for all rows of a window together.
+pub const EXPLAINED_MAX_STEPS: u64 = 100_000_000;
 
 /// Least share of the sampled values that have a type for an inferred schema
 /// to name that type alone (spec section 9).
@@ -216,6 +278,9 @@ pub const INFERRED_TYPE_MIN_SHARE: f64 = 0.99;
 
 /// Most distinct sampled texts for an inferred `enum` (spec section 9).
 pub const INFERRED_ENUM_MAX_VALUES: usize = 12;
+
+/// Longest text in an inferred `enum`, in characters (Schema reference, section 12).
+pub const INFERRED_TEXT_MAX_CHARS: usize = 200;
 
 /// Least share of the sampled values that fit a format for an inferred
 /// `format` (spec section 9).

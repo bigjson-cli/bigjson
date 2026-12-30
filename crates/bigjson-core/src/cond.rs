@@ -12,6 +12,7 @@ mod eval;
 mod facts;
 mod fan;
 mod figures;
+pub(crate) mod inside;
 mod lexer;
 mod moment;
 mod needs;
@@ -46,16 +47,15 @@ use outside::{Core, Outside};
 
 pub use chain::{ChainError, Link, compile_chain, joined_text};
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
-#[allow(unused_imports, reason = "queries need them")]
-pub(crate) use complete::{percent, quoted, share_text, type_name};
+pub(crate) use complete::{
+    About, KnownName, Shape, Surroundings, complete_within, quoted, share_text, type_name,
+};
 pub(crate) use figures::figures;
-#[allow(unused_imports, reason = "queries need it")]
 pub(crate) use lexer::Arithmetic;
 pub use number::Number;
-#[allow(unused_imports, reason = "queries need it")]
 pub(crate) use pattern::Pattern;
 pub use pattern::is_too_long;
-#[allow(unused_imports, reason = "queries need it")]
+pub(crate) use search::Searches;
 pub(crate) use tree::Kind;
 pub(crate) use value::Val;
 pub(crate) use watch::Watch;
@@ -330,29 +330,26 @@ impl Condition {
 // What queries get of conditions: the functions of `value` and `eval` with the real
 // modules filled in.
 
-/// The same value, read from its JSON unless it is an array or an object.
-#[allow(dead_code, reason = "queries need it")]
-pub(crate) fn read<'a>(val: Val<'a>, watch: &Watch<'_>) -> Val<'a> {
-    val.read::<Core>(watch)
-}
-
-/// Whether two values are equal by `==`. Both have gone through [`read`].
-#[allow(dead_code, reason = "queries need it")]
+/// Whether two values are equal by `==`. Both have been [read](Val::read).
 pub(crate) fn equal(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> bool {
     value::equal::<Core>(a, b, watch)
 }
 
-/// Which of two values is larger. `None` when they have no order. Both have gone
-/// through [`read`].
-#[allow(dead_code, reason = "queries need it")]
+/// Which of two values is larger. `None` when they have no order. Both have been
+/// [read](Val::read).
 pub(crate) fn order(a: &Val<'_>, b: &Val<'_>, watch: &Watch<'_>) -> Option<Ordering> {
     value::order::<Core>(a, b, watch)
 }
 
 /// Whether a value is of a kind, as `is` tests it.
-#[allow(dead_code, reason = "queries need it")]
 pub(crate) fn is_of_kind(val: &Val<'_>, kind: Kind, watch: &Watch<'_>) -> bool {
     eval::is_kind::<Core>(val, kind, watch)
+}
+
+/// Whether no two items of an array are equal, as `unique` tests it: `false` for any other
+/// value. The answer is wrong when the watch says "stop" meanwhile.
+pub(crate) fn is_unique(array: &Val<'_>, watch: &Watch<'_>) -> bool {
+    value::is_unique::<Core>(array, watch)
 }
 
 /// What the editor needs to know about a text that is being typed.
@@ -583,7 +580,7 @@ mod tests {
         for a in texts {
             for b in texts {
                 let record = format!(r#"{{"a":{a},"b":{b}}}"#);
-                let (left, right) = (read(json(a), &watch), read(json(b), &watch));
+                let (left, right) = (json(a).read::<Core>(&watch), json(b).read::<Core>(&watch));
                 let is_equal = equal(&left, &right, &watch);
                 assert_eq!(is_equal, holds("a == b", &record), "{record}");
                 let is_less = order(&left, &right, &watch) == Some(Ordering::Less);
@@ -606,7 +603,7 @@ mod tests {
         assert_eq!(share_text(0.5, false), "≈50%");
         assert_eq!(share_text(1.0, false), "100%");
         assert_eq!(
-            (percent(0.0312), quoted("a\"\n")),
+            (complete::percent(0.0312), quoted("a\"\n")),
             ("3.1%".to_owned(), r#""a\"\n""#.to_owned())
         );
     }

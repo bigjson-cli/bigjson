@@ -518,6 +518,8 @@ describe('the drawer', () => {
     await until(() => session.active?.pending.count === 0, 'none');
     expect(drawer().textContent).toContain(pending.nothing);
     expect(document.activeElement).toBe(button(common.close, drawer()));
+    expect((document.activeElement as HTMLElement).title).toBe(common.close);
+    expect(drawer().querySelector('h2')?.textContent).toBe(pending.changes);
     // Undo brings it back, in the drawer too.
     await session.changes.undo();
     await until(() => titles().length === 1, 'the change');
@@ -812,6 +814,34 @@ describe('Save', () => {
     answer(true);
     await until(() => session.notice === pending.saved, 'the save');
     expect([backend.count('save'), file.pending.count]).toEqual([1, 0]);
+  });
+
+  it('a save says that it does not take the text in the JSON editor', async () => {
+    const one = await page();
+    const { session, backend, id } = one;
+    const draft = (text?: string) => {
+      session.editors?.editor.insert(null, true);
+      if (session.place?.editor && text) session.place.editor.text = text;
+    };
+    // Nobody has changed the text: there is nothing to say.
+    draft();
+    save();
+    await settle();
+    expect(session.notice).toBeNull();
+    draft('{"new":1}');
+    save();
+    await until(() => session.notice !== null, 'the word');
+    expect([session.notice, backend.count('save')]).toEqual([pending.draftNotSaved, 0]);
+    await change(one, set(id(0)));
+    save();
+    await until(() => session.notice !== pending.draftNotSaved, 'the save');
+    expect(session.notice).toBe(pending.savedWithoutDraft);
+    expect(session.place?.editor?.text).toBe('{"new":1}');
+    draft();
+    await change(one, set(id(0), '11'));
+    save();
+    await until(() => session.notice !== pending.savedWithoutDraft, 'the save');
+    expect(session.notice).toBe(pending.saved);
   });
 
   it('nothing to save', async () => {
