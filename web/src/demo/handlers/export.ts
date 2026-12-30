@@ -3,18 +3,20 @@ import type { ExportAnswer, ExportPreviewAnswer, PreviewEnd } from '../../protoc
 import * as files from '../../texts/files.ts';
 import * as paths from '../../texts/paths.ts';
 import * as saving from '../../texts/saving.ts';
+import * as terminal from '../../texts/terminal.ts';
 import { wholeText } from '../containers.ts';
 import { type Call, type Handlers, Refusal } from '../handler.ts';
 import type { Index } from '../indexing.ts';
-import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES } from '../limits.ts';
+import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES, TALLY_FILES } from '../limits.ts';
 import type { DemoRow, DemoRows } from '../overlay.ts';
 import { matches } from '../passes.ts';
+import { profileLists } from '../profile.ts';
 import { queryFromFields } from '../queries/analysis.ts';
 import { QueryError } from '../queries/lexer.ts';
 import { isAll } from '../queries/parser.ts';
 import { type ExportSettings, type Outcome, openExport } from '../queries/run.ts';
 import { refuseOwnFolder } from '../saving.ts';
-import type { DemoServer, DemoView } from '../server.ts';
+import type { DemoServer, DemoTab, DemoView } from '../server.ts';
 import { cutToBytes, utf8Length } from '../text.ts';
 import { newFile, noteExport } from './fs.ts';
 import { profileOf } from './query.ts';
@@ -56,8 +58,13 @@ function planOf(settings: ExportSettings): Plan {
 }
 
 /** The plan of a table without a query, from the records that are known. */
-function planFromFields({ rows, rev }: Source, records: number, settings: ExportSettings): Plan {
-  return planOf({ ...settings, query: refusing(() => queryFromFields(profileOf(rows, rev, records))) });
+function planFromFields(sources: readonly Source[], settings: ExportSettings): Plan {
+  const [first] = sources;
+  const profile =
+    first && sources.length === 1
+      ? profileOf(first.rows, first.rev, first.index.records)
+      : profileLists(sources.map(({ rows, index }) => ({ rows, count: index.records })));
+  return planOf({ ...settings, query: refusing(() => queryFromFields(profile)) });
 }
 
 function refusing<T>(work: () => T): T {
@@ -209,23 +216,34 @@ function targetOf(server: DemoServer, given: string, overwrite: boolean): string
   return path;
 }
 
+/** The views of an export, in the order of its records. */
+function viewsOf(tab: DemoTab, ids: readonly number[]): DemoView[] {
+  if (ids.length > TALLY_FILES || new Set(ids).size < ids.length) {
+    // not a text: no page of ours asks for it
+    throw new Refusal('bad_request', terminal.messageUnreadable('too many views, or one of them twice'));
+  }
+  return ids.map((id) => tab.view(id));
+}
+
 export default {
-  export: async ({ view: id, path, overwrite = false, ...settings }, call): Promise<ExportAnswer> => {
+  export: async (
+    { view: id, more = [], path, overwrite = false, ...settings },
+    call,
+  ): Promise<ExportAnswer> => {
     const { server, tab, signal } = call;
-    const source = sourceOf(server, tab.view(id));
+    const sources = viewsOf(tab, [id, ...more]).map((view) => sourceOf(server, view));
     let plan = needsFields(settings) ? null : planOf(settings);
     const target = path === undefined ? null : targetOf(server, path, overwrite);
     if (!plan) {
       // The columns are those of the best sample.
-      const { index } = source;
-      while (!index.done) await index.next(signal);
-      plan = planFromFields(source, index.records, settings);
+      for (const { index } of sources) while (!index.done) await index.next(signal);
+      plan = planFromFields(sources, settings);
     }
 
     const { outcomeOf } = plan;
     let [records, skipped, failed] = [0, 0, 0];
     let firstFailed: number | undefined;
-    await walk(source, call, (row, isMatch) => {
+    const see = (row: DemoRow, isMatch: true | null) => {
       // The filter cannot test it for its size, so nobody knows whether it belongs there.
       const outcome = isMatch ? outcomeOf(row) : 'failed';
       if (outcome === 'broken') skipped += 1;
@@ -235,7 +253,9 @@ export default {
         if (typeof row.key === 'number') firstFailed ??= row.key + 1;
       }
       return true;
-    });
+    };
+    // One file after the other.
+    for (const source of sources) await walk(source, call, see);
     const counts = { records, skipped, failed, ...(firstFailed !== undefined && { firstFailed }) };
     if (target === null) return { ...counts, download: 'demo' };
     noteExport(server, target);
@@ -258,7 +278,7 @@ export default {
       });
       while (!index.done && index.records === 0 && !isOver) await Promise.race([index.next(signal), over]);
       if (isOver) return { text: '', outputs: 0, looked, skipped, failed, end: 'time' };
-      plan = planFromFields(source, index.records, settings);
+      plan = planFromFields([source], settings);
     } else {
       plan = planOf(settings);
     }

@@ -23,8 +23,10 @@ import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import {
   answered,
+  count,
   dialog,
   exactTop,
   expect,
@@ -420,10 +422,11 @@ test('comes back after a kill', async ({ page, run }) => {
   await expect(sessionButton(page)).toContainText('work');
   await expect(stages(page)).toHaveCount(51);
   expect(await labels(page)).toEqual(before);
-  await expect(shown(page)).toHaveText('the middle');
+  // The way to the stage is one filter now, with the same records at the same place.
+  await expect(toast(page, viewBar.stagesJoined)).toBeVisible();
+  await expect(shown(page)).toHaveText(filterBar.allRecords);
   await expect.poll(() => exactTop(page)).toBe(top);
-  expect(await countOf(stage(page, 'the middle'))).toBe(found);
-  await expect(query(page)).toHaveValue('');
+  await expect(count(page)).toContainText(`${found.toLocaleString('en-US')} match`);
 });
 
 test('lives without a session', async ({ page, run }) => {
@@ -478,12 +481,12 @@ test('keeps the stages of a list inside a file', async ({ page, run }) => {
   await expect(sessionButton(page)).toContainText('work');
   await expect(page.locator('#crumbs button')).toHaveCount(2);
   expect(await labels(page)).toEqual([filterBar.allRecords, 'status == "paid"', 'total > 100']);
-  await expect(shown(page)).toHaveText('total > 100');
-  expect(await countOf(stage(page, 'total > 100'))).toBe(found);
+  await expect(query(page)).toHaveValue('(status == "paid") and (total > 100)');
+  await expect(count(page)).toContainText(`${found.toLocaleString('en-US')} match`);
   await page.locator('#viewport').focus();
   await page.keyboard.press('Backspace');
   await expect(stages(page)).toHaveCount(2);
-  await expect(shown(page)).toHaveText('$key == "orders"');
+  await expect(query(page)).toHaveValue('$key == "orders"');
 });
 
 /** From the stage of the file in which `orders` is the only record. */
@@ -611,12 +614,11 @@ test('finds the stages for which a message had no room', async ({ page, run }, t
   await leave();
   await zoomInto(page, 'l8');
   await expect(stages(page)).toHaveCount(2);
-  await expect(stages(page).last()).toHaveAttribute('aria-current', 'true');
-  await expect(query(page)).toHaveValue('$line > 0');
+  await expect(toast(page, viewBar.stagesJoined)).toBeVisible();
+  await expect(query(page)).toHaveValue(/^\(\. >\s+1\) and \(\$line > 0\)$/);
   await expect(rows(page)).toHaveCount(1);
   await expect.poll(onScreen).toEqual(pathOf('l8'));
   expect(treesOnDisk(second)).toBe(9);
-  await expect(page.locator('.toast')).toHaveCount(0);
 });
 
 test('follows what another tab does with stages for which a message had no room', async ({
@@ -632,19 +634,17 @@ test('follows what another tab does with stages for which a message had no room'
     change('l6', { kind: 'rename', stage: 1, name: 'all of them' }),
   ]);
   await expect(page.locator('.toast')).toHaveCount(0);
-  // The stage that was edited, and the one that was renamed, are shown as they were left.
-  for (const [name, label] of [
-    ['l7', '. == 2'],
-    ['l6', 'all of them'],
-  ] as const) {
-    await leave();
-    await zoomInto(page, name);
-    await expect(shown(page)).toHaveText(label);
-    await expect(stages(page)).toHaveCount(2);
-    await expect(query(page)).toHaveValue('$line > 0');
-    await expect(rows(page)).toHaveCount(1);
-  }
-  await expect(page.locator('.toast')).toHaveCount(0);
+  // Of the stage that was edited the new filter counts.
+  await leave();
+  await zoomInto(page, 'l7');
+  await expect(query(page)).toHaveValue('(. == 2) and ($line > 0)');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(stages(page)).toHaveCount(2);
+  await leave();
+  await zoomInto(page, 'l6');
+  await expect(query(page)).toHaveValue(/ and \(\$line > 0\)$/);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(stages(page).last()).toHaveText(/all of them/);
 
   // The one that is gone: all records, and the filter is not applied.
   await leave();
@@ -698,8 +698,7 @@ test('comes back to a list that the index has not reached', async ({ page, run }
     });
     await page.goto(second.url);
     await expect(rows(page)).toHaveCount(1);
-    await expect(shown(page)).toHaveText('s > 1');
-    await expect(query(page)).toHaveValue('s > 2');
+    await expect(query(page)).toHaveValue('(s > 1) and (s > 2)');
     await expect(page.locator('#crumbs button')).toHaveCount(2);
     expect(said.filter((text) => text.includes('gone'))).toEqual([]);
   } finally {

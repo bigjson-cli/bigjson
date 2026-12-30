@@ -432,6 +432,27 @@ fn a_wrong_link_of_a_copy_is_named() {
     assert_eq!(error.get("link"), None);
 }
 
+/// The language of filters cannot say exactly what a search finds.
+#[test]
+fn a_chain_as_text_has_no_search() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let filter = json!({ "text": "a == 1" });
+    for text in ["x", " "] {
+        let search = json!({ "text": text, "search": true });
+        for within in [
+            json!([search]),
+            json!([search, filter]),
+            json!([filter, search]),
+        ] {
+            let code = tab.refused("stages.text", json!({ "within": within }));
+            assert_eq!(code, "bad_request", "{within}");
+        }
+    }
+    let answer = tab.ask("stages.text", json!({ "within": [filter] }));
+    assert_eq!(answer["text"], "a == 1");
+}
+
 #[test]
 fn read_only_has_stages() {
     let place = Place::new();

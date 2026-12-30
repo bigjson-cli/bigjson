@@ -77,9 +77,9 @@ A `.` with a digit behind it is a `.` when the token before it ends a value, and
 | `"\u{1F600}"`, `'\x41'` | the texts `😀` and `A` |
 | `"a\qb"` | an error: `\q` is no escape |
 
-### 2.2 Colours
+### 2.2 Colors
 
-Inside of a condition the colours are those of Conditions. Its `(` and `)` are those of a call, `punct`.
+Inside of a condition the colors are those of Conditions. Its `(` and `)` are those of a call, `punct`.
 
 The kind of a token follows from the tokens around it alone, also in a text that cannot be read. The first row that fits counts:
 
@@ -319,7 +319,7 @@ What a condition cannot say (cut or join texts, round a number, look up a member
 - **Made values.** A value that a query has made is looked at as the JSON that `JSON.stringify` writes of it, as `is` does (section 9): a member that is not there is no member, and in a list it is `null`. **[filled in]** That holds for the values of the names around the condition too. A value that is not there is missing, and text search in it is false.
 - **The record.** `$record`, `$line`, `$bytes`, `$key` and `$raw` are those of the record of the file, in every step and in every method. Behind a `map` `$record` is therefore not the same as `.`. `$valid` is always true: a broken record never enters a query.
 - **`$index`** is allowed in a condition of a method, also outside of `any` and the others, and is there the position in the list, from 0. In a step it is an error, with the message of the Conditions reference, 14.10. Inside of `any`, `all`, `count` and `sum` it is theirs.
-- **`$name`** is missing in a method, and an error in a step. Inside of `any` and the others, over an object, it is the name of the member.
+- **`$name`** is missing in a method, and an error in a step. Inside of `any` and the others, over an object, it is the key.
 - **Names of the functions around it.** In `$.map(r => r.items.filter(price > r.limit))` the `r` is that of the `map`: a path that begins with a name that holds there begins at its value. The path can be the name alone. `.r` and `."r"` are the member `r` of the item. An inner name hides an outer one of the same name. The names hold everywhere in the condition, also inside of `any`. A word that is a keyword or a value in Conditions (`and`, `contains`, `matches` …) stays one, so such a name cannot be used in a condition, and a word before a `(` stays a function. A step has no function around it: no name holds in its condition.
 
 The record is `{"limit": 10, "r": 9, "items": [{"price": 20, "r": 7}, {"price": 5, "r": 10}]}`.
@@ -531,17 +531,17 @@ A query is run on one record at a time, and no step sees another record.
 | Message | When | Span |
 |---|---|---|
 | `Missing closing quote` · ``Missing closing "`"`` · `Missing closing "/"` · `Missing closing "*/"` | | from its start to the end of the whole text |
-| `A text in quotes ends with its line. Write \n, or use backquotes` | a line break in `"…"`, also behind a `\` | the text up to the line break, without the `\r` of `\r\n` |
+| `A text in quotes ends with its line. Write \n, or use backquotes.` | a line break in `"…"`, also behind a `\` | the text up to the line break, without the `\r` of `\r\n` |
 | `This text has an escape that is not known` | `"\q"`, `"\x4"`, `"\u12"`, `"\u{110000}"` | the `\` and the character behind it, which is the `\r` before a `\r\n`; a closed `\u{H…}` with at least one digit as a whole |
 | the messages of the Conditions reference, 14.5 | a pattern | the literal |
 | the messages of the Conditions reference, 12 and 14 | in a condition, by 6.3. For its patterns the limits of a query hold, with the messages of this table and of section 14 | as there, counted in the whole query |
 | `Write only the filter, without r =>: level for r.level, and . for r` | `=>` behind one name, also in `( )`, at the beginning of a condition (6.3), with the name that was typed | from the name, or the `(` before it, to the end of the `=>` |
 | `Write only the filter, such as .filter(level == "error")` | `=>` behind two or more names in `( )` at the beginning of a condition (6.3), with the word that was typed: `.some(…)` | from the `(` to the end of the `=>` |
-| `"01" is not a number. Write it as JSON does: 1, 0.5, 1e3` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
+| `"01" is not a number. Write it as JSON does: 1, 0.5 or 1e3.` | also `.5`, `0x10`, `1_000`, `10n`: the number as far as it can be read, and the run of letters, digits, `_` and `.` that touches it | all of it |
 | `"1e400" is too large for a number` | | the number |
 | `Unexpected "X"` | a character that starts no token; one of `; ** & \| ^ ~ << >>` anywhere in a function and behind the name of a step, in place of `Missing …` and `Expected a value …`; where a member of an object must begin, a token that begins none: `{5: 1}`, `{a: 1, , b: 2}`; and a token where none fits and no other message does | it |
 | `Expected a query such as $.map(r => r.id)` | the first token is not `$` | it |
-| `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
+| `"X" is no step. The steps are filter, map and flatMap, and each works on one record by itself.` | `$.sort(…)`, `$.reduce(…)`, `$.length` | the word |
 | `Expected .filter(…), .map(…) or .flatMap(…)` | something other than a `.` directly behind `$`; something other than a word behind the `.` of a step | the token, or end |
 | `Expected a function such as r => r.id` | the argument of `map`, `flatMap` or `reduce` is no function, or there is none. Whatever stands there, this message goes before that of the token itself: `.map(function…`, `.map(Math.pow)`, `.map(Number.max)`, `.map(Number + 1)`, `.map(;)`; the next row is the only other one | its first token, or the `)`, or end |
 | `Write a function here, such as x => Number(x)` | the name of a function alone: `.map(Number)`, `.map(Math.floor)`, before `)`, `,` or the end of the text | the name |
@@ -554,26 +554,26 @@ A query is run on one record at a time, and no step sees another record.
 | `Expected a value after "X"` | nothing, or a token that begins no value, where one must stand: `r.a +`, `[1, , 2]`, `Math.max(...r.l)` | the token found there, or end |
 | `Expected a name after "."` | behind `.` or `?.` of a value, not of a step; the message has the `.` for both | the `.` or `?.` |
 | `Missing "X"` | a bracket, `:` or `(` that must come. In `{…}` a word is short for `a: a` only before `,` or `}` and when it can be a name, otherwise the `:` is missing: `{r.a}`, `{null}`, `{a$b}`. The name of a function in a value needs its `(`: `r => Number`. When the text ends inside of an object where a member or a `,` could come, the `}` is missing; directly behind a word that begins a member it is the `:`: `({a`. Only objects have this rule: when the text ends behind `[`, behind the `(` of a call, or behind a `,` there, a value is expected | the token found there, or end |
-| `Unknown name "X".` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, ` Write r["user-agent"] for a name with a hyphen` stands in place of the hint. In front stands the path as it is typed, from its first token up to the last `.` or `?.`, with its parentheses, and with the blanks and comments in it: `(r)["a-b"]`, `r ["a-b"]` for `r .a-b`, `r.items[0]["user-agent"]`, and `r["user-agent"]` for `r?.user-agent`. In the brackets stands the whole run from that member on: letters, digits, `_`, `$`, and each `-` between two of them: `x-forwarded-for` | the word |
-| `Unknown method "X".` + hint | `x.foo(…)` | the word |
-| `Unknown function "X".` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`, `Number.isInteger(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, `String.raw`, and `Math` alone | the words |
+| `Unknown name "X"` + hint | `x.id`, `a$b`. Also: with a `-` that touches it and the member before it, so not in `r.a -b`, `. Write r["user-agent"] for a name with a hyphen.` stands in place of the hint. In front stands the path as it is typed, from its first token up to the last `.` or `?.`, with its parentheses, and with the blanks and comments in it: `(r)["a-b"]`, `r ["a-b"]` for `r .a-b`, `r.items[0]["user-agent"]`, and `r["user-agent"]` for `r?.user-agent`. In the brackets stands the whole run from that member on: letters, digits, `_`, `$`, and each `-` between two of them: `x-forwarded-for` | the word |
+| `Unknown method "X"` + hint | `x.foo(…)` | the word |
+| `Unknown function "X"` + hint | `foo(…)`, `Math.pow(…)`, `Object.assign(…)`, `Number.isInteger(…)`: `X` with what stands before the dot. Also without a `(`: `Math.PI`, `String.raw`, and `Math` alone | the words |
 | `"slice" is written slice(from, to)` | a wrong number of arguments, by the table "Signatures"; a step is a method here, `$.map(f, 1)` | the word, with what stands before its dot in a function |
-| `"is" needs a type in quotes, such as "string"` · `Unknown type "X".` + hint | `is(r.a, r.b)` · `is(r.a, "strin")`: here `X` is the text without its quotes | the second argument, whole |
+| `"is" needs a type in quotes, such as "string"` · `Unknown type "X"` + hint | `is(r.a, r.b)` · `is(r.a, "strin")`: here `X` is the text without its quotes | the second argument, whole |
 | `A regular expression can stand only in /…/.test(text)` | | the literal |
 | `Put ( ) around one of the comparisons` | `a < b < c` | the second operator |
 | `Put ( ) around "??" or around "X"` | `a ?? b \|\| c`; before a `??` the `X` is the operator nearest to it: `&&` in `a \|\| b && c ?? d` | the second operator |
-| `Nothing can be set in a query. Use == to compare` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names, and behind the name of a step: `$.map = r` | the operator |
+| `Nothing can be set in a query. Use == to compare.` | `=`, `+=`, `++` and the like, wherever they stand in a function but among its names, and behind the name of a step: `$.map = r` | the operator |
 | `"X" is not part of this language: a query has no statements` | `const let var if else for while do return function class switch throw try new delete await async yield` where a value or a name is expected | the word |
 | `Use is(x, "string") in place of typeof` | `typeof`, `instanceof`, also behind a value and behind the name of a step: `$.map typeof` | the word |
-| `The names in an object are fixed. Use Object.fromEntries for others` | `{[x]: 1}` | the `[` |
-| `Unknown field "$foo". Use $line, $key, $bytes` | outside of conditions, also `$valid`, `$raw`, `$record`, `$index`, `$name` | the word |
-| `"$" stands only at the start. Inside a function use its name, such as r` | | the `$` |
+| `The names in an object are fixed. Use Object.fromEntries for others.` | `{[x]: 1}` | the `[` |
+| `Unknown field "$foo". Use $line, $key, $bytes.` | outside of conditions, also `$valid`, `$raw`, `$record`, `$index`, `$name` | the word |
+| `"$" stands only at the start. Inside a function use its name, such as r.` | | the `$` |
 | `"$line" needs a name here, such as {line: $line}` | `{$line}`, `{$key}`, `{$bytes}`; the name in the example is that of the word without its `$` | the word |
 | `This query is nested too deeply` | | the token that goes too deep |
 | `This query has more than 16 regular expressions` | | the one that is too many |
 | `Unexpected "X" after the end of the query` | anything but a `.` behind the `)` of a step: `$.map(…);`, `$.map(…))`, `$.map(…) foo` | it |
 | `This query is too long` | above 256 KiB; the text is not read | none |
-| `A table needs a query that ends in {…} with fixed names.` | section 12 | the name of the step that decides by section 12, or of the last step when there are only `filter` steps |
+| `A table needs a query that ends in {…} with fixed names` | section 12 | the name of the step that decides by section 12, or of the last step when there are only `filter` steps |
 | `Two columns have the name "X"` | section 12 | the name of the step that decides |
 
 ### 11.1 The order inside of a function
@@ -595,14 +595,14 @@ The hint is that of the Conditions reference, 12.3. The known words, in this ord
 
 | Query | Message | Start, end |
 |---|---|---|
-| `$.map(r => x.id)` | `Unknown name "x".` | 11, 12 |
-| `$.map(r => r.user-agent)` | `Unknown name "agent". Write r["user-agent"] for a name with a hyphen` | 18, 23 |
+| `$.map(r => x.id)` | `Unknown name "x"` | 11, 12 |
+| `$.map(r => r.user-agent)` | `Unknown name "agent". Write r["user-agent"] for a name with a hyphen.` | 18, 23 |
 | `$.map(r => r.a.trimm())` | `Unknown method "trimm". Did you mean "trim"?` | 15, 20 |
 | `$.map(r => {a: r.a})` | `Put ( ) around the object: r => ({ … })` | 11, 12 |
-| `$.sort(r => r.a)` | `"sort" is no step. The steps are filter, map and flatMap, and each works on one record by itself` | 2, 6 |
-| `$.map(r => r.a = 1)` | `Nothing can be set in a query. Use == to compare` | 15, 16 |
+| `$.sort(r => r.a)` | `"sort" is no step. The steps are filter, map and flatMap, and each works on one record by itself.` | 2, 6 |
+| `$.map(r => r.a = 1)` | `Nothing can be set in a query. Use == to compare.` | 15, 16 |
 | `$.map(r => r.items.0)` | `Expected a name after "."` | 18, 19 |
-| `$.map(r => "😀" + x)` | `Unknown name "x".` | 18, 19 |
+| `$.map(r => "😀" + x)` | `Unknown name "x"` | 18, 19 |
 
 ## 12. Tables
 
@@ -714,7 +714,7 @@ The condition of a step never sets `whole`: it is tested on the text of the reco
 
 ## 15. Completion
 
-Input: the text, the cursor, and the field profile of the container. Output: `from`, `to` and a list of `{ label, insert, kind, detail }`. The span `from`–`to` is replaced by `insert`. It never fails: unfinished text is analysed too.
+Input: the text, the cursor, and the field profile of the container. Output: `from`, `to` and a list of `{ label, insert, kind, detail }`. The span `from`–`to` is replaced by `insert`. It never fails: unfinished text is analyzed too.
 
 Only the text before the cursor counts. The typed part is the word that touches the cursor, or what stands since the last quote inside a text; it is replaced and filters the list, without regard to case: first what begins with it, then what holds it after a `_`, a `-` or a change from a small to a capital letter. An offer that equals the typed part is left out. At most 100 offers.
 
@@ -849,7 +849,7 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 | `error` | 0 | 350 | 350 |
 | Total | 259 | 822 | 1081 |
 
-10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, canceling and tables without a query do not fit this form; they need tests of their own.
 
 Besides, both programs run every case of the Conditions reference as `$.filter(` + the condition + `)`, by its section 17.1, which has the rule for the place of an error and what is left out; and random conditions on random records, as the filter, as the step and as the method.
 

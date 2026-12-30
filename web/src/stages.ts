@@ -2,6 +2,7 @@
 // with it. The tab knows which stage it shows; the tree is shared by all tabs.
 import { type Client, RequestError } from './client.ts';
 import type { Anchor, Place, TabPlace } from './files.ts';
+import { shownText } from './format.ts';
 import type { ContainerPath, FileId, Stage, StageChange, StageFilter, StageId } from './protocol/index.ts';
 import { data } from './text.ts';
 import * as texts from './texts/stages.ts';
@@ -129,6 +130,25 @@ export function labelOf(stages: readonly Stage[], stage: Stage, isInTree = false
   return texts.restOf(counterpart?.name ?? stage.text);
 }
 
+/** A name of marks and spaces alone would be an empty place that nobody can see or click. */
+const isBlankName = ({ name }: Stage): boolean =>
+  name !== undefined && !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name);
+
+const unnamed = (stage: Stage): Stage => {
+  if (!isBlankName(stage)) return stage;
+  const { name: _, ...others } = stage;
+  return others;
+};
+
+/**
+ * `labelOf` as it stands on the page. A name with nothing to see counts as no name, here
+ * only: the stage keeps it.
+ */
+export function shownLabel(stages: readonly Stage[], stage: Stage, length: number, isInTree = false): string {
+  const seen = stages.some(isBlankName) ? stages.map(unnamed) : stages;
+  return shownText(labelOf(seen, unnamed(stage), isInTree), length);
+}
+
 /** While a filter of the user is on its way, it is looked for its end so many milliseconds apart. */
 const LOOK_AGAIN = 20;
 /** So much of a label stands in a message. */
@@ -221,18 +241,14 @@ export class Stages {
 
   /**
    * Takes the tree of a place of which the session told only the outline. The view is opened after
-   * that, so there are no records yet. Which stage stood above one that is gone, nobody knows.
+   * that, so there are no records yet.
    */
   takeFirst(place: TabPlace, stages: readonly Stage[], from: Origin): void {
     place.outline = null;
     place.areStagesKnown = true;
     place.stages = stages;
     for (const id of place.left.keys()) if (!isIn(stages, id)) place.left.delete(id);
-    if (!isIn(stages, place.stage)) {
-      this.#leaveGone(place, null, place.draft);
-      // Nobody knows its label: the message had no room for it.
-      place.untold = from === 'question' && stages.length === 0 ? texts.fileChanged : texts.shownGone;
-    }
+    if (from === 'question' && stages.length === 0 && place.joins !== null) place.untold = texts.fileChanged;
     this.#host.changed(place);
   }
 

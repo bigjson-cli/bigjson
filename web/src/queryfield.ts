@@ -65,7 +65,7 @@ export function queryField(options: {
   let { format } = options;
   const area = h('textarea.query-area', {
     ...{ id: 'export-query', placeholder: filterBar.queryPlaceholder, wrap: 'off', spellcheck: false },
-    ...{ autocomplete: 'off', autocapitalize: 'off', 'aria-multiline': 'true' },
+    ...{ autocomplete: 'off', autocapitalize: 'off' },
   });
   // As a property it is true or false, and any text counts as true.
   area.setAttribute('autocorrect', 'off');

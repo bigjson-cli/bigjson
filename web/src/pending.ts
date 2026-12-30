@@ -5,7 +5,7 @@ import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
-import { ownSaves, runSave, saveFailed, shownName, tellOf, writing } from './saveas.ts';
+import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
 import type { Session } from './session.ts';
 import { shownText } from './stagebar.ts';
 import { data, type Text } from './text.ts';
@@ -28,6 +28,20 @@ export interface PendingActions {
   commit(): Promise<boolean>;
   /** `RecordEditor.hasDraft`: a save does not take that text, and says so. */
   hasDraft(file: FileTab): boolean;
+}
+
+/** Milliseconds after the last answer to an undo or redo, in which its new state is there. */
+const MOMENT = 200;
+
+/** Undos and redos of a file of which nothing was said yet. */
+interface Steps {
+  readonly file: FileTab;
+  /** The state of the changes before them. */
+  readonly from: number;
+  /** So many are not answered. */
+  waiting: number;
+  /** The last one that the server has taken. */
+  made: 'undo' | 'redo' | null;
 }
 
 const NONE: readonly ChangeEntry[] = [];
@@ -88,8 +102,14 @@ interface Row {
   rev: number | undefined;
 }
 
-/** `save`: the key, the button of the bar and that of the drawer. */
-export function mountPending(session: Session, actions: PendingActions): { save(): void } {
+/** What a key does as well as a button. */
+export interface PendingKeys {
+  save(): void;
+  undo(): void;
+  redo(): void;
+}
+
+export function mountPending(session: Session, actions: PendingActions): PendingKeys {
   const { drawers } = actions;
   const own = ownSaves(session);
   let question: Dialog | null = null;
@@ -152,6 +172,61 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     if (session.active) session.changes.stopSaving(session.active);
   };
 
+  // -------------------------------------------------------------- undo and redo
+
+  /** What the steps have done is said here: the bar goes with the last change, and its number with it. */
+  const voice = h('div.said', { role: 'status' });
+  /** The state of which it speaks. */
+  let spoken: { file: FileTab; rev: number } | null = null;
+  /** Steps that come fast are one: only what they lead to is said. */
+  let steps: Steps | null = null;
+  let toSay: ReturnType<typeof setTimeout> | undefined;
+
+  async function step(kind: 'undo' | 'redo'): Promise<void> {
+    const file = session.active;
+    if (!file) return;
+    const { undoable, redoable, rev } = file.pending;
+    let own = steps?.file === file ? steps : null;
+    // As long as a step is on its way, nobody knows here whether there will be one more to make.
+    if (!(kind === 'undo' ? undoable : redoable) && !own?.waiting) {
+      await session.changes[kind]();
+      return;
+    }
+    clearTimeout(toSay);
+    if (!own) {
+      own = { file, from: rev, waiting: 0, made: null };
+      steps = own;
+      say(voice, ''); // the same sentence twice would be silent the second time
+    }
+    own.waiting += 1;
+    const isTaken = await session.changes[kind]();
+    own.waiting -= 1;
+    if (isTaken) own.made = kind;
+    if (own.waiting > 0 || steps !== own) return;
+    // The state after the last one comes right behind its answer, or none does: there was no more to do.
+    toSay = setTimeout(sayStep, MOMENT);
+  }
+
+  function sayStep(): void {
+    if (!steps) return;
+    const { file, from, made } = steps;
+    steps = null;
+    const { rev, count } = file.pending;
+    if (file !== session.active || made === null || rev === from) return;
+    const text = made === 'undo' ? pending.undoDone : pending.redoDone;
+    say(voice, count === 0 ? pending.noneLeft(text) : text);
+    spoken = { file, rev };
+    // Whoever is on a line hears what has become of it.
+    if (document.activeElement === $('viewport')) session.view.sayCurrent?.();
+  }
+
+  /** What was said is not true any more after another change, or of another file. */
+  function forgetSpoken(): void {
+    if (!spoken || (spoken.file === session.active && spoken.file.pending.rev === spoken.rev)) return;
+    spoken = null;
+    say(voice, '');
+  }
+
   // ------------------------------------------------------------------- the bar
 
   const bar = $('pending');
@@ -169,8 +244,9 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   say(saveButton.querySelector('kbd') as Element, data(keyLabel('S'))); // not a text: the name of a key
   review.setAttribute('aria-expanded', 'false');
   review.onclick = () => drawers.toggle(panel);
-  undo.onclick = () => void session.changes.undo();
-  redo.onclick = () => void session.changes.redo();
+  undo.onclick = () => void step('undo');
+  redo.onclick = () => void step('redo');
+  bar.after(voice);
   discardAll.onclick = discard;
   stopButton.onclick = stop;
   saveButton.onclick = () => void save();
@@ -188,8 +264,7 @@ export function mountPending(session: Session, actions: PendingActions): { save(
     const hadFocus = bar.contains(document.activeElement);
     bar.hidden = count === 0 && saving === null;
     const line = said || pending.barCount(count);
-    const element = $('pending-text');
-    if (element.textContent !== line) say(element, line);
+    sayProgress($('pending-text'), line, saving !== null && !progress.hidden);
     progress.hidden = saving === null;
     progress.style.width = `${(saving ?? 0) * 100}%`;
     review.disabled = saving !== null;
@@ -407,10 +482,11 @@ export function mountPending(session: Session, actions: PendingActions): { save(
   };
 
   const show = () => {
+    forgetSpoken();
     showBar();
     showDrawer();
   };
   session.on('changes place files connection', show);
   show();
-  return { save: () => void save() };
+  return { save: () => void save(), undo: () => void step('undo'), redo: () => void step('redo') };
 }

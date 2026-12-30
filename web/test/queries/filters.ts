@@ -1,6 +1,6 @@
 // The shape of the tree of a filter as the cases have it (Conditions reference, section 17.2),
 // and random filters over all of the language: those of `tests/form.rs` in the core.
-import type { FilterNode } from '../../src/demo/form.ts';
+import type { FilterNode } from '../../src/protocol/index.ts';
 
 export function shapeOf(node: FilterNode): string {
   const not = node.not ? 'not ' : '';
@@ -133,4 +133,20 @@ export function randomFilter(random: () => number): string {
     return character === BLANK ? of(BLANKS) || ' ' : character;
   });
   return around() + text.join('') + around();
+}
+
+/** A search as somebody could type it who sees these records: mostly a part of one of them. */
+export function randomSearch(random: () => number, records: readonly string[]): string {
+  const count = (most: number) => Math.floor(random() * most);
+  const record = records[count(records.length)] ?? '';
+  const from = count(record.length);
+  // Whole characters: half of one is none in a message.
+  const part = record.slice(from, from + 1 + count(12)).replace(/\p{Surrogate}/gu, '');
+  const way = random();
+  if (way < 0.2) return part.toUpperCase();
+  if (way < 0.4) return part.toLowerCase();
+  if (way < 0.5) return part.replace('e', 'é');
+  if (way < 0.6) return ` ${part}`;
+  // What stands in quotes is read, and typed as it is read.
+  return way < 0.8 ? part.replace(/\\n/g, '\n').replace(/\\(?=")/g, '') : part;
 }

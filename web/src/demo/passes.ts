@@ -69,8 +69,13 @@ export class Pace {
 
   /** Whether progress that was told last at `since` may be told again. Every step of a test is told. */
   mayTell(since: number): boolean {
-    if (this.#filtering && 'step' in this.#filtering) return true;
-    return performance.now() - since >= 1_000 / PROGRESS_EVENTS_PER_SECOND;
+    return this.waitToTell(since) === 0;
+  }
+
+  /** How long that still takes, in milliseconds. */
+  waitToTell(since: number): number {
+    if (this.#filtering && 'step' in this.#filtering) return 0;
+    return Math.max(0, since + 1_000 / PROGRESS_EVENTS_PER_SECOND - performance.now());
   }
 }
 
@@ -194,6 +199,7 @@ export class Count {
   /** So many records have each result. */
   readonly #sums = new Array<number>(LARGE_MATCH + 1).fill(0);
   readonly #ticks = new Array<number>(DENSITY_PARTS).fill(0);
+  #bytes = 0;
   #startedAt = 0;
   #elapsed: number | null = null;
   #toldAt = 0;
@@ -291,6 +297,14 @@ export class Count {
     return this.#isDone ? this.counted() : null;
   }
 
+  /**
+   * The bytes of the file that the matches so far take: each from its start to that of the next
+   * record. A changed record has its size in the file, and a new one takes nothing.
+   */
+  get bytes(): number {
+    return this.#rows().isGone ? 0 : this.#bytes;
+  }
+
   /** How many of those that were found so far are too large to be read. */
   get large(): number {
     return this.#rows().isGone ? 0 : (this.#sums[LARGE_MATCH] ?? 0);
@@ -343,9 +357,16 @@ export class Count {
   #put(index: number, result: number): void {
     const before = this.#results.get(index);
     if (before === result) return;
-    const part = this.#partOf(this.#rows().container.record(index).at);
+    const { container } = this.#rows();
+    const { at, bytes } = container.record(index);
+    const part = this.#partOf(at);
     this.#sum(before, part, -1);
     this.#sum(result, part, 1);
+    if (isMatching(before) !== isMatching(result)) {
+      // The last one goes to the end of its text.
+      const next = index + 1 < container.count ? container.record(index + 1).at : at + bytes;
+      this.#bytes += isMatching(result) ? next - at : at - next;
+    }
     this.#results.set(index, result);
   }
 

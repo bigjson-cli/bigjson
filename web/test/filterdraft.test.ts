@@ -165,6 +165,10 @@ it('the box at the right can be wrong too', async () => {
   // A value where the switch says `field`.
   expect(await wrong(1, other('5'))).toEqual(['wrong', ['right', '5'], 1, texts.noFieldName]);
   expect((await wrong(0, other('len(b'))).slice(0, 3)).toEqual(['wrong', ['right', 'len(b'], 0]);
+  // The server reads the whole row as code. The field at the left is one all the same.
+  for (const text of ['b + 1', '(b)', '-b', 'len(b) * 2', 'json(b).c']) {
+    expect(await wrong(1, other(text))).toEqual(['wrong', ['right', text], 1, texts.noFieldName]);
+  }
   const kind = (text: string): Partial<Row> => ({ right: [{ is: 'kind', text }] });
   expect((await wrong(2, kind('strin'))).slice(0, 3)).toEqual(['wrong', ['right', 'strin'], 2]);
   expect(await wrong(2, kind('string or b == 1'))).toEqual([
@@ -568,6 +572,47 @@ it('an old answer is dropped', async () => {
   const edit = draft.setTree(withRow(treeOf(draft), 1, typed('2')));
   await letGo(Promise.all([adding, edit]));
   expect(draft.text).toBe('(c)\nand b == 2');
+});
+
+it('an edit right behind the last answer is not judged by it', async () => {
+  // As many turns later as it takes: none of them may keep the verdict of before.
+  for (let turns = 0; turns < 12; turns++) {
+    const { draft, host } = await started('a == 1');
+    const tree = treeOf(draft);
+    host.held = [];
+    const first = draft.setTree(withRow(tree, 0, typed('2')));
+    host.held.shift()?.();
+    for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+    host.held = null;
+    const second = draft.setTree(withRow(tree, 0, { field: 'a b' }));
+    await Promise.all([first, second]);
+    expect(wrongWords(draft), `${turns}`).toEqual(['field', 'a b']);
+  }
+});
+
+it('a draft of which too little is known is not laid out', async () => {
+  const { draft, host } = await started('x == 1 and a == 1');
+  host.held = [];
+  const edit = draft.setTree(withRow(treeOf(draft), 1, { field: 'len( b' }));
+  host.held.shift()?.();
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  expect(host.asked.at(-1)).toBe('len( b == 1');
+  void host.analyze('something else', 0); // the question about the row is lost
+  for (const answer of host.held) answer();
+  await edit;
+  const { text } = draft;
+  host.held = null;
+  await draft.layOut();
+  expect(draft.text).toBe(text);
+});
+
+it('the first text typed behind the applied filter can be undone', async () => {
+  const { draft } = await started('a');
+  await draft.setText('b');
+  await draft.start('c');
+  await draft.setText('d');
+  await draft.undo();
+  expect(draft.text).toBe('c');
 });
 
 it('a replaced question leaves the draft as it is', async () => {
