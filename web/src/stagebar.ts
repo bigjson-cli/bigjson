@@ -1,59 +1,21 @@
 // The chain of stages, below the bar.
-import { cut } from './completion.ts';
 import { $ } from './dom.ts';
 import { h, openMenu, say, sayAs } from './doors.ts';
-import { formatCount } from './format.ts';
+import { formatCount, shownText } from './format.ts';
 import type { Popover } from './layers.ts';
-import type { Stage, StageId } from './protocol/index.ts';
+import type { StageId } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { labelOf, type Shown, wayTo } from './stages.ts';
+import { type Shown, shownLabel, wayTo } from './stages.ts';
 import { data, type Text } from './text.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import { NARROW } from './topbar.ts';
 
+// Until those that take them from here know their new places.
+export { shownLabel, shownText };
+
 /** So much of a label and of a filter goes into an element: a filter can have 1 MiB. */
 const LABEL_SHOWN = 200;
 const TITLE_SHOWN = 1_000;
-
-/** What a reader takes for one sign: a letter with its accents, or a family that is one picture. */
-const signs = new Intl.Segmenter();
-
-/** As `cut`, but between two signs. A sign that is longer than all of it is cut through. */
-function cutSigns(text: string, length: number): string {
-  if (text.length <= length) return text;
-  const at = signs.segment(text).containing(length)?.index ?? 0;
-  return at > 0 ? `${text.slice(0, at)}…` : cut(text, length);
-}
-
-/**
- * A name or a filter as it stands on the page: cut, and without what is no sign there or
- * turns the direction of the text around it. The marks `U+061C`, `U+200E` and `U+200F`
- * stay, as names in Arabic or Hebrew hold them: they act only inside the part that they are
- * in, so where a name stands in a sentence it is isolated from the rest of it.
- */
-export const shownText = (text: string, length: number): string =>
-  cutSigns(text, length)
-    .replace(/[\t\n\r]/g, ' ')
-    .replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');
-
-/** A name of marks and spaces alone would be an empty place that nobody can see or click. */
-const isBlankName = ({ name }: Stage): boolean =>
-  name !== undefined && !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name);
-
-const unnamed = (stage: Stage): Stage => {
-  if (!isBlankName(stage)) return stage;
-  const { name: _, ...others } = stage;
-  return others;
-};
-
-/**
- * `labelOf` as it stands on the page. A name with nothing to see counts as no name, here
- * only: the stage keeps it.
- */
-export function shownLabel(stages: readonly Stage[], stage: Stage, length: number, isInTree = false): string {
-  const seen = stages.some(isBlankName) ? stages.map(unnamed) : stages;
-  return shownText(labelOf(seen, unnamed(stage), isInTree), length);
-}
 
 /**
  * A key that is held presses nothing here again: what it presses changes something. A held

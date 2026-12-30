@@ -48,6 +48,7 @@ import type {
   SessionListAnswer,
   SessionOpenAnswer,
   StageFilter,
+  StageId,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -64,7 +65,9 @@ import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
+import * as stageTexts from './texts/stages.ts';
 import * as statusBar from './texts/status_bar.ts';
+import * as viewBar from './texts/view_bar.ts';
 import type { Fields } from './transport.ts';
 import { keyOf as keyOfWanted, NOTHING, specOf, type Wanted } from './wanted.ts';
 import { Windows } from './windows.ts';
@@ -1343,7 +1346,8 @@ export class Session {
 
   async #opened(place: TabPlace, request: Opening, limits: Limits): Promise<boolean> {
     const { client } = this;
-    const { wanted, stage, held } = request;
+    const { stage, held } = request;
+    let { wanted } = request;
     /** "Show in context" empties the bar, and has to know whether somebody has typed since. */
     const { draft, writes } = request.bar;
     // The bar says that the filter is being applied: this can take seconds.
@@ -1376,6 +1380,22 @@ export class Session {
       await this.#open(place, { ...NOTHING, search: place.search }, { stage: place.stage });
       return false;
     }
+    /** A stage that the user has chosen meanwhile is shown alone. */
+    const joins = stage === null ? place.joins : null;
+    /** The filter of the bar, which is one below the stage that a session has shown. */
+    const below = wanted.filter;
+    let note: string | null = null;
+    if (joins !== null) {
+      const joined = await this.#join(place, joins, wanted, isWanted);
+      if (joined === null) {
+        clearTimeout(slow);
+        return isOpenLater();
+      }
+      wanted = { ...wanted, filter: joined.filter };
+      ({ note } = joined);
+    }
+    /** The filter could not come along: it stays a draft. */
+    const isLeft = joins !== null && below !== '' && wanted.filter === '';
     const spec = belowStage(specOf(wanted), chainOf(place.stages, stage));
     const isFiltered = spec !== null;
     place.waiting = null; // or it would take the place of this one
@@ -1385,7 +1405,8 @@ export class Session {
       const failure = asError(error);
       const isEarly = failure.code === 'container_gone' && place.path.length > 0 && !wasIndexed;
       if (isEarly && !place.windows) this.#waitForIndex(place, request);
-      else this.#openFailed(place, wanted, failure);
+      // By the filter that the user knows. Without it the way is tried alone, and that is the end.
+      else this.#openFailed(place, { ...wanted, filter: below }, failure);
       return null;
     });
     clearTimeout(slow);
@@ -1419,8 +1440,14 @@ export class Session {
       // What was typed since the call stays.
       place.draft = isTyped || typed !== draft ? typed : wanted.filter;
     }
-    const isDraftApplied = this.#isDraftApplied(place);
+    const isDraftApplied =
+      this.#isDraftApplied(place) || (joins !== null && place.filterDraft?.text.trim() === below);
     const { filter: before } = place.applied;
+    place.joins = null;
+    if (joins !== null) {
+      place.untold = note;
+      if (!isLeft && place.draft.trim() === below) place.draft = wanted.filter;
+    }
     place.filter = isFiltered
       ? {
           text: wanted.filter,
@@ -1441,6 +1468,7 @@ export class Session {
     }
     const follow = () => {
       if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
+      if (isLeft && !this.draftOf(place).text) void this.draftOf(place).setText(below);
     };
     // The line with the filter goes, and the records move up on the screen: the held one is to stay.
     let lower = 0;
@@ -1473,7 +1501,41 @@ export class Session {
       this.emit('stages');
       this.#tellGone();
     });
-    return true;
+    // Nobody has to be told that the filter was not applied: the note says why.
+    if (isLeft) this.#wishes.delete(place);
+    return !isLeft;
+  }
+
+  /**
+   * The way to the stage that a session has shown, and the filter below it, as one filter. Empty:
+   * there is no such filter, and the note says why. `null`: it failed, which is told, or nobody
+   * waits for it any more.
+   */
+  async #join(
+    place: TabPlace,
+    stage: StageId,
+    wanted: Wanted,
+    isWanted: () => boolean,
+  ): Promise<{ filter: string; note: string } | null> {
+    const way = chainOf(place.stages, stage);
+    if (way.length === 0) {
+      // Another tab has deleted it. The filter was one in it, and alone has other records.
+      return { filter: '', note: place.untold ?? stageTexts.shownGone };
+    }
+    const within = [...way, ...(wanted.filter ? [{ text: wanted.filter }] : [])];
+    try {
+      const { text } = await this.client.request('stages.text', { within });
+      if (!isWanted()) return null;
+      return { filter: text, note: viewBar.stagesJoined };
+    } catch (error) {
+      if (!isWanted()) return null;
+      const { code, message, span, link } = asError(error);
+      const isRefused = code === 'filter' || code === 'regex' || code === 'stage_refused';
+      if (isRefused && link !== way.length) return { filter: '', note: viewBar.stagesNotJoined };
+      // Behind the way stands the filter of the bar. When that is wrong, it is so as any other.
+      this.#openFailed(place, wanted, new RequestError(code, message, span));
+      return null;
+    }
   }
 
   /**
@@ -1684,9 +1746,14 @@ export class Session {
     this.#wishes.set(place, wish);
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
+    const { joins } = place;
     if (this.#isShown(place, wanted, stage)) {
       place.opening = null; // a view that is on its way is not wanted any more
-    } else if (!(await this.#open(place, wanted, { stage })) || place.applied.filter !== wanted.filter) {
+    } else if (
+      !(await this.#open(place, wanted, { stage })) ||
+      // In the stage of a session it is only a part of what is applied.
+      (joins === null && place.applied.filter !== wanted.filter)
+    ) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
