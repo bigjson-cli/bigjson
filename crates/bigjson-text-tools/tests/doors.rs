@@ -148,6 +148,22 @@ const FROM_DATA: [(&str, &str); 2] = [
     (".ts", r"(?:^|[^.#\w])(?:data|told)\("),
 ];
 
+/// Another name for one of them, under which its uses would not be seen.
+const RENAMED: [(&str, &str); 2] = [
+    (
+        ".rs",
+        r"\buse bigjson_text::[^;]*\bText as \w+|\btype \w+ = (?:bigjson_text::)?Text;|=\s*(?:bigjson_text::)?Text::data\s*;",
+    ),
+    (
+        ".ts",
+        r"(?x)
+        \b(?:im|ex)port\ \*(?:\ as\ \w+)?\ from\ '[./]*/text\.ts'
+        | \b(?:im|ex)port\ \{[^}]*\b(?:(?:data|told)\ as\ \w+|made\b)[^}]*\}\ from\ '[./]*/text\.ts'
+        | \bimport\('[./]*/text\.ts'\)
+        | =\s*(?:data|told)\s*;",
+    ),
+];
+
 /// Made records and names, which the demo shows as the files of the user.
 const SAMPLES: &str = "web/src/demo/data.ts";
 
@@ -517,6 +533,14 @@ fn from_data(name: &str, code: &str) -> (usize, Vec<String>) {
     let free = free_lines(code);
     let mut uses = 0;
     let mut wrong = Vec::new();
+    let mut names = RENAMED.iter();
+    let (_, renamed) = names
+        .find(|(end, _)| name.ends_with(end))
+        .expect("Rust or TypeScript");
+    for one in Regex::new(renamed).expect("a pattern").find_iter(code) {
+        let line = line_at(code, one.start()).0;
+        wrong.push(format!("{name}:{line}: another name: {}", one.as_str()));
+    }
     for one in find.find_iter(code) {
         let (line, text) = line_at(code, one.end() - 1);
         // Where a method of this name is made.
@@ -581,6 +605,29 @@ fn data_is_no_text() {
             "a.rs",
             "let a = names.map_or(b, |name| Text::data(\"a name\"));",
         ),
+        // Under another name.
+        (
+            "a.ts",
+            "import * as words from './text.ts';\nsay(el, words.data('Saved'));",
+        ),
+        (
+            "a.ts",
+            "import { data as plain, type Text } from '../text.ts';\nsay(el, plain('Saved'));",
+        ),
+        ("a.ts", "export { told as plain } from './text.ts';"),
+        // It is for the written texts alone.
+        ("a.ts", "import { made, type Text } from './text.ts';"),
+        ("a.ts", "const plain = data;\nsay(el, plain('Saved'));"),
+        (
+            "a.rs",
+            "use bigjson_text::{Text as Words, files};\nlet a = Words::data(\"Saved\");",
+        ),
+        ("a.rs", "use bigjson_text::Text as Words;"),
+        (
+            "a.rs",
+            "type Words = Text;\nlet a = Words::data(\"Saved\");",
+        ),
+        ("a.rs", "let make = Text::data;\nlet a = make(\"Saved\");"),
     ] {
         assert_eq!(from_data(name, &format!("\n{code}\n")).1.len(), 1, "{code}");
     }
