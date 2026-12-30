@@ -407,6 +407,9 @@ export class Session {
           // Lines are counted while they are written. A document is indexed again, and until then
           // a list in it that the server does not find is not gone.
           this.#reloaded(file, info.kind === 'json' ? { ...info, records: null } : info);
+          // The session has forgotten which records stood at the top. Here they look the same when
+          // no id has changed, so it would never be told again.
+          this.#saveSoon();
         }),
       restart: (file) =>
         this.#act(() => {
