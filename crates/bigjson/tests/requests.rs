@@ -568,11 +568,50 @@ fn the_requests_of_this_phase_answer() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    // This one is of phase 4.
-    let request = tab.send("schema.infer", json!({ "file": id, "container": [] }));
-    let error = tab.answer(request);
-    assert_eq!(error["code"], "internal", "{error}");
-    assert_eq!(error["message"], terminal::NOT_YET.as_str());
+    let view = tab.ask(
+        "view.open",
+        json!({ "file": id, "container": [], "spec": null }),
+    )["view"]["id"]
+        .clone();
+    let spec = json!({ "mode": "filter", "text": "a" });
+    let search = json!([{ "text": "a", "search": true }]);
+    for (op, fields) in [
+        // This one is of phase 4.
+        ("schema.infer", json!({ "file": id, "container": [] })),
+        // These are of the simple view.
+        (
+            "tally.open",
+            json!({ "files": [{ "file": id }], "spec": spec }),
+        ),
+        (
+            "profile.get",
+            json!({ "file": id, "container": [], "more": [id] }),
+        ),
+        (
+            "analyze",
+            json!({ "file": id, "container": [], "more": [id], "text": "a", "cursor": 1 }),
+        ),
+        (
+            "analyze",
+            json!({ "file": id, "container": [], "text": "a", "cursor": 1, "tree": true }),
+        ),
+        (
+            "view.open",
+            json!({ "file": id, "container": [],
+                "spec": { "mode": "filter", "text": "", "within": search } }),
+        ),
+        ("change.undo", json!({ "file": id, "seq": 1 })),
+        (
+            "export",
+            json!({ "view": view, "format": "jsonl", "more": [view] }),
+        ),
+    ] {
+        let request = tab.send(op, fields);
+        let error = tab.answer(request);
+        assert_eq!(error["code"], "internal", "{op}: {error}");
+        assert_eq!(error["message"], terminal::NOT_YET.as_str(), "{op}");
+    }
+    tab.ask("tally.close", json!({ "tally": 1 }));
     tab.settle();
 }
 
@@ -606,6 +645,8 @@ fn changes_something(request: &ClientRequest) -> bool {
         | ClientRequest::ViewWindow(_)
         | ClientRequest::ViewHint(_)
         | ClientRequest::ViewClose(_)
+        | ClientRequest::TallyOpen(_)
+        | ClientRequest::TallyClose(_)
         | ClientRequest::RecordGet(_)
         | ClientRequest::ProfileGet(_)
         | ClientRequest::Analyze(_)

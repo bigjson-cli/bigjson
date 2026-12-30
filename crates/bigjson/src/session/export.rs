@@ -13,7 +13,7 @@ use bigjson_text::{exporting, saving};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::message::refused_in_read_only;
-use super::requests::Context;
+use super::requests::{Context, not_yet};
 use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::export::{Plan, Settings, Taken, beside_index};
@@ -27,6 +27,7 @@ use crate::server::work::Work;
 pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Failure> {
     let Export {
         view,
+        more,
         format,
         path,
         overwrite,
@@ -35,6 +36,9 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         guard,
         excel,
     } = request;
+    if !more.is_empty() {
+        return Err(not_yet());
+    }
     let app = &context.app;
     if app.read_only && path.is_some() {
         return Err(refused_in_read_only());
