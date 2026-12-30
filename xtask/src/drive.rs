@@ -352,9 +352,50 @@ fn comes_from_disk(path: &Path) -> Option<bool> {
 
 // ------------------------------------------------------------------ the process
 
+/// Ends a program when this command is gone, however it ended: one that was killed cannot
+/// do that itself. A shell reads from a pipe whose other end is here. The system closes
+/// that end with this command, and the shell then kills the program.
+///
+/// Not on Windows, which has no such shell.
+struct Guard(Option<Child>);
+
+impl Guard {
+    /// Without a shell nobody guards the program. That is no reason not to work with it.
+    fn of(process: u32) -> Self {
+        // What Ctrl+C sends goes to the shell, too, and must not end it first.
+        const LINES: &str = r#"trap '' HUP INT QUIT TERM; read -r _ || kill -s KILL "$1""#;
+        if !cfg!(unix) {
+            return Self(None);
+        }
+        let shell = Command::new("sh")
+            .args(["-c", LINES, "sh", &process.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        Self(shell.ok())
+    }
+}
+
+impl Drop for Guard {
+    /// The program has ended. A line lets the shell end without a kill: the number can be
+    /// that of another process by now.
+    fn drop(&mut self) {
+        if let Some(mut shell) = self.0.take() {
+            let told = shell.stdin.take().map(|mut pipe| pipe.write_all(b"\n"));
+            if !matches!(told, Some(Ok(()))) {
+                let _ = shell.kill();
+            }
+            let _ = shell.wait();
+        }
+    }
+}
+
 /// The program. Dropped, it is killed.
 struct Process {
     child: Child,
+    /// Let go behind the kill.
+    _guard: Guard,
     /// The lines that it prints.
     out: Receiver<String>,
     /// The last lines that it wrote about problems.
@@ -373,6 +414,7 @@ impl Process {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| Failed(format!("{} cannot start: {error}", program.display())))?;
+        let guard = Guard::of(child.id());
         let (sender, out) = channel();
         if let Some(stream) = child.stdout.take() {
             // Read to its end, also when nobody wants a line any more.
@@ -397,6 +439,7 @@ impl Process {
         });
         Ok(Self {
             child,
+            _guard: guard,
             out,
             problems,
             problems_reader,
@@ -830,6 +873,7 @@ mod tests {
         child.wait().unwrap();
         let mut process = Process {
             child,
+            _guard: Guard(None),
             out: channel().1,
             problems,
             problems_reader: Some(late),
@@ -849,6 +893,7 @@ mod tests {
         assert_eq!(out.lines().next().unwrap().unwrap(), "deaf");
         let mut process = Process {
             child,
+            _guard: Guard(None),
             out: channel().1,
             problems: Arc::default(),
             problems_reader: None,
@@ -856,6 +901,22 @@ mod tests {
         let Failed(words) = process.stop(SHORT).unwrap_err();
         assert!(words.contains("did not end"), "{words}");
         assert!(process.child.try_wait().unwrap().is_some());
+    }
+
+    /// Its number can be that of another process by then.
+    #[test]
+    #[cfg(unix)]
+    fn a_guard_that_is_let_go_kills_nothing() {
+        let mut child =
+            shell("echo runs; i=0; while [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done");
+        let out = BufReader::new(child.stdout.take().unwrap());
+        assert_eq!(out.lines().next().unwrap().unwrap(), "runs");
+        // The shell has ended when this returns.
+        drop(Guard::of(child.id()));
+        let ended = child.try_wait().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(ended.is_none(), "{ended:?}");
     }
 
     #[test]

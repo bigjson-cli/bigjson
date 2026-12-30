@@ -15,7 +15,10 @@ use tempfile::TempDir;
 
 use super::names as naming;
 use super::*;
-use crate::protocol::{PathStep, RecordId, SessionAnchor, SessionPlace, SessionStage, StageId};
+use crate::protocol::{
+    PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionPlace, SessionStage,
+    StageId,
+};
 
 /// How long a test waits before it fails.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -164,6 +167,7 @@ fn place_in(file: &Path) -> SessionPlace {
         fraction: 0.5,
         stages: Vec::new(),
         stage: None,
+        check: None,
     }
 }
 
