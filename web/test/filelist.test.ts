@@ -556,6 +556,20 @@ describe('files come and go', () => {
   });
 });
 
+it('the list is asked for a few times, and not once for each row', () => {
+  mount({ files: Array.from({ length: 500 }, (_, at) => file(at + 1)) });
+  const { files } = host;
+  let asked = 0;
+  Object.defineProperty(host, 'files', {
+    get: () => {
+      asked += 1;
+      return files;
+    },
+  });
+  host.show();
+  expect(asked).toBeLessThan(5);
+});
+
 it('five hundred files: a click writes its own rows alone', async () => {
   mount({ files: Array.from({ length: 500 }, (_, at) => file(at + 1)) });
   const written = new Set<Element | null>();
