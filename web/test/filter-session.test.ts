@@ -15,17 +15,6 @@ import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
-// Until the demo server knows the search (v3a): for plain words this finds the same.
-vi.mock('../src/demo/stages.ts', async (original) => {
-  const stages = await original<typeof import('../src/demo/stages.ts')>();
-  const conditionOf: typeof stages.conditionOf = (text, within) =>
-    stages.conditionOf(
-      text,
-      within.map((link) => (link.search ? { text: `/${link.text}/i` } : link)),
-    );
-  return { ...stages, conditionOf };
-});
-
 const shownViews: Shown[] = [];
 beforeEach(giveSizes);
 afterEach(() => {
