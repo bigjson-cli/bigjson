@@ -62,7 +62,7 @@ const fn target(name: &'static str, dictionary: &'static str) -> Target {
 }
 
 /// In the order of the table.
-static TARGETS: [Target; 5] = [
+static TARGETS: [Target; 9] = [
     target("scan", "json.dict"),
     target("document", "json.dict"),
     target("conditions", "conditions.dict"),
@@ -71,6 +71,10 @@ static TARGETS: [Target; 5] = [
         timeout_seconds: QUERY_RUN_TIMEOUT_SECONDS,
         ..target("query_run", "queries.dict")
     },
+    target("changes", "json.dict"),
+    target("save", "json.dict"),
+    target("raw_edit", "json.dict"),
+    target("schema", "schema.dict"),
 ];
 
 /// Options of `cargo xtask fuzz`.
@@ -221,11 +225,17 @@ fn fuzz_one(target: &Target, base: &Path, binaries: &Path, minutes: u64) -> Done
     let artifacts = base.join("fuzz/artifacts").join(name);
     let log_path = artifacts.with_extension("log");
     let started = Instant::now();
+    let room = Room::new(name);
     let ran = fs::create_dir_all(&artifacts)
         .and_then(|()| fs::create_dir_all(base.join("fuzz/corpus").join(name)))
         .and_then(|()| {
             let mut command = guarded(&binaries.join(name));
-            command.args(arguments(target, seconds)).current_dir(base);
+            command
+                .args(arguments(target, seconds))
+                .current_dir(base)
+                .env("TMPDIR", &room.0)
+                // An input is too small to share, and other targets run beside this one.
+                .env("RAYON_NUM_THREADS", "1");
             run_one(command, &log_path, Duration::from_secs(seconds) + PATIENCE)
         });
     let elapsed = started.elapsed();
@@ -256,6 +266,31 @@ fn fuzz_one(target: &Target, base: &Path, binaries: &Path, minutes: u64) -> Done
         name,
         row: row(target, elapsed, &read_log(&log), &result),
         is_clean: outcome == Outcome::Clean,
+    }
+}
+
+/// A folder for the files that a target writes: in memory where the system has such a place.
+/// A fuzzer that finds something ends at once and cleans nothing up, so it goes with this.
+struct Room(PathBuf);
+
+impl Room {
+    fn new(target: &str) -> Self {
+        let memory = Path::new("/dev/shm");
+        let around = if memory.is_dir() {
+            memory.to_owned()
+        } else {
+            std::env::temp_dir()
+        };
+        let room = around.join(format!("bigjson-fuzz-{target}-{}", std::process::id()));
+        // Without it the target says that it cannot write.
+        let _ = fs::create_dir_all(&room);
+        Self(room)
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -622,7 +657,17 @@ mod tests {
         assert_eq!(names(Some("queries")), ["queries"]);
         assert_eq!(
             names(None),
-            ["scan", "document", "conditions", "queries", "query_run"]
+            [
+                "scan",
+                "document",
+                "conditions",
+                "queries",
+                "query_run",
+                "changes",
+                "save",
+                "raw_edit",
+                "schema"
+            ]
         );
     }
 
@@ -865,6 +910,18 @@ stat::peak_rss_mb:              33
             .status();
         assert!(status.expect("it starts").success());
         fuzz_one(&TARGETS[0], folder.path(), folder.path(), 1)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_target_writes_goes_with_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let told = folder.path().join("told");
+        let script = "echo x > \"$TMPDIR/left\" && echo \"$TMPDIR\" > ";
+        one_scan(&format!("{script}'{}'", told.display()));
+        let room = fs::read_to_string(&told).expect("the target has written there");
+        let room = Path::new(room.trim());
+        assert!(room.is_absolute() && !room.exists(), "{}", room.display());
     }
 
     #[cfg(unix)]
