@@ -92,6 +92,9 @@ pub static SEARCH: Text = Text::fixed("Search the records");
 /// reader: Search the records
 pub static SEARCH_NAME: Text = Text::fixed("Search the records");
 
+/// notification: This search is too long
+pub static SEARCH_TOO_LONG: Text = Text::fixed("This search is too long");
+
 /// action: Show all records
 pub static SHOW_ALL: Text = Text::fixed("Show all records");
 

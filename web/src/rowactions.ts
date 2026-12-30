@@ -522,7 +522,10 @@ export function mountRowActions(session: Session): void {
         session.view.focus();
         void session.showInContext(line);
       };
-      views.push({ label: records.showInContext, hint: records.clearsFilter, run: show });
+      const { text, search } = session.place.filter;
+      const alone = search ? records.clearsSearch : records.clearsFilter;
+      const hint = search && text ? records.clearsBoth : alone;
+      views.push({ label: records.showInContext, hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
     const menu = openMenu(more, items, { align: 'right', label: common.more });
