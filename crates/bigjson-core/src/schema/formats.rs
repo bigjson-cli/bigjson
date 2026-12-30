@@ -129,10 +129,12 @@ fn is_ipv6(text: &str) -> bool {
 
 /// Whether an address fits the grammar, and what stands in brackets is an address of a host.
 fn fits(grammar: &Regex, text: &str) -> bool {
-    grammar.captures(text).is_some_and(|found| {
-        let host = found.get(1).map(|host| host.as_str());
-        host.is_none_or(|host| is_ipv6(host) || LATER_HOST.is_match(host))
-    })
+    // To ask what a group has found takes 20 times as long. Only a host has a bracket.
+    grammar.is_match(text)
+        && text.split_once('[').is_none_or(|(_, rest)| {
+            let host = rest.split(']').next().unwrap_or_default();
+            is_ipv6(host) || LATER_HOST.is_match(host)
+        })
 }
 
 /// An expression that is made once.
