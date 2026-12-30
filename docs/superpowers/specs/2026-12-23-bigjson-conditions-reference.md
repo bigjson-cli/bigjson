@@ -8,7 +8,7 @@ How to read this document:
 
 - **Sections 2 to 13 describe the preview** in `design/mockup/js/`, as its code behaves. The product does the same, except where a line is marked **[product]** or section 14 says otherwise.
 - **Section 14 is normative for the product** and wins over every other section. Section 15 lists all differences in one table.
-- "(observed)" marks behaviour that was found by running the code and that looks like an accident. The product keeps it unless section 14 changes it.
+- "(observed)" marks behavior that was found by running the code and that looks like an accident. The product keeps it unless section 14 changes it.
 - "Record" is one line of a JSONL file, one item of an array, or one member of an object. "Text" is a JSON string. "Missing" means that a path leads to nothing.
 
 ## 1. Overview
@@ -228,7 +228,7 @@ So `not a == 1 and b or c` is `((not (a == 1)) and b) or c`. The right side of a
 
 **No conversion.** `"5"` never equals `5`, `1` never equals `true`, and `5 < "6"` is false. The one exception is a date literal, which reads text as a date (5.3).
 
-**Equality** (`==`, `in`, `contains` on arrays, `unique`): same type and same value. Numbers by value (`1 == 1.0`, `-0 == 0`), text character by character without Unicode normalisation, arrays item by item in order, objects by the same keys with equal values.
+**Equality** (`==`, `in`, `contains` on arrays, `unique`): same type and same value. Numbers by value (`1 == 1.0`, `-0 == 0`), text character by character without Unicode normalization, arrays item by item in order, objects by the same keys with equal values.
 
 **More than one value.** A path with `[*]` gives a list of separate values, called a *fan* here. Section 7.3 says how each operator treats it.
 
@@ -455,7 +455,7 @@ Take care with these:
 | `$raw` | text | the raw text of the record |
 | `$key` **[product]** | text | see 14.4 |
 | `$index` **[product]** | number | position of the item, from 0, only inside `any`, `all`, `count`, `sum`. See 14.10 |
-| `$name` **[product]** | text | name of the member, in the same places. See 14.10 |
+| `$name` **[product]** | text | the key, in the same places. See 14.10 |
 
 They have no steps: `$raw[0]` and `$line.x` are errors. They are operands like a path, but `exists` and `missing` do not accept them. **[product]** `$record` is none of them: it begins a path (14.9). In the preview `$raw` is the compact JSON of generated records.
 
@@ -563,7 +563,7 @@ An error has a message and a span: `start` (first character) and `end` (after th
 | `This regular expression is not valid` | `/(/`, an unknown or repeated flag. **[product]** more messages, see 14.5 | the literal with its flags |
 | `Unexpected "#"` | a character that starts no token: `#`, `;`, `{`, `&`, `\|`, `?`, `@`. In the preview also `+`, `%` and a `-` without a digit after it | that one character |
 | **[product]** `Write ."user-agent" for a field with a hyphen in its name, or put spaces around "-" to subtract` | a `-` that touches a letter, digit or `_` before it, in a run that starts with a letter, `_` or `$` (14.1). The message quotes the run as typed | the whole run |
-| **[product]** `"2026-12-1" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract` | the same, in a run that starts with a digit (14.1) | the whole run |
+| **[product]** `"2026-12-1" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract.` | the same, in a run that starts with a digit (14.1) | the whole run |
 
 ### 12.2 From the parser
 
@@ -575,18 +575,18 @@ An error has a message and a span: `start` (first character) and `end` (after th
 | `Expected a value after "X"` | an operand is needed after the token `X`: `a >`, `a and`, `len(`, `()`, `a == not b` | the token found there, or end |
 | `Missing "X"` | `X` is `)`, `]` or `(`: `(a == 1`, `a in [1 2]`, `len(a`, `a[1` | the token found there, or end |
 | `This ")" has no matching "("` | a complete condition is followed by `)` | the `)` |
-| `Unknown operator "X".` + hint | a complete condition that ends in a bare value is followed by a field name: `msg contain "x"`. Not after a bare string, a bare regular expression or parentheses: `"a" foo` gives the next message | that name only, without the steps after it |
+| `Unknown operator "X"` + hint | a complete condition that ends in a bare value is followed by a field name: `msg contain "x"`. Not after a bare string, a bare regular expression or parentheses: `"a" foo` gives the next message | that name only, without the steps after it |
 | `Expected "and" or "or" before "X"` | a complete condition is followed by anything else: `a == 1 b == 2`, `a < b < c`, `a not contains "x"`. A string is shown with its own quotes and no others: `before 'x'` | that token |
-| `"matches" needs a pattern such as /time ?out/i` | the right side of `matches` is not a regular expression | the first token of the right side |
-| `"contains" needs text, use "matches" for a pattern` | the right side is a regular expression. Also with `icontains`, `startswith`, `endswith` in the place of `contains` | the regular expression |
+| `"matches" needs a regular expression such as /time ?out/i` | the right side of `matches` is not a regular expression | the first token of the right side |
+| `"contains" needs a text. Use "matches" for a regular expression.` | the right side is a regular expression. Also with `icontains`, `startswith`, `endswith` in the place of `contains` | the regular expression |
 | `Expected a type or format after "is"` | `a is`, `a is 5`, `a is "x"`. After `is not` the message ends in `"is not"` | the token found there, or end |
-| `Unknown type "X".` + hint | a word after `is` that is no kind; `X` in lower case | the word |
+| `Unknown type "X"` + hint | a word after `is` that is no kind; `X` in lower case | the word |
 | `Expected a list such as ["a", "b"] after "in"` | `a in 5`, `a in (1)`, `a in` | the token found there, or end |
 | `Expected a value in the list` | `a in [1, ]`, `a in [b]`, `a in [/x/]`, `a in [` | the token found there, or end |
 | `"X" is not a real date` | see 2.5 | the date |
-| `Unknown field "X". Use $line, $bytes, $valid, $raw` | an unknown `$` name, also `$` alone. **[product]** the list is `$line, $bytes, $valid, $raw, $key, $record, $index, $name` | the name |
+| `Unknown field "X". Use $line, $bytes, $valid, $raw.` | an unknown `$` name, also `$` alone. **[product]** the list is `$line, $bytes, $valid, $raw, $key, $record, $index, $name` | the name |
 | **[product]** `"$index" stands only inside any, all, count and sum` | `$index`, or `$name` with that name, in any other place (14.10) | the name |
-| `Unknown function "X".` + hint | a word followed by `(` that is no function | the word |
+| `Unknown function "X"` + hint | a word followed by `(` that is no function | the word |
 | `"len" is written len(value)` | the wrong number of arguments. The signature is that of 7.2: `exists(path)`, `any(array, condition)`, `sum(array, value)` and so on | the function name |
 | `"exists" needs a field name` | the argument of `exists` or `missing` is not a path | the function name |
 | `Expected a field name after "."` | `a.`, `a. b`, `a.0` | the dot |
@@ -598,7 +598,7 @@ The arguments of a call are parsed before they are counted, so an error inside t
 
 ### 12.3 The hint
 
-The hint is ` Did you mean "Y"?` with a space before it, or nothing. The word, in lower case, is compared with a list of known words:
+The hint is `. Did you mean "Y"?`, directly behind the quote of the message, or nothing. The word, in lower case, is compared with a list of known words:
 
 | Message | Known words, in this order |
 |---|---|
@@ -666,7 +666,7 @@ Details:
 - **Functions.** They fit when the name starts with the typed text. The label is the signature.
 - **`$` fields.** They fit with and without the `$`: `l` finds `$line`.
 - **A finished field name.** When the typed part is a whole field and nothing else fits, the operators for it are offered at the cursor with a space on both sides: `level` offers ` == `. The typed text is not replaced.
-- **Values.** Those of the profile, at most 12, most frequent first, whose text contains the typed text. `detail` is the share. After a text operator only text values. After `matches` nothing. For a number field without listed values, and only while nothing is typed: minimum, median, p95 and maximum. After `$valid ==`: `false` ("broken lines"), then `true` ("readable records").
+- **Values.** Those of the profile, at most 12, most frequent first, whose text contains the typed text. `detail` is the share. After a text operator only text values. After `matches` nothing. For a number field without listed values, and only while nothing is typed: minimum, median, p95 and maximum. After `$valid ==`: `false` ("broken records"), then `true` ("readable records").
 - **[product] Fields behind a comparison.** After a comparison, `contains`, `icontains`, `startswith` and `endswith` the fields come behind the values, at most 50: none in a list, after `matches` and `is`, and while a text in quotes is typed. They fit the typed text as at an operand. First come those that were seen with a type of the left side, where whole and other numbers are one type and null is none, and text after an operator on text; then all others. In each half those that start with the typed text come first, otherwise the order is that of the profile. The left side itself is left out. They are the fields that can be named at this place without `$record.` or another beginning. When the left side begins with `$record` or with a name of a query, the fields from there come too, behind the others of the same rank.
 - **Inside `any`, `all`, `count`**, after the comma, only the fields of the items are offered, relative to the item: `any(items, pr` offers `price`. For `.` the values of the items are used.
 - **[product]** The same holds inside `sum`, and over an object for the fields of its members. In these places, and only there, the `$` fields begin with `$record.`, `$index` and, over an object, `$name`. `$record.` is put in without a space behind it.
@@ -681,12 +681,12 @@ Texts in `detail`:
 | `and`, `or` | both must pass, either may pass |
 | `exists`, `missing`, `len`, `type` | the field is present, the field is absent, length of text, array, object, JSON type name |
 | `lower`, `upper` | text in lower case, text in upper case |
-| `any`, `all`, `count` | some element passes, every element passes, how many elements pass |
-| `$line`, `$bytes`, `$valid`, `$raw` | record number, size of the record, false for broken lines, the raw text |
+| `any`, `all`, `count` | some item passes, every item passes, how many items pass |
+| `$line`, `$bytes`, `$valid`, `$raw` | record number, size of the record, false for broken records, the raw text |
 | `sum`, `number`, `text`, `json` **[product]** | a value of each item, added; a text as a number; a value as text; the JSON inside a text |
-| `$record`, `$index`, `$name` **[product]** | the whole record, position, from 0, name of the member |
+| `$record`, `$index`, `$name` **[product]** | the whole record, position, from 0, the key, in an object |
 
-(The detail of `len` is "length of text, array, object", and that of `$index` "position, from 0".)
+(The detail of `len` is "length of text, array, object", that of `$index` "position, from 0", and that of `$name` "the key, in an object".)
 
 `kind` is `field`, `function`, `record` (`$` fields), `operator`, `value` or `type`.
 
@@ -766,7 +766,7 @@ It is an error of the lexer, so it follows the order of section 12: the first ba
 | The run starts with | Message |
 |---|---|
 | a letter, `_` or `$` | `Write ."user-agent" for a field with a hyphen in its name, or put spaces around "-" to subtract`, with the actual run in the quotes |
-| a digit | `"2026-12-1" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract`, with the actual run in the first quotes and always the same example date |
+| a digit | `"2026-12-1" is neither a date nor a number. Write a date as 2026-12-15, or put spaces around "-" to subtract.`, with the actual run in the first quotes and always the same example date |
 
 | Text | Run and span | Message for |
 |---|---|---|
@@ -795,17 +795,17 @@ A string or a regular expression in parentheses that stands alone as a condition
 - `is integer` looks at the number as written, before any rounding: `1.0`, `1e2` and `1e400` are integers, `9007199254740992.5` is not. The same rule decides whether a written number is a 64-bit integer: `1.0` is the integer 1.
 - **[filled in]** A number too large for a double (`1e400`) is compared as infinity. A calculated double without fractional part is an integer.
 - These rules hold wherever values are compared: `==`, order, `in`, `contains`, `unique`, and inside arrays and objects.
-- Text is compared by Unicode code point, without normalisation. `icontains`, `lower()` and `upper()` use the default Unicode case mapping, independent of language.
+- Text is compared by Unicode code point, without normalization. `icontains`, `lower()` and `upper()` use the default Unicode case mapping, independent of language.
 - `len` counts code points. When a key occurs twice, the last one counts, and `len` of the object counts it once.
 - On a valid record `x != v` is true when `x` is missing.
 
 ### 14.4 `$key`
 
-In a container that is an object, `$key` is the name of the member that is tested, as text: `$key startswith "user_"`. Inside `any`, `all` and `count` it is still that name.
+In a container that is an object, `$key` is the key of the member that is tested, as text: `$key startswith "user_"`. Inside `any`, `all` and `count` it is still that key.
 
 - **[filled in]** In every other container it is missing: `$key == "a"` is false, `$key != "a"` is true.
 - **[filled in]** `exists($key)` is an error, as for all `$` names. Write `$key is string`.
-- **[filled in]** Completion offers it last among the `$` fields, only in an object container, with the detail "name of the member" and the operators `== != contains startswith endswith matches in`.
+- **[filled in]** Completion offers it last among the `$` fields, only in an object container, with the detail "the key, in an object" and the operators `== != contains startswith endswith matches in`.
 
 ### 14.5 Regular expressions
 
@@ -822,7 +822,7 @@ The syntax is that of the Rust `regex` crate. Flags:
 
 | Trigger | Message |
 |---|---|
-| a flag other than `i m s x`; the first one is named | `The flag "g" is not supported. Use i, m, s or x` |
+| a flag other than `i m s x`; the first one is named | `The flag "g" is not supported. Use i, m, s or x.` |
 | `(?=` `(?!` `(?<=` `(?<!` | `Look-around such as (?=…) is not supported` |
 | `\1` and the like | `Back-references such as \1 are not supported` |
 | more than 100 regular expressions in one condition: the one that is too many (code `regex`) | `This filter has more than 100 regular expressions` |
@@ -853,7 +853,7 @@ What this changes against the preview, besides the errors:
 | `$line` of an inserted record | missing, so `$line != 5` is true and `$line > 5` is false. In the preview it has the number of the record beside it |
 | Bytes that are not UTF-8 | the record is broken. For `$raw` and text search each bad sequence is read as U+FFFD; `$bytes` counts the bytes of the file |
 | `\ud800` without its partner in a JSON string | the record stays valid; the escape is read as U+FFFD. The preview keeps the half |
-| Very deep nesting of parentheses, calls, `not` or unary minus | more than 200 levels is the error `This condition is nested too deeply`, at the token that goes too deep. The preview has no limit but its stack |
+| Very deep nesting of parentheses, calls, `not` or unary minus | more than 200 levels is the error `This filter has too many levels`, at the token that goes too deep. The preview has no limit but its stack |
 | Very long text | more than 1 MiB is the error `This filter is too long` (code `filter`), without a span. The text is not read. The preview has no limit |
 | Error offsets | stay UTF-16 units, because the browser uses them on its own text |
 
@@ -895,7 +895,7 @@ Inside of `any`, `all`, `count` and `sum`, for the innermost of them:
 | Name | Value |
 |---|---|
 | `$index` | the position of the item, from 0, as in `items[0]` |
-| `$name` | over an object: the name of the member, as text, after its escapes are read. Over a list, and over a fan, it is missing |
+| `$name` | over an object: the key, as text, after its escapes are read. Over a list, and over a fan, it is missing |
 
 - Over a fan (7.3) the position is that of the value in the fan; missing values count. Over an object it is that of the member, by 14.11.
 - "Inside" is everything behind the first `,` of the call. The first argument belongs to what is around the call: in `any(rows, any(cells, …))` a `$index` in the first argument of the inner call would be the position of the row.
@@ -969,7 +969,7 @@ These are `Number`, `String` and `JSON.parse` of the Queries reference, 9.
 | 6 | integers above 2^53 | compared as doubles | exact in 64 bits | 14.3 |
 | 7 | `is integer` | judged after rounding; `9007199254740992.5` is, `1e400` is not | judged as written; the reverse | 14.3 |
 | 8 | order of text | UTF-16 units | code points | 14.3 |
-| 9 | `$key` | error | name of the member | 14.4 |
+| 9 | `$key` | error | the key | 14.4 |
 | 10 | message for an unknown `$` name | four names | eight names | 12.2 |
 | 11 | regular expression syntax | JavaScript, with look-around and back-references | Rust `regex` | 14.5 |
 | 12 | regular expression flags | `i m s u v d`; `g` and `y` ignored; `x` an error | `i m s x`; all others an error | 14.5 |
@@ -988,14 +988,14 @@ These are `Number`, `String` and `JSON.parse` of the Queries reference, 9.
 | 25 | `$line` of an inserted record | the number of the record beside it | missing | 8, 14.6 |
 | 26 | records too large to test | do not occur | only `$line`, `$bytes` and `$key` are known | 11 |
 | 27 | `$record` | error | the record, also inside `any`, `all`, `count`, `sum` | 14.9 |
-| 28 | `$index`, `$name` | errors | position of the item, name of the member | 14.10 |
+| 28 | `$index`, `$name` | errors | position of the item, the key | 14.10 |
 | 29 | `any`, `all`, `count` over an object | "not an array" | they go over the values of its members | 14.11 |
 | 30 | `sum(array, value)` | unknown function | adds up a value of each item | 14.12 |
 | 31 | `number(value)`, `text(value)`, `json(value)` | unknown functions | turn a value into another one | 14.13 |
 | 32 | steps behind the `)` of `json` | error | a path from the value of the JSON | 14.13 |
 | 33 | `.[0]`, `.[*]` | errors | an item, or every item, of the record or the item | 14.14 |
 
-Decided rules on which the two already agree: `len` in code points, items and members; `1 == 1.0`; `1.0` and `1e2` are integers; no normalisation; default Unicode case mapping; `matches` searches anywhere; the last of two equal keys counts; `x != v` is true when `x` is missing.
+Decided rules on which the two already agree: `len` in code points, items and members; `1 == 1.0`; `1.0` and `1e2` are integers; no normalization; default Unicode case mapping; `matches` searches anywhere; the last of two equal keys counts; `x != v` is true when `x` is missing.
 
 ## 16. Appendix: JSON Schema and validator.js
 
