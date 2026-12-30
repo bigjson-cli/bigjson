@@ -2,12 +2,13 @@
 // The fields of several files in view: the session, `Suggested` and the offers of `analyze`, on
 // the demo server.
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { viewAll, viewOnly } from '../src/chosen.ts';
+import { toggle, viewAll, viewOnly } from '../src/chosen.ts';
 import { CHOICE_REST } from '../src/commonfields.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { filterLists } from '../src/filterlists.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
+import * as suggestionTexts from '../src/texts/suggestions.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
@@ -26,10 +27,11 @@ const lines = (name: string, count: number, make: (n: number) => object): Sample
 const SAMPLES = [
   lines('a.jsonl', 30, (n) => ({ level: n % 3 ? 'info' : 'error' })),
   lines('b.jsonl', 10, (n) => ({ color: n % 2 ? 'red' : 'blue', list: [{ inner: 1 }] })),
+  lines('c.jsonl', 5, () => ({ size: 1 })),
 ];
 
-async function show() {
-  const shown = await showView({ samples: SAMPLES }, {});
+async function show(files = 2) {
+  const shown = await showView({ samples: SAMPLES.slice(0, files) }, {});
   shownViews.push(shown);
   await settle();
   await until(() => Boolean(shown.session.fields.profile), 'the profile of one file');
@@ -100,6 +102,47 @@ it('the suggested filters are for all in view', async () => {
     use.textContent?.startsWith('missing(level)'),
   );
   expect(share?.querySelector('span')?.textContent).toBe('25%');
+  // Only an object offers a way into its members, and several files are lists.
+  expect(session.fields.profile?.members).toBeUndefined();
+  expect(host.textContent).not.toContain(suggestionTexts.zoomIn);
+});
+
+it('a tiny share is a number of the records of all files', async () => {
+  const shown = await show();
+  const { session, backend } = shown;
+  const suggestions = [{ group: 'values', text: 'rare == 1', share: 0.0005, field: 'rare' }];
+  backend.reply = (message) =>
+    message.op === 'profile.get' && message.more
+      ? { fields: [], suggestions, sampled: 40, whole: false }
+      : undefined;
+  await all(session);
+  // As many as a large file has.
+  for (const [file, records] of [
+    [1, 30_000],
+    [2, 10_000],
+  ]) {
+    backend.push({ ev: 'index.progress', file, container: [], bytes: 1, records, done: true, size: 1 });
+  }
+  const draft = { state: { is: 'empty' }, tree: null, add: async () => {}, replace: async () => {} };
+  const { host } = filterLists({ session, draft } as unknown as Parameters<typeof filterLists>[0]);
+  host.querySelector<HTMLButtonElement>('[role="tab"]')?.click();
+  expect(session.fields.total).toBe(40_000);
+  expect(host.querySelector('button.use span')?.textContent).toBe('≈20');
+});
+
+it('until the fields of a new choice are there, those before stand under their own number', async () => {
+  const shown = await show(3);
+  const { session, backend } = shown;
+  session.choose(viewAll(session.chosen, session.listed));
+  await until(() => session.fields.profile !== null, 'the fields of all three');
+  backend.reply = (message) => (message.op === 'profile.get' && message.more ? 'hold' : undefined);
+  const next = toggle(session.chosen, 3 as FileId, session.listed);
+  session.choose(next as NonNullable<typeof next>);
+  expect(session.inView).toHaveLength(2);
+  expect(session.fields).toMatchObject({ files: 3, total: 45 });
+  backend.release();
+  await until(() => session.fields.files === 2, 'the fields of the two');
+  expect(session.fields.total).toBe(40);
 });
 
 const common = ({ backend }: Shown) => backend.requests('profile.get').filter(({ more }) => more).length;
@@ -127,7 +170,12 @@ it('a file that can be read again brings the fields that were refused', async ()
   session.choose(viewAll(session.chosen, session.listed));
   await until(() => common(shown) === 1, 'the request');
   await settle();
-  expect(session.fields).toMatchObject({ profile: null, files: 2 });
+  const why = 'The server says changed.';
+  expect(session.fields).toMatchObject({ profile: null, refused: why, files: 2 });
+  const draft = { state: { is: 'empty' }, tree: null, add: async () => {}, replace: async () => {} };
+  const { host } = filterLists({ session, draft } as unknown as Parameters<typeof filterLists>[0]);
+  host.querySelector<HTMLButtonElement>('[role="tab"]')?.click();
+  expect(host.querySelector('.empty-note')?.textContent).toBe(why);
   backend.reply = () => undefined;
   // Another tab has read it again, and only the answer about the file itself tells this one.
   session.choose({ ...session.chosen, last: 2 as FileId });

@@ -104,8 +104,10 @@ export type Topic =
 
 /** The fields of what is in view, for the lists of fields and the suggested filters. */
 export interface FieldsInView {
-  /** `null`: not known yet. */
+  /** `null`: not known yet, or `refused`. */
   readonly profile: ProfileGetAnswer | null;
+  /** Why there are no fields of several files. */
+  readonly refused: Text | null;
   /** How many files they are of. */
   readonly files: number;
   /** The records of these files, as far as they are known. */
@@ -518,11 +520,12 @@ export class Session {
     const several = this.#common.isWanted ? this.#common.shown : undefined;
     if (several === undefined) {
       const place = this.#place;
-      return { profile: place?.profile ?? null, files: 1, total: place?.found ?? 0 };
+      return { profile: place?.profile ?? null, refused: null, files: 1, total: place?.found ?? 0 };
     }
     const files = several?.files ?? this.inView.map(({ info }) => info.id);
     const total = files.reduce((sum, id) => sum + (this.#fileOf(id)?.found ?? 0), 0);
-    return { profile: several?.profile ?? null, files: files.length, total };
+    const { refused } = this.#common;
+    return { profile: several?.profile ?? null, refused, files: files.length, total };
   }
   /** The open files, for a click on the list of files. */
   get listed(): readonly Listed[] {
@@ -2593,7 +2596,7 @@ export class Session {
       // The program tells a tab nothing of what it has answered. Another tab can have had the file
       // read again: then this answer is the only news.
       const isOther = before !== null && !isSameProfile(before, profile);
-      const isNews = isOther || this.#common.isRefused;
+      const isNews = isOther || this.#common.refused !== null;
       if (isNews && place.path.length === 0) this.#common.heard(place.file.info.id);
       if (place === this.#place) this.emit('profile');
     } catch {
