@@ -3,11 +3,11 @@
 
 import { made, type Text } from '../text.ts';
 
-/** error: The demo server failed on `{op}`: {error:system} */
-export const failedOn = (error: string, op: string): Text => made(`The demo server failed on \`${op}\`: ${error}`);
+/** error: The demo server failed on {op}: {error:system} */
+export const failedOn = (error: string, op: string): Text => made(`The demo server failed on ${op}: ${error}`);
 
-/** error: The demo server keeps no copies. */
-export const noCopies: Text = /* @__PURE__ */ made(`The demo server keeps no copies.`);
+/** error: The demo server keeps no copies */
+export const noCopies: Text = /* @__PURE__ */ made(`The demo server keeps no copies`);
 
-/** error: The demo server reads `{name}` only as {kind}. */
-export const readsOnlyAs = (kind: string, name: string): Text => made(`The demo server reads \`${name}\` only as ${kind}.`);
+/** error: The demo server reads {name} only as {kind} */
+export const readsOnlyAs = (kind: string, name: string): Text => made(`The demo server reads ${name} only as ${kind}`);

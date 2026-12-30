@@ -161,7 +161,7 @@ fn the_deepest_condition_is_analysed() {
     let answer = analyze(&mut tab, &file, &nested(CONDITION_MAX_DEPTH + 1));
     assert_eq!(
         answer["error"]["message"],
-        "This condition is nested too deeply"
+        "This filter has too many levels"
     );
     let answer = analyze(&mut tab, &file, "a");
     assert_eq!(answer["error"], Value::Null);

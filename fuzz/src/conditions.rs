@@ -253,7 +253,7 @@ fn is_of_too_many_patterns(text: &str, error: &ConditionError) -> bool {
 /// alone.
 fn is_a_limit_of_one_text(error: &ConditionError) -> bool {
     let message = error.to_string();
-    message == "This condition is nested too deeply"
+    message == "This filter has too many levels"
         || message.starts_with("This filter has more than ")
 }
 

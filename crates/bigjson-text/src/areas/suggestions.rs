@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// reader: All suggestions
 pub static ALL_SUGGESTIONS: Text = Text::fixed("All suggestions");
 
-/// label: Broken lines
-pub static BROKEN_LINES: Text = Text::fixed("Broken lines");
+/// label: Broken records
+pub static BROKEN_LINES: Text = Text::fixed("Broken records");
 
 /// label: Format outliers
 pub static FORMAT_OUTLIERS: Text = Text::fixed("Format outliers");
@@ -32,8 +32,8 @@ pub static MISSING_FIELDS: Text = Text::fixed("Missing fields");
 /// action: More…
 pub static MORE_SUGGESTIONS: Text = Text::fixed("More…");
 
-/// hint: {count:number} more are not listed.
-pub fn not_listed(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} more are not listed.")) }
+/// hint: {count:number} more are not listed
+pub fn not_listed(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} more are not listed")) }
 
 /// label: Nulls and empties
 pub static NULLS_AND_EMPTIES: Text = Text::fixed("Nulls and empties");

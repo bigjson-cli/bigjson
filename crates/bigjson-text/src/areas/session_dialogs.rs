@@ -8,11 +8,11 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// warning: It also deletes its copies. For data that came through a pipe there is no other copy.
-pub static COPIES_MAYBE_OF_PIPE: Text = Text::fixed("It also deletes its copies. For data that came through a pipe there is no other copy.");
+/// warning: It also deletes its copies. For piped data there is no other copy.
+pub static COPIES_MAYBE_OF_PIPE: Text = Text::fixed("It also deletes its copies. For piped data there is no other copy.");
 
-/// warning: It also deletes {count:plain} copy of data that came through a pipe. There is no other copy. | It also deletes {count:plain} copies of data that came through a pipe. There is no other copy.
-pub fn copies_of_pipe(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("It also deletes {count} copy of data that came through a pipe. There is no other copy.")) } else { Text::made(format!("It also deletes {count} copies of data that came through a pipe. There is no other copy.")) } }
+/// warning: It also deletes {count:plain} copy of piped data. There is no other copy. | It also deletes {count:plain} copies of piped data. There is no other copy.
+pub fn copies_of_pipe(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("It also deletes {count} copy of piped data. There is no other copy.")) } else { Text::made(format!("It also deletes {count} copies of piped data. There is no other copy.")) } }
 
 /// label: {name} copy
 pub fn copy_name(name: impl Display) -> Text { Text::made(format!("{name} copy")) }
@@ -44,8 +44,8 @@ pub static FIND: Text = Text::fixed("Find a session");
 /// status: {count:hour}
 pub fn hours_ago(count: u64) -> Text { let count = format::counted(count, "hour", "hours"); Text::made(count) }
 
-/// hint: Indexes are built again when it is opened.
-pub static INDEXES_AGAIN: Text = Text::fixed("Indexes are built again when it is opened.");
+/// hint: Indexes are built again when it is opened
+pub static INDEXES_AGAIN: Text = Text::fixed("Indexes are built again when it is opened");
 
 /// label: Keep the open file
 pub static KEEP_FILE: Text = Text::fixed("Keep the open file");
@@ -56,14 +56,14 @@ pub fn keep_files(count: u64) -> Text { let count = format::number(count); Text:
 /// action: Leave the session
 pub static LEAVE: Text = Text::fixed("Leave the session");
 
-/// hint: leave it first
-pub static LEAVE_FIRST: Text = Text::fixed("leave it first");
+/// hint: Leave it first
+pub static LEAVE_FIRST: Text = Text::fixed("Leave it first");
 
-/// notification: Left {name}.
-pub fn left(name: impl Display) -> Text { Text::made(format!("Left {name}.")) }
+/// notification: You left {name}
+pub fn left(name: impl Display) -> Text { Text::made(format!("You left {name}")) }
 
-/// notification: Left {name}. Everything in it is saved.
-pub fn left_saved(name: impl Display) -> Text { Text::made(format!("Left {name}. Everything in it is saved.")) }
+/// notification: You left {name}. Everything in it is saved.
+pub fn left_saved(name: impl Display) -> Text { Text::made(format!("You left {name}. Everything in it is saved.")) }
 
 /// status: {count:minute}
 pub fn minutes_ago(count: u64) -> Text { let count = format::counted(count, "minute", "minutes"); Text::made(count) }
@@ -89,17 +89,17 @@ pub static NO_SESSIONS: Text = Text::fixed("No sessions yet. A session remembers
 /// title: The session cannot be saved
 pub static NOT_SAVABLE: Text = Text::fixed("The session cannot be saved");
 
-/// status: now
-pub static NOW: Text = Text::fixed("now");
+/// status: Now
+pub static NOW: Text = Text::fixed("Now");
 
 /// status: Opening {name}…
 pub fn opening(name: impl Display) -> Text { Text::made(format!("Opening {name}…")) }
 
-/// question: Data is still coming through the pipe. Save without it?
-pub static PIPE_QUESTION: Text = Text::fixed("Data is still coming through the pipe. Save without it?");
+/// question: Piped data is still arriving. Save without it?
+pub static PIPE_QUESTION: Text = Text::fixed("Piped data is still arriving. Save without it?");
 
-/// hint: Remembers the open files, their filters and places.
-pub static REMEMBERS: Text = Text::fixed("Remembers the open files, their filters and places.");
+/// hint: Remembers the open files, their filters and places
+pub static REMEMBERS: Text = Text::fixed("Remembers the open files, their filters and places");
 
 /// action: Rename…
 pub static RENAME_ASK: Text = Text::fixed("Rename…");

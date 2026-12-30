@@ -629,7 +629,7 @@ fn a_search_that_is_unsure_is_told() {
     assert_eq!(*container, orders_in(&with_orders(false)));
     let said = server.notice();
     assert!(
-        said.starts_with("Whether the lists in a.json are still where they were"),
+        said.starts_with("The lists in a.json were not all checked in time."),
         "{said}"
     );
 }

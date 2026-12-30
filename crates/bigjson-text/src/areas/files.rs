@@ -35,8 +35,8 @@ pub static FAULT: Text = Text::fixed("Something went wrong while filtering");
 /// error: This file is not open
 pub static FILE_NOT_OPEN: Text = Text::fixed("This file is not open");
 
-/// error: The folder does not answer. The drive may be disconnected.
-pub static FOLDER_SILENT: Text = Text::fixed("The folder does not answer. The drive may be disconnected.");
+/// error: The folder does not answer. Is its disk still connected?
+pub static FOLDER_SILENT: Text = Text::fixed("The folder does not answer. Is its disk still connected?");
 
 /// error: {path} is a folder
 pub fn is_folder(path: impl Display) -> Text { Text::made(format!("{path} is a folder")) }
@@ -65,8 +65,8 @@ pub static NEW_FILE_DISPLACED: Text = Text::fixed("another file took the place o
 /// error: The system lets bigjson open no more files
 pub static NO_HANDLES: Text = Text::fixed("The system lets bigjson open no more files");
 
-/// error: You may not read {path}
-pub fn no_permission(path: impl Display) -> Text { Text::made(format!("You may not read {path}")) }
+/// error: You are not allowed to read {path}
+pub fn no_permission(path: impl Display) -> Text { Text::made(format!("You are not allowed to read {path}")) }
 
 /// error: There is not enough space for {path}
 pub fn no_space(path: impl Display) -> Text { Text::made(format!("There is not enough space for {path}")) }
@@ -86,20 +86,20 @@ pub static SETTING_NO_KEY: Text = Text::fixed("it has no key and value");
 /// reason: it cannot be written as JSON
 pub static SETTING_NOT_JSON: Text = Text::fixed("it cannot be written as JSON");
 
-/// error: The setting could not be stored: {reason:text}
-pub fn setting_not_stored(reason: &Text) -> Text { Text::made(format!("The setting could not be stored: {reason}")) }
+/// error: The setting cannot be saved: {reason:text}
+pub fn setting_not_stored(reason: &Text) -> Text { Text::made(format!("The setting cannot be saved: {reason}")) }
 
 /// warning: Your settings cannot be read, so the defaults are used: {reason:system}
 pub fn settings_unreadable(reason: impl Display) -> Text { Text::made(format!("Your settings cannot be read, so the defaults are used: {reason}")) }
 
-/// error: This was cancelled
-pub static STOPPED: Text = Text::fixed("This was cancelled");
+/// error: The request was stopped
+pub static STOPPED: Text = Text::fixed("The request was stopped");
 
 /// error: This tab is not open
 pub static TAB_NOT_OPEN: Text = Text::fixed("This tab is not open");
 
-/// error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes.
-pub fn too_large(bytes: u64, limit: u64) -> Text { Text::made(format!("This has {bytes} bytes. The limit is {limit} bytes.")) }
+/// error: This is too large: {bytes:bytes}. The limit is {limit:bytes}.
+pub fn too_large(bytes: u64, limit: u64) -> Text { let bytes = format::bytes(bytes); let limit = format::bytes(limit); Text::made(format!("This is too large: {bytes}. The limit is {limit}.")) }
 
 /// error: Too many lists are open in this tab. Close some files.
 pub static TOO_MANY_VIEWS: Text = Text::fixed("Too many lists are open in this tab. Close some files.");

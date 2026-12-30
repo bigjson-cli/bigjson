@@ -121,5 +121,5 @@ test('clears storage', async ({ page, run }) => {
   await expect(cache).toHaveText('0 B');
   await expect(clear).toBeDisabled();
   // The one of the session is no part of the cache.
-  await expect(storage.locator('.stored').filter({ hasText: 'work' })).toContainText(/indexes [\d.]+ [KM]B/);
+  await expect(storage.locator('.stored').filter({ hasText: 'work' })).toContainText(/Indexes [\d.]+ [KM]B/);
 });

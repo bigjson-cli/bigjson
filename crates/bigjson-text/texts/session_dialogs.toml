@@ -13,7 +13,7 @@ text = "Storage…"
 [now]
 kind = "status"
 where = "when a session was used last"
-text = "now"
+text = "Now"
 
 [minutes_ago]
 kind = "status"
@@ -53,7 +53,7 @@ text = "cannot be read"
 [pipe_question]
 kind = "question"
 where = "in Save as session and New session"
-text = "Data is still coming through the pipe. Save without it?"
+text = "Piped data is still arriving. Save without it?"
 
 [not_savable]
 kind = "title"
@@ -62,11 +62,11 @@ text = "The session cannot be saved"
 [left]
 kind = "notification"
 where = "after a session was left by force"
-text = "Left {name}."
+text = "You left {name}"
 
 [left_saved]
 kind = "notification"
-text = "Left {name}. Everything in it is saved."
+text = "You left {name}. Everything in it is saved."
 
 [save_as_title]
 kind = "title"
@@ -74,7 +74,7 @@ text = "Save as session"
 
 [remembers]
 kind = "hint"
-text = "Remembers the open files, their filters and places."
+text = "Remembers the open files, their filters and places"
 
 [copying]
 kind = "status"
@@ -130,18 +130,18 @@ text = "Duplicate session"
 
 [indexes_again]
 kind = "hint"
-text = "Indexes are built again when it is opened."
+text = "Indexes are built again when it is opened"
 
 [copies_of_pipe]
 kind = "warning"
 where = "before a session is deleted"
-one = "It also deletes {count:plain} copy of data that came through a pipe. There is no other copy."
-other = "It also deletes {count:plain} copies of data that came through a pipe. There is no other copy."
+one = "It also deletes {count:plain} copy of piped data. There is no other copy."
+other = "It also deletes {count:plain} copies of piped data. There is no other copy."
 
 [copies_maybe_of_pipe]
 kind = "warning"
 where = "the same"
-text = "It also deletes its copies. For data that came through a pipe there is no other copy."
+text = "It also deletes its copies. For piped data there is no other copy."
 
 [delete_title]
 kind = "question"
@@ -163,7 +163,7 @@ text = "Find a session"
 [leave_first]
 kind = "hint"
 where = "beside `Delete…` for the open session"
-text = "leave it first"
+text = "Leave it first"
 
 [names_and_more]
 kind = "status"

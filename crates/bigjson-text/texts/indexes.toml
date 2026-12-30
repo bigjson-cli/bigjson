@@ -3,12 +3,12 @@
 [not_in_a_session]
 kind = "error"
 code = "index_refused"
-text = "Indexes are kept in a session."
+text = "Indexes are kept in a session"
 
 [file_is_small]
 kind = "error"
 code = "index_refused"
-text = "This file is small: filters on it are fast without an index."
+text = "This file is small: filters on it are fast without an index"
 
 [list_in_record]
 kind = "error"
@@ -18,7 +18,7 @@ text = "A list inside a record cannot be indexed. Go back to the file."
 [file_not_in_session]
 kind = "error"
 code = "index_refused"
-text = "This file is not in the session, so its indexes have no place there."
+text = "This file is not in the session, so its indexes have no place there"
 
 [too_many]
 kind = "error"
@@ -51,12 +51,12 @@ text = "a link or a file is in the place of its folder"
 [not_a_field]
 kind = "error"
 code = "index_refused"
-text = "`{field}` cannot be indexed as a field"
+text = "{field} cannot be indexed as a field"
 
 [too_large_for_file]
 kind = "error"
 code = "index_refused"
-text = "An index on `{field}` would take more than half as much space as the file"
+text = "An index on {field} would take more than half as much space as the file"
 
 [no_room]
 kind = "error"

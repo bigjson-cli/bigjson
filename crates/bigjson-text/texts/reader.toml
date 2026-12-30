@@ -34,28 +34,28 @@ text = "{name:text}, a text of {size:bytes}"
 [folded]
 kind = "reader"
 where = "a record, list or object on one line"
-text = "{name:text}, folded"
+text = "{name:text}, collapsed"
 
 [folded_keys]
 kind = "reader"
-text = "{name:text}, folded, {count:key}"
+text = "{name:text}, collapsed, {count:key}"
 
 [folded_items]
 kind = "reader"
-text = "{name:text}, folded, {count:item}"
+text = "{name:text}, collapsed, {count:item}"
 
 [unfolded]
 kind = "reader"
 where = "a record, list or object with its values below it"
-text = "{name:text}, unfolded"
+text = "{name:text}, expanded"
 
 [unfolded_keys]
 kind = "reader"
-text = "{name:text}, unfolded, {count:key}"
+text = "{name:text}, expanded, {count:key}"
 
 [unfolded_items]
 kind = "reader"
-text = "{name:text}, unfolded, {count:item}"
+text = "{name:text}, expanded, {count:item}"
 
 [end]
 kind = "reader"

@@ -7,11 +7,11 @@ import * as banners from '../src/texts/banners.ts';
 it('a text of the catalogue goes through the doors', () => {
   const name = 'a.json';
   const line = h('p.note', { title: banners.reload }, banners.recordsAdded(1), data(name));
-  expect(line.textContent).toBe('1 record was added.a.json');
+  expect(line.textContent).toBe('1 record was addeda.json');
   expect(line.title).toBe('Reload');
   say(line, told('The server says so'));
   sayAs(line, 'aria-label', banners.recordsAdded(1_204));
-  expect(line.getAttribute('aria-label')).toBe('1,204 records were added.');
+  expect(line.getAttribute('aria-label')).toBe('1,204 records were added');
 });
 
 it('other words do not compile', () => {

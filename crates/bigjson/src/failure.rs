@@ -235,7 +235,7 @@ mod tests {
             ),
             (None, None),
         ] {
-            let message = "Unknown name \"x\".".to_owned();
+            let message = "Unknown name \"x\"".to_owned();
             let failure = Failure::from(QueryError {
                 message: Text::data(&message),
                 span,

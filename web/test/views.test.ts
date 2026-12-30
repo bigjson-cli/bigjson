@@ -63,7 +63,7 @@ describe('view.open', () => {
     const answer = tab.ask('view.open', { file: 1, container: [], spec });
     await expect(answer).rejects.toMatchObject({
       code: 'internal',
-      message: 'This version of bigjson cannot do this yet.',
+      message: 'This version of bigjson cannot do this yet',
     });
   });
 });

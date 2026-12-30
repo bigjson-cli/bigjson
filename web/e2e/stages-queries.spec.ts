@@ -296,7 +296,7 @@ test('the copied chain gives the same from the command line', async ({ page, run
     const { code, out, said } = await runExport(testInfo.outputPath('command'), args);
     expect({ code, said }).toEqual({
       code: 0,
-      said: `Wrote ${grouped(outputs.length)} records. Left out ${broken} broken ones.`,
+      said: `Exported ${grouped(outputs.length)} records. Left out ${broken} broken records.`,
     });
     expect(out.toString()).toBe(written.text);
     // Not that both have written nothing, or everything.

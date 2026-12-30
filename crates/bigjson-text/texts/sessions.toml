@@ -49,7 +49,7 @@ text = "The session {name} cannot be locked: {error:system}"
 [open_elsewhere]
 kind = "error"
 code = "session_busy"
-text = "The session {name} is open in another bigjson."
+text = "The session {name} is open in another bigjson"
 
 [name_taken]
 kind = "error"
@@ -208,17 +208,17 @@ text = "{count:plain} sessions have the name {name}. The one that was used last 
 
 [page_asks]
 kind = "hint"
-text = "The page asks for each of them."
+text = "The page asks for each of them"
 
 [page_asks_as_another_made_it]
 kind = "warning"
-text = "Somebody else made this session. The page asks for each of them."
+text = "Somebody else made this session, so the page asks for each of them"
 
 [not_opened]
 kind = "warning"
 where = "the terminal"
-one = "{count:plain} file was not opened. {who:text}"
-other = "{count:plain} files were not opened. {who:text}"
+one = "{count:plain} file was not opened. {who:text}."
+other = "{count:plain} files were not opened. {who:text}."
 
 [none_in]
 kind = "empty"
@@ -262,11 +262,11 @@ other = "{count:plain} days ago"
 
 [list_not_found]
 kind = "warning"
-text = "The list {name} in {file} was not found in time, so its place is not restored."
+text = "The list {name} in {file} was not found in time, so its place is not restored"
 
 [lists_unsure]
 kind = "warning"
-text = "Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again."
+text = "The lists in {file} were not all checked in time. Their places stay as they are, and the next start looks again."
 
 [lose_both]
 kind = "question"
@@ -274,10 +274,10 @@ text = "Switch, and lose both?"
 
 [go_on_and_lose]
 kind = "question"
-text = "Go on without it, and lose what changed?"
+text = "Continue without it, and lose what changed?"
 
 [and_unsaved]
-kind = "question"
+kind = "warning"
 where = "the question before a switch when the open session cannot be written either"
 text = "{first}, and the {unsaved}. {question:text}"
 
@@ -291,18 +291,18 @@ text = "An export is running. Stop it and switch?"
 
 [input_open]
 kind = "question"
-text = "Standard input is still open. Stop reading it and switch?"
+text = "Piped data is still arriving. Stop reading it and switch?"
 
 [piped_in_no_session]
 kind = "question"
-text = "What was piped in is in no session. Delete it and switch?"
+text = "The piped data is in no session. Delete it and switch?"
 
 [data_still_coming]
 kind = "question"
-text = "Data is still coming through the pipe. Save without it?"
+text = "Piped data is still arriving. Save without it?"
 
 [the_session]
-kind = "part"
+kind = "label"
 where = "how the sentence of a session that cannot be saved begins"
 text = "The session"
 
@@ -334,7 +334,7 @@ text = "No session is open. Save the open files as a session first."
 [path_only_with_move]
 kind = "reason"
 where = "behind `The message cannot be read:`"
-text = "`path` is there only with `move`, which is for one file"
+text = '"path" is there only with "move", which is for one file'
 
 [still_held]
 kind = "error"

@@ -38,6 +38,7 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as files from '../src/texts/files.ts';
 import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -1481,8 +1482,7 @@ describe('limits are those of the program', () => {
     const { tab } = start([lines()]);
     const ids = (await read(tab)).map(({ id }) => id);
     const at = { container: [], id: ids[0] as string };
-    const TOO_LARGE = (bytes: number, limit: number) =>
-      refusal('too_large', `This has ${bytes} bytes. The limit is ${limit} bytes.`);
+    const TOO_LARGE = (bytes: number, limit: number) => refusal('too_large', files.tooLarge(bytes, limit));
     const max = LIMITS.rawEdit;
     const kinds: ((text: string) => Single)[] = [
       (text) => ({ kind: 'set', ...at, path: ['n'], text }),

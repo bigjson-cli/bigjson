@@ -11,11 +11,11 @@ text = "{name}: {state}"
 
 [go_on_with]
 kind = "label"
-text = "Go on with"
+text = "Continue with"
 
 [none_opened]
 kind = "empty"
-text = "None of the files of this session could be opened"
+text = "None of the files of this session can be opened"
 
 [no_files]
 kind = "empty"
