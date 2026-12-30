@@ -142,7 +142,15 @@
   border-color: var(--border-strong);
 }
 
+/* What turns the direction of the text around in one word does not reach the next. */
+.filter-text span {
+  unicode-bidi: isolate;
+}
+
 /* ---------------------------------------------------------------- the menu */
+.zoom-lists .menu {
+  max-width: min(360px, calc(100vw - 24px));
+}
 .view-menu .item {
   min-height: 28px;
 }

@@ -178,3 +178,13 @@ text = "Show in context"
 kind = "part"
 where = "behind `Show in context`"
 text = "clears the filter"
+
+[clears_search]
+kind = "part"
+where = "the same, when only a search is on"
+text = "clears the search"
+
+[clears_both]
+kind = "part"
+where = "the same, when both are on"
+text = "clears the search and the filter"

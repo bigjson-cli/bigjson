@@ -92,10 +92,6 @@ text = "Open the filter"
 kind = "help"
 text = "Go to the records"
 
-[focus_filter]
-kind = "help"
-text = "Focus the filter"
-
 [apply_filter]
 kind = "help"
 text = "Apply the filter"
@@ -111,10 +107,6 @@ text = "Open completion"
 [move_in_completions]
 kind = "help"
 text = "Move in the completion list, accept"
-
-[back_to_applied]
-kind = "help"
-text = "Back to the applied filter"
 
 [previous_next_line]
 kind = "help"

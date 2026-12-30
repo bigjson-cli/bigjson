@@ -10,6 +10,7 @@ import { $, h } from '../src/dom.ts';
 import type { Editors } from '../src/editing.ts';
 import type { FileTab, LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
+import { closePopover } from '../src/layers.ts';
 import { buildLayout } from '../src/layout.ts';
 import { UI_ONE_LINE_CHARS } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
@@ -503,6 +504,23 @@ it('the menu unfolds all levels, and not a line inside', async () => {
   expect(await open(1)).toBeUndefined();
   expect(await open(0)).toBeDefined();
   expect(await open(6)).toBeDefined();
+});
+
+it('show in context says what it ends', async () => {
+  const { session, pick, items } = await withRecords(numbered(50));
+  const hint = async (filter: string, search: string) => {
+    await session.setSearch(search, { isNow: true });
+    await session.setFilter(filter);
+    await settle();
+    await pick(0);
+    button(common.more, $('viewport')).click();
+    const entry = items().find((item) => item.textContent.startsWith(records.showInContext));
+    closePopover();
+    return entry?.querySelector('.hint')?.textContent;
+  };
+  expect(await hint('odd == true', '')).toBe(records.clearsFilter);
+  expect(await hint('odd == true', '1')).toBe(records.clearsBoth);
+  expect(await hint('', '1')).toBe(records.clearsSearch);
 });
 
 it('show in context needs a filter', async () => {

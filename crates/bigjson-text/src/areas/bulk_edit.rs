@@ -20,9 +20,6 @@ pub fn affected(count: u64) -> Text { let count = format::counted(count, "record
 /// status: {count:record} affected, still counting
 pub fn affected_so_far(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} affected, still counting")) }
 
-/// hint: Apply a filter first
-pub static APPLY_FIRST: Text = Text::fixed("Apply a filter first");
-
 /// status: {count:number} broken record stays as it is | {count:number} broken records stay as they are
 pub fn broken_stay(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} broken record stays as it is")) } else { Text::made(format!("{count} broken records stay as they are")) } }
 
@@ -37,9 +34,6 @@ pub static DELETE_MATCHES: Text = Text::fixed("Delete matching records…");
 
 /// title: Delete matching records
 pub static DELETE_TITLE: Text = Text::fixed("Delete matching records");
-
-/// action: Export matching records…
-pub static EXPORT_MATCHES: Text = Text::fixed("Export matching records…");
 
 /// label: Field
 pub static FIELD: Text = Text::fixed("Field");
