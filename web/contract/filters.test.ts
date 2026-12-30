@@ -205,7 +205,8 @@ it('one change is taken back by its number', async () => {
 
 /** The last test: it closes the files. */
 it('a session keeps the files in view, and what narrows them, when they fit the rest', async () => {
-  const names = (paths: readonly string[] = []) => paths.map((path) => /events|users/.exec(path)?.[0] ?? path);
+  const names = (paths: readonly string[] = []) =>
+    paths.map((path) => /events|users/.exec(path)?.[0] ?? path);
   const seen = await same(async (tab) => {
     const made = await tab.ask('session.create', { name: 'work', files: 'current', force: true });
     const session = made.session?.id ?? '';
