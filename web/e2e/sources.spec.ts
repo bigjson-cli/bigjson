@@ -87,7 +87,7 @@ test('500 files can be used', async ({ page, run }, testInfo) => {
   const program = await run({ cwd, files: ['--from-dir', '.', '--yes'] });
   await openPage(page, program);
   await expect(names(page)).toHaveCount(500);
-  await expect(page.locator('#files .file .info', { hasText: '1 records' })).toHaveCount(500);
+  await expect(page.locator('#files .file .info', { hasText: '1 record ·' })).toHaveCount(500);
   // The last one is far below, and the fields under the list keep their place.
   await expect(page.locator('#field-search')).toBeInViewport();
   await page.getByRole('button', { name: /^f499\.jsonl/ }).click();

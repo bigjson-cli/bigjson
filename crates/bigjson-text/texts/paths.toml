@@ -45,7 +45,7 @@ text = "it is not UTF-8"
 
 [list_too_large]
 kind = "reason"
-text = "it is larger than {limit:plain} MiB"
+text = "it is larger than {limit:bytes}"
 
 [not_json]
 kind = "reason"

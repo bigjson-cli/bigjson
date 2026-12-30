@@ -590,7 +590,7 @@ text = '"{{" {a} {b:apart} {c:text} {d:plain} {e:number} {f:bytes} {g:seconds} {
     let prints = r#"println!("{}", made::all("a", "b", &Text::data("c"), 1_000, 1_000, 1_000, 1_000, 0.5, 0.123, "j"));"#;
     assert_eq!(
         run_rust("types", &rust, prints),
-        ["\"{\" a \u{2068}b\u{2069} c 1000 1,000 1.0 KB 1.0 s 50% 12.3% j \\"]
+        ["\"{\" a \u{2068}b\u{2069} c 1000 1,000 1 KB 1.0 s 50% 12.3% j \\"]
     );
     let shown = r#"`"{" ${a} ${`\u2068${b}\u2069`} ${c} ${d} ${formatCount(e)} ${formatBytes(f)} ${formatSeconds(g)} ${formatPercent(h, 0)} ${formatPercent(i, 2)} ${j} \\`"#;
     assert!(page.contains(shown), "{page}");

@@ -25,7 +25,7 @@ text = "Opening the dropped file"
 [opening_dropped_files]
 kind = "title"
 where = "two files or more"
-text = "Opening {count:plain} dropped files"
+text = "Opening {count:number} dropped files"
 
 [done]
 kind = "action"

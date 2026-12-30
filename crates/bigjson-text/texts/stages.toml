@@ -3,12 +3,12 @@
 [chain_too_deep]
 kind = "error"
 code = "stage_refused"
-text = "Stages can be at most {max:plain} deep"
+text = "Stages can be at most {max:number} deep"
 
 [too_many_stages]
 kind = "error"
 code = "stage_refused"
-text = "A list has at most {max:plain} stages. Delete some first."
+text = "A list has at most {max:number} stages. Delete some first."
 
 [no_more_ids]
 kind = "error"
@@ -38,12 +38,12 @@ text = "A stage needs a filter"
 [name_length]
 kind = "error"
 code = "bad_name"
-text = "A name has 1 to {max:plain} characters"
+text = "A name has 1 to {max:character}"
 
 [too_many_lists]
 kind = "error"
 code = "stage_refused"
-text = "A file has at most {max:plain} lists with stages. Delete the stages of some first."
+text = "A file has at most {max:number} lists with stages. Delete the stages of some first."
 
 [no_more_lists]
 kind = "error"

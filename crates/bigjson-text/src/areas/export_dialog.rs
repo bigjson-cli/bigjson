@@ -113,8 +113,8 @@ pub static QUERIES_EMPTY: Text = Text::fixed("Queries you use appear here");
 /// reader: Recent queries
 pub static RECENT_QUERIES: Text = Text::fixed("Recent queries");
 
-/// question: Replace the file?
-pub static REPLACE_TITLE: Text = Text::fixed("Replace the file?");
+/// question: Replace {name:apart}?
+pub fn replace_title(name: impl Display) -> Text { let name = format!("\u{2068}{name}\u{2069}"); Text::made(format!("Replace {name}?")) }
 
 /// part:  so far
 pub static SO_FAR: Text = Text::fixed(" so far");

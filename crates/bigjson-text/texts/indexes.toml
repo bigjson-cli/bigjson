@@ -23,7 +23,7 @@ text = "This file is not in the session, so its indexes have no place there"
 [too_many]
 kind = "error"
 code = "index_refused"
-text = "{max:plain} fields are indexed. Delete one to add another."
+text = "{max:number} fields are indexed. Delete one to add another."
 
 [no_space]
 kind = "error"
@@ -61,7 +61,7 @@ text = "An index on {field} would take more than half as much space as the file"
 [no_room]
 kind = "error"
 code = "index_refused"
-text = "All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room."
+text = "All indexes on fields together take {used:bytes} of the {max:bytes} that they may take. Delete some of them to make room."
 
 [old_not_deleted]
 kind = "error"

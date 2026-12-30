@@ -213,15 +213,15 @@ describe('what a row shows', () => {
 
   it('nothing narrows the list: its size alone', () => {
     mount();
-    expect(lines(1)).toEqual([texts.recordsAndSize(data('1,000'), 5000)]);
-    expect(lines(0)).toEqual([texts.recordsAndSize(data('6,000'), 30_000)]);
+    expect(lines(1)).toEqual([texts.recordsAndSize(1000, 5000)]);
+    expect(lines(0)).toEqual([texts.recordsAndSize(6000, 30_000)]);
   });
 
   it('the matches and their size, above its own size', () => {
     mount({ all: known(84, 24_000) });
     host.counts.set(1, known(84, 24_000)).set(2, known(0)).set(3, { is: 'counting', matched: 5 });
     host.show();
-    expect(lines(1)).toEqual([view.matchesWithSize(84, 24_000), texts.recordsAndSize(data('1,000'), 5000)]);
+    expect(lines(1)).toEqual([view.matchesWithSize(84, 24_000), texts.recordsAndSize(1000, 5000)]);
     expect(lines(2)[0]).toBe(view.matched(0));
     expect(lines(3)[0]).toBe('…');
     expect(lines(0)[0]).toBe(view.matchesWithSize(84, 24_000));
@@ -234,7 +234,7 @@ describe('what a row shows', () => {
     // The filter is taken away again.
     host.counts.clear();
     host.show();
-    expect(lines(2)).toEqual([texts.recordsAndSize(data('2,000'), 10_000)]);
+    expect(lines(2)).toEqual([texts.recordsAndSize(2000, 10_000)]);
   });
 
   it('an index that is being built, and changes that are not saved', () => {
@@ -271,7 +271,7 @@ describe('a file that is one object', () => {
     expect(box(2).getAttribute('aria-checked')).toBe('true');
     click(name(0));
     expect(host.chosen.files).toEqual([1, 3]);
-    expect(lines(0)).toEqual([texts.recordsAndSize(data('4,000'), 20_000)]);
+    expect(lines(0)).toEqual([texts.recordsAndSize(4000, 20_000)]);
   });
 });
 

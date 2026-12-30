@@ -32,8 +32,16 @@ pub(crate) struct Loss {
     /// Standard input is still open, and its file does not come into the new session. It
     /// stays open.
     pub is_left_out: bool,
-    /// Why the open session cannot be written.
-    pub unsaved: Option<String>,
+    /// The open session cannot be written.
+    pub unsaved: Option<Unsaved>,
+}
+
+/// A session that cannot be written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unsaved {
+    pub name: String,
+    /// What stands behind the colon.
+    pub reason: String,
 }
 
 /// What is open at a moment.
@@ -80,7 +88,7 @@ impl From<bool> for Loss {
             is_input_open: true,
             is_piped_lost: true,
             is_left_out: true,
-            unsaved: Some(String::new()),
+            unsaved: Some(Unsaved::default()),
             ..Self::default()
         }
     }
@@ -97,7 +105,7 @@ struct Reason {
     /// The question, when it is the only one.
     alone: Text,
     /// How a sentence about several reasons begins with it.
-    first: String,
+    first: Text,
     /// The same inside of such a sentence.
     inside: Text,
 }
@@ -107,20 +115,8 @@ impl Reason {
     fn of_files(alone: Text, fact: Text) -> Self {
         Self {
             alone,
-            first: fact.to_string(),
+            first: fact.clone(),
             inside: fact,
-        }
-    }
-
-    /// One whose question has two sentences, and no name in it. The first says what it is
-    /// about.
-    fn of(alone: &'static Text, inside: &Text) -> Self {
-        let first = alone.as_str().split_once(". ");
-        let first = first.map_or(alone.as_str(), |(first, _)| first);
-        Self {
-            alone: alone.clone(),
-            first: first.to_owned(),
-            inside: inside.clone(),
         }
     }
 }
@@ -205,7 +201,9 @@ impl Loss {
         let reasons = self.reasons();
         let unsaved = self.unsaved.as_ref();
         let Some((first, others)) = reasons.split_first() else {
-            return sessions::unsaved_switch(unsaved.map_or("", String::as_str));
+            // Without any reason there is no question, and nobody asks for one.
+            let Unsaved { name, reason } = self.unsaved.clone().unwrap_or_default();
+            return sessions::unsaved_switch(name, reason);
         };
         let how = if self.is_left_out {
             &sessions::GO_ON_AND_LOSE
@@ -220,7 +218,9 @@ impl Loss {
                 let before = listed(&first.first, others);
                 quitting::asked(&quitting::and_last(before, &last.inside), how)
             }
-            (_, Some(unsaved)) => sessions::and_unsaved(listed(&first.first, others), how, unsaved),
+            (_, Some(Unsaved { name, reason })) => {
+                sessions::and_unsaved(listed(&first.first, others), name, how, reason)
+            }
         }
     }
 
@@ -264,38 +264,52 @@ impl Loss {
             (
                 self.is_changing,
                 &quitting::STOP_CHANGE_AND_SWITCH,
+                &quitting::CHANGE_RUNS,
                 &quitting::A_CHANGE_RUNS,
             ),
             (
                 self.is_exporting,
                 &sessions::EXPORT_RUNNING,
+                &quitting::EXPORT_RUNS,
                 &quitting::AN_EXPORT_RUNS,
             ),
             (
                 self.is_input_open,
                 &sessions::INPUT_OPEN,
+                &quitting::DATA_COMES,
                 &quitting::DATA_STILL_COMES,
             ),
             (
                 self.is_piped_lost,
                 &sessions::PIPED_IN_NO_SESSION,
-                &quitting::PIPED_IN_NO_SESSION,
+                &quitting::DATA_IN_NO_SESSION,
+                // The reason before this one has named the data.
+                if self.is_input_open {
+                    &quitting::IT_IN_NO_SESSION
+                } else {
+                    &quitting::PIPED_IN_NO_SESSION
+                },
             ),
             (
                 self.is_left_out,
                 &sessions::DATA_STILL_COMING,
+                &quitting::DATA_COMES,
                 &quitting::DATA_STILL_COMES,
             ),
         ];
         let others = others.into_iter().filter(|(is_so, ..)| *is_so);
-        reasons.extend(others.map(|(_, alone, inside)| Reason::of(alone, inside)));
+        reasons.extend(others.map(|(_, alone, first, inside)| Reason {
+            alone: alone.clone(),
+            first: first.clone(),
+            inside: inside.clone(),
+        }));
         reasons
     }
 }
 
 /// `first`, and what follows it before the last.
-fn listed(first: &str, others: &[Reason]) -> String {
-    let mut all = first.to_owned();
+fn listed(first: &Text, others: &[Reason]) -> String {
+    let mut all = first.to_string();
     for other in others {
         all = quitting::listed(all, &other.inside).to_string();
     }
@@ -334,7 +348,10 @@ mod tests {
     fn each_question_is_a_whole_sentence() {
         let one = &[(1, 1, "a. b.jsonl")][..];
         let three = &[(1, 1, "a. b.jsonl"), (2, 1, "c"), (3, 1, "d")][..];
-        let unsaved = Some("session s cannot be saved: No. Space".to_owned());
+        let unsaved = Some(Unsaved {
+            name: "s".to_owned(),
+            reason: "No. Space".to_owned(),
+        });
         let saving = |of| Loss {
             saving: files(of),
             ..nothing()
@@ -398,6 +415,40 @@ mod tests {
                 },
                 "a. b.jsonl is being saved, x has pending changes, a change is being made, an \
                  export is running, and piped data is still arriving. Switch, and lose all of it?",
+            ),
+            (
+                Loss {
+                    is_piped_lost: true,
+                    is_input_open: true,
+                    ..nothing()
+                },
+                "Piped data is still arriving, and it is in no session. Switch, and lose both?",
+            ),
+            (
+                Loss {
+                    is_piped_lost: true,
+                    is_input_open: true,
+                    unsaved: unsaved.clone(),
+                    ..export.clone()
+                },
+                "An export is running, piped data is still arriving, it is in no session, and \
+                 the session s cannot be saved: No. Space. Switch, and lose all of it?",
+            ),
+            (
+                Loss {
+                    is_piped_lost: true,
+                    unsaved: unsaved.clone(),
+                    ..nothing()
+                },
+                "The piped data is in no session, and the session s cannot be saved: No. Space. \
+                 Switch, and lose both?",
+            ),
+            (
+                Loss {
+                    is_changing: true,
+                    ..export.clone()
+                },
+                "A change is being made, and an export is running. Switch, and lose both?",
             ),
             (
                 Loss {
@@ -510,7 +561,7 @@ mod tests {
             is_input_open: true,
             is_piped_lost: true,
             is_left_out: true,
-            unsaved: Some("x".to_owned()),
+            unsaved: Some(Unsaved::default()),
             ..nothing()
         };
         assert!(full.covers(&full) && full.covers(&nothing()));
