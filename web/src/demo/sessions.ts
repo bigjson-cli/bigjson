@@ -92,7 +92,10 @@ const NO_VIEW: SessionView = { active: null, places: [] };
 /** Says which list of which file it is. */
 const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-const isSameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
+/** Over the capital letters, one by one, as the program does it: two small ones can have the same. */
+const folded = (name: string) =>
+  [...name].flatMap((letter) => [...letter.toUpperCase()].map((one) => one.toLowerCase())).join('');
+const isSameName = (one: string, other: string) => folded(one) === folded(other);
 const storedFile = (path: string): StoredFile => ({
   ...{ path, missing: null, isHeld: false, indexed: [] },
   isChanged: false,
@@ -339,7 +342,7 @@ export class DemoSessions {
   mend(paths: readonly string[], how: MendHow, to: string | undefined): void {
     const session = this.#current;
     if (!session) throw new Refusal('no_session', texts.noneOpen);
-    if (how === 'move' && (to === undefined || paths.length !== 1)) {
+    if ((to !== undefined) !== (how === 'move') || (how === 'move' && paths.length !== 1)) {
       throw new Refusal('bad_request', terminal.messageUnreadable(texts.pathOnlyWithMove));
     }
     const files = paths.map((path) => {

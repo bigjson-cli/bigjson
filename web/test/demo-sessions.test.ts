@@ -682,7 +682,9 @@ it('a move is for one file and needs its place', async () => {
   );
   await expect(tab.ask('session.mend', { files: [one], how: 'move' })).rejects.toEqual(onlyMove);
   // `path` is only for `move`.
-  await tab.ask('session.mend', { files: [one], how: 'open', path: USERS });
+  for (const how of ['open', 'remove'] as const) {
+    await expect(tab.ask('session.mend', { files: [one], how, path: USERS })).rejects.toEqual(onlyMove);
+  }
   expect([await paths(tab), await missing()]).toEqual([[EVENTS], [one, two]]);
 
   await tab.ask('session.mend', { files: [one], how: 'move', path: USERS });
