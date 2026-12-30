@@ -730,8 +730,8 @@ fn a_link_is_no_session() {
         let _ = fs::remove_file(&path);
         symlink(outside.join("none"), &path).expect("a link");
         let failure = sessions.open(&made).err().expect("it is not used");
-        assert_eq!(failure.code, ErrorCode::SessionDamaged);
-        assert!(failure.message.contains(name), "{}", failure.message);
+        assert_eq!(failure.code(), ErrorCode::SessionDamaged);
+        assert!(failure.message().contains(name), "{}", failure.message());
         assert!(!outside.join("none").exists());
         sessions.delete(&made).expect("it is deleted");
     }
@@ -786,7 +786,7 @@ fn a_session_can_go_at_any_moment() {
             let opened = scope.spawn(|| code(others.open(&made)));
             // The other one can have it for a moment.
             while let Err(failure) = sessions.delete(&made) {
-                assert_eq!(failure.code, ErrorCode::SessionBusy);
+                assert_eq!(failure.code(), ErrorCode::SessionBusy);
             }
             let opened = opened.join().expect("no panic");
             let usual = [
@@ -807,7 +807,7 @@ fn the_session_that_is_open_here() {
     let made = make(&sessions, "a", State::default());
     let locked = open(&sessions, &made);
     let failure = sessions.delete(&made).expect_err("it is open");
-    assert_eq!(failure.code, ErrorCode::Busy);
+    assert_eq!(failure.code(), ErrorCode::Busy);
     // The list tells what is in memory.
     locked.change(|state| state.files.push(named(1, "/data/new.jsonl")));
     let list = sessions.list().expect("a list");
@@ -836,7 +836,7 @@ fn a_newer_session_is_found_by_its_name() {
     assert_eq!(sessions.find("new"), Ok(Some(made.clone())));
     let failure = sessions.open(&made).err().expect("it is newer");
     assert_eq!(
-        failure.message,
+        failure.message(),
         sessions::cannot_be_read("New", &sessions::NEWER_VERSION).as_str()
     );
     assert_eq!(
@@ -1008,7 +1008,9 @@ fn a_file_that_vanishes_is_no_failure() {
         });
         let list = || {
             for _ in 0..300 {
-                let list = sessions.list().map_err(|failure| failure.message)?;
+                let list = sessions
+                    .list()
+                    .map_err(|failure| failure.message().to_owned())?;
                 let stays = list.iter().filter(|entry| entry.info.name == "stays");
                 if stays.count() != 1 || list.len() > 2 {
                     return Err(format!("{} sessions", list.len()));

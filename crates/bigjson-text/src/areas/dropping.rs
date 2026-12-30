@@ -23,8 +23,8 @@ pub static COPYING: Text = Text::fixed("Copying…");
 /// action: Done
 pub static DONE: Text = Text::fixed("Done");
 
-/// status: Found: 
-pub static FOUND: Text = Text::fixed("Found: ");
+/// status: Found: {path}
+pub fn found(path: impl Display) -> Text { Text::made(format!("Found: {path}")) }
 
 /// reader: Full path
 pub static FULL_PATH: Text = Text::fixed("Full path");
@@ -44,17 +44,11 @@ pub static NOT_THIS_FILE: Text = Text::fixed("Not this file");
 /// action: Open a copy (needs {size:bytes} free)
 pub fn open_copy(size: u64) -> Text { let size = format::bytes(size); Text::made(format!("Open a copy (needs {size} free)")) }
 
-/// action: Open
-pub static OPEN_FILE: Text = Text::fixed("Open");
-
 /// title: Opening the dropped file
 pub static OPENING_DROPPED_FILE: Text = Text::fixed("Opening the dropped file");
 
 /// title: Opening {count:number} dropped files
 pub fn opening_dropped_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("Opening {count} dropped files")) }
-
-/// status: Opening {path}…
-pub fn opening_path(path: impl Display) -> Text { Text::made(format!("Opening {path}…")) }
 
 /// placeholder: Paste its full path
 pub static PATH_PLACEHOLDER: Text = Text::fixed("Paste its full path");

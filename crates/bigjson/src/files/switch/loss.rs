@@ -503,13 +503,13 @@ mod tests {
         ] {
             let is_unsaved = loss.unsaved.is_some();
             let asked = loss.question();
-            assert_eq!(asked.message, question);
+            assert_eq!(asked.message(), question);
             let code = if is_unsaved {
                 ErrorCode::Unsaved
             } else {
                 ErrorCode::Busy
             };
-            assert_eq!(asked.code, code, "{question}");
+            assert_eq!(asked.code(), code, "{question}");
         }
     }
 
@@ -546,7 +546,7 @@ mod tests {
                 "a and 2 other files are being saved. Stop the save, discard the changes and switch?",
             ),
         ] {
-            assert_eq!(loss.question().message, question);
+            assert_eq!(loss.question().message(), question);
         }
     }
 

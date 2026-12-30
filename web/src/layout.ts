@@ -93,8 +93,8 @@ const MARKUP = `
       <button class="btn" id="pending-undo" type="button">${text(pending.undo)}</button>
       <button class="btn" id="pending-redo" type="button">${text(pending.redo)}</button>
       <button class="btn" id="pending-discard" type="button">${text(pending.discardAll)}</button>
-      <button class="btn" id="pending-stop" type="button" hidden>${text(pending.stopSaving)}</button>
-      <button class="btn primary" id="pending-save" type="button">${text(pending.save)} <kbd></kbd></button>
+      <button class="btn" id="pending-stop" type="button" hidden>${text(common.stop)}</button>
+      <button class="btn primary" id="pending-save" type="button">${text(common.save)} <kbd></kbd></button>
     </div>
   </main>
   <main class="empty" id="empty" aria-label="${text(layout.noOpenFiles)}" hidden>

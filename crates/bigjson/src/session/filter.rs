@@ -895,11 +895,11 @@ fn tell_failure(files: &Files, tab: &Tab, view: &View, filter: &Filter, seen: Se
         tell(tab, &mut told, count, Told::Failed);
     }
     *told = Told::Failed;
-    if failure.code != ErrorCode::Changed {
+    if failure.code() != ErrorCode::Changed {
         tab.tell(&Event::new(ServerEvent::Error(ErrorReport {
             re: None,
-            code: failure.code,
-            message: failure.message,
+            code: failure.code(),
+            message: failure.message().to_owned(),
             view: Some(view.id),
             file: None,
             span: None,
@@ -1009,7 +1009,7 @@ mod tests {
         };
         let room = Conditions::default().room(text, &chain_of(text), &list);
         let placed = room.expect("there is room").place(condition);
-        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message));
+        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message()));
         let test = ByCondition::new(&placed, None);
         (placed, test)
     }
@@ -2061,7 +2061,7 @@ mod tests {
             std::thread::spawn(move || {
                 let filter = view.filter.as_ref().expect("a filter");
                 let counted = filter.counted(&files, (&view.file, &view.track), &signal);
-                let _ = sender.send(counted.map(|_| ()).map_err(|error| error.code));
+                let _ = sender.send(counted.map(|_| ()).map_err(|error| error.code()));
             });
             cancel.cancel();
             let ended = ended.recv_timeout(PATIENCE);

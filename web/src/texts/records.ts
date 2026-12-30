@@ -52,9 +52,6 @@ export const moreBytes = (size: number): Text => made(`… +${formatBytes(size)}
 /** error: No file is open */
 export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open`);
 
-/** empty: No record matches the filter */
-export const noMatch: Text = /* @__PURE__ */ made(`No record matches the filter`);
-
 /** error: These records are not open */
 export const notOpen: Text = /* @__PURE__ */ made(`These records are not open`);
 
@@ -81,9 +78,6 @@ export const readingFile: Text = /* @__PURE__ */ made(`Reading the file…`);
 
 /** hint: Record {number} · {share} */
 export const scrollTip = (number: string, share: string): Text => made(`Record ${number} · ${share}`);
-
-/** action: Continue */
-export const searchOn: Text = /* @__PURE__ */ made(`Continue`);
 
 /** status: Search stopped */
 export const searchStopped: Text = /* @__PURE__ */ made(`Search stopped`);

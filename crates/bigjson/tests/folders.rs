@@ -205,11 +205,11 @@ fn a_damaged_secret_is_not_replaced() {
         fs::write(&key, vec![7; length]).expect("a file");
         let folders = Folders::under(data.path(), data.path());
         let failure = folders.seal().err().expect("it is damaged");
-        assert_eq!(failure.code, ErrorCode::Internal);
+        assert_eq!(failure.code(), ErrorCode::Internal);
         assert!(
-            failure.message.contains(&key.display().to_string()),
+            failure.message().contains(&key.display().to_string()),
             "{}",
-            failure.message
+            failure.message()
         );
         assert_eq!(fs::read(&key).expect("it is there"), vec![7; length]);
         assert_eq!(names(data.path()), [PathBuf::from("key")]);
@@ -263,7 +263,7 @@ mod links {
             // As in the program: the link is there before.
             let folders = Folders::under(data.path(), data.path());
             let failure = folders.clear_cache().expect_err("something is left");
-            assert!(failure.message.contains(name), "{}", failure.message);
+            assert!(failure.message().contains(name), "{}", failure.message());
             assert_untouched(&home);
             // The others are emptied all the same.
             for other in ["index", "copies", "downloads"] {

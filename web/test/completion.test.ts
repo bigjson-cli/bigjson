@@ -6,6 +6,7 @@ import { CompletionList } from '../src/completion.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
+import { data } from '../src/text.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { closePages, openPage as openPanels, type Page } from './panels-page.ts';
@@ -274,7 +275,7 @@ function fieldOf(value: string) {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     measureText: (text: string) => ({ width: text.length * 8 }),
   } as never);
-  const area = h('textarea', { value });
+  const area = h('textarea', { value: data(value) });
   Object.assign(area.style, { lineHeight: '20px', fontSize: '13px', padding: '6px 8px' });
   const rect = { left: 100, top: 50, bottom: 176, right: 500, width: 400, height: 126, x: 100, y: 50 };
   area.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect });

@@ -112,16 +112,6 @@ text = "bigjson reads the whole file again. Do this when the file was changed an
 kind = "action"
 text = "Rebuild"
 
-[stop]
-kind = "action"
-where = "the menu of an index that is being built"
-text = "Stop"
-
-[go_on]
-kind = "action"
-where = "the menu of an index that was stopped"
-text = "Continue"
-
 [more_for]
 kind = "reader"
 where = "the button and the menu of an index"

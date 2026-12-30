@@ -139,7 +139,7 @@ describe.each([
     expect(stored()[0]?.querySelector('.more')?.hasAttribute('hidden')).toBe(true);
     (stored()[1] as HTMLElement).querySelector<HTMLElement>('.more')?.click();
     expect(items().map((one) => one.querySelector('.text')?.textContent)).toEqual([
-      storage.openSession,
+      common.open,
       storage.deleteSession,
     ]);
   });
@@ -271,7 +271,7 @@ describe.each([
     await until(() => stored().length === 2, 'it to go');
     expect(backend.count('session.delete')).toBe(1);
     (row('old audit').querySelector('.more') as HTMLElement).click();
-    expect(item(storage.openSession).disabled).toBe(true);
+    expect(item(common.open).disabled).toBe(true);
     press('Escape');
     await settle();
     expect(row('old audit').querySelector<HTMLElement>('.name')?.title).toBe('old audit');
@@ -281,7 +281,7 @@ describe.each([
       'the list',
     );
     (row('api errors').querySelector('.more') as HTMLElement).click();
-    item(storage.openSession).click();
+    item(common.open).click();
     await until(() => session.saved?.name === 'api errors', 'the session');
     expect(dialog()).toBeUndefined();
     expect(backend.requests('session.open').at(-1)?.session).not.toBeNull();

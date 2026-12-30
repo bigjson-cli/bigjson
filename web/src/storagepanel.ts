@@ -1,13 +1,14 @@
 // The dialog `Storage`: what sessions, indexes and copies take. UI reference 17.
 import { RequestError } from './client.ts';
-import { icon } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
 import { formatBytes } from './format.ts';
+import { type MenuItem, openDialog, openMenu, toast } from './layers.ts';
 import type { SessionId, SessionStorage, StorageGetAnswer, StorageKind } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { confirmDelete, STATES, switchTo } from './sessionspanel.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
+import { stateElsewhere } from './texts/session_dialogs.ts';
 import * as storage from './texts/storage.ts';
 
 /** The three things that can be cleared, with the words of their rows. */
@@ -21,7 +22,8 @@ const KINDS: readonly (readonly [StorageKind, Text])[] = [
 const size = (bytes: number): string => (bytes === 0 ? '–' : formatBytes(bytes));
 const totalOf = ({ recordIndexes, fieldIndexes, copies }: SessionStorage): number =>
   recordIndexes + fieldIndexes + copies;
-const messageOf = (error: unknown): string => (error instanceof RequestError ? error.message : String(error));
+const messageOf = (error: unknown): Text =>
+  error instanceof RequestError ? error.message : data(String(error));
 
 interface Row {
   row: HTMLElement;
@@ -75,10 +77,10 @@ function showStorage(session: Session, ended: () => void): void {
   });
 
   /** Why the sizes could not be read, and why something that was asked for was not done. */
-  let loadFailure = '';
-  let actionFailure = '';
+  let loadFailure: Text | '' = '';
+  let actionFailure: Text | '' = '';
   const tell = () => {
-    say(error, told(actionFailure || loadFailure));
+    say(error, actionFailure || loadFailure);
     error.hidden = error.textContent === '';
   };
 
@@ -166,16 +168,16 @@ function showStorage(session: Session, ended: () => void): void {
 
   function showMenu(row: Row): void {
     const { id, name, state } = row.info;
-    const remove: StrictItem = { label: storage.deleteSession, run: () => void askDelete(id) };
-    const items: StrictItem[] =
+    const remove: MenuItem = { label: storage.deleteSession, run: () => void askDelete(id) };
+    const items: MenuItem[] =
       state === 'damaged'
         ? [remove]
         : [
             {
-              label: storage.openSession,
+              label: common.open,
               disabled: state === 'elsewhere',
               // The words for the states are those of the list of sessions.
-              ...(state === 'elsewhere' && { hint: data(STATES.elsewhere) }),
+              ...(state === 'elsewhere' && { hint: stateElsewhere }),
               run: () => {
                 dialog.close();
                 void switchTo(session, { id, name });
@@ -219,7 +221,7 @@ function showStorage(session: Session, ended: () => void): void {
         say(row.name, data(info.name));
         sayAs(row.name, 'title', data(info.name));
         // The words for the states are those of the list of sessions.
-        say(row.state, data(STATES[info.state]));
+        say(row.state, STATES[info.state]);
         say(row.indexes, storage.rowIndexes(size(info.recordIndexes + info.fieldIndexes)));
         say(row.copies, storage.rowCopies(size(info.copies)));
         // The open one can be neither opened nor deleted here.

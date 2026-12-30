@@ -6,6 +6,7 @@ import { h } from '../src/dom.ts';
 import { openDialog, resetLayers } from '../src/layers.ts';
 import type { ExportFormat, QueryAnalyzeAnswer, Token, TokenKind } from '../src/protocol/index.ts';
 import { lineAndColumn, type QueryField, queryField } from '../src/queryfield.ts';
+import { data } from '../src/text.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -416,7 +417,7 @@ it('it grows with its text', () => {
 
 it('an escape closes the list first', async () => {
   const { field, type, key, request, isListed, list } = open();
-  const dialog = openDialog({ title: 'Export', body: h('div', {}, field.el), actions: [] });
+  const dialog = openDialog({ title: data('Export'), body: h('div', {}, field.el), actions: [] });
   type('$.');
   const map = { label: 'map(', kind: 'method', detail: '', insert: 'map(', from: 2, to: 2 } as const;
   (await request(1)).answer({ completions: [map] });
@@ -547,7 +548,7 @@ it('a message goes with its text and its format when no answer comes', async () 
 
 it('a text that is put into a disabled field goes nowhere else', () => {
   const { field, area, changed } = open('$.a');
-  const other = h('input', { value: 'name' });
+  const other = h('input', { value: data('name') });
   document.body.append(other);
   // As a browser does it: the command is for whatever has the focus.
   const insert = (_: string, _ui?: boolean, value = '') => {

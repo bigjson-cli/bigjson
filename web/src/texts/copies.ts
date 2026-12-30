@@ -53,6 +53,3 @@ export const stdinReadNoFurther = (error: string): Text => made(`The piped data 
 
 /** error: The piped data cannot be read: {error:system} */
 export const stdinUnreadable = (error: string): Text => made(`The piped data cannot be read: ${error}`);
-
-/** reason: bigjson has stopped */
-export const stopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);

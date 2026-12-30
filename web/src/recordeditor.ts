@@ -4,18 +4,19 @@
 // change. It is indented from its tokens, and sent without the space outside its strings,
 // because the server does the spacing.
 import type { Editor } from './changes.ts';
-import { $ } from './dom.ts';
-import { h, openPopover, type Popover, say } from './doors.ts';
+import { messageOf } from './client.ts';
+import { $, h, say } from './dom.ts';
 import { type Held, isMoved, reasonOf } from './editing.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { bytesApart, shownText } from './format.ts';
 import { tokensOf } from './jsontext.ts';
+import { openPopover, type Popover } from './layers.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import type { Change, RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as files from './texts/files.ts';
@@ -260,13 +261,13 @@ export function mountRecordEditor(session: Session): RecordEditor {
   async function make(
     change: () => Promise<RecordId | null>,
   ): Promise<{ made: RecordId | null; said: Text }> {
-    let notice = '';
+    let notice: Text | null = null;
     const stop = session.on('notice', () => {
-      notice = session.notice ?? '';
+      notice = session.notice;
     });
     const made = await change();
     stop();
-    return { made, said: notice ? told(notice) : recordEditor.notMade };
+    return { made, said: notice || recordEditor.notMade };
   }
 
   async function apply(): Promise<void> {
@@ -350,7 +351,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const before = document.activeElement;
     const fields = { file: file.info.id, container, record: line.id, full: true };
     const answer = await client.request('record.get', fields).catch((error: Error) => {
-      session.tell(error.message);
+      session.tell(messageOf(error));
       return null;
     });
     // The user can have gone elsewhere meanwhile, or begun something else. After a save or a

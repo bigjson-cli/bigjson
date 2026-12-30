@@ -116,7 +116,7 @@ impl Sessions {
             let is_on_its_way = self.is_being_let_go(id, files);
             match question(&self.saved) {
                 Err(failure)
-                    if matches!(failure.code, ErrorCode::Busy | ErrorCode::SessionBusy)
+                    if matches!(failure.code(), ErrorCode::Busy | ErrorCode::SessionBusy)
                         && is_on_its_way =>
                 {
                     if Instant::now() >= until {

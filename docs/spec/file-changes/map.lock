@@ -3,7 +3,7 @@ browse::access::Access::resolve 8ab24379d50c44e8
 bulk#whyClosed 1c4152b64b546720
 changes#Changes.#request 67111bb8d21a059f
 changes#Changes.#sent ef38d1719a662e61
-changes#Changes.#untilSure ea1e92b904d93fcf
+changes#Changes.#untilSure 9e7988173e5caa76
 changes#Changes.dropEditor 6fd3457d50d28620
 changes#Changes.trust c8c1136c0053bc9c
 core::source::SourceFile::is_intact 34c2f1f4d8bb7f08
@@ -30,7 +30,7 @@ files::pending::File::may_be_dropped 5c8490d142c070f3
 files::pending::File::may_step cbc364f691e0f7b0
 files::save::Files::has_not_changed 61f621e722b0caf3
 files::save::Files::try_to_take_saved_in 10523ebf96b5d5f3
-files::save::Files::why_not_saved f90b645bfc22a124
+files::save::Files::why_not_saved 46f926a5cd20b13e
 files::track::Job::report 6ae7c04777b95662
 files::watch::File::disk_event ab8f43b978bb3424
 files::watch::File::is_known_changed a4eee167b37bbc00
@@ -39,7 +39,7 @@ files::watch::Files::grow 428ba89924cb277b
 files::watch::Files::has_changed f2b71d2ae3a85853
 files::watch::Files::look b4cbe7a58647036d
 files::watch::Files::look_now 043148652a19f668
-files::watch::Files::state_on_disk 79ed4629e8b69186
+files::watch::Files::state_on_disk e04925ea0f05d87c
 files::watch::Files::tell_disk 21aa36b75b6e27d2
 files::watch::Watcher::start dc0f6cc5acfc5f0f
 files::watch::Watcher::watch 7bdb29f1755e9149
@@ -49,7 +49,7 @@ files::watch::watch_folders 24eaa57ead327cc1
 saveas#dropChanges fe3af75fcf4101b7
 saveas#lostOf 908ad3fcbbd908a9
 saveas#reloadFile 0f04fd4b47a7765a
-saveas#saveFailed c4f92d5803d73bea
+saveas#saveFailed c625f0c3540f6773
 session#Session.#changedOnDisk f569683040322866
 session#Session.#focused 633ad85f1b02cfcc
 session#Session.#hint 07717b21c7d5669e
@@ -67,12 +67,12 @@ session::changes::find 35748c6d836caa2f
 session::changes::has_seen f7cc841fa27d600f
 session::changes::revert bfeb30401a3d9b3b
 session::export::Job::run 12266e6739a22051
-session::filter::tell_failure 19b03c3deda3faa5
+session::filter::tell_failure cfc516d7fab1f99e
 session::query::preview 2c8121d60000f3f3
 session::requests::Context::begin_anew efd8827932110338
 session::requests::Context::hello 4a4881ba083a9d2d
 session::requests::Context::hint 0f70680b2f271169
-session::requests::Context::note_change d5f42f3d6a5cbe86
+session::requests::Context::note_change b24585f8150f4761
 session::requests::Context::reload fa944ad672e8909c
 session::tab::Tab::end_file f22cfd1e38917ca8
 session::windows::or_changed 9ffb657e4d9fd00c

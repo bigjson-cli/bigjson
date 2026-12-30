@@ -1,10 +1,5 @@
 # The menu `Bulk edit` and its dialogs.
 
-[bulk_edit]
-kind = "action"
-where = "the button beside `Export…`, which opens a menu"
-text = "Bulk edit"
-
 [set_field]
 kind = "action"
 where = "the menu `Bulk edit`"
@@ -58,10 +53,6 @@ text = "New name"
 kind = "error"
 text = "The new name is one word, without dots or brackets"
 
-[not_json_value]
-kind = "error"
-text = "The value must be JSON: text needs double quotes"
-
 [affected]
 kind = "status"
 where = "the number of records that the change would apply to"
@@ -103,16 +94,6 @@ text = "The record"
 kind = "title"
 where = "above the preview"
 text = "First {count:record}"
-
-[sample_number]
-kind = "label"
-where = "above one record of the preview"
-text = "Record {number:number}"
-
-[sample_new]
-kind = "label"
-where = "above a record of the preview that is not in the file"
-text = "New record"
 
 [missing]
 kind = "part"
