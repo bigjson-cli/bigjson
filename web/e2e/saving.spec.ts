@@ -505,7 +505,9 @@ test('a switch while a save runs', async ({ page, context, run }, testInfo) => {
         await expect(sessionButton(tab)).toContainText('other');
         await expect(record(tab, '1')).toContainText('"other"');
       }
-      // Nothing of a save is told that was stopped, and the file is the old one.
+      // Who was saving hears of it, and nothing of a save that is done. The file is the old one.
+      await expect(toast(page, pending.closedWhileSaving('a.jsonl'))).toBeVisible();
+      await expect(toast(second, pending.closedWhileSaving('a.jsonl'))).toHaveCount(0);
       await expect(toast(page, pending.saved)).toHaveCount(0);
       expect(readFileSync(path, 'utf8')).toBe(before);
     });

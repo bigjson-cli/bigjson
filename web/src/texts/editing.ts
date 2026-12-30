@@ -100,6 +100,9 @@ export const notInTheFile: Text = /* @__PURE__ */ made(`This list is not in the 
 /** error: Not valid JSON: {reason:text} */
 export const notJson = (reason: Text): Text => made(`Not valid JSON: ${reason}`);
 
+/** error: The file was saved or read again, so nothing was changed. Try again. */
+export const nothingChanged: Text = /* @__PURE__ */ made(`The file was saved or read again, so nothing was changed. Try again.`);
+
 /** error: These records are not open */
 export const recordsNotOpen: Text = /* @__PURE__ */ made(`These records are not open`);
 

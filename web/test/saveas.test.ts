@@ -207,6 +207,24 @@ describe('Save as', () => {
     expect([title(), paragraphs()]).toEqual(['Save as', ['Another program has this file open']]);
   });
 
+  it('the yes of another tab stops it', async () => {
+    const stepper = new Stepper();
+    const { session, other, file } = await dialogOf({ saving: { steps: 3, step: stepper } });
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    type('/new.jsonl');
+    choose('Save');
+    await until(() => file.pending.saving !== null, 'the save');
+    const switched = { name: 'theirs', files: 'none' } as const;
+    // The server takes a yes only from somebody who was asked.
+    await expect(other.ask('session.create', switched)).rejects.toMatchObject({ code: 'busy' });
+    await other.ask('session.create', { ...switched, force: true });
+    await until(() => session.files.length === 0, 'the switch');
+    await settle();
+    expect(notices).toContain(pending.closedWhileSaving('a.jsonl'));
+    expect(dialog()).toBeUndefined();
+  });
+
   it('the bar has the progress also without a change', async () => {
     const stepper = new Stepper();
     const { session, file } = await dialogOf({ saving: { steps: 1, step: stepper } });

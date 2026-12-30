@@ -263,9 +263,15 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
     event.preventDefault();
     close();
   });
-  // The form covers the dialog itself, so only a press beside it lands on the dialog.
+  // The form covers the dialog itself, so only a click beside it lands on the dialog. It closes with
+  // the end of the click: what a browser does with a press would take the focus away again. And a
+  // press in the form that ends beside it, as when text is marked, is no click beside it.
+  let isBeside = false;
   el.addEventListener('pointerdown', (event) => {
-    if (event.target === el) close();
+    isBeside = event.target === el;
+  });
+  el.addEventListener('click', (event) => {
+    if (event.target === el && isBeside) close();
   });
   dialogs.add(dialog);
   document.body.append(el);

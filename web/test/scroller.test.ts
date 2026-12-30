@@ -202,6 +202,38 @@ describe('what stays in place', () => {
     expect(shown.texts()[9]).toMatch(/^\{"n":110/);
   });
 
+  it('a line that is held keeps its place when lines above it come or go', async () => {
+    const text = '{"a":{"x":1,"y":2},"b":1,"c":2,"d":3,"e":4,"f":5}';
+    const shown = await showView({ samples: [fileOf(Array.from({ length: 60 }, () => text))] });
+    await drawn(shown);
+    shown.session.foldAll(true, 9);
+    shown.session.goTo({ number: 30 });
+    await until(() => shown.numbers()[0] === '30', 'the record');
+    await settle();
+    // `{`, `a`, `x`, `y`, `}`, `b`: the line of `a` is folded above it.
+    const [root, a, b] = [shown.line(0), shown.line(1), shown.line(5)];
+    expect(b.key).toBe('["b"]');
+    const y = shown.y(b);
+    const { folds } = shown.place();
+    shown.session.view.update(() => folds.setOpen(a.id, a.path, false), b);
+    await settle();
+    expect(shown.y(b)).toBe(y);
+    // It goes with its record, which has fewer lines then: that takes its place.
+    shown.session.view.update(() => folds.setOpen(root.id, [], false), b);
+    await settle();
+    expect(shown.y({ ...root, kind: 'compact' })).toBe(y);
+    // Also at the top, and where each line has a height of its own.
+    shown.session.view.update(() => folds.setOpen(root.id, [], true));
+    shown.session.toggleLook('wrap');
+    await settle();
+    shown.wheel(shown.y(b));
+    await settle();
+    expect(shown.y(b)).toBe(0);
+    shown.session.view.update(() => folds.setOpen(root.id, [], false), b);
+    await settle();
+    expect(shown.y({ ...root, kind: 'compact' })).toBe(0);
+  });
+
   it('collapse all keeps the top', async () => {
     const shown = await showSmall();
     shown.session.foldAll(true, 2);

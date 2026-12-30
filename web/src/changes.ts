@@ -132,6 +132,8 @@ export class Changes {
   /** So many entries were there when they were listed last. */
   readonly #listed = new WeakMap<TabFile, number>();
   readonly #saves = new WeakMap<TabFile, Saving>();
+  /** Files whose last save this tab has stopped. */
+  readonly #stopped = new WeakSet<FileTab>();
   /** The answer to a save has led on the places of these views, and its event is still to come. */
   readonly #moved = new WeakMap<TabFile, string>();
   #preview: AbortController | null = null;
@@ -312,8 +314,14 @@ export class Changes {
   }
 
   async #untilSure(file: TabFile): Promise<void> {
-    const trust = this.#trusts.get(file);
-    if (trust && !(await trust)) throw new RequestError('not_open', editing.recordsNotOpen);
+    // Another question can come meanwhile: the user has the file read again while a change waits.
+    for (let trust = this.#trusts.get(file); trust; trust = this.#trusts.get(file)) {
+      if (await trust) continue;
+      throw new RequestError(
+        'not_open',
+        this.#isOpen(file) ? editing.nothingChanged : editing.recordsNotOpen,
+      );
+    }
   }
 
   #setSaving(file: TabFile, saving: number | null): void {
@@ -452,7 +460,28 @@ export class Changes {
   /** All that changes a file goes this way, so nothing overtakes what waits. */
   async #sent<O extends 'change.add' | Step>(file: TabFile, op: O, fields: Fields<O>): Promise<Answers[O]> {
     if (this.#trusts.has(file)) await this.#untilSure(file);
-    return this.#host.client.request(op, fields);
+    return this.#request(file, op, fields);
+  }
+
+  /**
+   * Another tab can save the file, or have it read again, just before a click here: the server
+   * knows, and this tab hears of it only after the refusal. That of a closed file has the same code.
+   */
+  async #request<O extends 'change.add' | 'container.find' | Step>(
+    file: TabFile,
+    op: O,
+    fields: Fields<O>,
+  ): Promise<Answers[O]> {
+    try {
+      return await this.#host.client.request(op, fields);
+    } catch (error) {
+      if (asError(error).code !== 'not_open') throw error;
+      const isOpen = await this.#page(file).then(
+        () => true,
+        () => false,
+      );
+      throw isOpen ? new RequestError('not_open', editing.nothingChanged) : error;
+    }
   }
 
   /** Notes a request that changes a file, until it is answered. */
@@ -668,6 +697,7 @@ export class Changes {
   async #save(file: TabFile, send: (signal: AbortSignal, own: Saving) => Promise<void>): Promise<void> {
     const own: Saving = { stop: new AbortController(), isMoved: false, moved: () => {}, isTold: false };
     this.#saves.set(file, own);
+    this.#stopped.delete(file);
     this.#host.hint(file);
     this.#setSaving(file, 0);
     try {
@@ -686,7 +716,27 @@ export class Changes {
   /** `cancel`. Only the save itself tells how it has ended. One of another tab goes on. */
   stopSaving(file: FileTab): void {
     const tab = this.#host.fileOf(file.info.id);
-    if (tab) this.#saves.get(tab)?.stop.abort();
+    const own = tab && this.#saves.get(tab);
+    if (!own) return;
+    this.#stopped.add(tab);
+    own.stop.abort();
+  }
+
+  /**
+   * The yes to the question whether another session is opened: the saves of this tab end with it.
+   * Gives what takes that back, for when the server refuses it: they go on then.
+   */
+  leaveSaves(): () => void {
+    const left = this.#host.files.filter((file) => this.#saves.has(file) && !this.#stopped.has(file));
+    for (const file of left) this.#stopped.add(file);
+    return () => {
+      for (const file of left) this.#stopped.delete(file);
+    };
+  }
+
+  /** Whether the last save of this tab was stopped here. Another tab can do it, too. */
+  hasStopped(file: FileTab): boolean {
+    return this.#stopped.has(file);
   }
 
   /** A download of the changes as JSON. */
@@ -747,7 +797,7 @@ export class Changes {
     const of = { file: place.file.info.id, container: place.path, record: id, path };
     const fields = { ...of, ...(seen !== undefined && { rev: seen }) };
     try {
-      return (await this.#host.client.request('container.find', fields)).container;
+      return (await this.#request(place.file, 'container.find', fields)).container;
     } catch (error) {
       if (asError(error).code === 'container_gone') this.#host.tell(editing.notInTheFile);
       else this.#tellError(error);

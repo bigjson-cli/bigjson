@@ -297,7 +297,7 @@ class Rows implements Source {
   }
 
   get note(): Text | '' {
-    if (this.stopped) return ''; // the line with `Search on` tells it
+    if (this.stopped) return ''; // the line with the button `records.searchOn` tells it
     const { checked } = this.windows;
     if (checked > 0) return records.searchingChecked(checked);
     return this.isPartly ? records.readingFile : records.searching;
@@ -453,7 +453,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (isFocusLost()) host.focus();
   }
 
-  /** Whether `Search on` showed when it was last looked at. */
+  /** Whether the button `records.searchOn` showed when it was last looked at. */
   let isOffered = false;
 
   /** `Cancel` goes away when it is pressed. The focus goes on to what takes it back. */

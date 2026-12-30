@@ -257,23 +257,25 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     );
   }
 
+  /** A line that is hidden is empty: a dialog is described by its sentences, hidden or not. */
+  function showLine(line: HTMLElement, text: Text | null): void {
+    line.hidden = text === null;
+    // The same words again would be said again.
+    if (line.textContent !== (text ?? '')) say(line, text ?? '');
+  }
+
   function render(): void {
     const { action, fault, at } = read();
     const { count } = place;
     const stopped = isStopped();
-    amount.hidden = stopped || !count;
-    if (count && !stopped) {
-      // It is said once the count is done, and not with each step.
-      amount.setAttribute('aria-busy', String(!count.done));
-      const text = count.done ? texts.affected(count.matched) : texts.affectedSoFar(count.matched);
-      if (amount.textContent !== text) say(amount, text);
-    }
+    // It is said once the count is done, and not with each step.
+    amount.setAttribute('aria-busy', String(!count?.done));
+    const affected = count?.done ? texts.affected : texts.affectedSoFar;
+    showLine(amount, count && !stopped ? affected(count.matched) : null);
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
-    broken.hidden = stays === 0;
-    if (stays > 0) say(broken, texts.brokenStay(stays));
+    showLine(broken, stays > 0 ? texts.brokenStay(stays) : null);
     // The preview of a delete, which is shown until the fields are filled, does not tell them.
-    large.hidden = stopped || tooLarge === 0;
-    if (tooLarge > 0) say(large, texts.tooLargeStay(tooLarge));
+    showLine(large, tooLarge > 0 && !stopped ? texts.tooLargeStay(tooLarge) : null);
     const refusal = action && failure?.key === keyOf(action) ? failure : null;
     const refused = refusal?.message ?? null;
     const wrong = at ?? (refusal?.isOfPath ? path : null);

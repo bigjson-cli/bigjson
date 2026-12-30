@@ -126,6 +126,25 @@ it('a dialog closes and gives the focus back', () => {
   closePopover();
 });
 
+it('a click beside a dialog closes it when it is over', () => {
+  anchor.focus();
+  const { el } = openDialog({ title: 'T', body: h('p', {}, 'body'), actions: [{ label: 'OK' }] });
+  const send = (target: Element, ...types: string[]) => {
+    for (const type of types) target.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+  };
+  // Text that is marked can end beside it: the browser tells of a click on the dialog then.
+  send(el.querySelector('p') as Element, 'pointerdown', 'click');
+  send(el.querySelector('p') as Element, 'pointerdown');
+  send(el, 'click');
+  expect(el.isConnected).toBe(true);
+  // What the browser does with the press comes after it, and would move the focus.
+  send(el, 'pointerdown', 'mousedown');
+  expect(el.isConnected).toBe(true);
+  send(el, 'click');
+  expect(el.isConnected).toBe(false);
+  expect(document.activeElement).toBe(anchor);
+});
+
 it('notices wait for each other', () => {
   vi.useFakeTimers();
   const shown = () => [...document.querySelectorAll('.toast')].map((el) => el.textContent);

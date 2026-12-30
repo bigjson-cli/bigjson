@@ -66,6 +66,11 @@ text = "Writing a new copy… {share:percent0}"
 kind = "notification"
 text = "Saved"
 
+[closed_while_saving]
+kind = "notification"
+where = "a save of this tab that ended with a yes in another tab, or with bigjson. It can be done by then: nobody has told."
+text = "{file:apart} is no longer open. Check whether it was saved."
+
 [saved_without_draft]
 kind = "notification"
 where = "a save, or Save as, while the JSON editor has a text that was not applied"
