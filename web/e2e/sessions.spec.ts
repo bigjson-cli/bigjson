@@ -357,7 +357,7 @@ test('a second program is refused', async ({ page, run }, testInfo) => {
   const first = await run({ args: IN_SESSION, files: [path] });
   await openPage(page, first);
   await expect(run({ args: IN_SESSION })).rejects.toThrow(
-    /ended with 1 and no link:[\s\S]*The session work is open in another bigjson\./,
+    /ended with 1 and no link:[\s\S]*The session work is open in another bigjson/,
   );
   // The first one goes on.
   await filterBy(page, 'level == "error"');
