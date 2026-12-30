@@ -1,31 +1,32 @@
-//! Where words for a user stand outside of the catalogue.
-//!
-//! `not-moved.txt` names the files whose texts have not moved yet, each with a number: the
-//! uses of an old door and the strings that read like words. The number only goes down.
-//! Any other file has none of them.
+//! Every text of the product stands in the catalogue, and goes through a door that takes a
+//! `Text` and nothing else. The compiler holds the doors. The tests here look for the ways round
+//! them, and for messages that nobody needs.
 
 #[path = "support/source.rs"]
 mod source;
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
-use source::{free_lines, in_markup, is_prose, strings, values, without_tests};
-use support::{read, repository, root};
+use source::{
+    free_lines, in_markup, is_prose, strings, strings_of_call, without_comments, without_tests,
+};
+use support::{Catalogue, Message, Part, catalogue, catalogue_of, read, repository};
 
-/// Where to look, and what an old door, or a way round the strict ones, looks like there.
+/// Where to look, and what a way round the strict doors looks like there.
 const DOORS: [(&str, &str); 3] = [
     (
         "crates/bigjson/src",
-        r#"\bFailure::new\(|\bFailure \{ |\bcomplain\(|\bio::std(?:err|out)\(|\be?print(?:ln)?!\(|\b(?:anyhow::)?(?:bail|anyhow|ensure)!|\bText::data\(\s*(?:&?"|&?format!)|\bhelp = "|#\[error\(\s*"[^"]*[A-Za-z]{2}[^"{}]*""#,
+        r#"\bio::std(?:err|out)\(|\be?print(?:ln)?!\(|\b(?:anyhow::)?(?:bail|anyhow|ensure)!|\bhelp = "|#\[error\(\s*"[^"]*[A-Za-z]{2}[^"{}]*""#,
     ),
     (
         "crates/bigjson-core/src",
-        r#"#\[error\(\s*"[^"]*[A-Za-z]{2}[^"{}]*"|\bText::data\(\s*(?:&?"|&?format!)"#,
+        r#"#\[error\(\s*"[^"]*[A-Za-z]{2}[^"{}]*""#,
     ),
     (
         "web/src",
@@ -33,7 +34,7 @@ const DOORS: [(&str, &str); 3] = [
         \.(?:textContent|innerText|innerHTML|outerHTML|title|placeholder|alt|aria[A-Z]\w+)\ \+?=\x20
         | \bsetAttribute\(\s*'(?:title|placeholder|alt|aria-(?:label|description|valuetext|roledescription))'
         | \b(?:insertAdjacent(?:Text|HTML)|createTextNode|setCustomValidity|alert|confirm|prompt)\(
-        | \b(?:data|told|tell|say)\(\s*['`]
+        | \b(?:tell|say)\(\s*['`]
         | \b(?:title|label|hint|placeholder|'aria-label')\s*:\s*['`]
         | \bas\ (?:Text|never|any)\b | \bmade\(
         | \bnew\ (?:Refusal|RequestError)\(\s*(?:'\w+'|[\w.]+),\s*['`]
@@ -44,13 +45,107 @@ const DOORS: [(&str, &str); 3] = [
 /// They put each of their values into the page: a string among these is a door too.
 const APPENDS: &str = r"\.(?:append|prepend|replaceChildren|replaceWith|before|after)\(";
 
-/// They make the doors, so the patterns of `DOORS` fit them. Their words are counted.
-const MAKERS: [&str; 5] = [
-    "web/src/doors.ts",
-    "web/src/text.ts",
-    "web/src/dom.ts",
-    "web/src/layers.ts",
-    "crates/bigjson/src/failure.rs",
+/// The lines that make a door, or print what is no sentence: the file, the line, and why it
+/// is no way round. Each stands in its file once.
+const THE_DOORS: [(&str, &str, &str); 18] = [
+    // The program.
+    (
+        "crates/bigjson/src/server/program.rs",
+        r#"let _ = writeln!(io::stderr(), "{}", printable(text.as_str()));"#,
+        "the door to the terminal",
+    ),
+    (
+        "crates/bigjson/src/server/program.rs",
+        r#"let _ = writeln!(io::stdout(), "{}", terminal::open_the_link(url));"#,
+        "prints one message of the catalogue",
+    ),
+    (
+        "crates/bigjson/src/server/program.rs",
+        "let mut out = io::stdout().lock(); // the sessions, one on a line",
+        "prints names, sizes and times",
+    ),
+    (
+        "crates/bigjson/src/server/program.rs",
+        "let mut out = io::stdout().lock(); // the links",
+        "prints addresses, and one message of the catalogue",
+    ),
+    (
+        "crates/bigjson/src/server/program.rs",
+        ".with_ansi(io::stderr().is_terminal());",
+        "asks and prints nothing",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        "let is_apart = options.out.is_some() || !io::stdout().is_terminal();",
+        "asks and prints nothing",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        "is_on: is_apart && io::stderr().is_terminal(),",
+        "asks and prints nothing",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        "let mut errors = io::stderr();",
+        "prints `exporting::progress` over the line before",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        r#"let _ = write!(io::stderr(), "\r{:14}\r", "");"#,
+        "prints blanks over that line",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        "let stdout = io::stdout().as_fd().try_clone_to_owned().map(File::from);",
+        "asks and prints nothing",
+    ),
+    (
+        "crates/bigjson/src/export/command.rs",
+        "stdout = io::stdout().lock();",
+        "writes the export itself",
+    ),
+    // The page.
+    (
+        "web/src/dom.ts",
+        "element.textContent = text;",
+        "the door `say`",
+    ),
+    (
+        "web/src/dom.ts",
+        "const [before = '', after = ''] = sentence(PLACE).split(PLACE) as Text[];",
+        "both sides of a message",
+    ),
+    (
+        "web/src/layout.ts",
+        "template.innerHTML = MARKUP;",
+        "the words of the markup are looked at as all others",
+    ),
+    (
+        "web/src/text.ts",
+        "export const made = (words: string): Text => words as Text;",
+        "for the written texts alone",
+    ),
+    (
+        "web/src/text.ts",
+        "export const data = (value: string): Text => value as Text;",
+        "`data_is_no_text` looks at each use",
+    ),
+    (
+        "web/src/text.ts",
+        "export const joined = (parts: readonly Text[], sign: '' | ' · ' | ', '): Text => parts.join(sign) as Text;",
+        "takes texts and gives one",
+    ),
+    (
+        "web/src/text.ts",
+        "export const told = (message: string): Text => message as Text;",
+        "`data_is_no_text` looks at each use",
+    ),
+];
+
+/// The calls that make a text out of a value.
+const FROM_DATA: [(&str, &str); 2] = [
+    (".rs", r"\bText::data\("),
+    (".ts", r"(?:^|[^.#\w])(?:data|told)\("),
 ];
 
 /// Made records and names, which the demo shows as the files of the user.
@@ -93,50 +188,54 @@ fn is_code(name: &str) -> bool {
     is_ours && !is_test.iter().any(|end| name.ends_with(end))
 }
 
-/// Each use of an old door and each string of words, with its place.
+/// The line of `code` around a place, from 1, and what stands in it.
+fn line_at(code: &str, at: usize) -> (usize, &str) {
+    let begins = code[..at].rfind('\n').map_or(0, |end| end + 1);
+    let text = code[begins..].lines().next().unwrap_or_default().trim();
+    (code[..at].matches('\n').count() + 1, text)
+}
+
+fn makes_a_door(name: &str, line: &str) -> bool {
+    let mut doors = THE_DOORS.iter();
+    doors.any(|(file, known, _)| *file == name && *known == line)
+}
+
+/// Each way round a door and each string of words, with its place.
 fn outside(find: &Regex, name: &str, code: &str) -> Vec<String> {
     let is_rust = name.ends_with(".rs");
     let code = without_tests(code, is_rust);
     let mut found = Vec::new();
-    let line = |at: usize| code[..at].matches('\n').count() + 1;
-    if !MAKERS.contains(&name) {
-        // The query language of the demo has a class with the name `Text`.
-        let folders = name.matches('/').count().saturating_sub(2);
-        let up = if folders == 0 {
-            "./"
-        } else {
-            &"../".repeat(folders)
-        };
-        let has_text = code.contains(&format!("'{up}text.ts'"));
-        let free = free_lines(code);
-        for one in find.find_iter(code) {
-            if one.as_str() == "as Text" && !has_text {
-                continue;
-            }
-            // A note can say that a string is no text. An old door takes any words: that is
-            // for no note to change.
-            let door = one.as_str();
-            let is_old = door.starts_with("import") || door.starts_with("setAttribute");
-            let is_string =
-                !is_old && (door.ends_with(['\'', '`', '"']) || door.ends_with("format!"));
-            if is_string && free[line(one.end()) - 1] {
-                continue;
-            }
-            let words = one
-                .as_str()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
-            found.push(format!("{name}:{}: the door {words}", line(one.start())));
+    let line = |at: usize| line_at(code, at).0;
+    // The query language of the demo has a class with the name `Text`.
+    let folders = name.matches('/').count().saturating_sub(2);
+    let up = if folders == 0 {
+        "./"
+    } else {
+        &"../".repeat(folders)
+    };
+    let has_text = name == "web/src/text.ts" || code.contains(&format!("'{up}text.ts'"));
+    let free = free_lines(code);
+    for one in find.find_iter(code) {
+        let door = one.as_str();
+        if (door == "as Text" && !has_text) || makes_a_door(name, line_at(code, one.start()).1) {
+            continue;
         }
-        let appends = Regex::new(APPENDS).expect("a pattern");
-        for one in appends.find_iter(code).filter(|_| !is_rust) {
-            let is_words =
-                |at: &usize| code[*at..].starts_with(['\'', '"', '`']) && !free[line(*at) - 1];
-            if values(code, one.end(), false).iter().any(is_words) {
-                let door = one.as_str();
-                found.push(format!("{name}:{}: the door {door}", line(one.start())));
-            }
+        // A note can say that a string is no text. What takes any words is for no note to
+        // change.
+        let is_string = !door.starts_with("setAttribute")
+            && (door.ends_with(['\'', '`', '"']) || door.ends_with("format!"));
+        if is_string && free[line(one.end()) - 1] {
+            continue;
+        }
+        let words = door.split_whitespace().collect::<Vec<_>>().join(" ");
+        found.push(format!("{name}:{}: the door {words}", line(one.start())));
+    }
+    let appends = Regex::new(APPENDS).expect("a pattern");
+    for one in appends.find_iter(code).filter(|_| !is_rust) {
+        let (strings, _) = strings_of_call(code, one.end(), false);
+        if strings.iter().any(|at| !free[line(*at) - 1]) {
+            let door = one.as_str();
+            found.push(format!("{name}:{}: the door {door}", line(one.start())));
         }
     }
     let words = strings(code, is_rust, &DEVELOPER).into_iter();
@@ -226,51 +325,8 @@ fn only_tests(folder: &Path, code: &str, stem: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn walk(
-    find: &Regex,
-    folder: &Path,
-    tests: &mut Vec<PathBuf>,
-    found: &mut BTreeMap<String, Vec<String>>,
-) {
-    let mut paths: Vec<PathBuf> = fs::read_dir(folder)
-        .expect("a folder")
-        .map(|entry| entry.expect("an entry").path())
-        .collect();
-    // The files before the folders: a file says which of the modules below it are tests.
-    paths.sort_by_key(|path| path.is_dir());
-    let codes: Vec<(PathBuf, String)> = paths
-        .iter()
-        .filter(|path| path.is_file())
-        // A font holds no words to read, and is no text.
-        .filter(|path| path.extension().is_none_or(|end| end != "woff2"))
-        .map(|path| (path.clone(), read(path)))
-        .collect();
-    for (path, code) in &codes {
-        let stem = path.file_stem().expect("a name").to_string_lossy();
-        tests.extend(only_tests(folder, code, &stem));
-    }
-    for (path, code) in codes {
-        let name = name_of(&path);
-        if is_code(&name) && name != SAMPLES && !tests.contains(&path) {
-            let outside = outside(find, &name, &code);
-            if !outside.is_empty() {
-                found.insert(name, outside);
-            }
-        }
-    }
-    for path in paths.iter().filter(|path| path.is_dir()) {
-        let name = name_of(path);
-        if !["/tests", "/texts", "/protocol"]
-            .iter()
-            .any(|end| name.ends_with(end))
-        {
-            walk(find, path, tests, found);
-        }
-    }
-}
-
-/// Where code of the product stands that decides something, as [`walk`] reads it.
-fn sources(folder: &Path, tests: &mut Vec<PathBuf>, found: &mut Vec<(String, String)>) {
+/// Reads the code of the product below a folder, without its tests.
+fn read_sources(folder: &Path, tests: &mut Vec<PathBuf>, found: &mut Vec<(String, String)>) {
     let mut paths: Vec<PathBuf> = fs::read_dir(folder)
         .expect("a folder")
         .map(|entry| entry.expect("an entry").path())
@@ -290,7 +346,7 @@ fn sources(folder: &Path, tests: &mut Vec<PathBuf>, found: &mut Vec<(String, Str
     let left_out = ["/tests", "/texts", "/protocol"];
     for path in paths.iter().filter(|path| path.is_dir()) {
         if !left_out.iter().any(|end| name_of(path).ends_with(end)) {
-            sources(path, tests, found);
+            read_sources(path, tests, found);
         }
     }
 }
@@ -300,8 +356,8 @@ const READS: [(&str, &str); 2] = [
     (
         ".rs",
         r#"(?x)
-        \bmessage(?:\.as_str\(\)|\.to_string\(\))?\s*\.(?:contains|r?split\w*|replacen?|starts_with|ends_with|find|strip_\w+)\(
-        | \bmessage\s*[!=]=\s*"[^"]
+        \bmessage(?:\(\))?(?:\.as_str\(\)|\.to_string\(\))?\s*\.(?:contains|r?split\w*|replacen?|starts_with|ends_with|find|strip_\w+)\(
+        | \bmessage(?:\(\))?\s*[!=]=\s*"[^"]
         | \.as_str\(\)\s*\.(?:r?split\w*|replacen|find)\("#,
     ),
     (
@@ -371,108 +427,183 @@ fn name_of(path: &Path) -> String {
     name.replace('\\', "/")
 }
 
-fn now() -> BTreeMap<String, Vec<String>> {
-    let mut found = BTreeMap::new();
-    for (folder, find) in DOORS {
-        let find = Regex::new(find).expect("a pattern");
-        walk(
-            &find,
-            &repository().join(folder),
-            &mut Vec::new(),
-            &mut found,
-        );
+/// The code of the program, the core and the page: the name of each file, and what is in it.
+fn sources() -> Vec<(String, String)> {
+    let mut codes = Vec::new();
+    for (folder, _) in DOORS {
+        read_sources(&repository().join(folder), &mut Vec::new(), &mut codes);
     }
-    found
+    // Fewer would be a fault of this test.
+    assert!(codes.len() > 200, "{}", codes.len());
+    codes
 }
 
-fn list_path() -> PathBuf {
-    root().join("not-moved.txt")
+/// What each file has outside of the catalogue.
+fn all_outside(codes: &[(String, String)]) -> Vec<String> {
+    let codes = codes.iter().filter(|(name, _)| name != SAMPLES);
+    codes
+        .flat_map(|(name, code)| outside(doors_of(name), name, code))
+        .collect()
 }
 
-/// The files of `not-moved.txt`, each with its number.
-fn listed(text: &str) -> BTreeMap<String, usize> {
-    let lines = text.lines().map(|line| {
-        let (uses, name) = line.split_once(' ').expect("a number and a file");
-        (name.to_owned(), uses.parse().expect("a number"))
+fn doors_of(name: &str) -> &'static Regex {
+    static FINDS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
+        let find = |(folder, find)| (folder, Regex::new(find).expect("a pattern"));
+        DOORS.map(find).into()
     });
-    lines.collect()
+    let mut finds = FINDS.iter();
+    let (_, find) = finds
+        .find(|(folder, _)| name.starts_with(folder))
+        .expect("a folder of ours");
+    find
 }
 
-/// What there is more than the list allows, a line for each, and the files that have
-/// fewer uses than the list says.
-fn compared(
-    now: &BTreeMap<String, Vec<String>>,
-    listed: &BTreeMap<String, usize>,
-) -> (String, Vec<String>) {
-    let mut wrong = String::new();
-    for (name, uses) in now {
-        match listed.get(name) {
-            None => {
-                let _ = writeln!(wrong, "{}", uses.join("\n"));
-            }
-            Some(known) if uses.len() > *known => {
-                let _ = writeln!(wrong, "{name}: {} uses, {known} are allowed", uses.len());
-            }
-            Some(_) => {}
-        }
-    }
-    let mut fewer = Vec::new();
-    for (name, known) in listed {
-        let uses = now.get(name).map_or(0, Vec::len);
-        if uses < *known {
-            fewer.push(format!(
-                "{name}: {uses} uses, {known} are listed. Its mover will correct the list."
-            ));
-        }
-    }
-    (wrong, fewer)
+/// The lines of [`THE_DOORS`] that do not stand in their file once.
+fn stale_doors(codes: &[(String, String)]) -> Vec<String> {
+    let times = |file: &str, line: &str| {
+        let code = codes.iter().find(|(name, _)| name == file);
+        code.map_or(0, |(name, code)| {
+            let code = without_tests(code, name.ends_with(".rs"));
+            code.lines().filter(|one| one.trim() == line).count()
+        })
+    };
+    let stale = THE_DOORS.iter().filter(|(file, line, why)| {
+        times(file, line) != 1 || why.is_empty() || !doors_of(file).is_match(line)
+    });
+    stale
+        .map(|(file, line, _)| format!("{file}: {line}"))
+        .collect()
 }
 
 #[test]
 fn no_words_stand_outside_of_the_catalogue() {
-    let now = now();
-    let (wrong, fewer) = compared(&now, &listed(&read(&list_path())));
+    let codes = sources();
+    let wrong = all_outside(&codes);
     assert!(
         wrong.is_empty(),
-        "{wrong}Put the text into crates/bigjson-text/texts/ and use a strict door. For a \
-         string that no user reads, write `// not a text: <reason>` behind it, or alone on \
-         the line above its statement. An old door itself has no note: take the strict one."
+        "{}\nPut the text into crates/bigjson-text/texts/ and use a door that takes a `Text`. \
+         For a string that no user reads, write `// not a text: <reason>` behind it, or alone on \
+         the line above its statement.",
+        wrong.join("\n")
     );
-    for note in fewer {
-        println!("{note}");
-    }
+    let stale = stale_doors(&codes);
+    assert!(stale.is_empty(), "no line of a door: {}", stale.join("\n"));
 
-    // One use more in a file of the list, one fewer, and a file that is not in it.
-    let (one, two) = ("f('one two');\n", "f('one two');\nf('three four');\n");
-    let uses = |code: &str| {
-        let name = "web/src/a.ts".to_owned();
-        let found = found_in(&name, code);
-        BTreeMap::from([(name, found)])
-    };
-    let known = listed("1 web/src/a.ts\n");
-    assert_eq!(compared(&uses(one), &known), (String::new(), vec![]));
+    // A file more is seen, whatever its name is.
+    let more = [(
+        "web/src/a.ts".to_owned(),
+        "f('one two');\nf('three four');\n".to_owned(),
+    )];
     assert_eq!(
-        compared(&uses(two), &known).0,
-        "web/src/a.ts: 2 uses, 1 are allowed\n"
+        all_outside(&more),
+        [
+            "web/src/a.ts:1: the words \"one two\"",
+            "web/src/a.ts:2: the words \"three four\""
+        ]
     );
-    let (wrong, fewer) = compared(&BTreeMap::new(), &known);
-    assert_eq!((wrong.as_str(), fewer.len()), ("", 1));
-    assert!(fewer[0].starts_with("web/src/a.ts: 0 uses, 1 are listed"));
-    assert_eq!(
-        compared(&uses(two), &BTreeMap::new()).0,
-        "web/src/a.ts:1: the words \"one two\"\nweb/src/a.ts:2: the words \"three four\"\n"
+}
+
+/// The uses of `data`, `told` and `Text::data` in a file, and those with words of ours: a
+/// string at its beginning, or one with a word in it anywhere between its brackets.
+fn from_data(name: &str, code: &str) -> (usize, Vec<String>) {
+    let is_rust = name.ends_with(".rs");
+    let mut ways = FROM_DATA.iter();
+    let (_, find) = ways
+        .find(|(end, _)| name.ends_with(end))
+        .expect("Rust or TypeScript");
+    let find = Regex::new(find).expect("a pattern");
+    let word = Regex::new(r"\p{L}{2}").expect("a pattern");
+    let code = without_tests(code, is_rust);
+    let free = free_lines(code);
+    let mut uses = 0;
+    let mut wrong = Vec::new();
+    for one in find.find_iter(code) {
+        let (line, text) = line_at(code, one.end() - 1);
+        // Where a method of this name is made.
+        if text.starts_with("told(") && text.ends_with('{') {
+            continue;
+        }
+        uses += 1;
+        let (_, end) = strings_of_call(code, one.end(), is_rust);
+        let inside = &code[one.end()..end];
+        let first = inside.trim_start();
+        let begins = line + inside[..inside.len() - first.len()].matches('\n').count();
+        let is_literal = first.trim_start_matches('&').starts_with(['"', '`', '\''])
+            || first.trim_start_matches('&').starts_with("format!");
+        let words = strings(inside, is_rust, &[]).into_iter();
+        let words = words.filter(|(_, text)| word.is_match(&text.replace("{}", " ")));
+        let mut lines = words.map(|(below, _)| line + below - 1);
+        let is_wrong = (is_literal && !free[begins - 1]) || lines.any(|line| !free[line - 1]);
+        if is_wrong {
+            wrong.push(format!("{name}:{line}: {text}"));
+        }
+    }
+    (uses, wrong)
+}
+
+/// `data` and its like make a text out of a name, a path, a value, or the words of another
+/// program. Never out of words of ours.
+#[test]
+fn data_is_no_text() {
+    let mut uses = [0, 0];
+    let mut wrong = Vec::new();
+    for (name, code) in sources() {
+        let (count, more) = from_data(&name, &code);
+        uses[usize::from(name.ends_with(".ts"))] += count;
+        wrong.extend(more);
+    }
+    assert!(
+        wrong.is_empty(),
+        "{}\nThese are words of ours: put them into the catalogue. For the name of a key or the \
+         syntax of a language, write `// not a text: <reason>`.",
+        wrong.join("\n")
     );
+    println!(
+        "`Text::data`: {} uses. `data` and `told`: {}.",
+        uses[0], uses[1]
+    );
+    assert!(uses[0] > 0 && uses[1] > 100, "{uses:?}");
+
+    for (name, code) in [
+        ("a.ts", "say(el, data('Saved'));"),
+        ("a.ts", "say(el, data(''));"),
+        ("a.ts", "say(el, told(`Saved`));"),
+        ("a.ts", "say(el, data(\n  'Saved',\n));"),
+        ("a.ts", "say(el, data(isOn ? 'Saved' : name));"),
+        ("a.ts", "say(el, data(name + ' saved'));"),
+        ("a.ts", "say(el, data(cut(`${name} saved`, 9)));"),
+        ("a.ts", "say(el, data(['Saved', name].join(' ')));"),
+        ("a.rs", "let a = Text::data(\"Saved\");"),
+        ("a.rs", "let a = Text::data(&\"Saved\");"),
+        ("a.rs", "let a = Text::data(format!(\"{name} saved\"));"),
+        ("a.rs", "let a = Text::data(name.unwrap_or(\"nothing\"));"),
+        (
+            "a.rs",
+            "let a = names.map_or(b, |name| Text::data(\"a name\"));",
+        ),
+    ] {
+        assert_eq!(from_data(name, &format!("\n{code}\n")).1.len(), 1, "{code}");
+    }
+    for (name, code) in [
+        (
+            "a.ts",
+            "say(el, data('Enter')); // not a text: the name of a key",
+        ),
+        ("a.ts", "say(el, data(name), 'Saved');"),
+        ("a.ts", "say(el, data(names.join('/')));"),
+        ("a.ts", "this.told(told);\ntold(told: Counts): void {"),
+        ("a.rs", "let a = Text::data(path.display());"),
+        ("a.rs", "let a = names.map_or(b, Text::data);"),
+    ] {
+        assert_eq!(from_data(name, code).1, [""; 0], "{code}");
+    }
 }
 
 /// Words change. So nothing is decided by them: the code of an error says which one it is, and
 /// a value stands beside its text.
 #[test]
 fn no_code_reads_a_sentence() {
-    let mut codes = Vec::new();
-    for (folder, _) in DOORS {
-        sources(&repository().join(folder), &mut Vec::new(), &mut codes);
-    }
-    assert!(codes.len() > 200, "{}", codes.len());
+    let codes = sources();
     let found: Vec<String> = codes
         .iter()
         .flat_map(|(name, code)| reads_in(name, code))
@@ -503,8 +634,10 @@ fn each_way_to_read_a_sentence_is_seen() {
         ("a.ts", "return texts.badPattern !== message;"),
         ("a.ts", "names.filter((name) => name === 'stdin');"),
         ("a.ts", "switch (said) { case texts.gone: go(); }"),
-        ("a.rs", "failure.message.replacen(begins, name, 1)"),
-        ("a.rs", "if failure.message.contains(\"No space\") {}"),
+        ("a.rs", "failure.message().replacen(begins, name, 1)"),
+        ("a.rs", "if failure.message().contains(\"No space\") {}"),
+        ("a.rs", "if failure.message() == \"No space\" {}"),
+        ("a.rs", "if report.message.contains(\"No space\") {}"),
         ("a.rs", "let first = alone.as_str().split_once(\". \");"),
         ("a.rs", "if message == \"No space\" {}"),
         ("a.rs", "if text == files_texts::GONE {}"),
@@ -521,7 +654,7 @@ fn each_way_to_read_a_sentence_is_seen() {
         ("a.ts", "const line = error.message.replace(/\\s+/g, ' ');"),
         (
             "a.rs",
-            "if failure.code == ErrorCode::Unsaved { say(&sessions::GONE) }",
+            "if failure.code() == ErrorCode::Unsaved { say(&sessions::GONE) }",
         ),
         ("a.rs", "match code { Code::A => sessions::GONE.clone() }"),
     ] {
@@ -532,11 +665,9 @@ fn each_way_to_read_a_sentence_is_seen() {
 
 /// What is found in a file with this name and this code.
 fn found_in(name: &str, code: &str) -> Vec<String> {
-    let (_, find) = DOORS
-        .iter()
-        .find(|(folder, _)| name.starts_with(folder))
-        .expect("a folder of ours");
-    outside(&Regex::new(find).expect("a pattern"), name, code)
+    let mut found = outside(doors_of(name), name, code);
+    found.extend(from_data(name, code).1);
+    found
 }
 
 #[test]
@@ -560,7 +691,7 @@ fn markup_gives_one_use_for_each_text() {
 }
 
 #[test]
-fn a_note_frees_a_string_and_no_old_door() {
+fn a_note_frees_a_string_and_no_door() {
     let note = "// not a text: a test";
     for (name, code) in [
         (
@@ -601,10 +732,6 @@ fn a_note_frees_a_string_and_no_old_door() {
     for (name, code) in [
         (
             "web/src/new.ts",
-            format!("import {{ h }} from './dom.ts'; {note}"),
-        ),
-        (
-            "web/src/new.ts",
             format!("h('p', {{}}, words as never); {note}"),
         ),
         ("web/src/new.ts", format!("el.textContent = words; {note}")),
@@ -619,10 +746,6 @@ fn a_note_frees_a_string_and_no_old_door() {
         (
             "crates/bigjson/src/new.rs",
             format!("anyhow::bail!(reason); {note}"),
-        ),
-        (
-            "crates/bigjson/src/new.rs",
-            format!("Failure::new(code, words); {note}"),
         ),
         // It ends with the statement, and does not go into a block.
         (
@@ -666,6 +789,7 @@ fn each_known_way_round_is_seen() {
         "x.on('drop', () => tell('The file is gone'));",
         "el.append(h('p', {}), 'Hello');",
         "el.append(\n  'Hello',\n);",
+        "el.append(isOn ? 'Hello' : name);",
         "el.replaceWith(`Hello`);",
         "throw new RequestError('no_space', 'Hello');",
         "throw new Refusal(code, `Hello`);",
@@ -678,14 +802,10 @@ fn each_known_way_round_is_seen() {
         "const a = `<button title=\"Hello\"></button>`;",
         "const a = '<input placeholder=\"Hello\">';",
         "const a = `Hello<br>`;",
-        "import { h } from './dom.ts';",
-        "import { toast } from '../layers.ts';",
     ];
     let program = [
         "let a = Text::data(\"Hello\");",
         "let a = Text::data(format!(\"Hello{b}\"));",
-        "let a = Failure { code, message };",
-        "Failure::new(code, message)",
         "#[error(\"{0} is wrong\")]",
         "#[error(\"wrong\")]",
         "let _ = writeln!(any, \"Hello there\");",
@@ -745,7 +865,7 @@ fn each_known_way_round_is_seen() {
         ),
         (
             "web/src/new.ts",
-            "import { h, say } from './doors.ts';\nsay(line, told(error.message));",
+            "import { h, say } from './dom.ts';\nsay(line, told(error.message));",
         ),
         (
             "crates/bigjson/src/new.rs",
@@ -845,42 +965,344 @@ fn words_are_told_from_code() {
     assert_eq!(words(page, false), [" saved", "Two words"]);
 }
 
-/// The list with the numbers of now. A number never goes up and a file never comes in,
-/// but when there is no list yet.
-fn lowered(
-    listed: Option<&BTreeMap<String, usize>>,
-    now: &BTreeMap<String, Vec<String>>,
-) -> String {
-    let mut out = String::new();
-    for (name, uses) in now {
-        let uses = uses.len();
-        let uses = listed.map_or(uses, |listed| {
-            uses.min(listed.get(name).copied().unwrap_or(0))
-        });
-        if uses > 0 {
-            let _ = writeln!(out, "{uses} {name}");
+/// The area and the name of each message that a file uses. It reads the imports first: an area
+/// can have another name there. What stands in a comment is no use.
+fn used_in(name: &str, code: &str) -> BTreeSet<String> {
+    let is_rust = name.ends_with(".rs");
+    let code = without_comments(without_tests(code, is_rust), is_rust);
+    let pattern = |pattern: &str| Regex::new(pattern).expect("a pattern");
+    let mut used = BTreeSet::new();
+    // The name of an area in this file, and the area.
+    let mut areas = Vec::new();
+    if name.starts_with("npm/") {
+        areas.push(("texts".to_owned(), "launcher".to_owned()));
+    } else if is_rust {
+        let imports = pattern(r"\buse bigjson_text::(?:\{([^}]*)\}|([^;{]*));");
+        for one in imports.captures_iter(&code) {
+            let list = one.get(1).or(one.get(2)).expect("a list").as_str();
+            for one in list.split(',') {
+                let (area, own) = one.split_once(" as ").unwrap_or((one, one));
+                areas.push((own.trim().to_owned(), area.trim().to_owned()));
+            }
+        }
+        for one in pattern(r"\bbigjson_text::(\w+)::(\w+)").captures_iter(&code) {
+            used.insert(format!("{}.{}", &one[1], one[2].to_lowercase()));
+        }
+    } else {
+        let whole = pattern(r"import \* as (\w+) from '[./\w]*/texts/(\w+)\.ts'");
+        let whole = whole.captures_iter(&code);
+        areas.extend(whole.map(|one| (one[1].to_owned(), one[2].to_owned())));
+        // Biome refuses an import that nobody uses.
+        let some = pattern(r"import \{([^}]*)\} from '[./\w]*/texts/(\w+)\.ts'");
+        for one in some.captures_iter(&code) {
+            let names = one[1]
+                .split(',')
+                .filter_map(|name| name.split_whitespace().next());
+            used.extend(names.map(|name| format!("{}.{}", &one[2], snake(name))));
         }
     }
-    out
+    let uses = pattern(if is_rust {
+        r"(^|[^:\w])(\w+)::(\w+)"
+    } else {
+        r"(^|[^./\w])(\w+)\s*\.\s*(\w+)"
+    });
+    for one in uses.captures_iter(&code) {
+        let area = areas.iter().find(|(own, _)| *own == one[2]);
+        if let Some((_, area)) = area {
+            let name = if is_rust {
+                one[3].to_lowercase()
+            } else {
+                snake(&one[3])
+            };
+            used.insert(format!("{area}.{name}"));
+        }
+    }
+    used
+}
+
+/// `noSuchFile` as `no_such_file`. The catalogue refuses two names that are the same then.
+fn snake(name: &str) -> String {
+    let letters = name.chars().flat_map(|letter| {
+        let before = letter.is_uppercase().then_some('_');
+        before.into_iter().chain(letter.to_lowercase())
+    });
+    letters.collect()
+}
+
+/// Messages of screens that a package at work, or one that is about to begin, builds: the id of
+/// the message, and the package. A line goes when its message is used.
+const LATER: [(&str, &str); 5] = [
+    ("files_in_view.file_failed", "n3 of the simple view"),
+    ("files_in_view.record_of", "n3 of the simple view"),
+    ("sidebar.kind_and_state", "l6b, on the branch link-reason"),
+    ("view_bar.look_in_all", "n3 of the simple view"),
+    ("view_bar.no_match_in_files", "n3 of the simple view"),
+];
+
+/// The messages that nobody uses and that are not in the list; and the lines of the list that
+/// are not needed any more.
+fn unused(
+    catalogue: &Catalogue,
+    used: &BTreeSet<String>,
+    later: &[(&str, &str)],
+) -> (Vec<String>, Vec<String>) {
+    let unused: BTreeSet<String> = catalogue
+        .messages
+        .iter()
+        .map(message_id)
+        .filter(|id| !used.contains(id))
+        .collect();
+    let is_later = |id: &String| later.iter().any(|(known, _)| known == id);
+    let wrong = unused.iter().filter(|id| !is_later(id)).cloned();
+    let old = later.iter().map(|(id, _)| (*id).to_owned());
+    (
+        wrong.collect(),
+        old.filter(|id| !unused.contains(id)).collect(),
+    )
+}
+
+/// The id as [`used_in`] gives it: a digit in a name has no `_` before it in the page.
+fn message_id(message: &Message) -> String {
+    format!("{}.{}", message.area, snake(&support::camel(&message.name)))
+}
+
+/// A text that nobody shows is read, checked and translated for nothing.
+#[test]
+fn every_message_is_used() {
+    let mut codes = sources();
+    let launcher = repository().join("npm/launcher/bin/bigjson.js");
+    codes.push((name_of(&launcher), read(&launcher)));
+    let used = codes.iter().flat_map(|(name, code)| used_in(name, code));
+    let (wrong, old) = unused(&catalogue(), &used.collect(), &LATER);
+    assert!(
+        wrong.is_empty(),
+        "nobody uses {wrong:?}. Take them out of crates/bigjson-text/texts/, or name in `LATER` \
+         the package that will"
+    );
+    assert!(old.is_empty(), "used or gone, so not in `LATER`: {old:?}");
+
+    // A message more, and a line of the list that is not needed any more.
+    let two = "[a_b]\nkind = 'hint'\ntext = 'One'\n[c]\nkind = 'hint'\ntext = 'Two'";
+    let two = catalogue_of([("made", two)]).expect("a catalogue");
+    let used = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+    let none: [String; 0] = [];
+    let (wrong, old) = unused(&two, &used(&["made.a_b"]), &[]);
+    assert_eq!((wrong, old), (vec!["made.c".to_owned()], none.to_vec()));
+    let later = [("made.c", "a package")];
+    let (wrong, old) = unused(&two, &used(&["made.a_b"]), &later);
+    assert_eq!((wrong, old), (none.to_vec(), none.to_vec()));
+    let (_, old) = unused(&two, &used(&["made.a_b", "made.c"]), &later);
+    assert_eq!(old, ["made.c"]);
 }
 
 #[test]
-fn the_list_never_grows() {
-    let now = BTreeMap::from([
-        ("a.rs".to_owned(), vec![String::new(); 3]),
-        ("b.rs".to_owned(), vec![String::new(); 1]),
-        ("new.rs".to_owned(), vec![String::new(); 2]),
-    ]);
-    let known = listed("2 a.rs\n4 b.rs\n5 gone.rs\n");
-    assert_eq!(lowered(Some(&known), &now), "2 a.rs\n1 b.rs\n");
-    assert_eq!(lowered(None, &now), "3 a.rs\n1 b.rs\n2 new.rs\n");
+fn each_way_to_use_a_message_is_seen() {
+    for (name, code, expected) in [
+        (
+            "a.ts",
+            "import * as x from './texts/files.ts';\nsay(el, x.noSuchFile(a)); y.x.other;",
+            &["files.no_such_file"][..],
+        ),
+        (
+            "a.ts",
+            "import * as x from '../texts/files.ts';\nf(`${x.one} ${x\n  .two}`); // x.three",
+            &["files.one", "files.two"],
+        ),
+        (
+            "a.ts",
+            "import { one, twoThree as own } from './texts/files.ts';\nsay(el, own);",
+            &["files.one", "files.two_three"],
+        ),
+        (
+            "a.rs",
+            "use bigjson_text::files as texts;\nfn a() { texts::GONE.clone(); texts::not_found(1) }",
+            &["files.gone", "files.not_found"],
+        ),
+        (
+            "a.rs",
+            "use bigjson_text::{Text, files as f, saving};\n/* f::A */ f::B; saving::C; other::f::D;",
+            &["files.b", "saving.c"],
+        ),
+        (
+            "a.rs",
+            "use bigjson_text::files;\nbigjson_text::saving::A;\n#[cfg(test)]\nmod tests {\nfiles::B;\n}",
+            &["saving.a"],
+        ),
+        (
+            "npm/a.js",
+            "const texts = require('./texts.js');\nfail(texts.cannotStart(a));",
+            &["launcher.cannot_start"],
+        ),
+    ] {
+        let used: Vec<String> = used_in(name, code).into_iter().collect();
+        assert_eq!(used, expected, "{code}");
+    }
 }
 
-/// Writes the numbers of now, and never a higher one or a new file.
+const LANGUAGES: &str = "the filter and the query are two languages, and each says its own errors";
+
+/// Messages with the same words and the same kind, and why they are not one. The ids of a line
+/// are sorted.
+const SAME: [(&[&str], &str); 21] = [
+    (
+        &["bulk_edit.one_sample", "filter_syntax.group_the_record"],
+        "one is above an example, the other is a part of the help",
+    ),
+    (
+        &["common.open", "sidebar.open_missing"],
+        "`sidebar.toml` was in the hands of l6b: it can use `common.open`",
+    ),
+    (
+        &["filter_popup.apply", "record_editor.apply"],
+        "one narrows the list, the other makes a pending change",
+    ),
+    (
+        &["filter_popup.clear", "storage.clear"],
+        "one empties a field, the other deletes files",
+    ),
+    (
+        &["filter_popup.is_field", "layout.badge_field"],
+        "one is a side of the switch with `value`, the other says what a completion is",
+    ),
+    (
+        &["filter_syntax.go_to", "status_bar.go_to"],
+        "one leads to a part of the help, the other to a record",
+    ),
+    (
+        &[
+            "filter_syntax.word_contains_note",
+            "filter_syntax.word_equal_note",
+        ],
+        "each entry of the help has notes of its own",
+    ),
+    (
+        &[
+            "filters.expected_value_after",
+            "queries.expected_value_after",
+        ],
+        LANGUAGES,
+    ),
+    (
+        &["filters.function_signature", "queries.function_signature"],
+        LANGUAGES,
+    ),
+    (&["filters.missing", "queries.missing"], LANGUAGES),
+    (
+        &["filters.missing_quote", "queries.missing_quote"],
+        LANGUAGES,
+    ),
+    (
+        &["filters.missing_slash", "queries.missing_slash"],
+        LANGUAGES,
+    ),
+    (
+        &["filters.pattern_too_large", "queries.pattern_too_large"],
+        LANGUAGES,
+    ),
+    (&["filters.unexpected", "queries.unexpected"], LANGUAGES),
+    (
+        &["filters.unknown_field", "queries.unknown_field"],
+        LANGUAGES,
+    ),
+    (
+        &["filters.unknown_function", "queries.unknown_function"],
+        LANGUAGES,
+    ),
+    (
+        &[
+            "filters.unknown_function_meant",
+            "queries.unknown_function_meant",
+        ],
+        LANGUAGES,
+    ),
+    (&["filters.unknown_type", "queries.unknown_type"], LANGUAGES),
+    (
+        &["filters.unknown_type_meant", "queries.unknown_type_meant"],
+        LANGUAGES,
+    ),
+    (
+        &["pending.bar_of", "sidebar.kind_and_state"],
+        "two parts beside each other, and other ones in each",
+    ),
+    (
+        &["pending.switch_while_saving", "quitting.stop_and_switch"],
+        "one is a title, the other ends a sentence with the names of files",
+    ),
+];
+
+/// The words of each form, and the types of its places without their names.
+fn said(message: &Message) -> String {
+    let mut said = message.kind.clone();
+    for form in &message.forms {
+        said.push('\n');
+        for part in form {
+            match part {
+                Part::Words(words) => said.push_str(words),
+                Part::Place(_, of) => {
+                    let _ = write!(said, "{{:{of}}}");
+                }
+            }
+        }
+    }
+    said
+}
+
+/// The messages that say the same and are not in the list; and the lines of the list whose
+/// messages differ by now.
+fn doubled(catalogue: &Catalogue, known: &[(&[&str], &str)]) -> (Vec<String>, Vec<String>) {
+    let mut by_words: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for message in &catalogue.messages {
+        by_words
+            .entry(said(message))
+            .or_default()
+            .push(message.id());
+    }
+    let same: Vec<Vec<String>> = by_words.into_values().filter(|ids| ids.len() > 1).collect();
+    let wrong = same
+        .iter()
+        .filter(|ids| known.iter().all(|(known, _)| known != ids));
+    let old = known
+        .iter()
+        .filter(|(known, why)| why.is_empty() || same.iter().all(|ids| known != ids));
+    (
+        wrong.map(|ids| ids.join(", ")).collect(),
+        old.map(|(ids, _)| ids.join(", ")).collect(),
+    )
+}
+
+/// What is said twice is changed in one place and forgotten in the other.
 #[test]
-#[ignore = "writes a file: run it with `cargo not-moved`"]
-fn write_the_files_that_have_not_moved() {
-    let path = list_path();
-    let known = path.exists().then(|| listed(&read(&path)));
-    fs::write(path, lowered(known.as_ref(), &now())).expect("a file can be written");
+fn no_two_messages_say_the_same() {
+    let (wrong, old) = doubled(&catalogue(), &SAME);
+    assert!(
+        wrong.is_empty(),
+        "the same words with the same kind:\n{}\nUse one message for both, or name them in \
+         `SAME` with the reason why they are two",
+        wrong.join("\n")
+    );
+    assert!(
+        old.is_empty(),
+        "not the same any more, so not in `SAME`: {old:?}"
+    );
+
+    let of = |texts: &str| catalogue_of([("made", texts)]).expect("a catalogue");
+    let two = |one: &str, other: &str| {
+        of(&format!(
+            "[a]\nkind = 'hint'\ntext = '{one}'\n[b]\nkind = 'hint'\ntext = '{other}'"
+        ))
+    };
+    let none: [String; 0] = [];
+    let both = ["made.a, made.b"];
+    assert_eq!(doubled(&two("One", "One"), &[]).0, both);
+    assert_eq!(doubled(&two("{a} is one", "{b} is one"), &[]).0, both);
+    assert_eq!(doubled(&two("One", "Two"), &[]).0, none);
+    let known: [(&[&str], &str); 1] = [(&["made.a", "made.b"], "a reason")];
+    assert_eq!(
+        doubled(&two("One", "One"), &known),
+        (none.to_vec(), none.to_vec())
+    );
+    assert_eq!(doubled(&two("One", "Two"), &known).1, both);
+    // The same words of another kind.
+    let kinds = "[a]\nkind = 'hint'\ntext = 'One'\n[b]\nkind = 'action'\ntext = 'One'";
+    assert_eq!(doubled(&of(kinds), &[]).0, none);
 }
