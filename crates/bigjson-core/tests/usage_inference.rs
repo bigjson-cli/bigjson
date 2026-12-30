@@ -11,11 +11,12 @@ use std::sync::Arc;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::doc::Containers;
 use bigjson_core::jsonl::Lines;
-use bigjson_core::limits::SAMPLE_RECORD_MAX_VALUES;
+use bigjson_core::limits::{SAMPLE_RECORD_MAX_VALUES, SCHEMA_MAX_BYTES};
 use bigjson_core::overlay::changes::NewChange;
 use bigjson_core::profile::{Inferred, Profile, profile, profile_over};
 use bigjson_core::record::RecordId;
 use bigjson_core::scan::validate;
+use bigjson_core::schema::Schema;
 use overlay_support::{insert, key, lines, set};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -487,6 +488,54 @@ fn the_first_field_without_room_ends_the_list() {
     assert_eq!(found.shape.to_schema(nothing.len() - 1).text, "");
 }
 
+/// What is inferred is what the engine of the check reads: the keywords, the names and the
+/// length, up to the size of a schema.
+#[test]
+fn what_is_inferred_can_be_read() {
+    let most = usize::try_from(SCHEMA_MAX_BYTES).expect("small");
+    let read = |found: &Profile| {
+        let inferred = found.shape.to_schema(most);
+        let read = Schema::read(&inferred.text);
+        assert!(read.is_ok(), "{:?}: {:.2000}", read.err(), inferred.text);
+        inferred
+    };
+
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/schema/cases.json");
+    let cases: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(path).expect("the file is there"))
+            .expect("an array");
+    for case in cases.iter().filter(|case| case["group"] == "inference") {
+        let records = case["records"].as_array().expect("records");
+        read(&of_records(
+            records
+                .iter()
+                .map(|record| record.as_str().expect("a text")),
+        ));
+    }
+
+    // As large as a schema gets: names that fill it, and texts for an `enum`.
+    let members: Vec<_> = (0..10_000)
+        .map(|n| {
+            let text = "é".repeat(200);
+            format!("\"a_field_with_a_long_name_{n:05}\":{{\"inside\":\"{text}\"}}")
+        })
+        .collect();
+    let wide = read(&of_records([format!("{{{}}}", members.join(","))]));
+    assert!(wide.is_partly);
+    assert!(wide.text.len() > most - 1_000, "{}", wide.text.len());
+    assert!(wide.text.contains("\"enum\""));
+
+    // As deep as the field list goes, and further.
+    let deep = format!("{}1{}", "{\"a\":[".repeat(100), "]}".repeat(100));
+    assert!(read(&of_records([deep])).is_partly);
+
+    // Names and texts that are written with escapes, and one that looks like a keyword.
+    let odd = r##"{"a\"b\\":"\u0000","$ref":"#","$defs":{"type":1},"":[null]}"##;
+    read(&of_records([odd, "{", "[1,\"x\"]"]));
+    // Nothing was read.
+    read(&of_lines(""));
+}
+
 #[test]
 fn the_cases_of_the_reference() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/schema/cases.json");
@@ -522,6 +571,7 @@ proptest! {
         prop_assert!(read.is_ok(), "{}", whole.text);
         prop_assert_eq!(pretty(&whole.text), whole.text.clone());
         prop_assert!(validate(whole.text.as_bytes()).is_ok());
+        prop_assert!(Schema::read(&whole.text).is_ok(), "{}", whole.text);
         for most in [whole.text.len() / 2, whole.text.len().saturating_sub(1)] {
             let short = found.shape.to_schema(most);
             prop_assert!(short.text.len() <= most);
