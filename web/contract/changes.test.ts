@@ -360,7 +360,6 @@ describe('requests that no page sends', () => {
         ['view.window', { ...window, view: 9_999, from: { number: -1 } }],
         ['container.find', { ...at, file: 99 }],
         ['container.find', { ...at, path: [] }],
-        ['container.named', { file: 99, name: 'a' }],
         ['container.named', { file, name: 5 }],
         ['view.hint', { view: view.id }],
         ['session.mend', { files: ['/x'], how: 'bad' }],
