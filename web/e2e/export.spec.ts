@@ -75,7 +75,9 @@ test('downloads the matches', async ({ page, run }, testInfo) => {
     const found = await filtered(page);
     const readOnly = args.length > 0;
     await expect(exportButton(page)).toHaveCount(readOnly ? 0 : 1);
-    await expect(dialog(page).getByRole('textbox')).toHaveCount(readOnly ? 0 : 1);
+    await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveCount(
+      readOnly ? 0 : 1,
+    );
     const download = page.waitForEvent('download');
     await dialog(page).getByRole('button', { name: 'Download' }).click();
     const file = testInfo.outputPath(`download-${readOnly}.jsonl`);
@@ -108,7 +110,9 @@ test('a download has the name that the page suggests', async ({ page, run }, tes
   copyFileSync(twoThousand(), path);
   await openPage(page, await run({ files: [path] }));
   await filtered(page);
-  await expect(dialog(page).getByRole('textbox')).toHaveValue(/[\\/]events\.filtered\.jsonl$/);
+  await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveValue(
+    /[\\/]events\.filtered\.jsonl$/,
+  );
   const download = page.waitForEvent('download');
   await dialog(page).getByRole('button', { name: 'Download' }).click();
   expect((await download).suggestedFilename()).toBe('events.filtered.jsonl');

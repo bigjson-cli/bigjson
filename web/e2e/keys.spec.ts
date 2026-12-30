@@ -86,7 +86,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   const files = [generate('events.jsonl', { records: 2_000 })];
   await openPage(page, await run({ files }));
   const box = page.getByRole('dialog', { name: exportTexts.title });
-  const field = box.getByRole('combobox', { name: 'Query' });
+  const field = box.getByRole('textbox', { name: 'Query' });
   const main = box.getByRole('button', { name: exportTexts.doExport, exact: true });
   await page.getByRole('button', { name: layout.exportButton }).click();
   // Nothing while the button is off.
@@ -213,6 +213,20 @@ test('every shortcut', async ({ page, run }) => {
     await expect(top(page)).toHaveText('1');
   });
 
+  await test.step('a key right after Home is not lost', async () => {
+    await press('End');
+    await expect(record(page, '2,000')).toBeVisible();
+    // Both before the program can have answered.
+    await page.locator('#viewport').evaluate((view) => {
+      for (const key of ['Home', 'ArrowDown']) {
+        view.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      }
+    });
+    await expect(current(page)).toContainText('700001');
+    await press('Home');
+    await expect(current(page)).toContainText('700000');
+  });
+
   await test.step('G goes to a record, Esc closes', async () => {
     await press('g');
     await expect(dialog('Go to')).toBeVisible();
@@ -277,6 +291,8 @@ test('every shortcut', async ({ page, run }) => {
     await expect(card).toBeVisible();
     await press('ArrowRight');
     await expect(card).toBeFocused();
+    await press('ArrowUp');
+    await expect(card.getByRole('button').last()).toBeFocused();
     await press('ArrowLeft');
     await expect(field).toBeFocused();
     await expect(card).toHaveCount(0);
