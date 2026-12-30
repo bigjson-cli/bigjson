@@ -521,7 +521,7 @@ export function cardPlace(
 /** What the parts of the popup read of it: `PopupHost` of `filterpopup.ts`. */
 export interface Host {
   readonly session: Session;
-  readonly draft: Pick<FilterDraft, 'state' | 'tree' | 'add' | 'replace'>;
+  readonly draft: Pick<FilterDraft, 'state' | 'wrong' | 'tree' | 'add' | 'replace'>;
 }
 
 /** `PopupPart` of `filterpopup.ts`. */
@@ -537,7 +537,8 @@ export interface Part {
  * what a filter is added to. `null`: something can.
  */
 export function blocked({ draft }: Host): Text | null {
-  if (draft.state.is === 'wrong') return popupTexts.mendFirst;
+  // A row that is not finished hides in `state` that another one is wrong.
+  if (draft.state.is === 'wrong' || draft.wrong) return popupTexts.mendFirst;
   return draft.state.is === 'right' && draft.tree === null ? popupTexts.tooLong : null;
 }
 
