@@ -1220,6 +1220,131 @@ describe('keys', () => {
     expect([shown.texts(), shown.anchor(), shown.place().current]).toEqual(before);
   });
 
+  describe('a key that comes right after a jump', () => {
+    /** Far down with a current line, and the answers to what is looked for are held. */
+    async function far(): Promise<Shown & { current(): number }> {
+      const shown = await showSmall();
+      await goTo(shown, { number: 500 });
+      shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      shown.host.focus();
+      const current = () => {
+        const { place } = shown;
+        return place().windows?.record(place().current?.id ?? '')?.number ?? 0;
+      };
+      return { ...shown, current };
+    }
+    async function answer({ backend }: Shown): Promise<void> {
+      backend.release();
+      await settle();
+      await settle();
+    }
+
+    it('is done when the first record is there', async () => {
+      const shown = await far();
+      expect(shown.key('Home').defaultPrevented).toBe(true);
+      const down = shown.key('ArrowDown');
+      // Neither the browser nor another part of the page does anything with it meanwhile.
+      expect(down.defaultPrevented).toBe(true);
+      await settle();
+      expect(shown.current()).toBe(500);
+      await answer(shown);
+      expect([shown.current(), top(shown)]).toEqual([2, 1]);
+    });
+
+    it('several are done in their order, with Shift', async () => {
+      const shown = await far();
+      shown.key('Home');
+      shown.key('ArrowDown');
+      shown.key('ArrowRight');
+      shown.key('ArrowDown');
+      shown.key('ArrowUp');
+      shown.key('ArrowUp');
+      await answer(shown);
+      expect([0, 1, 2].map((row) => shown.line(row).kind)).toEqual(['compact', 'open', 'value']);
+      expect(shown.current()).toBe(1);
+      shown.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      shown.key('End');
+      shown.key(' ', { shiftKey: true });
+      await answer(shown);
+      expect(top(shown)).toBe(981 - 19); // the last page, and one less a line up
+    });
+
+    it('is done after the jump that came last', async () => {
+      const shown = await far();
+      shown.key('Home');
+      shown.key('ArrowDown');
+      shown.session.goTo({ number: 700 });
+      shown.key('ArrowDown');
+      await answer(shown);
+      expect(shown.current()).toBe(701);
+    });
+
+    it('is the same key again, also held, and none for another part of the page', async () => {
+      const shown = await far();
+      const heard: [string, boolean, boolean][] = [];
+      shown.host.addEventListener('keydown', ({ key, shiftKey, repeat }) => {
+        heard.push([key, shiftKey, repeat]);
+      });
+      const inner = shown.host.appendChild(document.createElement('button'));
+      shown.key('Home');
+      heard.length = 0;
+      shown.key('Enter', { repeat: true });
+      shown.key('F10', { shiftKey: true });
+      expect(heard).toEqual([]);
+      // These are for others, who get them at once.
+      expect(shown.key('ArrowDown', { ctrlKey: true }).defaultPrevented).toBe(false);
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true });
+      inner.dispatchEvent(event);
+      shown.key('F10');
+      expect(event.defaultPrevented).toBe(false);
+      expect(heard.splice(0).map(([key]) => key)).toEqual(['ArrowDown', 'ArrowUp', 'F10']);
+      await answer(shown);
+      expect(heard).toEqual([
+        ['Enter', false, true],
+        ['F10', true, false],
+      ]);
+    });
+
+    it('is not kept when a pointer has made the jump', async () => {
+      const shown = await far();
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      shown.session.goTo({ number: 700 });
+      shown.key('ArrowDown');
+      expect(shown.current()).toBe(501);
+    });
+
+    it('is not kept once the rows are dimmed, and one from before that is done', async () => {
+      const shown = await far();
+      shown.key('Home');
+      shown.key('ArrowDown');
+      await until(() => shown.view.waiting, 'the dim rows');
+      shown.key('ArrowDown');
+      await answer(shown);
+      expect(shown.current()).toBe(2);
+    });
+
+    it('is not kept when it leads to a place itself', async () => {
+      const shown = await far();
+      const goTo = vi.spyOn(shown.session, 'goTo');
+      shown.key('Home');
+      shown.key('ArrowDown');
+      shown.key('End');
+      // What is looked for can take minutes: nobody has to wait for it.
+      expect(goTo.mock.calls).toEqual([['first'], ['last']]);
+      await answer(shown);
+      expect(shown.numbers().at(-1)).toBe('1,000');
+    });
+
+    it('is dropped when the focus has gone elsewhere', async () => {
+      const shown = await far();
+      shown.key('Home');
+      shown.key('ArrowDown');
+      shown.host.blur();
+      await answer(shown);
+      expect(shown.current()).toBe(1);
+    });
+  });
+
   it('keys of an element in the view are its own', async () => {
     const shown = await showSmall();
     const button = shown.host.appendChild(document.createElement('button'));

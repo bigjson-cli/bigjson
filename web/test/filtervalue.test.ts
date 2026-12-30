@@ -128,14 +128,15 @@ it('one function writes the right side', () => {
     const { right } = rowIn(filter);
     return texts(rightOf(list, typed, TEXTS, right));
   };
-  expect(shownRight(rowIn('a in [1, "1"]'), TEXTS)).toBe('1, 1');
-  expect(edited('a in [1, "1"]', '1, 1, new')).toEqual(['1', '"1"', '"new"']);
-  expect(edited('a in ["1", 1]', '1, 1, new')).toEqual(['"1"', '1', '"new"']);
-  expect(edited('a in [true, "true"]', 'true, true, new')).toEqual(['true', '"true"', '"new"']);
-  expect(edited('a in [1, "1"]', '1')).toEqual(['1']);
-  expect(edited('a in [1, "1"]', '2, 1')).toEqual(['"2"', '"1"']);
-  expect(edited('a in [1, "1"]', '1, new, 1')).toEqual(['1', '"new"', '"1"']);
-  expect(edited('a in ["x", 1, "1", "y"]', '1, z, 1, 1')).toEqual(['1', '"z"', '"1"', '"1"']);
+  expect(shownRight(rowIn('a in [1, "1"]'), TEXTS)).toBe('1, "1"');
+  expect(edited('a in [1, "1"]', '1, "1", new')).toEqual(['1', '"1"', '"new"']);
+  expect(edited('a in [true, "true"]', '2, true')).toEqual(['"2"', 'true']);
+  // One that goes leaves the others as they were; so does a box that shows every value as written.
+  expect(edited('a in ["1", 1, "a\\nb"]', '1, "a\\nb"')).toEqual(['1', '"a\\nb"']);
+  expect(edited('a in ["1", 1, "y"]', '2, 1, "y", new')).toEqual(['"2"', '1', '"y"', '"new"']);
+  // Without its like beside it a text has no quotes, and stays a text.
+  expect(shownRight(rowIn('a in ["1", 2]'), TEXTS)).toBe('1, 2');
+  expect(edited('a in ["1", 2]', '1')).toEqual(['"1"']);
 
   const pattern = (typed: string) => {
     const right = rightOf({ op: 'matches', rightIs: 'value' }, typed, []);
@@ -177,6 +178,28 @@ it('every right side that a filter has can be shown and typed again', () => {
       const again = rightOf(row, shown, seen, row.right);
       expect(texts(again), `${shown} ${seen}`).toEqual(texts(row.right));
     }
+  }
+});
+
+it('values that look alike keep their types through some edits', () => {
+  const from = randomFrom(11);
+  const random = (below: number) => Math.floor(from() * below);
+  const alike = ['1', '"1"', 'true', '"true"', 'null', '"null"', '"x"', '2026-12-15', '"2026-12-15"', "'1'"];
+  for (let round = 0; round < 6_000; round++) {
+    const values = Array.from({ length: 1 + random(6) }, () => alike[random(alike.length)] as string);
+    const { right } = rowIn(`a in [${values.join(', ')}]`);
+    const seen = [TEXTS, BOTH, []][random(3)] as ValueType[];
+    // The box shows the list, or every value as it is written.
+    const shown = random(2) === 0 ? texts(right).join(', ') : shownRight({ op: 'in', right }, seen);
+    const items = shown.split(', ');
+    const expected = texts(right);
+    for (let edit = random(4); edit > 0; edit--) {
+      const [at, gone, more] = [random(items.length + 1), random(2), random(2)];
+      items.splice(at, gone, ...[`new ${edit}`].slice(more));
+      expected.splice(at, gone, ...[`"new ${edit}"`].slice(more));
+    }
+    const typed = items.join(', ');
+    expect(texts(rightOf(list, typed, seen, right)), `${values} -> ${typed}`).toEqual(expected);
   }
 });
 

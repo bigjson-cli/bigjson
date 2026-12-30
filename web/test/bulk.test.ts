@@ -1184,7 +1184,7 @@ it('enter with a modifier exports', async () => {
   inField.missing('omit');
   inField.query(MAP);
   openList(inField.area());
-  await until(() => inField.area().getAttribute('aria-expanded') === 'true', 'the list');
+  await until(() => inField.area().hasAttribute('aria-activedescendant'), 'the list');
   chord(inField.area());
   await settle();
   expect(inField.exports()).toHaveLength(3);
@@ -1206,7 +1206,7 @@ it('closing takes everything along', async () => {
   query('$.map(r => r.n)');
   openList(area());
   await until(() => previews().length === 2, 'the preview that stays');
-  await until(() => area().getAttribute('aria-expanded') === 'true', 'the list');
+  await until(() => area().hasAttribute('aria-activedescendant'), 'the list');
   const running = backend.requests('export.preview').at(-1)?.id;
   const field = area();
   await click(common.cancel);
@@ -1933,7 +1933,7 @@ async function randomSteps(seed: number): Promise<void> {
     ];
     // While the list of completions is open, the end of a query is not yet called wrong, and
     // the message of before stays.
-    if (one('textarea').getAttribute('aria-expanded') === 'true') return;
+    if (one('textarea').hasAttribute('aria-activedescendant')) return;
     // A refusal of the newest preview stands there.
     if (settings && answersAbout('export.preview').at(-1)?.code === 'query') {
       expect([where, text, shown !== '']).toEqual([where, text, true]);

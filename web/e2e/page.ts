@@ -129,7 +129,7 @@ export async function wheel(page: Page, pixels: number, times = 1): Promise<void
 
 /** The filter as code, in its popup. */
 export const code = (page: Page): Locator =>
-  page.getByRole('dialog', { name: layout.filter }).getByRole('combobox', { name: filterPopup.asCode });
+  page.getByRole('dialog', { name: layout.filter }).getByRole('textbox', { name: filterPopup.asCode });
 
 /** The filter that is applied, in the line below the bar. Hidden without one. */
 export const applied = (page: Page): Locator => page.locator('#filter-applied');

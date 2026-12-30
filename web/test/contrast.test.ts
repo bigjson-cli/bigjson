@@ -240,6 +240,9 @@ it('every field has the edge that can be seen', () => {
     ['bar.css', '.search-field'],
     ['popup.css', '.code-lines'],
     ['export.css', '.query-lines'],
+    // The JSON editor, whose box is the edge of its text area, and the field for a new name.
+    ['recordeditor.css', '.editor-box'],
+    ['recordeditor.css', '.new-key'],
   ] as const;
   for (const [file, selector] of fields) {
     const edge = declared(file, selector).get('border');
@@ -342,9 +345,11 @@ it('every colour is a token', () => {
 it('no later rule weakens the edge of a field', () => {
   // The last part of the selector is the element that the rule is about.
   const field =
-    /(^|[\s>+~])((input|textarea|select)(?![\w-])[^\s>+~]*|[^\s>+~]*\.(text-input|field-search|query|query-lines)(?![\w-])[^\s>+~]*)$/;
+    /(^|[\s>+~])((input|textarea|select)(?![\w-])[^\s>+~]*|[^\s>+~]*\.(text-input|field-search|query|query-lines|editor-box|new-key|value-input)(?![\w-])[^\s>+~]*)$/;
   const edge = /^border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-(color|width|style))?$/;
-  const allowed = ['border: 1px solid var(--border-field)'].concat(
+  // The field of a value is there only with the focus, and has its edge from the start.
+  const own = ['border: 1px solid var(--focus)'];
+  const allowed = ['border: 1px solid var(--border-field)', ...own].concat(
     ['--border-field', '--focus', '--danger'].map((name) => `border-color: var(${name})`),
   );
   const weak = rules.flatMap((rule) =>
@@ -384,6 +389,82 @@ it('selected text in the filter and the query is readable', () => {
     });
   });
   expect(short(4.5, pairs)).toEqual([]);
+});
+
+describe('what has been changed is told by its color and by something else', () => {
+  /** The rule that wins for one selector, as `color` or `background` of a token. */
+  const tokenOf = (file: string, selector: string, name: string) =>
+    /var\((--[\w-]+)\)/.exec(declared(file, selector).get(name) ?? '')?.[1];
+
+  /** What is seen of a change, besides its text. */
+  const SIGNS = [
+    ['editing.css', '.bar.edited', 'background', '--modified'],
+    ['editing.css', '.bar.inserted', 'background', '--added'],
+    ['editing.css', '.bar.deleted', 'background', '--deleted'],
+    ['pending.css', '.file .changed', 'border', '--modified'],
+    ['pending.css', 'code.before', 'border-left-color', '--deleted'],
+    ['pending.css', 'code.after', 'border-left-color', '--added'],
+    ['bulkedit.css', '.bulk-sample code.before', 'border-left-color', '--deleted'],
+    ['bulkedit.css', '.bulk-sample code.after', 'border-left-color', '--added'],
+    ['editing.css', '.value-input', 'border', '--focus'],
+    ['editing.css', '.value-input.invalid', 'border-color', '--danger'],
+    ['editing.css', '.edit-note', 'border', '--danger'],
+  ] as const;
+
+  it('each sign reaches 3 on what is behind it', () => {
+    for (const [file, selector, name, color] of SIGNS)
+      expect([selector, tokenOf(file, selector, name)]).toEqual([selector, color]);
+    const behind = (theme: Theme): [string, Color][] => [
+      // A row, one under the pointer or that is current, the drawer, a dialog, a value in it.
+      ...['--bg', '--bg-hover', '--bg-raised', '--bg-float', '--bg-input'].map((name): [string, Color] => [
+        name,
+        solid(theme, name),
+      ]),
+      ['a found row', over(token(theme, '--accent-soft'), solid(theme, '--bg'))],
+    ];
+    const pairs = THEMES.flatMap((theme) =>
+      [...new Set(SIGNS.map(([, , , color]) => color))].flatMap((color) =>
+        behind(theme).map(([name, below]): [string, Color, Color] => [
+          `${theme} ${color} on ${name}`,
+          solid(theme, color),
+          below,
+        ]),
+      ),
+    );
+    expect(short(3, pairs)).toEqual([]);
+  });
+
+  it('what goes is struck through, in a color that can be read', () => {
+    for (const [file, selector] of [
+      ['editing.css', '.row.deleted .code'],
+      ['pending.css', 'code.before'],
+      ['bulkedit.css', '.bulk-sample code.before'],
+    ] as const)
+      expect([selector, declared(file, selector).get('text-decoration')]).toEqual([selector, 'line-through']);
+    // The colors of the values would be other ones: every part of a deleted record has this one,
+    // which reaches 4.5 on each row. Marked text keeps its own.
+    for (const selector of ['.row.deleted .code', '.row.deleted .code :not(mark)'])
+      expect([selector, tokenOf('editing.css', selector, 'color')]).toEqual([selector, '--text-muted']);
+    expect(tokenOf('pending.css', 'code.before', 'color')).toBe('--text-muted');
+  });
+
+  it('the bars stay where the system sets the colors', () => {
+    expect(declared('editing.css', '.bar').get('forced-color-adjust')).toBe('none');
+    // The dot is all border, which stays by itself.
+    const dot = declared('pending.css', '.file .changed');
+    expect([dot.get('width'), dot.get('border')]).toEqual(['6px', '3px solid var(--modified)']);
+    expect(dot.has('background')).toBe(false);
+  });
+
+  it('an old preview has another edge', () => {
+    expect(declared('bulkedit.css', '.bulk-preview.stale code').get('border-left-style')).toBe('dashed');
+  });
+});
+
+it('a button that destroys has no ground of its own', () => {
+  // Red on the accent could not be read, so it is never a primary one.
+  const button = declared('layout.css', '.btn.destructive');
+  expect([button.get('color'), button.has('background')]).toEqual(['var(--danger)', false]);
 });
 
 it('where the system sets the colors, old rows and an old preview are still told apart', () => {

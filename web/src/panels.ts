@@ -80,15 +80,7 @@ export function mountPanels(session: Session): void {
   const sessions = mountSessions(session, { openStorage }, signal);
   const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs(), drawers });
   const nextStage = () => void session.stages.next();
-  const save = () => pending.save();
-  const others = {
-    openFilter: () => openFilter(),
-    openSessions,
-    openIndexes,
-    nextStage,
-    focusStages,
-    save,
-    editing,
-  };
+  const open = { openFilter: () => openFilter(), openSessions, openIndexes };
+  const others = { ...open, nextStage, focusStages, ...pending, editing };
   mountHelp(session, { openFiles, goTo, ...others }, signal);
 }

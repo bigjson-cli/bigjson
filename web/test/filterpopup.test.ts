@@ -236,7 +236,8 @@ it('half a filter has patience', async () => {
   expect(state()).toBe(filterPopup.notAppliedYet);
   expect(apply().disabled).toBe(true); // that is known at once
   // While the list is open, the wait begins again.
-  expect(area().getAttribute('aria-expanded')).toBe('true');
+  const list = () => document.getElementById(area().getAttribute('aria-controls') ?? '');
+  expect(list()?.hidden).toBe(false);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(state()).toBe(filterPopup.notAppliedYet);
   key('Escape');

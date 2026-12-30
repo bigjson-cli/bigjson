@@ -390,7 +390,7 @@ it('two lists do not meet', async () => {
   expect(others).toContain(area.getAttribute('aria-activedescendant'));
   // The focus is in the field now, so the other list has closed by itself.
   expect(isOpen()).toBe(false);
-  expect(area.getAttribute('aria-expanded')).toBe('true');
+  expect(own().hidden).toBe(false);
 });
 
 it('the list stays beside the caret', () => {
