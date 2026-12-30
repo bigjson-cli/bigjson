@@ -1,6 +1,6 @@
 // The shape of the tree of a filter as the cases have it (Conditions reference, section 17.2),
 // and random filters over all of the language: those of `tests/form.rs` in the core.
-import type { FilterNode } from '../../src/demo/form.ts';
+import type { FilterNode } from '../../src/protocol/index.ts';
 
 export function shapeOf(node: FilterNode): string {
   const not = node.not ? 'not ' : '';

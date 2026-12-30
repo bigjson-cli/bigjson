@@ -188,7 +188,7 @@ function endOfPattern(text: string, at: number): number {
 }
 
 /** The longest expression of plain characters and `|` alone: PLAIN_PATTERN_MAX_BYTES in `cond/pattern.rs`. */
-const PLAIN_PATTERN_BYTES = 256 * 1024;
+export const PLAIN_PATTERN_BYTES = 256 * 1024;
 
 /**
  * Whether an expression has no part that stands for something else than itself, but for `|`. A
@@ -651,11 +651,10 @@ class Parser {
     // The pattern stands alone: nothing can be calculated with it.
     const pattern = op === 'matches' && this.#take('regex')?.pattern;
     if (pattern) return { type: 'text', op, left, right: { type: 'regex', pattern } };
+    // Also one with which something is calculated.
+    if (op !== 'matches' && at?.type === 'regex') this.#fail(filters.needsTextNotPattern(op), at);
     const right = this.#operand();
     if (op === 'matches') this.#fail(filters.matchesNeedsPattern, at);
-    if (right.type === 'regex') {
-      this.#fail(filters.needsTextNotPattern(op), at);
-    }
     return { type: 'text', op, left, right };
   }
 
