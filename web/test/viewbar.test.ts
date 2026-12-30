@@ -53,7 +53,7 @@ it('the breadcrumb has every level', async () => {
   const id = await zoom(1, []);
   await zoom(0, ['lines']);
   const crumbs = () => [...$('crumbs').querySelectorAll('button')];
-  expect(crumbs().map((c) => c.textContent)).toEqual(['orders.json', 'orders', 'record 1', 'lines']);
+  expect(crumbs().map((c) => c.textContent)).toEqual(['orders.json', 'orders', 'Record 1', 'lines']);
   expect(crumbs().map((c) => c.getAttribute('aria-current'))).toEqual([null, null, null, 'true']);
   const zoomTo = vi.spyOn(session, 'zoomTo');
   crumbs()[3]?.click();

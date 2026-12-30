@@ -146,7 +146,7 @@ describe('the bar', () => {
     expect(title()).toBe(pending.discardTitle);
     expect(paragraphs()).toEqual([pending.discardText(2, 'a.jsonl')]);
     expect(paragraphs()[0]).toMatch(
-      /^This discards 2 pending changes to .a\.jsonl.\. The file on disk stays/,
+      /^This discards 2 pending changes to .a\.jsonl.\. The file on the disk stays/,
     );
     expect(choices()).toEqual(['Cancel', 'Discard all']);
     // Not as a primary button too: its red cannot be read on the accent.

@@ -192,9 +192,9 @@ it('an error has its line and column', async () => {
   const { field, area, type, request, message, wrong, asked } = open();
   type('$.map(r => ({\n  time: x,\n}))');
   const start = area.value.indexOf('x');
-  (await request(1)).answer({ error: { start, end: start + 1, message: 'Unknown name "x".' } });
+  (await request(1)).answer({ error: { start, end: start + 1, message: 'Unknown name "x"' } });
   await until(() => message() !== '', 'the message');
-  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x".'));
+  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x"'));
   expect(wrong()).toBe('x');
   expect(field.el.querySelector('.invalid')).not.toBeNull();
 
@@ -210,7 +210,7 @@ it('an error has its line and column', async () => {
   await answered(2, { start: 14, end: 14, message: 'Missing ")"' });
   expect(wrong()).toBe('r.a');
   await vi.advanceTimersByTimeAsync(799);
-  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x".')); // the earlier one stays
+  expect(message()).toBe(filterBar.atLineColumn(9, 2, 'Unknown name "x"')); // the earlier one stays
   await vi.advanceTimersByTimeAsync(1);
   expect(message()).toBe(filterBar.atLineColumn(15, 1, 'Missing ")"'));
 

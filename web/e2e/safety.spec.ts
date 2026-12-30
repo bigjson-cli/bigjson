@@ -154,7 +154,7 @@ test('names from a session are text', async ({ page, run, said }, testInfo) => {
   // A file that is not there.
   await page.goto((await run({ args: ['--session', IMAGE] })).url);
   await expect(page.locator('#files .file.missing')).toContainText(NAME);
-  await expect(page.locator('#files .file.missing')).toContainText('not found');
+  await expect(page.locator('#files .file.missing')).toContainText('Not found');
 
   const injected = await page.evaluate(() => ({
     mark: (window as unknown as { mark?: number }).mark ?? null,
@@ -230,7 +230,7 @@ test('a hostile pattern does not hold the page', async ({ page, run, browserName
   expect(Date.now() - pressed, 'milliseconds until the letter is in the input').toBeLessThan(2_000);
   // WebKit may give up such a pattern by itself, and then nothing tells.
   if (browserName !== 'webkit') {
-    await expect(page.getByText('Matches of the pattern are not marked')).toBeVisible();
+    await expect(page.getByText('Some matches are not marked')).toBeVisible();
   }
 });
 
@@ -239,5 +239,5 @@ test('marks what a pattern finds', async ({ page, run }, testInfo) => {
   await filterBy(page, 'msg matches /a+/');
   await matches(page);
   await expect(page.locator('#viewport mark').first()).toBeVisible();
-  await expect(page.getByText('Matches of the pattern are not marked')).toBeHidden();
+  await expect(page.getByText('Some matches are not marked')).toBeHidden();
 });

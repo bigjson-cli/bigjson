@@ -194,7 +194,7 @@ test('does all of it by keyboard', async ({ page, run }) => {
     await expect(query(page)).toHaveValue('');
     await type(page, 'status >= 500', '500');
     await press('Enter');
-    await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+    await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
     // Out of the field, and the filter that is applied becomes a stage.
     await page.keyboard.press('Shift+Tab');
     await press('n');

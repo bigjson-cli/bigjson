@@ -144,7 +144,7 @@
         <div class="query" id="query-box">
           <div class="query-field">
             <div class="query-mirror" id="query-mirror" aria-hidden="true" style="transform: translateX(0px);"></div>
-            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, e.g. level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
+            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
           </div>
           <span class="summary" id="filter-summary"></span>
           <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden></button>
@@ -169,16 +169,16 @@
 <button class="chip" type="button">
 <span class="text">orders</span>
 <span class="est">250,000 items · Zoom in</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(source)</span>
 <span class="est">33.3%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(currency)</span>
 <span class="est">33.3%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(count)</span>
 <span class="est">33.3%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(schema_version)</span>
 <span class="est">33.3%</span></button>
 <button class="chip more" type="button">More…</button></div>
@@ -193,11 +193,11 @@
 <svg class="i"><use href="#i-collapse"></use></svg></button>
       <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all">
 <svg class="i"><use href="#i-expand"></use></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="How deep records open">
+      <div class="seg stepper" id="depth" role="group" aria-label="Expand levels">
         <button data-depth="1" aria-pressed="false">1</button><button data-depth="2" aria-pressed="true">2</button><button data-depth="3" aria-pressed="false">3</button><button data-depth="all" aria-pressed="false">All</button>
       </div>
       <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">Colours</button>
+      <button class="toggle" id="toggle-colours" aria-pressed="true">Colors</button>
       <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
     </div>
     <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 3;">
@@ -237,7 +237,7 @@
   <span class="st-group">
 <span id="st-format">JSON</span>
 <i class="vr"></i>
-<span id="st-records">3 members</span>
+<span id="st-records">3 keys</span>
 <i class="vr"></i>
 <span id="st-size">312 MB</span>
 <i class="vr"></i>
@@ -245,7 +245,7 @@
   <span class="st-group st-filter" id="st-filter" hidden></span>
   <span class="st-group going" hidden role="status"></span><span class="grow"></span>
   <span class="st-group">
-<button id="st-position" title="Go to a record">member 1 · 0%</button></span>
+<button id="st-position" title="Go to a record">Key number 1 · 0%</button></span>
 </footer>
 
 <div class="drop-overlay" id="drop-overlay" hidden></div>

@@ -28,7 +28,7 @@ text = "The names of these fields are too long for one query. Write a query with
 kind = "error"
 code = "query"
 where = "under the query field"
-text = "A table needs a query that ends in {{…}} with fixed names."
+text = "A table needs a query that ends in {{…}} with fixed names"
 
 [two_columns]
 kind = "error"
@@ -64,7 +64,7 @@ text = 'Missing closing "*/"'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'A text in quotes ends with its line. Write \n, or use backquotes'
+text = "A text in quotes ends with its line. Write \\n, or use backquotes."
 
 [missing_quote]
 kind = "error"
@@ -100,7 +100,7 @@ text = "This regular expression is too large"
 kind = "error"
 code = "query"
 where = "under the query field"
-text = '"{run}" is not a number. Write it as JSON does: 1, 0.5, 1e3'
+text = '"{run}" is not a number. Write it as JSON does: 1, 0.5 or 1e3.'
 
 [number_too_large]
 kind = "error"
@@ -148,7 +148,7 @@ text = "This query is nested too deeply"
 kind = "error"
 code = "query"
 where = "under the query field"
-text = "Nothing can be set in a query. Use == to compare"
+text = "Nothing can be set in a query. Use == to compare."
 
 [is_needs_type]
 kind = "error"
@@ -184,7 +184,7 @@ text = 'Unexpected "{source}" after the end of the query'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = '"{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself'
+text = '"{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself.'
 
 [function_signature]
 kind = "error"
@@ -262,7 +262,7 @@ text = 'Expected a name after "."'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown method "{name}".'
+text = 'Unknown method "{name}"'
 
 [unknown_method_meant]
 kind = "error"
@@ -292,7 +292,7 @@ text = "Write only the filter, without {name} =>: level for {name}.level, and . 
 kind = "error"
 code = "query"
 where = "under the query field"
-text = "The names in an object are fixed. Use Object.fromEntries for others"
+text = "The names in an object are fixed. Use Object.fromEntries for others."
 
 [short_member_needs_name]
 kind = "error"
@@ -316,19 +316,19 @@ text = "A regular expression can stand only in /…/.test(text)"
 kind = "error"
 code = "query"
 where = "under the query field"
-text = '"$" stands only at the start. Inside a function use its name, such as r'
+text = '"$" stands only at the start. Inside a function use its name, such as r.'
 
 [unknown_field]
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown field "{word}". Use {known}'
+text = 'Unknown field "{word}". Use {known}.'
 
 [unknown_name]
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown name "{word}".'
+text = 'Unknown name "{word}"'
 
 [unknown_name_meant]
 kind = "error"
@@ -340,13 +340,13 @@ text = 'Unknown name "{word}". Did you mean "{meant}"?'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen'
+text = 'Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen.'
 
 [unknown_function]
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown function "{name}".'
+text = 'Unknown function "{name}"'
 
 [unknown_function_meant]
 kind = "error"
@@ -358,7 +358,7 @@ text = 'Unknown function "{name}". Did you mean "{meant}"?'
 kind = "error"
 code = "query"
 where = "under the query field"
-text = 'Unknown type "{name}".'
+text = 'Unknown type "{name}"'
 
 [unknown_type_meant]
 kind = "error"

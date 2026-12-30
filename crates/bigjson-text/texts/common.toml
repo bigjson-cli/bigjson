@@ -47,9 +47,9 @@ text = "Try again"
 [connection_lost]
 kind = "error"
 where = "what a request fails with when there is no connection"
-text = "The connection to bigjson was lost."
+text = "The connection to bigjson was lost"
 
 [request_stopped]
 kind = "error"
 where = "what a request fails with when the page has stopped it"
-text = "The request was stopped."
+text = "The request was stopped"

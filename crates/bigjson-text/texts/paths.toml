@@ -33,7 +33,7 @@ text = "{path} is not a manifest: {reason:system}"
 [not_a_list]
 kind = "error"
 code = "read_failed"
-text = "Standard input is not a list of paths: {reason:system}"
+text = "The piped data is not a list of paths: {reason:system}"
 
 [not_a_file]
 kind = "reason"
@@ -61,4 +61,4 @@ text = "it names no files"
 
 [bad_entry]
 kind = "reason"
-text = 'entry {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"'
+text = 'item {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"'

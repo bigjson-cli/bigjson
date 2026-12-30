@@ -1689,7 +1689,7 @@ mod tests {
         };
         assert_eq!(details("any(user, $rec"), ["the whole record"]);
         assert_eq!(details("any(user, $ind"), ["position, from 0"]);
-        assert_eq!(details("any(user, $nam"), ["name of the member"]);
+        assert_eq!(details("any(user, $nam"), ["the key, in an object"]);
         assert_eq!(details("sum"), [filters::ADDS_UP.as_str()]);
         assert_eq!(details("numb"), ["a text as a number"]);
         assert_eq!(details("tex"), ["a value as text"]);

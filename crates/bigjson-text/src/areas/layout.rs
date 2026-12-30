@@ -41,14 +41,14 @@ pub static CLEAR_FILTER: Text = Text::fixed("Clear the filter");
 /// action: Collapse all
 pub static COLLAPSE_ALL: Text = Text::fixed("Collapse all");
 
-/// action: Colours
-pub static COLOURS: Text = Text::fixed("Colours");
+/// action: Colors
+pub static COLOURS: Text = Text::fixed("Colors");
 
 /// reader: Completions
 pub static COMPLETIONS: Text = Text::fixed("Completions");
 
-/// reader: How deep records open
-pub static DEPTH: Text = Text::fixed("How deep records open");
+/// reader: Expand levels
+pub static DEPTH: Text = Text::fixed("Expand levels");
 
 /// status: JSON, JSONL, NDJSON · any size
 pub static DROP_FORMATS: Text = Text::fixed("JSON, JSONL, NDJSON · any size");
@@ -104,8 +104,8 @@ pub static OPEN_FILES: Text = Text::fixed("Open files");
 /// action: Open files…
 pub static OPEN_FILES_BUTTON: Text = Text::fixed("Open files…");
 
-/// empty: or run:
-pub static OR_RUN: Text = Text::fixed("or run:");
+/// empty: Or run:
+pub static OR_RUN: Text = Text::fixed("Or run:");
 
 /// reader: Place in the file
 pub static PLACE_IN_FILE: Text = Text::fixed("Place in the file");

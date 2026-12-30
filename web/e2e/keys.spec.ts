@@ -667,7 +667,7 @@ test.describe('a picked value is brought into the view', () => {
     await isSeen(page);
     await picked(page).click();
     // The row is drawn anew.
-    await toggle(page, 'Colours');
+    await toggle(page, 'Colors');
     await isSeen(page);
     for (const width of [700, 560, 1280]) {
       await page.setViewportSize({ width, height: 720 });
@@ -760,7 +760,7 @@ test('Shift Enter adds with and', async ({ page, run }) => {
     await page.keyboard.press('Shift+Enter');
     await expect(input).toHaveValue(`${first} and ${text}`);
     await expect(page.locator('.popover')).toHaveCount(0);
-    await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+    await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
   };
 
   await test.step('in the history', async () => {

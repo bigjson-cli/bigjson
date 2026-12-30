@@ -146,7 +146,7 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
     // A filter of its own, and a slow one: its export waits for its pass, so the two
     // that run take long. The first record matches at once, so that one can click.
     await filterBy(on, `$line == 1 or $raw matches /(\\w+\\W+){${words}}\\d{9}/`);
-    await expect(on.locator('#filter-summary')).not.toHaveText(/applying…/);
+    await expect(on.locator('#filter-summary')).not.toHaveText(/Applying…/);
     await openExport(on);
     await writeTo(on, testInfo.outputPath(name));
   };

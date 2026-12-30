@@ -301,7 +301,11 @@ fn a_subfolder_that_cannot_be_read_is_told() {
     assert_eq!(names(&server), ["a.json", "c.json"]);
     let failures = server.running().failures();
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].message.starts_with("You may not read"));
+    assert!(
+        failures[0]
+            .message
+            .starts_with("You are not allowed to read")
+    );
 }
 
 /// So many files, `0.json` and so on.

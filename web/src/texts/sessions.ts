@@ -6,7 +6,7 @@ import { made, type Text } from '../text.ts';
 /** reason: an object */
 export const anObject: Text = /* @__PURE__ */ made(`an object`);
 
-/** question: {first}, and the {unsaved}. {question:text} */
+/** warning: {first}, and the {unsaved}. {question:text} */
 export const andUnsaved = (first: string, question: Text, unsaved: string): Text => made(`${first}, and the ${unsaved}. ${question}`);
 
 /** error: Another session was opened */
@@ -18,8 +18,8 @@ export const cannotBeRead = (name: string, reason: Text): Text => made(`The sess
 /** reason: its folder for copies is a link or a file */
 export const copiesIsNoFolder: Text = /* @__PURE__ */ made(`its folder for copies is a link or a file`);
 
-/** question: Data is still coming through the pipe. Save without it? */
-export const dataStillComing: Text = /* @__PURE__ */ made(`Data is still coming through the pipe. Save without it?`);
+/** question: Piped data is still arriving. Save without it? */
+export const dataStillComing: Text = /* @__PURE__ */ made(`Piped data is still arriving. Save without it?`);
 
 /** part: {count:plain} day ago | {count:plain} days ago */
 export const daysAgo = (count: number): Text => count === 1 ? made(`${count} day ago`) : made(`${count} days ago`);
@@ -54,14 +54,14 @@ export const foreignCopyName: Text = /* @__PURE__ */ made(`the name of a copy is
 /** reason: the key of a file is not one of bigjson */
 export const foreignKey: Text = /* @__PURE__ */ made(`the key of a file is not one of bigjson`);
 
-/** question: Go on without it, and lose what changed? */
-export const goOnAndLose: Text = /* @__PURE__ */ made(`Go on without it, and lose what changed?`);
+/** question: Continue without it, and lose what changed? */
+export const goOnAndLose: Text = /* @__PURE__ */ made(`Continue without it, and lose what changed?`);
 
 /** part: {count:plain} hour ago | {count:plain} hours ago */
 export const hoursAgo = (count: number): Text => count === 1 ? made(`${count} hour ago`) : made(`${count} hours ago`);
 
-/** question: Standard input is still open. Stop reading it and switch? */
-export const inputOpen: Text = /* @__PURE__ */ made(`Standard input is still open. Stop reading it and switch?`);
+/** question: Piped data is still arriving. Stop reading it and switch? */
+export const inputOpen: Text = /* @__PURE__ */ made(`Piped data is still arriving. Stop reading it and switch?`);
 
 /** error: The session {name} is open */
 export const isOpen = (name: string): Text => made(`The session ${name} is open`);
@@ -75,11 +75,11 @@ export const linkInFolder = (name: string): Text => made(`${name} in its folder 
 /** reason: it is a link or a file */
 export const linkOrFile: Text = /* @__PURE__ */ made(`it is a link or a file`);
 
-/** warning: The list {name} in {file} was not found in time, so its place is not restored. */
-export const listNotFound = (file: string, name: string): Text => made(`The list ${name} in ${file} was not found in time, so its place is not restored.`);
+/** warning: The list {name} in {file} was not found in time, so its place is not restored */
+export const listNotFound = (file: string, name: string): Text => made(`The list ${name} in ${file} was not found in time, so its place is not restored`);
 
-/** warning: Whether the lists in {file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again. */
-export const listsUnsure = (file: string): Text => made(`Whether the lists in ${file} are still where they were was not found out in time. Their places stay as they are, and the next start looks again.`);
+/** warning: The lists in {file} were not all checked in time. Their places stay as they are, and the next start looks again. */
+export const listsUnsure = (file: string): Text => made(`The lists in ${file} were not all checked in time. Their places stay as they are, and the next start looks again.`);
 
 /** reason: its lock is a link or a folder */
 export const lockIsNoFile: Text = /* @__PURE__ */ made(`its lock is a link or a folder`);
@@ -153,8 +153,8 @@ export const notLocked = (error: string, name: string): Text => made(`The sessio
 /** error: One of these files is not a missing file of this session */
 export const notMissing: Text = /* @__PURE__ */ made(`One of these files is not a missing file of this session`);
 
-/** warning: {count:plain} file was not opened. {who:text} | {count:plain} files were not opened. {who:text} */
-export const notOpened = (count: number, who: Text): Text => count === 1 ? made(`${count} file was not opened. ${who}`) : made(`${count} files were not opened. ${who}`);
+/** warning: {count:plain} file was not opened. {who:text}. | {count:plain} files were not opened. {who:text}. */
+export const notOpened = (count: number, who: Text): Text => count === 1 ? made(`${count} file was not opened. ${who}.`) : made(`${count} files were not opened. ${who}.`);
 
 /** reason: it is not a copy of bigjson */
 export const notOwnCopy: Text = /* @__PURE__ */ made(`it is not a copy of bigjson`);
@@ -168,17 +168,17 @@ export const notSaved = (reason: string): Text => made(`The session cannot be sa
 /** reason: it is not UTF-8: {error:system} */
 export const notUtf8 = (error: string): Text => made(`it is not UTF-8: ${error}`);
 
-/** error: The session {name} is open in another bigjson. */
-export const openElsewhere = (name: string): Text => made(`The session ${name} is open in another bigjson.`);
+/** error: The session {name} is open in another bigjson */
+export const openElsewhere = (name: string): Text => made(`The session ${name} is open in another bigjson`);
 
 /** error: Another session was opened meanwhile, so this file was not opened */
 export const openedMeanwhile: Text = /* @__PURE__ */ made(`Another session was opened meanwhile, so this file was not opened`);
 
-/** hint: The page asks for each of them. */
-export const pageAsks: Text = /* @__PURE__ */ made(`The page asks for each of them.`);
+/** hint: The page asks for each of them */
+export const pageAsks: Text = /* @__PURE__ */ made(`The page asks for each of them`);
 
-/** warning: Somebody else made this session. The page asks for each of them. */
-export const pageAsksAsAnotherMadeIt: Text = /* @__PURE__ */ made(`Somebody else made this session. The page asks for each of them.`);
+/** warning: Somebody else made this session, so the page asks for each of them */
+export const pageAsksAsAnotherMadeIt: Text = /* @__PURE__ */ made(`Somebody else made this session, so the page asks for each of them`);
 
 /** reason: its path is not a full one */
 export const pathNotFull: Text = /* @__PURE__ */ made(`its path is not a full one`);
@@ -186,11 +186,11 @@ export const pathNotFull: Text = /* @__PURE__ */ made(`its path is not a full on
 /** reason: its path is not valid UTF-8 */
 export const pathNotUtf8: Text = /* @__PURE__ */ made(`its path is not valid UTF-8`);
 
-/** reason: `path` is there only with `move`, which is for one file */
-export const pathOnlyWithMove: Text = /* @__PURE__ */ made(`\`path\` is there only with \`move\`, which is for one file`);
+/** reason: "path" is there only with "move", which is for one file */
+export const pathOnlyWithMove: Text = /* @__PURE__ */ made(`"path" is there only with "move", which is for one file`);
 
-/** question: What was piped in is in no session. Delete it and switch? */
-export const pipedInNoSession: Text = /* @__PURE__ */ made(`What was piped in is in no session. Delete it and switch?`);
+/** question: The piped data is in no session. Delete it and switch? */
+export const pipedInNoSession: Text = /* @__PURE__ */ made(`The piped data is in no session. Delete it and switch?`);
 
 /** reason: a session has room for {max:plain} MiB */
 export const roomInMib = (max: number): Text => made(`a session has room for ${max} MiB`);
@@ -213,7 +213,7 @@ export const stateTooLarge = (max: number): Text => made(`its state has more tha
 /** error: This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment. */
 export const stillHeld: Text = /* @__PURE__ */ made(`This session was open here just now, and something still reads its files: the disk may not answer. Try again in a moment.`);
 
-/** part: The session */
+/** label: The session */
 export const theSession: Text = /* @__PURE__ */ made(`The session`);
 
 /** part: session {name} */

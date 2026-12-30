@@ -1939,7 +1939,7 @@ fn a_message_fits_the_page() {
             found.message.as_str().starts_with("Unknown name \"nnn"),
             "{found:?}"
         );
-        assert!(found.message.as_str().ends_with("nnn\"."), "{found:?}");
+        assert!(found.message.as_str().ends_with("nnn\""), "{found:?}");
         assert!(found.message.as_str().contains('…'));
         assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
         assert_eq!(

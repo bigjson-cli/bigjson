@@ -2,19 +2,19 @@
 
 [no_program]
 kind = "error"
-text = "bigjson: there is no program for this system ({system})."
+text = "bigjson: there is no program for this system ({system})"
 
 [supported]
 kind = "error"
-text = "Supported: {systems}."
+text = "Supported: {systems}"
 
 [install_again]
 kind = "error"
-text = "If yours is one of them, install again without --omit=optional."
+text = "If yours is one of them, install again without --omit=optional"
 
 [report_it]
 kind = "error"
-text = "If it is not, please report it at {link}"
+text = "If it is not, report it at {link}"
 
 [cannot_start]
 kind = "error"

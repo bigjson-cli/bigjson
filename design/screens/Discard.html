@@ -244,7 +244,7 @@
         <div class="query" id="query-box">
           <div class="query-field">
             <div class="query-mirror" id="query-mirror" aria-hidden="true" style="transform: translateX(0px);"></div>
-            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, e.g. level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
+            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
           </div>
           <span class="summary" id="filter-summary"></span>
           <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden></button>
@@ -263,46 +263,46 @@
     <div class="suggest" id="suggest">
       <span class="label">Suggested</span>
       <div class="chips" id="chips">
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "debug"</span>
 <span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(user.id)</span>
 <span class="est">≈1.4%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">latency_ms is string</span>
 <span class="est">≈0.3%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">not (user.email is email)</span>
 <span class="est">≈0.4%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">latency_ms &gt; 897</span>
 <span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">user.email == ""</span>
 <span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">$bytes &gt; 748</span>
 <span class="est">≈0.9%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "error"</span>
 <span class="est">≈3.8%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(trace_id)</span>
 <span class="est">≈17.2%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">bytes &gt; 8361</span>
 <span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">user.plan == null</span>
 <span class="est">≈8.5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "warn"</span>
 <span class="est">≈5.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(items)</span>
 <span class="est">≈89.7%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">len(tags) == 0</span>
 <span class="est">≈21.9%</span></button>
 <button class="chip more" type="button">More…</button></div>
@@ -317,11 +317,11 @@
 <svg class="i"><use href="#i-collapse"></use></svg></button>
       <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all">
 <svg class="i"><use href="#i-expand"></use></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="How deep records open">
+      <div class="seg stepper" id="depth" role="group" aria-label="Expand levels">
         <button data-depth="1" aria-pressed="false">1</button><button data-depth="2" aria-pressed="true">2</button><button data-depth="3" aria-pressed="false">3</button><button data-depth="all" aria-pressed="false">All</button>
       </div>
       <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">Colours</button>
+      <button class="toggle" id="toggle-colours" aria-pressed="true">Colors</button>
       <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
     </div>
     <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 9;">
@@ -537,7 +537,7 @@
   <span class="st-group st-filter" id="st-filter" hidden></span>
   <span class="st-group going" hidden role="status"></span><span class="grow"></span>
   <span class="st-group">
-<button id="st-position" title="Go to a record">record 1 · 0%</button></span>
+<button id="st-position" title="Go to a record">Record 1 · 0%</button></span>
 </footer>
 
 <div class="drop-overlay" id="drop-overlay" hidden></div>
@@ -549,7 +549,7 @@
 <button class="icon-btn dialog-close" type="button" aria-label="Close" title="Close" data-focus="plain">
 <svg class="i"><use href="#i-close"></use></svg></button></header>
 <div class="dialog-body">
-<p id="dialog-says-1">This discards 3 pending changes to ⁨events-2026-12.jsonl⁩. The file on disk stays as it is.</p></div>
+<p id="dialog-says-1">This discards 3 pending changes to ⁨events-2026-12.jsonl⁩. The file on the disk stays as it is.</p></div>
 <footer>
 <button class="btn" type="button">Cancel</button>
 <button class="btn destructive" type="button">Discard all</button></footer></form></dialog>

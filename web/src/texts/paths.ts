@@ -3,8 +3,8 @@
 
 import { made, type Text } from '../text.ts';
 
-/** reason: entry {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl" */
-export const badEntry = (number: number): Text => made(`entry ${number} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"`);
+/** reason: item {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl" */
+export const badEntry = (number: number): Text => made(`item ${number} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"`);
 
 /** reason: it is larger than {limit:plain} MiB */
 export const listTooLarge = (limit: number): Text => made(`it is larger than ${limit} MiB`);
@@ -24,8 +24,8 @@ export const notAFile: Text = /* @__PURE__ */ made(`it is not a file`);
 /** error: {path} is not a folder */
 export const notAFolder = (path: string): Text => made(`${path} is not a folder`);
 
-/** error: Standard input is not a list of paths: {reason:system} */
-export const notAList = (reason: string): Text => made(`Standard input is not a list of paths: ${reason}`);
+/** error: The piped data is not a list of paths: {reason:system} */
+export const notAList = (reason: string): Text => made(`The piped data is not a list of paths: ${reason}`);
 
 /** error: {path} is not a manifest: {reason:system} */
 export const notAManifest = (path: string, reason: string): Text => made(`${path} is not a manifest: ${reason}`);

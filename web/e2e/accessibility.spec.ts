@@ -77,7 +77,7 @@ const stage = (page: Page, label: string): Locator =>
     .getByRole('treeitem')
     .filter({ has: page.locator('.label').getByText(label, { exact: true }) });
 const applied = (page: Page): Promise<void> =>
-  expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
 /** The field list knows the fields, and the strip its suggestions. */
 const profiled = (page: Page): Promise<void> => expect(page.locator('#chips .more')).toBeVisible();
 
@@ -943,7 +943,7 @@ const VIEWER: Action[] = [
   ],
   [
     '3',
-    'Colours and Wrap',
+    'Colors and Wrap',
     'Tab, Enter',
     async ({ page, use, press }) => {
       for (const [name, atFirst] of [
@@ -991,7 +991,7 @@ const VIEWER: Action[] = [
   ],
   [
     '4',
-    'Unfold, fold, and unfold a record fully',
+    'Expand, collapse, and expand a record fully',
     '→ ←, Shift →',
     async ({ page, press }) => {
       const inside = rows(page).filter({ hasText: /^\s*"level":/ });
@@ -1369,7 +1369,7 @@ test('everything has a key: files', async ({ page, run }, testInfo) => {
 const SESSIONS: Action[] = [
   [
     '15',
-    'Go on with a session',
+    'Continue with a session',
     'Tab, Enter',
     async ({ page, use }) => {
       await use(page.locator('#go-on').getByRole('button', { name: /^s1/ }));
@@ -1637,10 +1637,10 @@ const INDEXES: Action[] = [
       await answered(page, '/(\\w+\\W+){60}\\d{9}/');
       if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
       await press('Enter');
-      await expect(count(page)).toHaveText(/^counting… \d+%/);
+      await expect(count(page)).toHaveText(/^Counting… \d+%/);
       await tab(page.locator('#st-cancel'));
       await press('Enter');
-      await expect(count(page)).toHaveText(/^counting stopped at/);
+      await expect(count(page)).toHaveText(/^Counting stopped at/);
     },
   ],
 ];

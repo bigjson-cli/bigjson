@@ -244,7 +244,7 @@
         <div class="query" id="query-box" data-hover="1">
           <div class="query-field">
             <div class="query-mirror" id="query-mirror" aria-hidden="true" style="transform: translateX(0px);"></div>
-            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, e.g. level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
+            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
           </div>
           <span class="summary" id="filter-summary"></span>
           <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden></button>
@@ -263,46 +263,46 @@
     <div class="suggest" id="suggest">
       <span class="label">Suggested</span>
       <div class="chips" id="chips">
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "debug"</span>
 <span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(user.id)</span>
 <span class="est">≈1.4%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">latency_ms is string</span>
 <span class="est">≈0.3%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">not (user.email is email)</span>
 <span class="est">≈0.4%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">latency_ms &gt; 897</span>
 <span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">user.email == ""</span>
 <span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">$bytes &gt; 748</span>
 <span class="est">≈0.9%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "error"</span>
 <span class="est">≈3.8%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(trace_id)</span>
 <span class="est">≈17.2%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">bytes &gt; 8361</span>
 <span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">user.plan == null</span>
 <span class="est">≈8.5%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">level == "warn"</span>
 <span class="est">≈5.1%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">missing(items)</span>
 <span class="est">≈89.7%</span></button>
-<button class="chip" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <span class="text">len(tags) == 0</span>
 <span class="est">≈21.9%</span></button>
 <button class="chip more" type="button">More…</button></div>
@@ -317,11 +317,11 @@
 <svg class="i"><use href="#i-collapse"></use></svg></button>
       <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all">
 <svg class="i"><use href="#i-expand"></use></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="How deep records open">
+      <div class="seg stepper" id="depth" role="group" aria-label="Expand levels">
         <button data-depth="1" aria-pressed="false">1</button><button data-depth="2" aria-pressed="true">2</button><button data-depth="3" aria-pressed="false">3</button><button data-depth="all" aria-pressed="false">All</button>
       </div>
       <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">Colours</button>
+      <button class="toggle" id="toggle-colours" aria-pressed="true">Colors</button>
       <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
     </div>
     <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 9;">
@@ -526,7 +526,7 @@
   <span class="st-group st-filter" id="st-filter" hidden></span>
   <span class="st-group going" hidden role="status"></span><span class="grow"></span>
   <span class="st-group">
-<button id="st-position" title="Go to a record">record 1 · 0%</button></span>
+<button id="st-position" title="Go to a record">Record 1 · 0%</button></span>
 </footer>
 
 <div class="drop-overlay" id="drop-overlay" hidden></div>
@@ -534,124 +534,124 @@
 <div class="cheat">
 <section>
 <h3>Compare</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;" data-focus="plain">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;." data-focus="plain">
 <code>level == "error"</code>
 <span>equals</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>status != 200</code>
 <span>is not, or is missing</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>latency_ms &gt; 500</code>
 <span>also &gt;= &lt; &lt;=</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>ts &gt;= 2026-12-15</code>
 <span>dates need no quotes</span></button></section>
 <section>
 <h3>Text</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>msg contains "timed out"</code>
 <span>icontains ignores case</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>path startswith "/v1/orders"</code>
 <span>also endswith</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>msg matches /time(d)? ?out/i</code>
 <span>regular expression</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>"connection reset"</code>
 <span>anywhere in the record</span></button></section>
 <section>
 <h3>Sets</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>status in [500, 502, 503]</code>
 <span>one of these</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>service not in ["auth"]</code>
 <span>none of these</span></button></section>
 <section>
 <h3>Existence and types</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>missing(trace_id)</code>
 <span>also exists(…)</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>user.plan == null</code>
 <span>present, but null</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>latency_ms is string</code>
 <span>type of the value</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>type(tags) == "array"</code>
 <span>type as text</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>number(amount) &gt; 100</code>
 <span>a text as a number</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>json(payload).status == 500</code>
 <span>the JSON inside a text</span></button></section>
 <section>
 <h3>Formats</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>not (user.email is email)</code>
 <span>also uuid, date-time, url</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>trace_id is not uuid</code>
 <span>also ipv4, json, int</span></button></section>
 <section>
 <h3>Arrays</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>items[*].price &gt; 100</code>
-<span>any element</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<span>any item</span></button>
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>any(items, price &gt; 100 and qty &gt;= 2)</code>
-<span>one element, both</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<span>one item, both</span></button>
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>count(items, qty &gt; 1) &gt;= 2</code>
-<span>how many elements</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<span>how many items</span></button>
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>tags contains "beta"</code>
 <span>holds this value</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>len(tags) == 0</code>
 <span>length</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>any(items, owner == $record.user)</code>
 <span>the whole record</span></button></section>
 <section>
 <h3>Combine</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>level == "warn" or level == "error"</code>
 <span>either</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>not (level == "info")</code>
 <span>opposite</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>(status &gt;= 500 or latency_ms &gt; 5000) and service == "api"</code>
 <span>group</span></button></section>
 <section>
 <h3>Record info</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>$line &gt; 500000</code>
 <span>record number</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>$bytes &gt; 900</code>
 <span>size of the record</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>$valid == false</code>
-<span>broken lines</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<span>broken records</span></button>
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>$raw contains "retry"</code>
 <span>the raw text</span></button></section>
 <section>
 <h3>Calculate and names</h3>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>end_ms - start_ms &gt; 1000</code>
 <span>numbers, with spaces around the minus</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>sum(items, price * qty) &gt; 200</code>
 <span>a value of each item, added</span></button>
-<button class="example" type="button" title="Click to use, Shift-click to add with &quot;and&quot;">
+<button class="example" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
 <code>$key startswith "user_"</code>
-<span>the name, in an object</span></button></section></div></div>
+<span>the key, in an object</span></button></section></div></div>
 </div>
 </body>
 </html>
