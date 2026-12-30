@@ -438,7 +438,7 @@ function openFrame(
     if (sending === 0 && !isClosed) telling.delete(session);
     stop();
     // What the foot does not say is told as always.
-    if (notice !== null && (isDone || !isWanted() || place.refused)) toast(told(notice));
+    if (notice !== null && (isDone || !isWanted() || place.refused)) toast(notice);
     if (!isWanted()) return;
     if (isDone) {
       popover.close(false);
