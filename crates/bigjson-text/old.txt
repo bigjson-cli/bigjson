@@ -1,6 +1,4 @@
 copies.stdin_name
-demo.no_copies
-demo.reads_only_as
 dropping.connection_lost
 dropping.copy_note
 dropping.copy_stopped
