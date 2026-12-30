@@ -766,7 +766,7 @@ mod tests {
     fn a_link_is_not_waited_for_without_end() {
         let (sender, lines) = channel();
         sender
-            .send("Press Ctrl+C to stop bigjson.".to_owned())
+            .send("Press Ctrl+C to stop bigjson".to_owned())
             .unwrap();
         assert_eq!(next_link(&lines, SHORT), Err(RecvTimeoutError::Timeout));
         let link = "http://127.0.0.1:4191/?t=00";

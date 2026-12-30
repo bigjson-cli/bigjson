@@ -6,8 +6,8 @@ import { made, type Text } from '../text.ts';
 /** part: a link */
 export const aLink: Text = /* @__PURE__ */ made(`a link`);
 
-/** help: View, filter, edit and export very large JSON and JSONL files in the browser */
-export const about: Text = /* @__PURE__ */ made(`View, filter, edit and export very large JSON and JSONL files in the browser`);
+/** help: Open, filter, edit and export very large JSON and JSONL files in the browser */
+export const about: Text = /* @__PURE__ */ made(`Open, filter, edit and export very large JSON and JSONL files in the browser`);
 
 /** error: The address cannot be used: {error:system}. Choose another with --host or --port. */
 export const addressUnusable = (error: string): Text => made(`The address cannot be used: ${error}. Choose another with --host or --port.`);
@@ -15,8 +15,8 @@ export const addressUnusable = (error: string): Text => made(`The address cannot
 /** help: bigjson export writes records to a file or to standard output. See bigjson export --help. */
 export const afterHelp: Text = /* @__PURE__ */ made(`bigjson export writes records to a file or to standard output. See bigjson export --help.`);
 
-/** error: The cache cannot be emptied: {error:system} */
-export const cacheNotEmptied = (error: string): Text => made(`The cache cannot be emptied: ${error}`);
+/** error: bigjson cannot clear the index cache: {error:system} */
+export const cacheNotEmptied = (error: string): Text => made(`bigjson cannot clear the index cache: ${error}`);
 
 /** error: bigjson cannot start: {error:system} */
 export const cannotStart = (error: string): Text => made(`bigjson cannot start: ${error}`);
@@ -24,14 +24,14 @@ export const cannotStart = (error: string): Text => made(`bigjson cannot start: 
 /** help: Write the records of a file, or what a query makes of them, without the browser */
 export const exportAbout: Text = /* @__PURE__ */ made(`Write the records of a file, or what a query makes of them, without the browser`);
 
-/** error: Something went wrong inside bigjson, at {place:text}. */
-export const faultAt = (place: Text): Text => made(`Something went wrong inside bigjson, at ${place}.`);
+/** error: Something went wrong inside bigjson, at {place:text} */
+export const faultAt = (place: Text): Text => made(`Something went wrong inside bigjson, at ${place}`);
 
 /** reason: {path} is not a folder but a link or a file, so it is left as it is */
 export const folderLeftAsIs = (path: string): Text => made(`${path} is not a folder but a link or a file, so it is left as it is`);
 
-/** help: Empty the cache folder first */
-export const helpClearCache: Text = /* @__PURE__ */ made(`Empty the cache folder first`);
+/** help: Clear the index cache first */
+export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first`);
 
 /** help: Begin a table with the mark that Excel needs to read UTF-8 */
 export const helpExcel: Text = /* @__PURE__ */ made(`Begin a table with the mark that Excel needs to read UTF-8`);
@@ -51,11 +51,11 @@ export const helpFormat: Text = /* @__PURE__ */ made(`Write this format. Without
 /** help: Open the JSON and JSONL files in this folder. Can be given more than once */
 export const helpFromDir: Text = /* @__PURE__ */ made(`Open the JSON and JSONL files in this folder. Can be given more than once`);
 
-/** help: Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An entry can also be {{"path": "a.log", "as": "jsonl"}}. Can be given more than once */
-export const helpFromFile: Text = /* @__PURE__ */ made(`Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An entry can also be {"path": "a.log", "as": "jsonl"}. Can be given more than once`);
+/** help: Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An item can also be {{"path": "a.log", "as": "jsonl"}}. Can be given more than once */
+export const helpFromFile: Text = /* @__PURE__ */ made(`Open the files that this JSON file names: ["a.json", "logs/b.jsonl"]. Relative paths count from its folder. An item can also be {"path": "a.log", "as": "jsonl"}. Can be given more than once`);
 
-/** help: Read what is piped into bigjson. Data is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open */
-export const helpFromPipe: Text = /* @__PURE__ */ made(`Read what is piped into bigjson. Data is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open`);
+/** help: Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open */
+export const helpFromPipe: Text = /* @__PURE__ */ made(`Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open`);
 
 /** help: Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files */
 export const helpHost: Text = /* @__PURE__ */ made(`Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files`);
@@ -69,14 +69,14 @@ export const helpInputData: Text = /* @__PURE__ */ made(`JSON or JSONL to show`)
 /** help: A list of files to open, one path on each line */
 export const helpInputPaths: Text = /* @__PURE__ */ made(`A list of files to open, one path on each line`);
 
-/** help: The same with a zero byte after each path, as from `find -print0` */
-export const helpInputPaths0: Text = /* @__PURE__ */ made(`The same with a zero byte after each path, as from \`find -print0\``);
+/** help: The same with a zero byte after each path, as from find -print0 */
+export const helpInputPaths0: Text = /* @__PURE__ */ made(`The same with a zero byte after each path, as from find -print0`);
 
-/** help: Treat the file as this kind */
-export const helpKindOfFile: Text = /* @__PURE__ */ made(`Treat the file as this kind`);
+/** help: Read the file as this format */
+export const helpKindOfFile: Text = /* @__PURE__ */ made(`Read the file as this format`);
 
-/** help: Treat the given files as this kind */
-export const helpKindOfFiles: Text = /* @__PURE__ */ made(`Treat the given files as this kind`);
+/** help: Read the given files as this format */
+export const helpKindOfFiles: Text = /* @__PURE__ */ made(`Read the given files as this format`);
 
 /** help: What stands for a value that is not there: omit leaves it out, and any JSON is written in its place, such as null or '"-"' */
 export const helpMissing: Text = /* @__PURE__ */ made(`What stands for a value that is not there: omit leaves it out, and any JSON is written in its place, such as null or '"-"'`);
@@ -120,8 +120,8 @@ export const helpSessionDir: Text = /* @__PURE__ */ made(`Keep the sessions in t
 /** help: List the sessions and exit */
 export const helpSessions: Text = /* @__PURE__ */ made(`List the sessions and exit`);
 
-/** help: Log what the server does to the terminal, never the content of records */
-export const helpVerbose: Text = /* @__PURE__ */ made(`Log what the server does to the terminal, never the content of records`);
+/** help: Log to the terminal what bigjson does, never the content of records */
+export const helpVerbose: Text = /* @__PURE__ */ made(`Log to the terminal what bigjson does, never the content of records`);
 
 /** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
 export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
@@ -132,11 +132,11 @@ export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not
 /** error: Something went wrong inside bigjson. Try again. */
 export const insideFault: Text = /* @__PURE__ */ made(`Something went wrong inside bigjson. Try again.`);
 
-/** hint: a text that begins with - is joined to its option: {option}='…' */
+/** reason: a text that begins with - is joined to its option: {option}='…' */
 export const joinedToOption = (option: string): Text => made(`a text that begins with - is joined to its option: ${option}='…'`);
 
-/** warning: {path} is {kind:text}, so {effect:text}. */
-export const leftAlone = (effect: Text, kind: Text, path: string): Text => made(`${path} is ${kind}, so ${effect}.`);
+/** warning: {path} is {kind:text}, so {effect:text} */
+export const leftAlone = (effect: Text, kind: Text, path: string): Text => made(`${path} is ${kind}, so ${effect}`);
 
 /** reason: it is not text */
 export const messageNotText: Text = /* @__PURE__ */ made(`it is not text`);
@@ -144,10 +144,10 @@ export const messageNotText: Text = /* @__PURE__ */ made(`it is not text`);
 /** error: The message cannot be read: {reason:system} */
 export const messageUnreadable = (reason: string): Text => made(`The message cannot be read: ${reason}`);
 
-/** error: a value is required for '--missing <omit|JSON>' but none was supplied */
+/** reason: a value is required for '--missing <omit|JSON>' but none was supplied */
 export const missingNone: Text = /* @__PURE__ */ made(`a value is required for '--missing <omit|JSON>' but none was supplied`);
 
-/** error: give omit or JSON, such as null */
+/** reason: give omit or JSON, such as null */
 export const missingWants: Text = /* @__PURE__ */ made(`give omit or JSON, such as null`);
 
 /** status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all. */
@@ -168,8 +168,8 @@ export const noCurrentFolder = (error: string): Text => made(`The current folder
 /** part: nothing in it is used or deleted, and exports cannot be downloaded */
 export const noDownloads: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and exports cannot be downloaded`);
 
-/** error: None of the files can be opened. */
-export const noFileOpened: Text = /* @__PURE__ */ made(`None of the files can be opened.`);
+/** error: None of the files can be opened */
+export const noFileOpened: Text = /* @__PURE__ */ made(`None of the files can be opened`);
 
 /** error: No port from {first:plain} to {last:plain} is free. Choose another with --port. */
 export const noFreePort = (first: number, last: number): Text => made(`No port from ${first} to ${last} is free. Choose another with --port.`);
@@ -183,38 +183,38 @@ export const noPage: Text = /* @__PURE__ */ made(`This bigjson was built without
 /** error: The system gives no random numbers: {error:system} */
 export const noRandom = (error: string): Text => made(`The system gives no random numbers: ${error}`);
 
-/** error: Open the link that bigjson printed in the terminal. */
-export const noToken: Text = /* @__PURE__ */ made(`Open the link that bigjson printed in the terminal.`);
+/** error: Open the link that bigjson printed in the terminal */
+export const noToken: Text = /* @__PURE__ */ made(`Open the link that bigjson printed in the terminal`);
 
 /** part: not a folder */
 export const notAFolder: Text = /* @__PURE__ */ made(`not a folder`);
 
-/** part: --clear-cache does not empty it */
-export const notEmptied: Text = /* @__PURE__ */ made(`--clear-cache does not empty it`);
+/** part: --clear-cache does not clear it */
+export const notEmptied: Text = /* @__PURE__ */ made(`--clear-cache does not clear it`);
 
-/** error: This request does not come from the page of bigjson, so it is refused. */
-export const notFromPage: Text = /* @__PURE__ */ made(`This request does not come from the page of bigjson, so it is refused.`);
+/** error: This request does not come from the page of bigjson, so it is refused */
+export const notFromPage: Text = /* @__PURE__ */ made(`This request does not come from the page of bigjson, so it is refused`);
 
-/** error: This is not possible here. */
-export const notPossible: Text = /* @__PURE__ */ made(`This is not possible here.`);
+/** error: This is not possible here */
+export const notPossible: Text = /* @__PURE__ */ made(`This is not possible here`);
 
-/** error: This version of bigjson cannot do this yet. */
-export const notYet: Text = /* @__PURE__ */ made(`This version of bigjson cannot do this yet.`);
+/** error: This version of bigjson cannot do this yet */
+export const notYet: Text = /* @__PURE__ */ made(`This version of bigjson cannot do this yet`);
 
-/** error: There is nothing here. */
-export const nothingHere: Text = /* @__PURE__ */ made(`There is nothing here.`);
+/** error: There is nothing here */
+export const nothingHere: Text = /* @__PURE__ */ made(`There is nothing here`);
 
-/** error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe */
-export const nothingPiped: Text = /* @__PURE__ */ made(`Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson --from-pipe`);
+/** error: --from-pipe needs piped data, for example: kubectl logs web | bigjson --from-pipe */
+export const nothingPiped: Text = /* @__PURE__ */ made(`--from-pipe needs piped data, for example: kubectl logs web | bigjson --from-pipe`);
 
-/** error: Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…' */
-export const nothingPipedExport: Text = /* @__PURE__ */ made(`Nothing is piped into bigjson. For example: kubectl logs my-pod | bigjson export - --query '…'`);
+/** error: bigjson export - needs piped data, for example: kubectl logs web | bigjson export - --query '…' */
+export const nothingPipedExport: Text = /* @__PURE__ */ made(`bigjson export - needs piped data, for example: kubectl logs web | bigjson export - --query '…'`);
 
 /** hint: Open this link in your browser: {url} */
 export const openTheLink = (url: string): Text => made(`Open this link in your browser: ${url}`);
 
-/** warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted. */
-export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted.`);
+/** warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted */
+export const openToNetwork: Text = /* @__PURE__ */ made(`Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted`);
 
 /** help: Use this port */
 export const port: Text = /* @__PURE__ */ made(`Use this port`);
@@ -222,26 +222,26 @@ export const port: Text = /* @__PURE__ */ made(`Use this port`);
 /** error: Port {port:plain} is in use. Choose another with --port. */
 export const portInUse = (port: number): Text => made(`Port ${port} is in use. Choose another with --port.`);
 
-/** hint: Press Ctrl+C to stop bigjson. */
-export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson.`);
+/** hint: Press Ctrl+C to stop bigjson */
+export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson`);
 
 /** error: bigjson was started with --read-only, so nothing can be changed */
 export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
 
-/** reason: it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else. */
-export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged. If you delete it, bigjson makes a new one, and your sessions count as made by somebody else.`);
+/** reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else */
+export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else`);
 
 /** error: The secret for your sessions, {path}, cannot be used: {reason:system} */
 export const secretUnusable = (path: string, reason: string): Text => made(`The secret for your sessions, ${path}, cannot be used: ${reason}`);
 
-/** error: bigjson has stopped. */
-export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped.`);
+/** error: bigjson has stopped */
+export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);
 
 /** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
 export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
 
-/** reason: `keep` has too many ids */
-export const tooManyKeptIds: Text = /* @__PURE__ */ made(`\`keep\` has too many ids`);
+/** reason: "keep" has too many items */
+export const tooManyKeptIds: Text = /* @__PURE__ */ made(`"keep" has too many items`);
 
 /** part: an unknown place */
 export const unknownPlace: Text = /* @__PURE__ */ made(`an unknown place`);
