@@ -11,8 +11,14 @@ use crate::{Text, format};
 /// label: Record ≈{number:number}
 pub fn about(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record ≈{number}")) }
 
+/// part: clears the search and the filter
+pub static CLEARS_BOTH: Text = Text::fixed("clears the search and the filter");
+
 /// part: clears the filter
 pub static CLEARS_FILTER: Text = Text::fixed("clears the filter");
+
+/// part: clears the search
+pub static CLEARS_SEARCH: Text = Text::fixed("clears the search");
 
 /// empty: Click on a value in the record to filter by it
 pub static CLICK_VALUE: Text = Text::fixed("Click on a value in the record to filter by it");

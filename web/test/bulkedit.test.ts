@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // The menu `Bulk edit` and its four dialogs, on the demo server.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mountBulkEdit } from '../src/bulkedit.ts';
 import { RequestError } from '../src/client.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
@@ -138,7 +139,12 @@ it('the menu opens each of the four, after a search too', async () => {
 it('nothing opens where nothing may be edited', async () => {
   const of = await page({ isReadOnly: true });
   expect(() => menuEntry('Bulk edit')).toThrow();
+  mountBulkEdit(of.session).open('set');
   expect(of.dialog()).toBeNull();
+  // The same where it may be.
+  const other = await page();
+  mountBulkEdit(other.session).open('set');
+  expect(other.dialog()).not.toBeNull();
 });
 
 describe('each dialog sends its action', () => {

@@ -351,6 +351,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
       }));
       lists.setAttribute('aria-expanded', 'true');
       openMenu(lists, items, {
+        cls: 'has-menu zoom-lists',
         label: viewBar.zoomInto,
         onClose: () => lists.setAttribute('aria-expanded', 'false'),
       });

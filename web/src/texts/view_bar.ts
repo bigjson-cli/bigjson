@@ -88,6 +88,9 @@ export const search: Text = /* @__PURE__ */ made(`Search the records`);
 /** reader: Search the records */
 export const searchName: Text = /* @__PURE__ */ made(`Search the records`);
 
+/** notification: This search is too long */
+export const searchTooLong: Text = /* @__PURE__ */ made(`This search is too long`);
+
 /** action: Show all records */
 export const showAll: Text = /* @__PURE__ */ made(`Show all records`);
 

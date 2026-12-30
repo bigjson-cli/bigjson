@@ -397,6 +397,13 @@ it('a refusal that no popup shows is a toast, and the filter stays', async () =>
   expect(toasts()).toEqual([]);
 });
 
+it('a long reason of a refusal is cut', async () => {
+  const { session, backend } = await openBar({ samples: [thousand()] });
+  backend.reply = ({ op }) => (op === 'view.open' ? failure('filter', 'x'.repeat(5_000)) : undefined);
+  expect(await session.useCondition('n == 1', false)).toBe(false);
+  expect(toasts()).toEqual([`${'x'.repeat(300)}…`]);
+});
+
 it('who closes the popup calls a filter back that is on its way', async () => {
   const { session, backend, popup } = await openBar({ samples: [thousand()] });
   await filterBy(session, 'n < 3');

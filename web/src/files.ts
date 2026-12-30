@@ -355,7 +355,7 @@ export class TabPlace extends InScope implements Place {
 
   /** The same with what stands in the search field: what the next view shows. */
   get wanted(): Wanted {
-    return { ...this.applied, search: this.search };
+    return { ...this.applied, search: this.nextSearch };
   }
 
   get isDraft(): boolean {

@@ -7,8 +7,14 @@ import { made, type Text } from '../text.ts';
 /** label: Record ≈{number:number} */
 export const about = (number: number): Text => made(`Record ≈${formatCount(number)}`);
 
+/** part: clears the search and the filter */
+export const clearsBoth: Text = /* @__PURE__ */ made(`clears the search and the filter`);
+
 /** part: clears the filter */
 export const clearsFilter: Text = /* @__PURE__ */ made(`clears the filter`);
+
+/** part: clears the search */
+export const clearsSearch: Text = /* @__PURE__ */ made(`clears the search`);
 
 /** empty: Click on a value in the record to filter by it */
 export const clickValue: Text = /* @__PURE__ */ made(`Click on a value in the record to filter by it`);

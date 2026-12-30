@@ -199,8 +199,8 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
  */
 const EVENT_PATIENCE = 5_000;
 
-/** Whether the view of a place has the search of its field. Blanks alone are none. */
-const isSearchApplied = ({ search, applied }: TabPlace): boolean =>
+/** Whether the view of a place has the search that it can have: see `nextSearch`. Blanks alone are none. */
+const isSearchApplied = ({ nextSearch: search, applied }: TabPlace): boolean =>
   search === applied.search || (!search.trim() && !applied.search);
 
 /** The files of a session that are not open, for comparing. */
@@ -1358,7 +1358,7 @@ export class Session {
     // enough, only the whole file can tell: this comes many times in a second.
     const isReached = !place.wasReached && Number(place.path[0]) < bytes;
     if (indexed < 1 && !isReached) return;
-    const wanted = { ...place.waiting.wanted, search: place.search };
+    const wanted = { ...place.waiting.wanted, search: place.nextSearch };
     place.waiting = null;
     place.wasReached = true;
     void this.#open(place, wanted);
@@ -1528,7 +1528,7 @@ export class Session {
    */
   #nextOf(place: TabPlace): Wanted {
     const asked = place.opening ?? place.waiting;
-    return { ...(asked?.wanted ?? place.applied), search: place.search };
+    return { ...(asked?.wanted ?? place.applied), search: place.nextSearch };
   }
 
   #drop(place: TabPlace): void {
@@ -1597,7 +1597,7 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    const wanted = { ...(before?.wanted ?? place.applied), search: place.search };
+    const wanted = { ...(before?.wanted ?? place.applied), search: place.nextSearch };
     // Whatever is on its way in another file would bring back what was before.
     const old = new Set([before, ...[place, ...others].map(({ opening }) => opening)]);
     for (const other of others) {
@@ -1874,8 +1874,14 @@ export class Session {
     if (place.file.indexed === 1) this.#openReached(place.file, 0);
   }
 
-  #openFailed(place: TabPlace, { filter: text }: Wanted, error: RequestError): void {
+  #openFailed(place: TabPlace, wanted: Wanted, error: RequestError): void {
     const { code, message, span, link } = error;
+    const { filter: text, search } = wanted;
+    // The search is the first link: see `specOf`.
+    if (search.trim() && link === 0 && (code === 'filter' || code === 'regex')) {
+      this.#searchRefused(place, wanted);
+      return;
+    }
     if (code === 'not_open' && place.scope === this.#scope && this.#newsOf(place)) {
       // The next file has it, and the user nothing to hear of.
       this.#orphan = place.opening;
@@ -1925,6 +1931,30 @@ export class Session {
       }
       if (isOnScreen) this.emit('filter');
     });
+  }
+
+  /** The server has no search with this text. What came with it is applied with the one of before. */
+  #searchRefused(place: TabPlace, wanted: Wanted): void {
+    const { opening, filter } = place;
+    place.scope.refusedSearch = wanted.search;
+    place.opening = null;
+    this.#act(() => {
+      if (place.search === wanted.search) this.#tellSearch(place);
+      // It was applied, but cannot be opened again.
+      if (filter?.search === wanted.search) {
+        const { search: _, ...rest } = filter;
+        place.filter = filter.text ? rest : null;
+      }
+      const next = { ...wanted, search: place.nextSearch };
+      const isOpen = this.#isShown(place, next) ? Promise.resolve(true) : this.#open(place, next);
+      if (opening) opening.next = isOpen;
+      if (place === this.#place) this.emit('filter');
+    });
+  }
+
+  /** Says why the search in the field is not applied. */
+  #tellSearch(place: TabPlace): void {
+    if (place === this.#place && !place.canSearch(place.search)) this.tell(viewBar.searchTooLong);
   }
 
   /** A window or a search of a place has failed. */
@@ -2053,7 +2083,7 @@ export class Session {
     while (place.search === text) {
       const isOpen = place.pause?.isOpen ?? place.opening?.isOpen;
       // The same one again has ended already: to wait for it once more would never end.
-      if (!isOpen || isOpen === awaited) return isSearchApplied(place);
+      if (!isOpen || isOpen === awaited) return place.canSearch(text) && isSearchApplied(place);
       awaited = isOpen;
       await isOpen;
     }
@@ -2078,6 +2108,7 @@ export class Session {
   /** Applies the search of a place, with the filter that is there or on its way. */
   #search(place: TabPlace): void {
     const { pause, opening: before } = place;
+    this.#tellSearch(place);
     const wanted = this.#nextOf(place);
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;

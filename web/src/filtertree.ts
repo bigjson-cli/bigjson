@@ -808,10 +808,13 @@ class Tree implements FilterTree, Owner {
 
   /** A row for a field that was clicked. An `or` or a `not` at the top becomes a level of its own. */
   #addField(tree: Level, field: string): void {
-    const row = newRow(field);
-    this.#first = row;
     const isOwn = tree.not || (tree.join === 'or' && tree.nodes.length > 1);
-    const before = isOwn ? [tree] : tree.nodes.filter((node) => !isBlank(node));
+    // A row of this field that waits for its value is the one that the click asks for.
+    const waits = (node: Node): node is Row =>
+      'field' in node && node.field === field && hasRight(node.op) && node.right.length === 0;
+    const row = (isOwn ? undefined : tree.nodes.find(waits)) ?? newRow(field);
+    this.#first = row;
+    const before = isOwn ? [tree] : tree.nodes.filter((node) => !isBlank(node) && node !== row);
     void this.#popup.draft.setTree({ not: false, join: 'and', nodes: [...before, row] });
     this.changed();
   }
