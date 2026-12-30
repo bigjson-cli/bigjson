@@ -53,7 +53,7 @@ function painted(text: string, tokens: readonly Token[]): HTMLElement[] {
     if (at >= SHOWN_FILTER) break;
     // No word begins with a blank, so a blank here is one between two words.
     if (line[at] === ' ') {
-      parts.push(h('span', {}, data(' ')));
+      parts.push(h('span', {}, data(' '))); // not a text: the blank between two words of a filter
       at += 1;
     }
     const word = line.slice(at, at + end - start);
