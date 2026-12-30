@@ -5,7 +5,19 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** Size of a text in UTF-8 bytes. */
-export const utf8Length = (text: string): number => encoder.encode(text).length;
+export function utf8Length(text: string): number {
+  let length = text.length;
+  // Without a buffer: the demo measures each record of its large files.
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code < 0x80) continue;
+    // Half a character is written as one sign of three bytes. A whole pair has two letters and four bytes.
+    const isPair = (code & 0xfc00) === 0xd800 && (text.charCodeAt(at + 1) & 0xfc00) === 0xdc00;
+    length += code < 0x800 ? 1 : 2;
+    if (isPair) at += 1;
+  }
+  return length;
+}
 
 /** With `\ufffd` for each half of a surrogate pair, as the program reads a name. */
 export const wellFormed = (text: string): string => text.replace(/\p{Surrogate}/gu, '\ufffd');
