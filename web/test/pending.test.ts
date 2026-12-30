@@ -232,6 +232,8 @@ describe('what an undo has done is said', () => {
       new KeyboardEvent('keydown', { key, shiftKey, ctrlKey: true, bubbles: true, cancelable: true }),
     );
   const voice = () => $('pending').nextElementSibling as HTMLElement;
+  /** What was to be said is said: its timer began before this one, and is shorter. */
+  const said = () => new Promise((resolve) => setTimeout(resolve, 250));
 
   it('by a key and by a button, and that nothing is left', async () => {
     const one = await page();
@@ -253,19 +255,53 @@ describe('what an undo has done is said', () => {
     $('pending-redo').click();
     await until(() => voice().textContent === '', 'the start');
     await until(() => voice().textContent === 'Redo is done', 'the sentence');
-    // No other change is taken for a step.
-    voice().textContent = '';
+    // It is not true any more after another change.
     await change(one, set(one.id(2)));
+    expect(voice().textContent).toBe('');
+    await said();
     expect(voice().textContent).toBe('');
   });
 
-  it.each([false, true])('the last one of two that come at once, in turns: %s', async (inTurns) => {
+  it.each([false, true])('of steps that come fast what they lead to, in turns: %s', async (inTurns) => {
     const one = await page();
-    one.backend.inTurns = inTurns;
+    const { backend, session, file } = one;
+    backend.inTurns = inTurns;
+    /** All are sent before the first one is answered, also those for which there is nothing to do. */
+    const fast = async (keys: string) => {
+      backend.reply = ({ op }) => (op === 'change.undo' || op === 'change.redo' ? 'hold' : undefined);
+      const before = backend.sent.length;
+      for (const key of keys) press(key);
+      expect(backend.sent.length - before).toBe(keys.length);
+      backend.release();
+      await until(() => voice().textContent !== '', `a sentence after ${keys}`);
+      return [voice().textContent, file.pending.count];
+    };
     await change(one, set(one.id(0)), set(one.id(1)));
+    await until(() => file.pending.count === 2, 'the changes');
+    expect(await fast('zz')).toEqual(['Undo is done, nothing is pending', 0]);
+    expect(await fast('yyyy')).toEqual(['Redo is done', 2]);
+    expect(await fast('zzzzzz')).toEqual(['Undo is done, nothing is pending', 0]);
+    // The page does not know yet that there will be something to undo.
+    expect(await fast('yyyyyyzzzzz')).toEqual(['Undo is done, nothing is pending', 0]);
+    expect(await fast('yyzzzzyyyyy')).toEqual(['Redo is done', 2]);
+    expect(await fast('zyyy')).toEqual(['Redo is done', 2]);
+    // The first one is answered, and nothing was said of it yet when the second one is sent.
+    await said(); // so that the redo is over
     press('z');
+    await until(() => file.pending.count === 1, 'the first undo');
+    backend.reply = ({ op }) => (op === 'change.undo' ? 'hold' : undefined);
     press('z');
-    await until(() => voice().textContent !== '', 'the sentence');
+    await said();
+    expect(voice().textContent).toBe('');
+    backend.release();
+    await until(() => voice().textContent !== '', 'a sentence');
+    expect(voice().textContent).toBe('Undo is done, nothing is pending');
+    expect(await fast('yy')).toEqual(['Redo is done', 2]);
+    // A key that is held beyond the end does not take the sentence away.
+    await session.changes.undo();
+    expect(await fast('z')).toEqual(['Undo is done, nothing is pending', 0]);
+    press('z');
+    await said();
     expect(voice().textContent).toBe('Undo is done, nothing is pending');
   });
 
@@ -274,6 +310,7 @@ describe('what an undo has done is said', () => {
     const { backend, session } = one;
     const thenChange = async (json: string) => {
       await change(one, set(one.id(0), json));
+      await said();
       expect(voice().textContent).toBe('');
     };
     press('z');
@@ -290,25 +327,56 @@ describe('what an undo has done is said', () => {
     await until(() => session.notice === 'It broke', 'the refusal');
     backend.reply = () => undefined;
     await thenChange('12');
-    // Of the second one the page does not know yet that there is nothing to take back.
-    backend.inTurns = true;
-    for (let left = 3; left > 0; left -= 1) press('z');
-    await until(() => !isShown('pending'), 'no change');
-    voice().textContent = '';
-    await change(one, set(one.id(2)));
+    // Another tab was faster, and there was nothing left to take back.
+    backend.reply = ({ op }) => (op === 'change.undo' ? {} : undefined);
+    press('z');
+    await said();
     expect(voice().textContent).toBe('');
   });
 
   it('nothing is said of a file that is not on the screen any more', async () => {
     const one = await page({ samples: [lines(), lines('b.jsonl')] });
     const { backend, session, file } = one;
-    await change(one, set(one.id(0)));
+    const other = session.files[1] as FileTab;
+    await change(one, set(one.id(0)), set(one.id(1)));
     backend.reply = ({ op }) => (op === 'change.undo' ? 'hold' : undefined);
     press('z');
-    session.activate(session.files[1] as FileTab);
+    session.activate(other);
     backend.release();
-    await until(() => file.pending.count === 0, 'no change');
+    await until(() => file.pending.count === 1, 'the undo');
+    await said();
     expect(voice().textContent).toBe('');
+    // Nor does a sentence stay when another file comes.
+    session.activate(file);
+    press('z');
+    await until(() => voice().textContent !== '', 'the sentence');
+    session.activate(other);
+    expect(voice().textContent).toBe('');
+  });
+
+  it('the answer to a step of another file does not end that of this one', async () => {
+    const one = await page({ samples: [lines(), lines('b.jsonl')] });
+    const { backend, session, file } = one;
+    const other = session.files[1] as FileTab;
+    await change(one, set(one.id(0)));
+    session.activate(other);
+    await until(() => Boolean(other.place.windows), 'the other view');
+    await change(one, set(backend.server.file(other.info.id).root.record(0).id));
+    await until(() => other.pending.count === 1, 'its change');
+    session.activate(file);
+    backend.reply = ({ op }) => (op === 'change.undo' ? 'hold' : undefined);
+    press('z');
+    session.activate(other);
+    press('z');
+    const last = backend.requests('change.undo').at(-1)?.id;
+    backend.keepsBack = (message) => 're' in message && message.re === last;
+    backend.release();
+    await until(() => file.pending.count === 0, 'the undo of the first file');
+    await said();
+    expect(voice().textContent).toBe('');
+    backend.letIn();
+    await until(() => voice().textContent !== '', 'the sentence');
+    expect(voice().textContent).toBe('Undo is done, nothing is pending');
   });
 
   it('the line is said behind it, for whoever is on the records', async () => {
@@ -719,6 +787,10 @@ describe('Save', () => {
     await until(() => text('pending-text') === 'Writing a new copy… 0%', 'the start');
     const line = $('pending-progress');
     expect([line.hidden, line.style.width]).toEqual([false, '0%']);
+    // Another event does not put the same words there again: they would be said twice.
+    const words = $('pending-text').firstChild;
+    session.emit('changes');
+    expect($('pending-text').firstChild).toBe(words);
     // A reader hears the begin and the end, and not each percent.
     const live = () => $('pending-text').getAttribute('aria-live');
     expect([$('pending-text').getAttribute('role'), live()]).toEqual(['status', 'polite']);

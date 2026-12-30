@@ -286,8 +286,9 @@ export const writing = (share: number): Text => pending.writing(Math.floor(share
  * at the end.
  */
 export function sayProgress(element: Element, text: Text | '', isGoingOn: boolean): void {
+  if (element.textContent === text) return; // else it would be said again, or not at all
   element.setAttribute('aria-live', isGoingOn ? 'off' : 'polite');
-  if (element.textContent !== text) say(element, text);
+  say(element, text);
 }
 
 // ---------------------------------------------------------- before changes are lost

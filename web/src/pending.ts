@@ -30,6 +30,20 @@ export interface PendingActions {
   hasDraft(file: FileTab): boolean;
 }
 
+/** Milliseconds after the last answer to an undo or redo, in which its new state is there. */
+const MOMENT = 200;
+
+/** Undos and redos of a file of which nothing was said yet. */
+interface Steps {
+  readonly file: FileTab;
+  /** The state of the changes before them. */
+  readonly from: number;
+  /** So many are not answered. */
+  waiting: number;
+  /** The last one that the server has taken. */
+  made: 'undo' | 'redo' | null;
+}
+
 const NONE: readonly ChangeEntry[] = [];
 
 const shown = (text: string): Text => data(shownText(text, SHOWN));
@@ -160,32 +174,57 @@ export function mountPending(session: Session, actions: PendingActions): Pending
 
   // -------------------------------------------------------------- undo and redo
 
-  /** What a step has done is said here: the bar goes with the last change, and its number with it. */
+  /** What the steps have done is said here: the bar goes with the last change, and its number with it. */
   const voice = h('div.said', { role: 'status' });
-  /** The newest step, and the state of the changes to which it leads: each step makes one more. */
-  let newest: { file: FileTab; rev: number; kind: 'undo' | 'redo' } | null = null;
+  /** The state of which it speaks. */
+  let spoken: { file: FileTab; rev: number } | null = null;
+  /** Steps that come fast are one: only what they lead to is said. */
+  let steps: Steps | null = null;
+  let toSay: ReturnType<typeof setTimeout> | undefined;
 
   async function step(kind: 'undo' | 'redo'): Promise<void> {
     const file = session.active;
-    say(voice, ''); // the same sentence twice would be silent the second time
-    const canStep = file && (kind === 'undo' ? file.pending.undoable : file.pending.redoable);
-    // Of steps that come fast only what the last one did is said.
-    const before = newest?.file === file ? newest?.rev : undefined;
-    const own = canStep ? { file, rev: (before ?? file.pending.rev) + 1, kind } : null;
-    newest = own;
-    if (!(await session.changes[kind]()) && newest === own) newest = null;
+    if (!file) return;
+    const { undoable, redoable, rev } = file.pending;
+    let own = steps?.file === file ? steps : null;
+    // As long as a step is on its way, nobody knows here whether there will be one more to make.
+    if (!(kind === 'undo' ? undoable : redoable) && !own?.waiting) {
+      await session.changes[kind]();
+      return;
+    }
+    clearTimeout(toSay);
+    if (!own) {
+      own = { file, from: rev, waiting: 0, made: null };
+      steps = own;
+      say(voice, ''); // the same sentence twice would be silent the second time
+    }
+    own.waiting += 1;
+    const isTaken = await session.changes[kind]();
+    own.waiting -= 1;
+    if (isTaken) own.made = kind;
+    if (own.waiting > 0 || steps !== own) return;
+    // The state after the last one comes right behind its answer, or none does: there was no more to do.
+    toSay = setTimeout(sayStep, MOMENT);
   }
 
   function sayStep(): void {
-    if (!newest || newest.file.pending.rev < newest.rev) return;
-    const { file, kind } = newest;
-    newest = null;
-    // After an undo there is something to redo. If not, this is another change, and nothing was undone.
-    if (file !== session.active || (kind === 'undo' && !file.pending.redoable)) return;
-    const text = kind === 'undo' ? pending.undoDone : pending.redoDone;
-    say(voice, file.pending.count === 0 ? pending.noneLeft(text) : text);
+    if (!steps) return;
+    const { file, from, made } = steps;
+    steps = null;
+    const { rev, count } = file.pending;
+    if (file !== session.active || made === null || rev === from) return;
+    const text = made === 'undo' ? pending.undoDone : pending.redoDone;
+    say(voice, count === 0 ? pending.noneLeft(text) : text);
+    spoken = { file, rev };
     // Whoever is on a line hears what has become of it.
     if (document.activeElement === $('viewport')) session.view.sayCurrent?.();
+  }
+
+  /** What was said is not true any more after another change, or of another file. */
+  function forgetSpoken(): void {
+    if (!spoken || (spoken.file === session.active && spoken.file.pending.rev === spoken.rev)) return;
+    spoken = null;
+    say(voice, '');
   }
 
   // ------------------------------------------------------------------- the bar
@@ -443,7 +482,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   };
 
   const show = () => {
-    sayStep();
+    forgetSpoken();
     showBar();
     showDrawer();
   };
