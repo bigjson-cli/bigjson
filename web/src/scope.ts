@@ -19,6 +19,8 @@ export class Scope {
   filter: ScopeFilter | null = null;
   /** The draft of the filter popup. */
   filterDraft: FilterDraft | null = null;
+  /** Why the server has not read the draft with this text. */
+  unread: { readonly text: string; readonly message: string } | null = null;
   /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
   known: { readonly filter: string; readonly words: string } | null = null;
   /** What was typed for a filter, applied or not. */
@@ -41,7 +43,7 @@ export class Scope {
     const { pause } = this;
     clearTimeout(pause?.timer);
     Object.assign(this, { search: '', pause: null, filter: null, filterDraft: null });
-    Object.assign(this, { known: null, draft: '', refused: null });
+    Object.assign(this, { unread: null, known: null, draft: '', refused: null });
     pause?.end(false);
   }
 }
@@ -80,6 +82,13 @@ export class InScope {
   }
   set filterDraft(draft: FilterDraft | null) {
     this.scope.filterDraft = draft;
+  }
+
+  get unread(): Scope['unread'] {
+    return this.scope.unread;
+  }
+  set unread(why: Scope['unread']) {
+    this.scope.unread = why;
   }
 
   get known(): Scope['known'] {

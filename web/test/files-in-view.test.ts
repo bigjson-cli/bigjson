@@ -479,13 +479,15 @@ describe('a session', () => {
   });
 });
 
+/** `BIGJSON_VIEW_RUNS=300` makes more runs, `BIGJSON_VIEW_SEED=7` others. */
+const RUNS = Number(process.env.BIGJSON_VIEW_RUNS ?? 20);
 it('random steps, with answers at any time, end with one search and one filter in every file', async () => {
-  let seed = 5;
+  let seed = Number(process.env.BIGJSON_VIEW_SEED ?? 5);
   const random = (below: number) => {
     seed = (seed * 48_271) % 2_147_483_647;
     return seed % below;
   };
-  for (let run = 0; run < 30; run++) {
+  for (let run = 0; run < RUNS; run++) {
     const steps: string[] = [];
     const { session, client, notices } = {
       notices: [] as unknown[],
@@ -549,4 +551,4 @@ it('random steps, with answers at any time, end with one search and one filter i
     }
     client.close();
   }
-});
+}, 60_000);

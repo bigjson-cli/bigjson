@@ -22,6 +22,7 @@ fn files_in(folder: &Path, hooks: Hooks) -> Files {
     let access = Access::new(&[], &folders).expect("no roots");
     let hooks = Hooks {
         no_watcher: true,
+        save_is_tried: Some(true),
         ..hooks
     };
     Files::new(folders, access, false, Work::new(), hooks)

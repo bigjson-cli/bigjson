@@ -10,7 +10,8 @@ import { closePages, openPage } from './panels-page.ts';
 export interface FakeDraft {
   state: FilterDraft['state'];
   add: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
-  setText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
+  replace: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
+  tree: FilterDraft['tree'];
 }
 
 export const WRONG: FilterDraft['state'] = { is: 'wrong', message: 'x', start: 0, end: 1, box: null };
@@ -18,7 +19,8 @@ export const WRONG: FilterDraft['state'] = { is: 'wrong', message: 'x', start: 0
 export const fakeDraft = (): FakeDraft => ({
   state: { is: 'empty' },
   add: vi.fn(async () => {}),
-  setText: vi.fn(async () => {}),
+  replace: vi.fn(async () => {}),
+  tree: { not: false, join: 'and', nodes: [] },
 });
 
 export async function openLists(
