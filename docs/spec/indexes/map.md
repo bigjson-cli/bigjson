@@ -7,7 +7,7 @@ index of the records | "Where each record starts"; made by itself when a file is
 index of a field | the values of one field; made only when it is asked for, and kept in a session
 drawer "Indexes" | the key I, or `Indexes…` in the menu of a file row; the parts "Records" and "Fields", the input "Field to index" and `Rebuild all…`
 field card | `Index this field`, "Indexed" or "Indexing {percent:plain}%", only in a session
-status bar | "indexing {percent:plain}%", "indexed" or "indexing"; "· index" and the offer "Index {field}" after a filter
+status bar | "indexing {percent:plain}%", "indexed" or "indexing", with several files in view for all of them together; "· index" and the offer "Index {field}" after a filter
 file row | "indexing {percent:plain}%" or "indexing {path} {percent:plain}%", with a bar
 command line | --no-cache, --clear-cache
 
@@ -392,7 +392,7 @@ R-14 | an index on a field also serves what is in it; the offer names no field t
 R-15 | the answer of index.create, index.stop and index.delete is empty; index.updated follows it, to the tab that asked and the tabs that show the container | fn session::indexes::answer_and_tell; files::indexes::Files::send_indexes | at T-1; T-2; T-3; T-4; T-5
 R-16 | a refused request from the input puts the path back into the input, and the page shows the message; bad_request is not shown | fn indexpanel#mountIndexes | at T-1
 R-17 | without a session, the page opens the dialog of `Save as session…` and indexes when the session is there; a click or a key outside of the dialog, or another file or list, drops what was asked | fn indexpanel#mountIndexes | at T-1
-R-18 | the card of a field says nothing of indexes and offers none without a session, in a container that can have no index, for "." and for a path that begins with a position | fn indexpanel#indexEntry | at T-1; T-2; T-3
+R-18 | the card of a field says nothing of indexes and offers none with several files in view, without a session, in a container that can have no index, for "." and for a path that begins with a position | fn indexpanel#indexEntry | at T-1; T-2; T-3
 R-19 | the offer in the status bar comes after a finished count that took more than 1 second, once for each filter; without a session too | fn statusbar#mountStatusBar | at T-1
 R-20 | the fields of a container are built in one pass over the file, which reads only the chunks that an index does not have | fn files::indexes::Files::begin_to_build; core::fields::build::Build::do_chunk | at T-1; T-7
 R-21 | at most 2 builds run at once; the others wait and are shown as building; a ready index that only follows its file needs no turn | fn files::indexes::Files::begin_to_build; files::indexes::follow | at T-1; T-2; T-3; T-7
@@ -434,6 +434,10 @@ R-56 | a build on a full disk fails with "There is not enough space for the inde
 R-57 | with pending changes a filter goes on reading the indexes, which are of the file on the disk; records that were changed, added or deleted are looked at one by one as they are now | fn core::pass::chunk::Job::whole
 R-58 | chunks that an index on a field has lost are built again, once until the file is opened or read again or a session is made: after a filter has met damage in them, or when the file has grown after somebody deleted the data file, which is then made again; a field that is building meanwhile is ready only with them | fn files::indexes::Files::look_for_lost_chunks; files::indexes::Files::has_lost_chunks; files::indexes::File::want_indexes; core::fields::part::Part::append | at T-9; T-10; T-11
 R-59 | on Windows, an index file that another program has open is replaced or deleted as soon as that program lets it go, tried for up to 1 second; when the session is left, all files have that second together | fn core::saved::patiently_while; core::saved::is_held; core::saved::with_one_patience; files::switch::Files::leave | at T-7
+R-60 | with several files in view the drawer and the offer in the status bar are about the file of the first row; when another file gets the first row, the drawer shows that one, closes its menu and its dialog, and empties the input | fn session#Session.standAt; indexpanel#keyOf; indexpanel#mountIndexes; statusbar#mountStatusBar | at T-1; T-2; T-3; T-4; T-5; T-6; A-1; A-2
+R-61 | `Indexes…` in the menu of a file row puts this file alone in view, as a whole and not a list inside of it | fn sidebar#mountFiles; session#Session.activate | at A-1
+R-62 | with several files in view the status bar says "indexing {percent:plain}%", at most 99, by the bytes of all of them, and "indexed" when each is indexed to its end | fn statusbar#mountStatusBar | at T-15; T-17
+R-63 | the count of a file for the list of files reads its indexes of fields as the filter of a view does, and also asks for a look at damage when it is done | fn session::tally::One::open; session::tally::One::counted | at T-11
 
 ## effects
 E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}." with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14
