@@ -194,7 +194,9 @@ fn written(play: &Play, fault: Option<Save>) -> Checked {
         saved.lines.is_some() == is_lines,
         "the lines are counted on the way: there are none"
     );
-    if let Some(counted) = saved.lines {
+    let begins = first_record_offset(&new).expect("it is text");
+    // When a line has become a byte-order mark, the count is not about the lines behind it.
+    if let Some(counted) = saved.lines.filter(|_| begins == first) {
         let bytes = Arc::new(new);
         let anew = Lines::new(Arc::clone(&bytes) as _, first, None);
         anew.index(&Cancel::new()).expect("the index is made");
