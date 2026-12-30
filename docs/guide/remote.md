@@ -20,7 +20,7 @@ Run bigjson on the server with `--no-open`, forward its port with SSH, and open 
 ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-With `-t`, bigjson on the server ends when the connection does, also when the network fails. Save often when you edit: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
+With `-t`, bigjson on the server ends when the connection does, also when the network fails. Save often when you edit: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start), or copy there a program that was built on a system like it. The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
 
 ```sh
 bigjson --no-open --port 4191 events.jsonl

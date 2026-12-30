@@ -4,6 +4,8 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
+While several files are shown, there is no editing: show one file to edit its records.
+
 ## Change one value
 
 Double-click a value, or move to its line and press Enter. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
@@ -41,7 +43,7 @@ Search or filter first: those are the records that change. Then the button **⋮
 
 The dialog names the search and the filter that choose the records.
 
-A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
+A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. **Add to pending changes** adds it, and is off until all of them are counted. Nothing is written to the file until you press **Save**. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
 
 A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so a bulk change that deletes leaves it: filter on `$valid == false` to find it.
 
@@ -81,7 +83,7 @@ What Save needs:
 - A folder that accepts a new file.
 - Linux or macOS. On Windows bigjson cannot save in place yet: use **Save as…**.
 
-A file that another program has changed is never written over. The same holds for a file that only grew, when you have changed its last record and that had no line end yet.
+A file that another program has changed in any other way than by adding lines at its end is never written over. The same holds for a file that only grew, when you have changed its last record and that had no line end yet.
 
 Save is off on Windows until somebody has run its tests there. Nothing of saving was run on macOS or Windows yet, also not **Save as…**.
 

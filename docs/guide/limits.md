@@ -33,7 +33,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Pending changes live in memory only, and are lost if bigjson is killed or crashes | Save often |
 | Save writes a whole new file beside the old one | Keep that much disk space free |
 | Access-control lists and extended attributes are not kept by Save. The owner of a file that belongs to somebody else is kept only for root | |
-| At most 100,000 pending changes and 1,000 bulk changes in a file, and 512 MiB of memory for those of all files | Save, or discard some |
+| At most 100,000 pending changes and 1,000 bulk changes in a file (a bulk change counts as one change), and 512 MiB of memory for those of all files | Save, or discard some |
 | A file with several hard links, in a folder that accepts no new file, or a copy of bigjson cannot be saved in place | **Save as…** |
 | On Windows bigjson cannot save in place yet | **Save as…** |
 | Save as is not possible after the file was changed in place by another program | Export the pending changes, then **Reload** |

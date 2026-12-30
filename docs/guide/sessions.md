@@ -74,7 +74,7 @@ A session that somebody else made, for example in a project that you got from ot
 
 An index keeps what bigjson would else read again from the file.
 
-**Where records start.** For a file of 1 MiB or more, a session keeps this index, so the file opens with exact record numbers at once. Without a session, bigjson keeps it only for a JSONL file of 256 MiB or more, in the *index cache* (up to 1 GiB, oldest first). `--no-cache` neither reads nor writes the index cache, and `--clear-cache` clears it and deletes the copies of dropped files. Neither touches a session.
+**Where records start.** For a file of 1 MiB or more, a session keeps this index, so the file opens with exact record numbers at once. Without a session, bigjson keeps it only for a JSONL file of 256 MiB or more, in the *index cache* (up to 1 GiB, oldest first). `--no-cache` neither reads nor writes the index cache, and `--clear-cache` clears it and deletes the copies of dropped files and of piped data, and old downloads. Neither touches a session.
 
 ```sh
 bigjson --no-cache events.jsonl

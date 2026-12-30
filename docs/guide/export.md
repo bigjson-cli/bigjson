@@ -29,9 +29,11 @@ The dialog **Export records**, or **Export matching records** with a search or a
 
 The dialog says how many records are left out: broken records, and records that a query did not finish.
 
+bigjson writes no `.xlsx` file: take CSV for a spreadsheet. An ending that it does not know, such as `.xlsx`, gives JSONL.
+
 ## On the command line
 
-`bigjson export` writes an export and ends. It starts no page. The progress and the last sentence go to the terminal (standard error), so that standard output holds only the export.
+`bigjson export` writes an export of one file and ends. It starts no page. The progress and the last sentence go to the terminal (standard error), so that standard output holds only the export.
 
 ```sh
 bigjson export events.jsonl --filter 'level == "error"' --out errors.jsonl
@@ -235,7 +237,7 @@ was the first.
 ### Tables
 
 - **CSV and TSV need columns**, so the query has to end in `{…}` with fixed names. An
-  object inside gives columns such as `who.id`; a list stands in its cell as JSON.
+  object that you write inside of it gives columns such as `who.id`; an object or a list that is taken from the record, as in `{who: r.user}`, stands in its cell as JSON.
 - **Without a query** the columns are the fields of the records. They come from a sample of
   the file, so a field that few records have can be missing; bigjson says when it has not
   seen every record. Name the columns in a query to be sure.

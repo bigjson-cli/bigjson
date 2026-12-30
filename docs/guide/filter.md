@@ -37,7 +37,7 @@ missing(trace_id)
 The popup shows one filter in two ways. A change in one shows in the other, and bigjson remembers which one you used last.
 
 - **Code** is a text field. Enter makes a new line, **Tidy up** lays the text out again, and it offers the completions of fields, operators and values as you type.
-- **Tree** has one line for each test: a field, a comparison and a value. The switch at the left of the value says whether the right side is a value or another field. **and** and **or** say how the lines of a level join, **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. Tree can show a filter only when its text has no error.
+- **Tree** has one line for each test: a field, a comparison and a value. It begins with one empty line: type or choose the field, choose the comparison, type the value. The switch at the left of the value, which says **value** or **field**, says whether the right side is a value or another field; click it to change. **and** and **or** at the head of a level say how its lines join; click the one you want. **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. Tree can show a filter only when its text has no error.
 
 In Tree you type the value without quotes: `error` becomes `"error"`. Numbers, `true`, `false`, `null` and dates are read as they look, and in a field that holds only text, `200` is a text.
 
@@ -116,6 +116,8 @@ Missing is not null: `missing(plan)` is true when there is no key `plan`, and `p
 | `"…"` | a text anywhere in the record | `"deadlock"` |
 | `/…/` | a regular expression anywhere in the record | `/pool\|deadlock/` |
 | `[*]` | some item passes | `items[*].price > 300` |
+
+`contains`, `startswith` and `endswith` mind the letter case; `icontains` does not.
 
 The types and formats after `is`: `string`, `number`, `integer`, `boolean`, `null`, `array`, `object`, `email`, `uuid`, `date-time`, `date`, `ipv4`, `url`, `json`, `int`, `numeric`, `empty`, `unique`.
 
