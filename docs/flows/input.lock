@@ -5,6 +5,9 @@ input-arriving.png constant CARD_DELAY_AGAIN 1e9d9553dc83593c
 input-arriving.png constant CARD_LEAVE 66744cee198a5e9e
 input-arriving.png constant CARD_VALUES 3e59d1dac05db017
 input-arriving.png constant FILES_WITHOUT_SEARCH 1799877a1adb521d
+input-arriving.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-arriving.png constant RECONNECT_TIME_MAX 24863013be3ce431
+input-arriving.png constant RELOADED_FOR b12868c24f0dd51a
 input-arriving.png constant SHOWN e5811f6513380417
 input-arriving.png function sidebar#closeFiles 88a9bfa91868e595
 input-arriving.png function sidebar#questionOf b9f2c1b118bfcdc6
@@ -22,6 +25,9 @@ input-close-arriving.png constant CARD_DELAY_AGAIN 1e9d9553dc83593c
 input-close-arriving.png constant CARD_LEAVE 66744cee198a5e9e
 input-close-arriving.png constant CARD_VALUES 3e59d1dac05db017
 input-close-arriving.png constant FILES_WITHOUT_SEARCH 1799877a1adb521d
+input-close-arriving.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-close-arriving.png constant RECONNECT_TIME_MAX 24863013be3ce431
+input-close-arriving.png constant RELOADED_FOR b12868c24f0dd51a
 input-close-arriving.png constant SHOWN e5811f6513380417
 input-close-arriving.png function sidebar#closeFiles 88a9bfa91868e595
 input-close-arriving.png function sidebar#questionOf b9f2c1b118bfcdc6
@@ -39,6 +45,9 @@ input-close-ended.jpg constant CARD_DELAY_AGAIN 1e9d9553dc83593c
 input-close-ended.jpg constant CARD_LEAVE 66744cee198a5e9e
 input-close-ended.jpg constant CARD_VALUES 3e59d1dac05db017
 input-close-ended.jpg constant FILES_WITHOUT_SEARCH 1799877a1adb521d
+input-close-ended.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-close-ended.jpg constant RECONNECT_TIME_MAX 24863013be3ce431
+input-close-ended.jpg constant RELOADED_FOR b12868c24f0dd51a
 input-close-ended.jpg constant SHOWN e5811f6513380417
 input-close-ended.jpg function sidebar#closeFiles 88a9bfa91868e595
 input-close-ended.jpg function sidebar#questionOf b9f2c1b118bfcdc6
@@ -56,6 +65,9 @@ input-ended.jpg constant CARD_DELAY_AGAIN 1e9d9553dc83593c
 input-ended.jpg constant CARD_LEAVE 66744cee198a5e9e
 input-ended.jpg constant CARD_VALUES 3e59d1dac05db017
 input-ended.jpg constant FILES_WITHOUT_SEARCH 1799877a1adb521d
+input-ended.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-ended.jpg constant RECONNECT_TIME_MAX 24863013be3ce431
+input-ended.jpg constant RELOADED_FOR b12868c24f0dd51a
 input-ended.jpg constant SHOWN e5811f6513380417
 input-ended.jpg function sidebar#closeFiles 88a9bfa91868e595
 input-ended.jpg function sidebar#questionOf b9f2c1b118bfcdc6
@@ -73,6 +85,9 @@ input-full-disk.jpg constant CARD_DELAY_AGAIN 1e9d9553dc83593c
 input-full-disk.jpg constant CARD_LEAVE 66744cee198a5e9e
 input-full-disk.jpg constant CARD_VALUES 3e59d1dac05db017
 input-full-disk.jpg constant FILES_WITHOUT_SEARCH 1799877a1adb521d
+input-full-disk.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-full-disk.jpg constant RECONNECT_TIME_MAX 24863013be3ce431
+input-full-disk.jpg constant RELOADED_FOR b12868c24f0dd51a
 input-full-disk.jpg constant SHOWN e5811f6513380417
 input-full-disk.jpg function sidebar#closeFiles 88a9bfa91868e595
 input-full-disk.jpg function sidebar#questionOf b9f2c1b118bfcdc6
@@ -88,7 +103,11 @@ input-gone.png constant COMPLETIONS 1799877a1adb521d
 input-gone.png constant DATE 87daf9eccf9a11fb
 input-gone.png constant KINDS c97b2a623a173931
 input-gone.png constant RECENT d48b04a8b720a7d3
+input-gone.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
+input-gone.png constant RECONNECT_TIME_MAX 24863013be3ce431
+input-gone.png constant RELOADED_FOR b12868c24f0dd51a
 input-gone.png function openfiles#showBrowser f56f7dae15ad998f
+input-gone.png text files.cannot_be_read 382a086e0b13815d
 input-gone.png text files.folder_silent 464d9c78bb460094
 input-gone.png text files.no_permission 9410fec813aa4c86
 input-gone.png text files.not_found 6d808319a4a0ea93

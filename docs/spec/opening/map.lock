@@ -1,5 +1,6 @@
 backend#upload f54a62b3dd9c4daf
 banner#startCommand a4979ba31d63a5f3
+browse::access::Access::new 9a9d3ba3340ddd8f
 browse::access::Access::real f581fea88596b999
 browse::access::Access::resolve 0bedaccd8ebc4485
 browse::access::Access::walk d65ac19bd0de100b
@@ -23,6 +24,8 @@ browse::upload::Upload::write 6b86908961fcb362
 browse::upload::copy_into 3372e63b6ed2ecd7
 browse::upload::last_part 63b5e5e021788ed8
 cli::Sources::from_arg_matches bc52df659fb26664
+client#ProtocolClient.#lost 231a29bf8ebba695
+client#ProtocolClient.#send e48c06b6e2a65daf
 core::doc::detect_kind 6fc7510d4bcb6d5c
 core::doc::stream::starts_with_a_line a26e85f7d4c9d5e6
 core::jsonl::Lines::new 28bd88ead14960e0
@@ -51,13 +54,17 @@ files::OwnCopy::state f126c82d30994535
 files::hub::Hub::remove_file 603562206b926114
 files::pending::File::may_be_dropped 5c8490d142c070f3
 files::restore::Files::forget c67c8a4e3ed460c0
+files::restore::Files::moves_to 172e3de46aa3961f
 files::restore::Files::open_one 69d5913c075d3640
 files::restore::Files::place_at 56bb6cfac6940869
 files::save_as::Files::leave_old_path 07e5386633a5ce5c
 files::save_as::Files::no_place_to_save 9a129d9150733e97
 files::switch::Files::switch_to 6745baf4d33f4324
+files::switch::Making::copy fe46e221a32baf84
 files::switch::Making::plan 4cc8fd1e995bfe76
 folders::Folders::clear_cache 28e4646ac01e467b
+folders::Folders::left_alone 583f59210666fd01
+folders::Folders::own_copies 2fb77c984755462d
 folders::Folders::remove_old 79dc7a834436d884
 folders::Folders::remove_old_copies 4405af2d6820ffa1
 lines#Builder.addBroken 11ac5730e463cf18
@@ -89,6 +96,7 @@ saveas#reloadFile 0f04fd4b47a7765a
 saved_sessions::locked::Locked::copies f46b48e9ac9a2100
 server::Running::stop_within 928e173629a412d4
 server::SpareHandles::take 1377cce7301aa971
+server::http::route f485d9b90e69e717
 server::in_short 2cada5744337dc7f
 server::open_all 0ba1a167613a7367
 server::open_input 04b4c860a07946f5
@@ -107,6 +115,8 @@ session::requests::Context::open a7ccb8f2f745399f
 session::requests::Context::reload fa944ad672e8909c
 session::saved::Current::remove_unnamed_copies 5d6448c67b0af78d
 session::saved::Current::take_out 250fcb50d11c54f5
+session::storage::Copies::clear 7ca1429e8c790b39
+session::storage::Copies::look 7498f17239cf2d25
 sidebar#closeFiles 0dce407b702d9f31
 sidebar#questionOf ea2ad34602e03005
 sources::Names::is_new 6ee5475ed70c389d
