@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -102,9 +102,17 @@ impl Program {
             assert!(Instant::now() < until, "the program does not end");
             std::thread::sleep(Duration::from_millis(5));
         };
+        // A program that it has started and left behind would hold them open.
         let rest = |lines: Option<Receiver<String>>| {
             let lines = lines.expect("it was not read to its end");
-            lines.iter().collect::<Vec<_>>().join("\n")
+            let mut all = Vec::new();
+            loop {
+                match lines.recv_timeout(PATIENCE) {
+                    Ok(line) => all.push(line),
+                    Err(RecvTimeoutError::Disconnected) => return all.join("\n"),
+                    Err(RecvTimeoutError::Timeout) => panic!("its output does not end: {all:?}"),
+                }
+            }
         };
         (code, rest(self.out.take()), rest(self.errors.take()))
     }
