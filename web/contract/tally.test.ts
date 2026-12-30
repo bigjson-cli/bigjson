@@ -83,6 +83,17 @@ describe('many files', () => {
     }
   });
 
+  on('tally')('a tally with a search is equal', async () => {
+    for (const [search, text] of [
+      ['ERROR', ''],
+      ['a', 'level == "info" or missing(level)'],
+    ] as const) {
+      const spec: ViewSpec = { mode: 'filter', text, within: [{ text: search, search: true }] };
+      const counts = await same(async (tab) => talliedOf(tab, await openAll(tab), spec));
+      expect(counts[0]?.matched).toBeGreaterThan(0);
+    }
+  });
+
   on('tally')('the refusals of a tally are equal', async () => {
     const refusals = await same(async (tab) => {
       const files = (await openAll(tab)).map((file) => ({ file }));

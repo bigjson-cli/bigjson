@@ -483,6 +483,25 @@ it('a tally waits for the index of a file', async () => {
   expect(lastOf(tab, 1)).toMatchObject({ matched: 640, checked: 640, done: true });
 });
 
+it('a tally counts what a search finds', async () => {
+  const samples = [
+    named('a.jsonl', fileOf(['{"n":1,"t":"Timed OUT"}', '{"n":2,"t":"fine"}', '{"n":3,"t":"a timed out"}'])),
+    named('b.jsonl', fileOf(['{"n":9,"t":"\\u0074imed out"}', '{"n":2,"t":"timed out"}'])),
+    anObject,
+  ];
+  const tab = open(new DemoServer({ samples }));
+  const files = [{ file: 1 }, { file: 2 }, { file: 3 }];
+  const within = [{ text: 'timed out', search: true }];
+  const matched = async (text: string) => {
+    newest = (await tab.ask('tally.open', { files, spec: { mode: 'filter', text, within } })).tally;
+    await doneOf(tab);
+    return [1, 2, 3].map((file) => lastOf(tab, file)?.matched);
+  };
+  // Alone it is a filter, too.
+  expect(await matched('')).toEqual([2, 2, 0]);
+  expect(await matched('n < 3')).toEqual([1, 1, 0]);
+});
+
 it('a tally of nothing', async () => {
   const tab = open(new DemoServer({ samples: [numbers('a.jsonl', 5)] }));
   await tally(tab, [], 'n > 0');

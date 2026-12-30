@@ -7,8 +7,8 @@
 - [x] 3. The tally follows its files: an edit, a save, a reload, a closed file
 - [x] 4. `profile.get` with `more`: one sample over all files
 - [x] 5. `export` with `more`: one file after the other, the columns of all
-- [ ] 6. A new file in `web/contract/`: the demo against the program, for what the program answers already
-- [ ] 7. The search in a tally, once `v3a` has it
+- [x] 6. A new file in `web/contract/`: the demo against the program, for what the program answers already
+- [x] 7. The search in a tally, once `v3a` has it
 
 ## Decisions
 
