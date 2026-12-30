@@ -800,6 +800,8 @@ export class Session {
     if (!next || next === this.#active || !this.#choice.files.includes(next.info.id)) return;
     // "Show in context" is about a line of this file, and its view comes with the answer.
     if (this.#place?.opening?.held) return;
+    // A key waits in one file only: the view on its way there is old, and that of the next is not.
+    if (this.#place?.pause) this.#search(this.#place);
     this.#act(() => {
       this.stopGoing();
       this.#active = next;
@@ -1021,6 +1023,8 @@ export class Session {
         if (active && next && !this.#choice.files.includes(active.info.id)) this.#activate(next);
         this.#showAny();
       }
+      // Another file of the list can be on the screen already, and nobody is shown anew.
+      if (this.#orphan && this.#place) this.#takeOver(this.#place);
     });
   }
 
@@ -1629,6 +1633,7 @@ export class Session {
   /** A newer search or filter ends what is on its way in the other files. `next`: its view. */
   #endNews(by: TabPlace, next: Promise<boolean>): void {
     if (by.scope !== this.#scope) return;
+    this.#orphan = null;
     for (const place of this.#roots) {
       const news = place === by ? null : this.#newsOf(place);
       if (!news) continue;
@@ -1656,6 +1661,7 @@ export class Session {
     const own = isBehind && this.#newsOf(place);
     const before = own || others.map((other) => this.#newsOf(other)).find(Boolean) || this.#orphan;
     if (!before && !isBehind) return false;
+    this.#orphan = null;
     if (before?.held) {
       // "Show in context" ends both. Its record is not in this file.
       place.search = '';
@@ -1694,11 +1700,10 @@ export class Session {
       place.opening = null;
       return Promise.resolve(false);
     }
-    if (place.scope === this.#scope) this.#orphan = null;
     const { held } = to;
-    // With the search of now, or without any, nothing is left to wait for. The view of another file
-    // in the list has only what is applied.
-    const pause = held || wanted.search === place.nextSearch ? place.pause : null;
+    // It has the search of now, or ends it: nothing is left to wait for. The view of another file
+    // in the list has only what is applied, and the key was not for it.
+    const pause = place === this.#place ? place.pause : null;
     if (pause) {
       clearTimeout(pause.timer);
       place.pause = null;
@@ -2200,8 +2205,9 @@ export class Session {
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
     const isShown = this.#isShown(place, wanted);
+    let isOpen: Promise<boolean> | null = null;
     if (isSeen && !isShown) {
-      const isOpen = this.#open(place, wanted, before ?? {});
+      isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
       this.#endNews(place, isOpen);
       if (place.pause !== pause) return;
@@ -2215,7 +2221,7 @@ export class Session {
     if (isShown) this.#endNews(place, Promise.resolve(true));
     clearTimeout(pause?.timer);
     place.pause = null;
-    pause?.end(isSearchApplied(place));
+    pause?.end(isOpen ?? isSearchApplied(place));
   }
 
   /** Puts an applied filter, or a query that was exported, into its history. */
