@@ -118,6 +118,29 @@ it('a query goes with its place', () => {
   expect(viewOf([after], after)).toEqual(view);
 });
 
+it('a search goes with its place, and only the applied one', () => {
+  const tab = file(1, 'one.json');
+  look(tab, []);
+  tab.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
+  tab.place.search = ' red and more';
+  const view = viewOf([tab], tab);
+  const anchor = { id: '7', line: 1, px: 2.5 };
+  expect(view.places).toEqual([{ file: '/one.json', container: [], search: ' red', fraction: 0.25, anchor }]);
+  const after = file(9, 'one.json');
+  after.restore(view.places, 2);
+  expect(after.place).toMatchObject({ search: ' red', filter: { text: '', search: ' red' }, draft: '' });
+  expect(viewOf([after], after)).toEqual(view);
+
+  // With a filter both are there. Without a search none is told.
+  after.place.filter = { text: 'a == 1', search: ' red', highlights: [], unindexed: [] };
+  expect(viewOf([after], after).places[0]).toMatchObject({ filter: 'a == 1', search: ' red' });
+  after.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
+  expect(viewOf([after], after).places[0]).not.toHaveProperty('search');
+  // Anybody can have written the state: blanks alone are none.
+  after.restore([{ file: '/one.json', container: [], search: '  ', fraction: 0.5 }], 2);
+  expect(after.place).toMatchObject({ search: '  ', filter: null });
+});
+
 it('what is saved has the tree', () => {
   const tab = file(1, 'one.json');
   look(tab, ['0'], '70');

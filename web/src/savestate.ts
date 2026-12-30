@@ -38,6 +38,7 @@ function saved(place: Place, file: string): SessionPlace {
   return {
     ...{ file, container: path },
     ...(filter?.text && { filter: filter.text }),
+    ...(filter?.search && { search: filter.search }),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
