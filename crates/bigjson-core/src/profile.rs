@@ -3,7 +3,7 @@
 //! suggestions" and "Object containers").
 //!
 //! The result is plain data. `cond` takes it for completions, and the server
-//! sends it to the UI. Inferred schemas come in phase 4.
+//! sends it to the UI. [`Shape::to_schema`] makes a schema from it.
 
 mod fields;
 #[cfg(test)]
@@ -13,6 +13,7 @@ mod members;
 mod now_tests;
 mod number;
 mod sample;
+mod shape;
 mod suggest;
 #[cfg(test)]
 mod usual_tests;
@@ -33,6 +34,8 @@ use crate::overlay::{Laid, Look, Mark, Now, Untouched};
 use crate::path::FieldPath;
 use crate::source::ReadAt;
 use crate::span::Span;
+
+pub use shape::{Inferred, Shape};
 
 /// What a sample of a container shows. Shares are between 0 and 1.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,6 +103,9 @@ pub struct Profile {
     pub suggestions: Vec<Suggestion>,
     /// Fields were left out: see "Limits" at [`fields`](Self::fields).
     pub partly: bool,
+    /// What a schema is made from: see [`Shape::to_schema`]. Of an object container, the
+    /// shape of the values of its members.
+    pub shape: Shape,
 }
 
 /// One field of the records.
@@ -498,6 +504,7 @@ fn taken(
     let mut suggestions = suggest::Suggestions::default();
     suggestions.records(tree.broken, sampled, sizes);
     let (partly, cut) = (tree.partly, tree.cut);
+    let shape = tree.shape(partly || cut, cancel)?;
     let fields = tree.into_fields(cancel, &mut suggestions)?;
     Ok(Profile {
         sampled,
@@ -507,6 +514,7 @@ fn taken(
         members,
         suggestions: suggestions.finish(sampled, cancel)?,
         partly: partly || cut,
+        shape,
     })
 }
 
