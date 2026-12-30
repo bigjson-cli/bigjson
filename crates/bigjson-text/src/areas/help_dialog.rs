@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// help: Accept a completion
 pub static ACCEPT_COMPLETION: Text = Text::fixed("Accept a completion");
 
-/// help: Add a condition with "and"
-pub static ADD_CONDITION_WITH_AND: Text = Text::fixed("Add a condition with \"and\"");
+/// help: Add a filter with "and"
+pub static ADD_CONDITION_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
 
 /// help: Add a filter with "and"
 pub static ADD_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
@@ -71,8 +71,8 @@ pub static GO_TO: Text = Text::fixed("Go to a record or percentage");
 /// title: Filter
 pub static GROUP_FILTER: Text = Text::fixed("Filter");
 
-/// title: Fold
-pub static GROUP_FOLD: Text = Text::fixed("Fold");
+/// title: Collapse and expand
+pub static GROUP_FOLD: Text = Text::fixed("Collapse and expand");
 
 /// title: General
 pub static GROUP_GENERAL: Text = Text::fixed("General");
@@ -80,8 +80,8 @@ pub static GROUP_GENERAL: Text = Text::fixed("General");
 /// title: Move
 pub static GROUP_MOVE: Text = Text::fixed("Move");
 
-/// help: Indexes of the container on screen
-pub static INDEXES: Text = Text::fixed("Indexes of the container on screen");
+/// help: Indexes of the list on screen
+pub static INDEXES: Text = Text::fixed("Indexes of the list on screen");
 
 /// help: Into the card of a field and back
 pub static INTO_CARD: Text = Text::fixed("Into the card of a field and back");
@@ -143,11 +143,11 @@ pub static THIS_LIST: Text = Text::fixed("This list");
 /// title: Keyboard shortcuts
 pub static TITLE: Text = Text::fixed("Keyboard shortcuts");
 
-/// help: The tree of stages
-pub static TREE_OF_STAGES: Text = Text::fixed("The tree of stages");
+/// help: All stages
+pub static TREE_OF_STAGES: Text = Text::fixed("All stages");
 
-/// help: Unfold, fold
-pub static UNFOLD_FOLD: Text = Text::fixed("Unfold, fold");
+/// help: Expand, collapse
+pub static UNFOLD_FOLD: Text = Text::fixed("Expand, collapse");
 
-/// help: Unfold a record fully
-pub static UNFOLD_RECORD: Text = Text::fixed("Unfold a record fully");
+/// help: Expand a record fully
+pub static UNFOLD_RECORD: Text = Text::fixed("Expand a record fully");

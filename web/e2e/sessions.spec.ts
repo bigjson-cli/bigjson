@@ -204,8 +204,8 @@ test('finds a file that has moved', async ({ page, run }, testInfo) => {
   renameSync(before, after);
 
   await page.goto((await run({ args: IN_SESSION })).url);
-  await expect(missing(page)).toContainText('not found');
-  await expect(page.locator('#empty')).toContainText('None of the files of this session could be opened');
+  await expect(missing(page)).toContainText('Not found');
+  await expect(page.locator('#empty')).toContainText('None of the files of this session can be opened');
   await missing(page).locator('.missing-open').click();
   await page.getByRole('menuitem', { name: 'Find it…' }).click();
   await page.getByRole('combobox', { name: pending.path }).fill(after);
@@ -259,7 +259,7 @@ test('opens nothing of a stranger', async ({ page, run }, testInfo) => {
   await page.goto((await run({ args: IN_SESSION, data: mine })).url);
   const banner = page.locator('.banner.held');
   await expect(banner).toContainText('This session was made by somebody else. 1 file was not opened.');
-  await expect(missing(page)).toContainText('not opened: somebody else made this session');
+  await expect(missing(page)).toContainText('Not opened: somebody else made this session');
   await expect(page.locator('#empty')).toBeVisible();
   await expect(page.locator('#viewport .row')).toHaveCount(0);
   await banner.getByRole('button', { name: 'Show them' }).click();
@@ -357,7 +357,7 @@ test('a second program is refused', async ({ page, run }, testInfo) => {
   const first = await run({ args: IN_SESSION, files: [path] });
   await openPage(page, first);
   await expect(run({ args: IN_SESSION })).rejects.toThrow(
-    /ended with 1 and no link:[\s\S]*The session work is open in another bigjson\./,
+    /ended with 1 and no link:[\s\S]*The session work is open in another bigjson/,
   );
   // The first one goes on.
   await filterBy(page, 'level == "error"');

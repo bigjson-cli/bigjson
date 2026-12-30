@@ -14,11 +14,11 @@ pub fn cannot_be_written(reason: impl Display) -> Text { Text::made(format!("The
 /// error: This is a fault of bigjson
 pub static FAULT: Text = Text::fixed("This is a fault of bigjson");
 
-/// error: This file is small: filters on it are fast without an index.
-pub static FILE_IS_SMALL: Text = Text::fixed("This file is small: filters on it are fast without an index.");
+/// error: This file is small: filters on it are fast without an index
+pub static FILE_IS_SMALL: Text = Text::fixed("This file is small: filters on it are fast without an index");
 
-/// error: This file is not in the session, so its indexes have no place there.
-pub static FILE_NOT_IN_SESSION: Text = Text::fixed("This file is not in the session, so its indexes have no place there.");
+/// error: This file is not in the session, so its indexes have no place there
+pub static FILE_NOT_IN_SESSION: Text = Text::fixed("This file is not in the session, so its indexes have no place there");
 
 /// reason: a link or a file is in the place of its folder
 pub static FOLDER_TAKEN: Text = Text::fixed("a link or a file is in the place of its folder");
@@ -32,14 +32,14 @@ pub fn no_room(max: impl Display, used: impl Display) -> Text { Text::made(forma
 /// error: There is not enough space for the index
 pub static NO_SPACE: Text = Text::fixed("There is not enough space for the index");
 
-/// error: `{field}` cannot be indexed as a field
-pub fn not_a_field(field: impl Display) -> Text { Text::made(format!("`{field}` cannot be indexed as a field")) }
+/// error: {field} cannot be indexed as a field
+pub fn not_a_field(field: impl Display) -> Text { Text::made(format!("{field} cannot be indexed as a field")) }
 
 /// error: The old indexes of this file cannot be deleted, so they are not built again
 pub static NOT_BUILT_AGAIN: Text = Text::fixed("The old indexes of this file cannot be deleted, so they are not built again");
 
-/// error: Indexes are kept in a session.
-pub static NOT_IN_A_SESSION: Text = Text::fixed("Indexes are kept in a session.");
+/// error: Indexes are kept in a session
+pub static NOT_IN_A_SESSION: Text = Text::fixed("Indexes are kept in a session");
 
 /// error: The old indexes of this file cannot be deleted
 pub static OLD_NOT_DELETED: Text = Text::fixed("The old indexes of this file cannot be deleted");
@@ -53,8 +53,8 @@ pub static SESSION_NOT_WRITTEN: Text = Text::fixed("What the session knows of th
 /// reason: the state of the indexed file was not saved yet
 pub static STATE_NOT_SAVED: Text = Text::fixed("the state of the indexed file was not saved yet");
 
-/// error: An index on `{field}` would take more than half as much space as the file
-pub fn too_large_for_file(field: impl Display) -> Text { Text::made(format!("An index on `{field}` would take more than half as much space as the file")) }
+/// error: An index on {field} would take more than half as much space as the file
+pub fn too_large_for_file(field: impl Display) -> Text { Text::made(format!("An index on {field} would take more than half as much space as the file")) }
 
 /// error: {max:plain} fields are indexed. Delete one to add another.
 pub fn too_many(max: u64) -> Text { Text::made(format!("{max} fields are indexed. Delete one to add another.")) }

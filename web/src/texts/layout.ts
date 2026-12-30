@@ -36,14 +36,14 @@ export const clearFilter: Text = /* @__PURE__ */ made(`Clear the filter`);
 /** action: Collapse all */
 export const collapseAll: Text = /* @__PURE__ */ made(`Collapse all`);
 
-/** action: Colours */
-export const colours: Text = /* @__PURE__ */ made(`Colours`);
+/** action: Colors */
+export const colours: Text = /* @__PURE__ */ made(`Colors`);
 
 /** reader: Completions */
 export const completions: Text = /* @__PURE__ */ made(`Completions`);
 
-/** reader: How deep records open */
-export const depth: Text = /* @__PURE__ */ made(`How deep records open`);
+/** reader: Expand levels */
+export const depth: Text = /* @__PURE__ */ made(`Expand levels`);
 
 /** status: JSON, JSONL, NDJSON · any size */
 export const dropFormats: Text = /* @__PURE__ */ made(`JSON, JSONL, NDJSON · any size`);
@@ -99,8 +99,8 @@ export const openFiles: Text = /* @__PURE__ */ made(`Open files`);
 /** action: Open files… */
 export const openFilesButton: Text = /* @__PURE__ */ made(`Open files…`);
 
-/** empty: or run: */
-export const orRun: Text = /* @__PURE__ */ made(`or run:`);
+/** empty: Or run: */
+export const orRun: Text = /* @__PURE__ */ made(`Or run:`);
 
 /** reader: Place in the file */
 export const placeInFile: Text = /* @__PURE__ */ made(`Place in the file`);

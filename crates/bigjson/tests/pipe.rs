@@ -406,7 +406,7 @@ fn a_terminal_is_no_pipe() {
         }
         let ended = child.wait_with_output().expect("it has ended");
         let said = String::from_utf8_lossy(&ended.stdout);
-        assert!(said.contains("Nothing is piped into bigjson."), "{said}");
+        assert!(said.contains("--from-pipe needs piped data"), "{said}");
         assert_eq!(ended.status.code(), Some(2), "{option}");
         assert!(!place.data().exists());
     }

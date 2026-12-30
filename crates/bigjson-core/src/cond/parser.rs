@@ -841,7 +841,7 @@ mod tests {
             ),
             (
                 "$recor.a",
-                "Unknown field \"$recor\". Use $line, $bytes, $valid, $raw, $key, $record, $index, $name",
+                "Unknown field \"$recor\". Use $line, $bytes, $valid, $raw, $key, $record, $index, $name.",
                 0,
                 6,
             ),

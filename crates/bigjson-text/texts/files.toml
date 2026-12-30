@@ -8,7 +8,7 @@ text = "No file at {path}"
 [no_permission]
 kind = "error"
 code = "no_permission"
-text = "You may not read {path}"
+text = "You are not allowed to read {path}"
 
 [is_folder]
 kind = "error"
@@ -33,7 +33,7 @@ text = "This list is no longer there"
 [too_large]
 kind = "error"
 code = "too_large"
-text = "This has {bytes:plain} bytes. The limit is {limit:plain} bytes."
+text = "This is too large: {bytes:bytes}. The limit is {limit:bytes}."
 
 [changed]
 kind = "error"
@@ -43,7 +43,7 @@ text = "The file changed since it was opened"
 [stopped]
 kind = "error"
 code = "cancelled"
-text = "This was cancelled"
+text = "The request was stopped"
 
 [cannot_be_read]
 kind = "error"
@@ -92,7 +92,7 @@ text = "Your settings cannot be read, so the defaults are used: {reason:system}"
 [setting_not_stored]
 kind = "error"
 code = "internal"
-text = "The setting could not be stored: {reason:text}"
+text = "The setting cannot be saved: {reason:text}"
 
 [setting_not_json]
 kind = "reason"
@@ -138,7 +138,7 @@ other = 'The system lets bigjson open no more files, so {count:plain} of them we
 [folder_silent]
 kind = "error"
 code = "read_failed"
-text = "The folder does not answer. The drive may be disconnected."
+text = "The folder does not answer. Is its disk still connected?"
 
 [a_folder]
 kind = "reason"

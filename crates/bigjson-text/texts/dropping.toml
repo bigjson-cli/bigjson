@@ -3,20 +3,20 @@
 [refused]
 kind = "error"
 where = "a copy that the server refused and said nothing of"
-text = "bigjson refused the copy (status {status:plain})."
+text = "bigjson refused the copy (status {status:plain})"
 
 [copy_stopped]
 kind = "error"
 code = "cancelled"
-text = "The copy was stopped."
+text = "The copy was stopped"
 
 [connection_lost]
 kind = "error"
-text = "The connection to bigjson was lost during the copy."
+text = "The connection to bigjson was lost during the copy"
 
 [locating]
 kind = "status"
-text = "Locating {name} on disk…"
+text = "Locating {name} on the disk…"
 
 [opening_dropped_file]
 kind = "title"
@@ -50,7 +50,7 @@ text = "Full path"
 
 [not_found]
 kind = "error"
-text = "Could not find this file. Browsers do not reveal where a dropped file lives."
+text = "This file cannot be found. Browsers do not reveal where a dropped file lives."
 
 [open_file]
 kind = "action"
@@ -62,7 +62,7 @@ text = "Open a copy (needs {size:bytes} free)"
 
 [copy_note]
 kind = "hint"
-text = "Changes go to the copy, not to your file."
+text = "Changes go to the copy, not to your file"
 
 [copying]
 kind = "status"
@@ -70,7 +70,7 @@ text = "Copying…"
 
 [several_fit]
 kind = "question"
-text = "Several files fit. Choose one:"
+text = "Several files fit. Which one is it?"
 
 [none_of_these]
 kind = "action"

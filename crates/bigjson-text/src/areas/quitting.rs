@@ -26,8 +26,8 @@ pub fn asked(lost: &Text, question: &Text) -> Text { Text::made(format!("{lost}.
 /// status: A change is being made
 pub static CHANGE_RUNS: Text = Text::fixed("A change is being made");
 
-/// part: piped data is still coming
-pub static DATA_STILL_COMES: Text = Text::fixed("piped data is still coming");
+/// part: piped data is still arriving
+pub static DATA_STILL_COMES: Text = Text::fixed("piped data is still arriving");
 
 /// warning: Press Ctrl+C again to end bigjson and lose all of it
 pub static END_AND_LOSE_ALL: Text = Text::fixed("Press Ctrl+C again to end bigjson and lose all of it");

@@ -2,55 +2,55 @@
 
 [stopped_at]
 kind = "status"
-text = "counting stopped at {share:percent0}"
+text = "Counting stopped at {share:percent0}"
 
 [counting]
 kind = "status"
-text = "counting… {percent:plain}%"
+text = "Counting… {percent:plain}%"
 
 [matches]
 kind = "status"
-text = "{count:number} match"
+text = "{count:match}"
 
 [counted_in]
-kind = "status"
+kind = "part"
 text = "counted in {elapsed:seconds}"
 
 [too_large]
 kind = "status"
-text = "{count:record} too large to test"
+text = "{count:record} untested"
 
 [unmarked]
 kind = "status"
-text = "Matches of the pattern are not marked"
+text = "Some matches are not marked"
 
 [indexing_percent]
-kind = "status"
+kind = "part"
 text = "indexing {percent:plain}%"
 
 [indexed]
-kind = "status"
+kind = "part"
 text = "indexed"
 
 [indexing]
-kind = "status"
+kind = "part"
 text = "indexing"
 
 [record_at]
 kind = "status"
-text = "record {number:number} · {share:percent}"
+text = "Record {number:number} · {share:percent}"
 
 [member_at]
 kind = "status"
-text = "member {number:number} · {share:percent}"
+text = "Key number {number:number} · {share:percent}"
 
 [record_about]
 kind = "status"
-text = "record ≈{number:number} · {share:percent}"
+text = "Record ≈{number:number} · {share:percent}"
 
 [member_about]
 kind = "status"
-text = "member ≈{number:number} · {share:percent}"
+text = "Key number ≈{number:number} · {share:percent}"
 
 [looking_for]
 kind = "status"
@@ -110,7 +110,7 @@ text = "{count:record}"
 
 [members]
 kind = "status"
-text = "{count:member}"
+text = "{count:key}"
 
 [session_elsewhere]
 kind = "notification"

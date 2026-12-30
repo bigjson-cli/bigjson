@@ -61,7 +61,7 @@ text = "This is the file that you are saving. Choose another name."
 kind = "error"
 code = "cannot_replace"
 where = "Save on Windows, until somebody has run its tests there"
-text = "Saving in place was never tried on Windows. Use Save as."
+text = "On Windows, bigjson cannot save in place yet. Use Save as."
 
 [copy_arriving]
 kind = "error"

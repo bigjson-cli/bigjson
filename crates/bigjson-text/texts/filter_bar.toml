@@ -15,7 +15,7 @@ text = "{message} (line {line:plain}, column {column:plain})"
 
 [placeholder]
 kind = "placeholder"
-text = 'Filter records, e.g. level == "error" and latency_ms > 500'
+text = 'Filter records, such as level == "error" and latency_ms > 500'
 
 [at_column]
 kind = "error"
@@ -24,7 +24,7 @@ text = "{message} (column {column:plain})"
 
 [applying]
 kind = "status"
-text = "applying…"
+text = "Applying…"
 
 [enter_to_apply]
 kind = "hint"
@@ -36,7 +36,7 @@ text = "Remove star"
 
 [star]
 kind = "reader"
-text = "Star"
+text = "Add star"
 
 [keep_at_top]
 kind = "hint"
@@ -44,7 +44,7 @@ text = "Keep at the top"
 
 [history_empty]
 kind = "empty"
-text = "Filters you use appear here."
+text = "Filters you use appear here"
 
 [clear_history]
 kind = "action"
@@ -57,7 +57,7 @@ text = "Recent filters"
 [click_to_use]
 kind = "hint"
 where = "tooltip of an example and of a suggestion"
-text = 'Click to use, Shift-click to add with "and"'
+text = 'Click to use it. Shift click to add it with "and".'
 
 [syntax]
 kind = "reader"
@@ -69,7 +69,7 @@ text = "{count:number} so far"
 
 [matches]
 kind = "status"
-text = "{count:number} match · {share:percent2}"
+text = "{count:match} · {share:percent2}"
 
 [compare]
 kind = "help"
@@ -161,15 +161,15 @@ text = "Arrays"
 
 [any_element]
 kind = "help"
-text = "any element"
+text = "any item"
 
 [one_element_both]
 kind = "help"
-text = "one element, both"
+text = "one item, both"
 
 [how_many_elements]
 kind = "help"
-text = "how many elements"
+text = "how many items"
 
 [holds_this_value]
 kind = "help"
@@ -209,7 +209,7 @@ text = "size of the record"
 
 [broken_lines]
 kind = "help"
-text = "broken lines"
+text = "broken records"
 
 [raw_text]
 kind = "help"
@@ -225,7 +225,7 @@ text = "numbers, with spaces around the minus"
 
 [name_in_object]
 kind = "help"
-text = "the name, in an object"
+text = "the key, in an object"
 
 [all_records]
 kind = "label"
@@ -269,11 +269,11 @@ text = " · Enter changes it, Esc leaves it"
 
 [not_applied_lost]
 kind = "error"
-text = "The filter was not applied: the connection to bigjson was lost."
+text = "The filter was not applied: the connection to bigjson was lost"
 
 [not_removed_lost]
 kind = "error"
-text = "The filter was not removed: the connection to bigjson was lost."
+text = "The filter was not removed: the connection to bigjson was lost"
 
 [not_applied_reopened]
 kind = "error"
