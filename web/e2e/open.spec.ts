@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
-import { expect, openPage, record, test } from './page.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
+import { expect, openPage, record, rows, test } from './page.ts';
 import { generate } from './program.ts';
 
 const LINES = '{"from":"a file of the test"}\n{"second":2}\n';
@@ -80,12 +81,14 @@ test('keeps the settings', async ({ page, run }, testInfo) => {
   await openPage(page, first);
   const theme = await page.locator('html').getAttribute('data-theme');
   const other = theme === 'dark' ? 'light' : 'dark';
-  const wrap = page.locator('#toggle-wrap');
-  const depth = page.locator('#depth button[data-depth="3"]');
+  const wrap = page.getByRole('menuitemcheckbox', { name: viewBar.wrapLines });
+  const depth = page.getByRole('menuitemradio', { name: '3' });
   await page.locator('#toggle-theme').click();
+  await page.locator('#view-menu').click();
   await wrap.click();
   await depth.click();
-  await expect(wrap).toHaveAttribute('aria-pressed', 'true');
+  await expect(wrap).toHaveAttribute('aria-checked', 'true');
+  await expect(depth).toHaveAttribute('aria-checked', 'true');
 
   const stored = join(testInfo.outputPath('run'), 'data', 'config', 'bigjson.json');
   await expect
@@ -98,8 +101,17 @@ test('keeps the settings', async ({ page, run }, testInfo) => {
   const response = await page.goto(second.url);
   expect(await response?.text()).toContain(`<html lang="en" data-theme="${other}">`);
   await expect(record(page, '1')).toBeVisible();
-  await expect(wrap).toHaveAttribute('aria-pressed', 'true');
-  await expect(depth).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#view-menu').click();
+  await expect(wrap).toHaveAttribute('aria-checked', 'true');
+  // Records open to that depth when they are opened. At the start none is.
+  await expect(depth).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await record(page, '1').locator('.gut .fold').click();
+  await expect(
+    rows(page)
+      .filter({ hasText: /^\s*"plan":/ })
+      .first(),
+  ).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', other);
 });
 

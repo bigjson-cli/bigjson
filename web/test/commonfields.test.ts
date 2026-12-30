@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CHOICE_REST, CommonFields } from '../src/commonfields.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
+import { TALLY_FILES_MAX } from '../src/limits.ts';
 import type { FileId, ProfileGetAnswer } from '../src/protocol/index.ts';
-import { TALLY_FILES_MAX } from '../src/tallies.ts';
 import { connect } from './connect.ts';
 
 const profileOf = (sampled: number): ProfileGetAnswer =>

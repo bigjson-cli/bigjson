@@ -155,7 +155,7 @@ export class DemoServer {
   readonly startedAt = Date.now();
   /** Those of the user. While a session is open, the histories are its own. */
   readonly prefs: Prefs = {
-    ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false, filterView: 'tree' },
+    ...{ theme: null, wrap: false, colours: true, depth: 2, filterView: 'tree' },
     history: [],
     queries: [],
   };

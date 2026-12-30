@@ -520,7 +520,7 @@ actor: system
 when: the page sends session.save: 2 seconds after the last change of what a used tab shows, at the latest 5 seconds after the first one, sooner for a new stage, at once when the tab is hidden, and before it opens, leaves or makes a session
 fn: session#Session.#planSave; session#Session.#sendView; session::saved::save; session::saved::keep_view; session::saved::Current::show
 g1 * no_session | a session is open | OpenSession.id | text sessions.none_open | fn session::saved::no_session
-w: state.view=<the file on the screen, the places, the stages>, in memory
+w: state.view=<the file on the screen, the files in view, their search and filter, the places, the stages>, in memory
 
 ### A-6 open
 actor: system
@@ -754,7 +754,8 @@ E-10 | a dropped file is being copied while another session is opened | the copy
 E-11 | another session is being opened, or an empty one made | the tab that asked for it shows "Opening {name}…" (sessions) | fn sessionspanel#mountSessions | at T-1; T-5
 E-12 | another tab says yes to a switch while a save of this tab runs | when the switch ends the save, this tab says "{file:apart} is no longer open. Check whether it was saved."; the tab that said yes, and one that had stopped its save itself, do not say it; a save that is giving its file the name comes to its end first, and is told as every save (file-changes) | fn files::hub::Hub::begin_switch; files::switch::Files::alone; session::tab::Tab::stop_steps; saveas#runSave; session#Session.#switch; changes#Changes.leaveSaves; changes#Changes.hasStopped | at T-1; T-5; T-7
 E-13 | bigjson is ended while a save of a tab runs | when the answer that the save was stopped still reaches the tab, it says "{file:apart} is no longer open. Check whether it was saved.", but not when it had stopped the save itself; when no answer reaches it, it says "The connection to bigjson was lost" (file-changes) | fn server::Running::stop_within; files::hub::Hub::stop; saveas#runSave; saveas#saveFailed | at T-9
-E-14 | a list is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter the list has none, the filter stays as a draft, and the page says "The stages of this file are too long for one filter. They are in Recent."; the session keeps the stages, and names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; savestate#saved | at T-5; T-6
+E-14 | the file on the screen, or a list inside of a file, is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter the list has none, the filter stays as a draft, and the page says "The stages of this file are too long for one filter. They are in Recent."; the session keeps the stages, and names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; savestate#saved | at T-5; T-6
+E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen are those of all files in view, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; savestate#wantedOf | at T-5; T-6
 
 ## fields
 SessionInfo.id | string | the name of the folder
@@ -794,13 +795,15 @@ MissingFile.name | string | the name for the user
 MissingFile.why | error code or held | why it is not open
 MissingFile.message | string | the sentence
 SessionView.active | string or null | the file on the screen
-SessionView.places | list of SessionPlace | the lists that were looked at, the newest first
+SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`
+SessionView.chosen | list of strings | the files in view
+SessionView.wanted | SessionWanted | search and filter of the files in view
 SessionPlace.query | string | the query of the last export of the list
 state.format | number | 1
 state.name | string | the name
 state.usedAt | number | when it was used last
 state.files | list | key, path or copy, kind, origin, held, indexed
-state.view | object | active, places
+state.view | object | active, places, chosen, wanted
 state.named | list | the names that lead to lists in documents
 state.history | list | filters with their stars
 state.queries | list | queries with their stars

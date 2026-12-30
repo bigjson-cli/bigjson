@@ -65,6 +65,7 @@ import type {
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
+import { Tallies } from './tallies.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
@@ -91,6 +92,8 @@ export type Topic =
   /** The search and the filter that are applied, what stands in their fields, the draft, a refusal, a fault of the pass. */
   | 'filter'
   | 'count'
+  /** How many records of each open file match. */
+  | 'counts'
   /** The filters or the queries that were used. */
   | 'history'
   /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
@@ -146,7 +149,7 @@ export interface DataView {
    */
   show(place: Place): void;
   /** Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. */
-  update(change: () => void, pin?: LineRef): void;
+  update(change: () => void, pin?: LineRef, lower?: number): void;
   goTo(target: GoTarget): void;
   /** Gives the focus to the rows. */
   focus(): void;
@@ -210,6 +213,8 @@ function belowStage(spec: ViewSpec | null, chain: readonly StageFilter[]): ViewS
 const missingOf = (saved: OpenSession | null): string =>
   JSON.stringify(saved?.missing.map(({ path }) => path) ?? []);
 
+/** What can make another count of a file. */
+const COUNTED_TOPICS: readonly Topic[] = ['filter', 'files', 'changes', 'index', 'connection'];
 /** What tells that something else may be on the screen. */
 const SCREEN_TOPICS: readonly Topic[] = ['frame', 'files', 'place', 'filter', 'stages'];
 
@@ -249,6 +254,8 @@ export class Session {
   readonly client: Client;
   readonly stages: Stages;
   readonly changes: Changes;
+  /** The matches of every open file, also of those that are not in view. */
+  readonly tallies: Tallies;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
   /** What narrows the records of the files in view. */
@@ -266,7 +273,6 @@ export class Session {
   #view = NO_VIEW;
   #going: { number: number } | null = null;
   #notice: string | null = null;
-  #isStripFolded = false;
   #filterView: FilterView = 'tree';
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
@@ -351,6 +357,18 @@ export class Session {
     this.client = client;
     this.stages = new Stages(this.#stageHost());
     this.changes = new Changes(this.#changeHost());
+    this.tallies = new Tallies({
+      open: async (files) => {
+        const spec = specOf(this.#narrows);
+        if (!spec) return null;
+        const fields = { files: files.map((file) => ({ file })), spec };
+        const answer = await client.request('tally.open', fields).catch(() => null);
+        return answer?.tally ?? null;
+      },
+      close: (tally) => void client.request('tally.close', { tally }).catch(nothing),
+      changed: () => this.emit('counts'),
+    });
+    client.on('tally.counts', (event) => this.tallies.told(event));
     this.#scope.onApplied = (by, before) => this.#leaveOld(by, before);
     this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
     client.on('files.updated', ({ files }) => {
@@ -582,9 +600,6 @@ export class Session {
   get canEdit(): boolean {
     return this.client.hello !== null && !this.readOnly;
   }
-  get isStripFolded(): boolean {
-    return this.#isStripFolded;
-  }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {
     return this.#filterView;
@@ -643,7 +658,6 @@ export class Session {
       if (prefs) {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
-        this.#isStripFolded = prefs.stripFolded;
         this.#filterView = prefs.filterView;
         this.#takeHistories(prefs);
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
@@ -686,9 +700,29 @@ export class Session {
     this.#topics.clear();
     if (told.size === 0) return;
     if (SCREEN_TOPICS.some((topic) => told.has(topic))) this.#noteScreen();
+    if (COUNTED_TOPICS.some((topic) => told.has(topic))) this.#countFiles();
     for (const { topics, run } of [...this.#listeners]) {
       if (topics.some((topic) => told.has(topic))) run();
     }
+  }
+
+  /** What narrows the files in view: applied, and not only typed. */
+  get #narrows(): Wanted {
+    const { search = '', text = '' } = this.#scope.filter ?? {};
+    // Until the way to the stage of a session is joined with it, the filter is only a part.
+    const isPart = this.#roots.some(({ joins }) => joins !== null);
+    return isPart ? NOTHING : { ...NOTHING, search, filter: text };
+  }
+
+  /** Asks how many records of each file match, where that is not known. */
+  #countFiles(): void {
+    if (this.client.state !== 'open') return;
+    const wanted = this.#narrows;
+    const files = this.#files.map(({ info, pending, readings }) => ({
+      ...{ id: info.id, isList: info.holds === 'list', rev: pending.rev },
+      reading: `${readings} ${info.kind} ${info.size}`,
+    }));
+    this.tallies.look(specOf(wanted) && keyOfWanted(wanted), files, this.#choice.files);
   }
 
   /** Shows a message: the topic `notice`. */
@@ -1723,16 +1757,31 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    this.#act(() => {
+    const follow = () => {
       if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
       if (isLeft && !this.draftOf(place).text) void this.draftOf(place).setText(below);
+    };
+    // The line with the filter goes, and the records move up on the screen: the held one is to stay.
+    let lower = 0;
+    const isSeen = isHeld && place === this.#place;
+    if (isSeen) {
+      const top = () => this.#view.elementOf(held)?.getBoundingClientRect().top ?? 0;
+      const was = top();
+      this.#act(() => {
+        follow();
+        this.emit('filter');
+      });
+      lower = was - top();
+    }
+    this.#act(() => {
+      if (!isSeen) follow();
       if (place !== this.#place) return;
       if (isHeld) {
         const change = () => {
           place.anchor = { id: held.id, line: 0, px: 0 };
           this.#view.show(place);
         };
-        this.#view.update(change, held);
+        this.#view.update(change, held, lower);
         this.#view.flash(held.id);
       } else {
         this.#view.show(place);
@@ -2557,6 +2606,7 @@ export class Session {
       this.emit('connection');
       if (client.state !== 'open') {
         this.#common.stop();
+        this.tallies.lost();
         this.#hasLostViews = true;
         this.#setGoing(null);
         return;
@@ -2671,12 +2721,6 @@ export class Session {
     document.documentElement.dataset.theme = theme;
     this.emit('look');
     this.#store({ key: 'theme', value: theme });
-  }
-
-  foldStrip(isFolded: boolean): void {
-    this.#isStripFolded = isFolded;
-    this.emit('look');
-    this.#store({ key: 'stripFolded', value: isFolded });
   }
 
   setFilterView(view: FilterView): void {

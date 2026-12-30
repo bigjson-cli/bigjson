@@ -18,11 +18,11 @@ import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
-// The bar of today asks about its own draft, and each question ends the one before. v8 takes it away.
-vi.mock('../src/filterbar.ts', async (original) => ({
-  ...(await original<object>()),
-  mountFilterBar: () => {},
-}));
+// The bar has the popup of the page, and not this one with its stand-ins.
+vi.mock('../src/searchbar.ts', async () => {
+  const { $, h } = await import('../src/dom.ts');
+  return { mountSearchBar: () => $('search-bar').append(h('i', { id: 'count-progress' })) };
+});
 
 afterEach(closePages);
 
@@ -572,9 +572,14 @@ it('closing keeps the draft', async () => {
   isKept();
   const [first, second] = session.files;
   session.activate(session.active === first ? (second as never) : (first as never));
-  // It is that of all files.
-  await until(() => !popup.isOpen, 'the popup to close');
-  expect(draft().text).toBe(text);
+  // It is that of all files, and a press on their list leaves it open.
+  $('files')
+    .querySelector('.file .open')
+    ?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(popup.isOpen).toBe(true);
+  await until(() => Boolean(session.place?.windows), 'the other file');
+  expect([popup.isOpen, draft().text, area().value]).toEqual([true, text, text]);
+  popup.close();
   session.activate(session.active === first ? (second as never) : (first as never));
   isKept();
   expect(lists.filter(({ isClosed }) => !isClosed)).toHaveLength(1);

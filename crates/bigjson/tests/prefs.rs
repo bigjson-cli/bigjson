@@ -34,7 +34,6 @@ fn defaults() -> Prefs {
         wrap: false,
         colours: true,
         depth: Some(2),
-        strip_folded: false,
         filter_view: FilterView::Tree,
         history: Vec::new(),
         queries: Vec::new(),
@@ -118,7 +117,6 @@ fn a_value_is_there_in_the_next_run() {
         PrefsSet::Wrap(true),
         PrefsSet::Colours(false),
         PrefsSet::Depth(None),
-        PrefsSet::StripFolded(true),
         PrefsSet::FilterView(FilterView::Code),
         PrefsSet::HistoryUse("a = 0".to_owned()),
     ] {
@@ -129,7 +127,6 @@ fn a_value_is_there_in_the_next_run() {
         wrap: true,
         colours: false,
         depth: None,
-        strip_folded: true,
         filter_view: FilterView::Code,
         history: filters(0..1, |_| false),
         queries: Vec::new(),
@@ -138,6 +135,24 @@ fn a_value_is_there_in_the_next_run() {
     assert_eq!(open(&config).prefs(), expected);
     // No temporary file is left.
     assert_eq!(fs::read_dir(&config).expect("the folder").count(), 1);
+}
+
+#[test]
+fn a_setting_that_is_gone_leaves_the_file() {
+    let folder = folder();
+    fs::write(
+        file(folder.path()),
+        r#"{"stripFolded": true, "wrap": true, "of a later version": 1}"#,
+    )
+    .expect("the settings");
+    let store = open(folder.path());
+    assert!(store.prefs().wrap);
+    assert_eq!(store.set(PrefsSet::Colours(false)), Ok(()));
+    let text = fs::read_to_string(file(folder.path())).expect("the settings");
+    assert!(!text.contains("stripFolded"), "{text}");
+    // What this program does not know stays.
+    assert!(text.contains("of a later version"), "{text}");
+    assert!(open(folder.path()).prefs().wrap);
 }
 
 #[test]
@@ -213,7 +228,6 @@ fn the_view_of_the_filter_is_a_setting() {
         assert_eq!(content(folder.path())["filterView"], text);
         let expected = Prefs {
             wrap: true,
-            strip_folded: true,
             filter_view: view,
             ..defaults()
         };

@@ -9,7 +9,18 @@ import type { Text } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as pending from '../src/texts/pending.ts';
 import { bar, connect, pendingIs, toast } from './edits.ts';
-import { count, dialog, expect, filterBy, matches, openPage, record, rows, test } from './page.ts';
+import {
+  applyFilter,
+  count,
+  dialog,
+  expect,
+  matches,
+  openBulkChange,
+  openPage,
+  record,
+  rows,
+  test,
+} from './page.ts';
 import { generate } from './program.ts';
 
 /** Only this file reads it, so no test that runs beside these waits for it. */
@@ -22,8 +33,7 @@ const counted = (page: Page, amount: number): Promise<void> =>
 
 /** Opens one of the four dialogs. */
 async function openBulk(page: Page, entry: Text, title: Text): Promise<Locator> {
-  await page.getByRole('button', { name: bulkEdit.bulkEdit }).click();
-  await page.getByRole('menuitem', { name: entry }).click();
+  await openBulkChange(page, entry);
   const box = dialog(page, title);
   await expect(box).toBeVisible();
   return box;
@@ -43,7 +53,7 @@ test('a million records', async ({ page, run }, testInfo) => {
   copyFileSync(original, path);
   try {
     await openPage(page, await run({ files: [path] }));
-    await filterBy(page, 'level == "error"');
+    await applyFilter(page, 'level == "error"');
     const found = await matches(page);
     expect(found).toBeGreaterThan(10_000);
     const box = await openBulk(page, bulkEdit.setField, bulkEdit.setTitle);
@@ -66,7 +76,7 @@ test('a million records', async ({ page, run }, testInfo) => {
     await page.keyboard.press('ControlOrMeta+y');
     await pendingIs(page, 1);
     await counted(page, 0);
-    await filterBy(page, 'level == "fatal"');
+    await applyFilter(page, 'level == "fatal"');
     await counted(page, found);
 
     await page.keyboard.press('ControlOrMeta+s');
@@ -118,7 +128,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
   );
   await openPage(page, program);
   await openPage(other, program);
-  await filterBy(other, 'level == "error"');
+  await applyFilter(other, 'level == "error"');
   const errors = await matches(other);
   const first = (await rows(other).first().locator('.num').textContent()) ?? '';
   const socket = await connect(other, program);
@@ -136,7 +146,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
   await expect(async () => {
     const id = ids[round];
     round += 1;
-    await filterBy(page, '');
+    await applyFilter(page, '');
     await expect(count(page)).toBeHidden();
     told = [];
     const isMade = new Promise<unknown>((resolve) => {
@@ -146,7 +156,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
         resolve(socket.got('change.add', { file: 1, change }));
       };
     });
-    await filterBy(page, `path matches /a.*(b|c).*z{2}${round}/ or level == "error"`);
+    await applyFilter(page, `path matches /a.*(b|c).*z{2}${round}/ or level == "error"`);
     await isMade;
     await counted(page, errors - round);
     await counted(other, errors - round);
@@ -172,7 +182,7 @@ test('the preview is what happens', async ({ page, run }, testInfo) => {
   ];
   writeFileSync(path, `${lines.join('\n')}\n`);
   await openPage(page, await run({ files: [path] }));
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   expect(await matches(page)).toBe(4);
   const samples = (box: Locator) => box.locator('.bulk-sample');
   const parts = (box: Locator, at: number) => samples(box).nth(at).locator('code').allTextContents();

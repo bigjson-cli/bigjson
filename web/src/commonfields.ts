@@ -1,8 +1,9 @@
 // The fields of all files in view (design of the simple view, section 7). The program samples the
 // files together: the page never adds up profiles, because a share of a share would not be right.
 // No DOM.
+
+import { TALLY_FILES_MAX } from './limits.ts';
 import type { FileId, ProfileGetAnswer } from './protocol/index.ts';
-import { TALLY_FILES_MAX } from './tallies.ts';
 
 /** ms without another click before the fields of a new choice are asked for. */
 export const CHOICE_REST = 200;

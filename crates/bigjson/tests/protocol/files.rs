@@ -35,11 +35,11 @@ fn hello() {
 fn prefs() {
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": null, "wrap": false, "colours": true, "depth": 2,
-            "stripFolded": false, "filterView": "tree", "history": [], "queries": []}"#,
+            "filterView": "tree", "history": [], "queries": []}"#,
     );
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": "light", "wrap": true, "colours": false, "depth": null,
-            "stripFolded": true, "filterView": "code", "history": [{"text": "a == 1", "starred": false}],
+            "filterView": "code", "history": [{"text": "a == 1", "starred": false}],
             "queries": [{"text": "$.map(r => r.id)", "starred": true}]}"#,
     );
     answer::<PrefsSet>(r#"{"re": 3}"#);
@@ -52,7 +52,7 @@ fn prefs() {
 fn every_preference_can_be_set() {
     let prefs = json!({
         "theme": "dark", "wrap": true, "colours": true, "depth": 1,
-        "stripFolded": true, "filterView": "code", "history": [], "queries": [],
+        "filterView": "code", "history": [], "queries": [],
     });
     let read = answer::<PrefsGet>(&with(&prefs, "re", 1).to_string());
     let written = serde_json::to_value(read).expect("preferences can be written");

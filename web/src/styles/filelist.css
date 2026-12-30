@@ -6,6 +6,8 @@
   max-height: 55%;
   padding-bottom: 6px;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 .file-list ul {
   margin: 0;
@@ -117,12 +119,12 @@
 .file-list.one .pick {
   padding-left: 12px;
 }
-.listed.all .tickbox,
-.listed.all .pick {
+.all-files .tickbox,
+.all-files .pick {
   padding-top: 9px;
   padding-bottom: 9px;
 }
-.listed.all .pick {
+.all-files .pick {
   color: var(--text);
   font-weight: 600;
 }
@@ -155,6 +157,15 @@
 .pick:focus-visible {
   outline-offset: -2px;
 }
+/* Why a file is missing is a sentence, and has more than one line. */
+.missing .reason {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.missing .name,
+.missing .reason {
+  padding-right: 24px;
+}
 /* All of it is border, which stays when the system chooses the colors. */
 .pick .changed {
   flex: none;
@@ -174,6 +185,9 @@
 }
 .listed .close {
   right: 6px;
+}
+.listed.missing .row-button {
+  clip-path: none;
 }
 .listed.missing .more {
   right: 6px;
