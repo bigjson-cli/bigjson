@@ -951,6 +951,65 @@ mod tests {
         assert_eq!(places[0]["container"], path_of(new), "{places}");
     }
 
+    /// The second reload begins when the hub has the first one and the state does not. It
+    /// would look for the lists where they were before both.
+    #[test]
+    fn a_reload_right_after_another_one_loses_no_place() {
+        let place = Place::new(&["--session", "s"]);
+        let path = place.folder.path().join("a.json");
+        let texts = [
+            r#"{"orders":[1]}"#,
+            r#"{"b":0,"orders":[1]}"#,
+            r#"{"b":0,"longer":0,"orders":[1]}"#,
+        ];
+        std::fs::write(&path, texts[0]).expect("it is written");
+        let mut page = place.page();
+        let file = page.open(&path);
+        let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
+        let view = json!({
+            "active": shown_path(&path),
+            "places": [{
+                "file": shown_path(&path),
+                "container": path_of(texts[0]),
+                "filter": "",
+                "fraction": 0.0,
+            }],
+        });
+        page.ask("session.save", json!({ "view": view }));
+        let app = Arc::clone(&page.reader.app);
+        let current = app.files.current().expect("a session");
+        let gate = Gate::new();
+        current.hold_at(Gates {
+            reload: Some(gate.clone()),
+            ..Gates::default()
+        });
+        let until = Instant::now() + PATIENCE;
+        let wait_until = |is_so: &dyn Fn() -> bool| {
+            while !is_so() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let reload = || {
+            let _entered = place.runtime.enter();
+            app.files.reload(file.id(), None).map(drop)
+        };
+        std::thread::scope(|scope| {
+            std::fs::write(&path, texts[1]).expect("it is written");
+            let first = scope.spawn(reload);
+            wait_until(&|| gate.waiting() == 1);
+            std::fs::write(&path, texts[2]).expect("it is written");
+            let second = scope.spawn(reload);
+            wait_until(&|| current.waits() == 1 || second.is_finished());
+            gate.open();
+            for reload in [first, second] {
+                reload.join().expect("no panic").expect("it is read again");
+            }
+        });
+        let hello = page.ask("hello", json!({}));
+        let places = &hello["session"]["view"]["places"];
+        assert_eq!(places[0]["container"], path_of(texts[2]), "{places}");
+    }
+
     #[test]
     fn a_hint_is_kept_for_its_view() {
         let place = Place::new(&[]);

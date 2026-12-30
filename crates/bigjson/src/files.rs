@@ -997,6 +997,9 @@ impl Files {
         let (file, since) = self.read(reading, cancel)?;
         let moved = match session {
             Some(current) if file.seat().is_some() => {
+                // A reload of just before can still be bringing its places to the state, and
+                // from these this one starts.
+                drop(current.trees_turn());
                 self.moved(current, &file, since, Some(cancel))?
             }
             // Only a session keeps a state of the file to compare it with.
