@@ -594,9 +594,10 @@ fn a_place_of_a_file_that_is_open_elsewhere_stays() {
     files.stop();
 }
 
-/// No export takes such a query, so no page sends one. A state would keep it for ever.
+/// No export takes such a query, and a state would keep it for ever. What else the page shows is
+/// kept all the same.
 #[test]
-fn a_place_with_a_long_query_is_refused() {
+fn a_place_with_a_query_that_is_too_long() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let path = folder.path().join("a.json");
     fs::write(&path, "[1,2]").expect("a file");
@@ -633,13 +634,11 @@ fn a_place_with_a_long_query_is_refused() {
     };
     let most = usize::try_from(QUERY_MAX_BYTES).expect("it fits");
 
-    let failure = save("x".repeat(most + 1)).expect_err("it is too long");
-    assert_eq!(failure.code, ErrorCode::BadRequest);
-    assert_eq!(failure.message, "This query is too long");
-    assert_eq!(kept(), []);
+    assert_eq!(save("x".repeat(most + 1)), Ok(()));
+    assert_eq!(kept(), [None, None]);
     assert_eq!(save("x".repeat(most)), Ok(()));
     assert_eq!(kept(), [None, Some(most)]);
-    assert!(save("y".repeat(most + 1)).is_err());
-    assert_eq!(kept(), [None, Some(most)]);
+    assert_eq!(save("y".repeat(most + 1)), Ok(()));
+    assert_eq!(kept(), [None, None]);
     files.stop();
 }

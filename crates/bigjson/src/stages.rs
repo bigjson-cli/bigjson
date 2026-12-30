@@ -334,6 +334,12 @@ impl Trees {
         self.files.entry(file).or_default().is_state_read = true;
     }
 
+    /// The lists of which something is known here.
+    pub fn lists(&self, file: FileId) -> Vec<ContainerPath> {
+        let file = self.files.get(&file);
+        file.map_or_else(Vec::new, |file| file.trees.keys().cloned().collect())
+    }
+
     /// The lists with stages of which nobody knows whether the file has them.
     pub fn unproven(&self, file: FileId) -> Vec<ContainerPath> {
         let trees = self.files.get(&file).into_iter().flat_map(|it| &it.trees);

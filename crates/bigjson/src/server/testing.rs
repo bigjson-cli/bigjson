@@ -25,11 +25,6 @@ pub type BeforeRequest = dyn Fn(&str) + Send + Sync;
 /// Called while a step is prepared, with what stops it.
 pub type Prepare = dyn Fn(&Cancel) + Send + Sync;
 
-/// Called with the name of a request, with what stops it, and with what lets the next request
-/// of its file begin. When it returns, the request is answered: with `cancelled` when it was
-/// stopped.
-pub type Stub = dyn Fn(&str, &Cancel, &dyn Fn()) + Send + Sync;
-
 /// Stands in for `bigjson_core::profile::profile`.
 pub type MakeProfile = dyn Fn(&dyn Container, &Cancel) -> Result<Profile, Error> + Send + Sync;
 
@@ -132,13 +127,21 @@ pub struct Hooks {
     /// The changes of a list are known, and nobody looks which of them rest before this gate is
     /// open.
     pub rests_gate: Option<Gate>,
-    /// In the place of a request whose handler is not written yet. It goes with the last of
-    /// them.
-    pub stub: Option<Arc<Stub>>,
     /// So many bytes the pending changes of all files may take together.
     pub pending_max: Option<u64>,
     /// Sees each step of a save.
     pub save_watch: Option<Arc<dyn SaveWatch>>,
+    /// Whether somebody has tried Save on this system. The program knows it by itself.
+    pub save_is_tried: Option<bool>,
+    /// Called whenever a saved file is about to take the place of the old one here, and when it
+    /// has done so, with whether it has. Also when the old one was closed instead.
+    pub swap: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+    /// So many of the next looks at a file that was just saved fail.
+    pub saved_faults: Option<Arc<AtomicUsize>>,
+    /// Nobody looks at the old file of a save again before this gate is open: a disk that hangs.
+    pub late_gate: Option<Gate>,
+    /// So long the end of a file waits for that look. The program has its own limit.
+    pub late_wait: Option<Duration>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
@@ -244,6 +247,18 @@ pub fn planned_exports(server: &Running) -> usize {
     server.app.work.planned()
 }
 
+/// How many tabs are there.
+#[must_use]
+pub fn tabs(server: &Running) -> usize {
+    server.app.files.hub().tabs()
+}
+
+/// How many requests change the session, or wait for that.
+#[must_use]
+pub fn switching(server: &Running) -> usize {
+    server.app.work.switching()
+}
+
 /// How many files are being opened or read again.
 #[must_use]
 pub fn opening(server: &Running) -> usize {
@@ -279,6 +294,12 @@ impl Clock {
         self.0.1.load(Ordering::SeqCst) > 0
     }
 
+    /// How far it was turned.
+    #[must_use]
+    pub fn time(&self) -> Duration {
+        self.now()
+    }
+
     pub(crate) fn now(&self) -> Duration {
         *self.0.0.borrow()
     }
@@ -308,6 +329,12 @@ impl Handles {
     #[must_use]
     pub fn new(count: usize) -> Self {
         Self(Arc::new(Mutex::new(count)))
+    }
+
+    /// How many are left.
+    #[must_use]
+    pub fn free(&self) -> usize {
+        *self.left()
     }
 
     pub(crate) fn are_gone(&self) -> bool {
