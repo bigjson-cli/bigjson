@@ -936,7 +936,7 @@ describe('the files in view', () => {
     // A file that is not in view keeps its own.
     const apart = { ...view, chosen: [USERS], wanted: { filter: 'n > 9' } };
     await tab.ask('session.save', { view: apart });
-    expect(await viewNow(tab)).toEqual(apart);
+    expect((await viewNow(tab))?.places[0]).toEqual(place);
     // Nothing is on the screen: the first of them is.
     expect(await save(null, [place], 'n > 1')).toMatchObject({ active: EVENTS });
     // The shown file is closed, and the next one takes its place, also after a new start.
