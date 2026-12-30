@@ -64,11 +64,11 @@ export const lookingFor = (number: number): Text => made(`Looking for record ${f
 /** status: {count:match} */
 export const matches = (count: number): Text => made(`${plural(count, 'match', 'matches')}`);
 
-/** status: Key ≈{number:number} · {share:percent} */
-export const memberAbout = (number: number, share: number): Text => made(`Key ≈${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Key number ≈{number:number} · {share:percent} */
+export const memberAbout = (number: number, share: number): Text => made(`Key number ≈${formatCount(number)} · ${formatPercent(share)}`);
 
-/** status: Key {number:number} · {share:percent} */
-export const memberAt = (number: number, share: number): Text => made(`Key ${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Key number {number:number} · {share:percent} */
+export const memberAt = (number: number, share: number): Text => made(`Key number ${formatCount(number)} · ${formatPercent(share)}`);
 
 /** status: {count:key} */
 export const members = (count: number): Text => made(`${plural(count, 'key', 'keys')}`);
@@ -88,8 +88,8 @@ export const sessionElsewhere = (name: string): Text => made(`Session ${name} wa
 /** status: Counting stopped at {share:percent0} */
 export const stoppedAt = (share: number): Text => made(`Counting stopped at ${formatPercent(share, 0)}`);
 
-/** status: {count:number} untested */
-export const tooLarge = (count: number): Text => made(`${formatCount(count)} untested`);
+/** status: {count:record} untested */
+export const tooLarge = (count: number): Text => made(`${plural(count, 'record', 'records')} untested`);
 
-/** status: Matches of the regular expression are not marked */
-export const unmarked: Text = /* @__PURE__ */ made(`Matches of the regular expression are not marked`);
+/** status: Some matches are not marked */
+export const unmarked: Text = /* @__PURE__ */ made(`Some matches are not marked`);

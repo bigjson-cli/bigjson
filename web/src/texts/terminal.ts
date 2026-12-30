@@ -15,8 +15,8 @@ export const addressUnusable = (error: string): Text => made(`The address cannot
 /** help: bigjson export writes records to a file or to standard output. See bigjson export --help. */
 export const afterHelp: Text = /* @__PURE__ */ made(`bigjson export writes records to a file or to standard output. See bigjson export --help.`);
 
-/** error: bigjson cannot clear the index cache: {error:system} */
-export const cacheNotEmptied = (error: string): Text => made(`bigjson cannot clear the index cache: ${error}`);
+/** error: bigjson cannot clear the index cache and the copies: {error:system} */
+export const cacheNotEmptied = (error: string): Text => made(`bigjson cannot clear the index cache and the copies: ${error}`);
 
 /** error: bigjson cannot start: {error:system} */
 export const cannotStart = (error: string): Text => made(`bigjson cannot start: ${error}`);
@@ -30,8 +30,8 @@ export const faultAt = (place: Text): Text => made(`Something went wrong inside 
 /** reason: {path} is not a folder but a link or a file, so it is left as it is */
 export const folderLeftAsIs = (path: string): Text => made(`${path} is not a folder but a link or a file, so it is left as it is`);
 
-/** help: Clear the index cache first */
-export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first`);
+/** help: Clear the index cache first, and delete the copies of dropped files */
+export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first, and delete the copies of dropped files`);
 
 /** help: Begin a table with the mark that Excel needs to read UTF-8 */
 export const helpExcel: Text = /* @__PURE__ */ made(`Begin a table with the mark that Excel needs to read UTF-8`);

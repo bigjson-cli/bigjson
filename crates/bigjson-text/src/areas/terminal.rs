@@ -20,8 +20,8 @@ pub fn address_unusable(error: impl Display) -> Text { Text::made(format!("The a
 /// help: bigjson export writes records to a file or to standard output. See bigjson export --help.
 pub static AFTER_HELP: Text = Text::fixed("bigjson export writes records to a file or to standard output. See bigjson export --help.");
 
-/// error: bigjson cannot clear the index cache: {error:system}
-pub fn cache_not_emptied(error: impl Display) -> Text { Text::made(format!("bigjson cannot clear the index cache: {error}")) }
+/// error: bigjson cannot clear the index cache and the copies: {error:system}
+pub fn cache_not_emptied(error: impl Display) -> Text { Text::made(format!("bigjson cannot clear the index cache and the copies: {error}")) }
 
 /// error: bigjson cannot start: {error:system}
 pub fn cannot_start(error: impl Display) -> Text { Text::made(format!("bigjson cannot start: {error}")) }
@@ -35,8 +35,8 @@ pub fn fault_at(place: &Text) -> Text { Text::made(format!("Something went wrong
 /// reason: {path} is not a folder but a link or a file, so it is left as it is
 pub fn folder_left_as_is(path: impl Display) -> Text { Text::made(format!("{path} is not a folder but a link or a file, so it is left as it is")) }
 
-/// help: Clear the index cache first
-pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first");
+/// help: Clear the index cache first, and delete the copies of dropped files
+pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first, and delete the copies of dropped files");
 
 /// help: Begin a table with the mark that Excel needs to read UTF-8
 pub static HELP_EXCEL: Text = Text::fixed("Begin a table with the mark that Excel needs to read UTF-8");

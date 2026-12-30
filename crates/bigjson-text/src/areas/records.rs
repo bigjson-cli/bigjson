@@ -86,8 +86,8 @@ pub static READING_FILE: Text = Text::fixed("Reading the file…");
 /// hint: Record {number} · {share}
 pub fn scroll_tip(number: impl Display, share: impl Display) -> Text { Text::made(format!("Record {number} · {share}")) }
 
-/// action: Continue the search
-pub static SEARCH_ON: Text = Text::fixed("Continue the search");
+/// action: Continue
+pub static SEARCH_ON: Text = Text::fixed("Continue");
 
 /// status: Search stopped
 pub static SEARCH_STOPPED: Text = Text::fixed("Search stopped");

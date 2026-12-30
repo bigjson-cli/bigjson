@@ -68,11 +68,11 @@ pub fn looking_for(number: u64) -> Text { let number = format::number(number); T
 /// status: {count:match}
 pub fn matches(count: u64) -> Text { let count = format::counted(count, "match", "matches"); Text::made(count) }
 
-/// status: Key ≈{number:number} · {share:percent}
-pub fn member_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key ≈{number} · {share}")) }
+/// status: Key number ≈{number:number} · {share:percent}
+pub fn member_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key number ≈{number} · {share}")) }
 
-/// status: Key {number:number} · {share:percent}
-pub fn member_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key {number} · {share}")) }
+/// status: Key number {number:number} · {share:percent}
+pub fn member_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key number {number} · {share}")) }
 
 /// status: {count:key}
 pub fn members(count: u64) -> Text { let count = format::counted(count, "key", "keys"); Text::made(count) }
@@ -92,8 +92,8 @@ pub fn session_elsewhere(name: impl Display) -> Text { Text::made(format!("Sessi
 /// status: Counting stopped at {share:percent0}
 pub fn stopped_at(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("Counting stopped at {share}")) }
 
-/// status: {count:number} untested
-pub fn too_large(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} untested")) }
+/// status: {count:record} untested
+pub fn too_large(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} untested")) }
 
-/// status: Matches of the regular expression are not marked
-pub static UNMARKED: Text = Text::fixed("Matches of the regular expression are not marked");
+/// status: Some matches are not marked
+pub static UNMARKED: Text = Text::fixed("Some matches are not marked");

@@ -58,7 +58,7 @@ text = "it is damaged; if you delete it, bigjson makes a new one, and your sessi
 [cache_not_emptied]
 kind = "error"
 code = "internal"
-text = "bigjson cannot clear the index cache: {error:system}"
+text = "bigjson cannot clear the index cache and the copies: {error:system}"
 
 [folder_left_as_is]
 kind = "reason"
@@ -122,7 +122,7 @@ text = "Do not read or write the index cache"
 
 [help_clear_cache]
 kind = "help"
-text = "Clear the index cache first"
+text = "Clear the index cache first, and delete the copies of dropped files"
 
 [help_session]
 kind = "help"

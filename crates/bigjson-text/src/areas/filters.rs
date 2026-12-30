@@ -128,8 +128,8 @@ pub fn needs_text_not_pattern(name: impl Display) -> Text { Text::made(format!("
 /// error: This filter needs too much memory. Use fewer or simpler regular expressions.
 pub static NEEDS_TOO_MUCH_MEMORY: Text = Text::fixed("This filter needs too much memory. Use fewer or simpler regular expressions.");
 
-/// error: This filter has too many levels of ( )
-pub static NESTED_TOO_DEEPLY: Text = Text::fixed("This filter has too many levels of ( )");
+/// error: This filter has too many levels
+pub static NESTED_TOO_DEEPLY: Text = Text::fixed("This filter has too many levels");
 
 /// error: The open filters need too much memory. Clear one of them first.
 pub static NO_ROOM: Text = Text::fixed("The open filters need too much memory. Clear one of them first.");

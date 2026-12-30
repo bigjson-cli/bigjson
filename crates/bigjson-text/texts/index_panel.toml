@@ -38,7 +38,7 @@ text = "{state:text}. The built part is used."
 [not_built]
 kind = "error"
 where = "the same, when the server gives no reason"
-text = "The index cannot be built"
+text = "The index was not built"
 
 [indexed]
 kind = "status"

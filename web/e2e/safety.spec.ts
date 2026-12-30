@@ -230,7 +230,7 @@ test('a hostile pattern does not hold the page', async ({ page, run, browserName
   expect(Date.now() - pressed, 'milliseconds until the letter is in the input').toBeLessThan(2_000);
   // WebKit may give up such a pattern by itself, and then nothing tells.
   if (browserName !== 'webkit') {
-    await expect(page.getByText('Matches of the regular expression are not marked')).toBeVisible();
+    await expect(page.getByText('Some matches are not marked')).toBeVisible();
   }
 });
 
@@ -239,5 +239,5 @@ test('marks what a pattern finds', async ({ page, run }, testInfo) => {
   await filterBy(page, 'msg matches /a+/');
   await matches(page);
   await expect(page.locator('#viewport mark').first()).toBeVisible();
-  await expect(page.getByText('Matches of the regular expression are not marked')).toBeHidden();
+  await expect(page.getByText('Some matches are not marked')).toBeHidden();
 });

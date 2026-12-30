@@ -18,11 +18,11 @@ text = "counted in {elapsed:seconds}"
 
 [too_large]
 kind = "status"
-text = "{count:number} untested"
+text = "{count:record} untested"
 
 [unmarked]
 kind = "status"
-text = "Matches of the regular expression are not marked"
+text = "Some matches are not marked"
 
 [indexing_percent]
 kind = "part"
@@ -42,7 +42,7 @@ text = "Record {number:number} · {share:percent}"
 
 [member_at]
 kind = "status"
-text = "Key {number:number} · {share:percent}"
+text = "Key number {number:number} · {share:percent}"
 
 [record_about]
 kind = "status"
@@ -50,7 +50,7 @@ text = "Record ≈{number:number} · {share:percent}"
 
 [member_about]
 kind = "status"
-text = "Key ≈{number:number} · {share:percent}"
+text = "Key number ≈{number:number} · {share:percent}"
 
 [looking_for]
 kind = "status"

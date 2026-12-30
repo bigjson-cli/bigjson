@@ -123,8 +123,8 @@ export const needsTextNotPattern = (name: string): Text => made(`"${name}" needs
 /** error: This filter needs too much memory. Use fewer or simpler regular expressions. */
 export const needsTooMuchMemory: Text = /* @__PURE__ */ made(`This filter needs too much memory. Use fewer or simpler regular expressions.`);
 
-/** error: This filter has too many levels of ( ) */
-export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This filter has too many levels of ( )`);
+/** error: This filter has too many levels */
+export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This filter has too many levels`);
 
 /** error: The open filters need too much memory. Clear one of them first. */
 export const noRoom: Text = /* @__PURE__ */ made(`The open filters need too much memory. Clear one of them first.`);

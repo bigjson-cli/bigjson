@@ -71,8 +71,8 @@ pub static NOT_IN_FOLDER: Text = Text::fixed("the file is not in its folder");
 /// error: {option}: {name} is not UTF-8 text
 pub fn not_utf8_file(name: impl Display, option: impl Display) -> Text { Text::made(format!("{option}: {name} is not UTF-8 text")) }
 
-/// error: --out: leave it away to write to standard output, or give ./- for a file of this name
-pub static OUT_DASH: Text = Text::fixed("--out: leave it away to write to standard output, or give ./- for a file of this name");
+/// error: --out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.
+pub static OUT_DASH: Text = Text::fixed("--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.");
 
 /// error: {name} is the file that is read. Choose another name.
 pub fn out_is_input(name: impl Display) -> Text { Text::made(format!("{name} is the file that is read. Choose another name.")) }

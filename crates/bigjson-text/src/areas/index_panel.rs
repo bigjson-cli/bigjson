@@ -53,8 +53,8 @@ pub fn list_is_indexed(field: impl Display, list: impl Display) -> Text { Text::
 /// reader: More for {path}
 pub fn more_for(path: impl Display) -> Text { Text::made(format!("More for {path}")) }
 
-/// error: The index cannot be built
-pub static NOT_BUILT: Text = Text::fixed("The index cannot be built");
+/// error: The index was not built
+pub static NOT_BUILT: Text = Text::fixed("The index was not built");
 
 /// part: ready
 pub static READY: Text = Text::fixed("ready");

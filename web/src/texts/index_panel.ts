@@ -48,8 +48,8 @@ export const listIsIndexed = (field: string, list: string): Text => made(`${list
 /** reader: More for {path} */
 export const moreFor = (path: string): Text => made(`More for ${path}`);
 
-/** error: The index cannot be built */
-export const notBuilt: Text = /* @__PURE__ */ made(`The index cannot be built`);
+/** error: The index was not built */
+export const notBuilt: Text = /* @__PURE__ */ made(`The index was not built`);
 
 /** part: ready */
 export const ready: Text = /* @__PURE__ */ made(`ready`);

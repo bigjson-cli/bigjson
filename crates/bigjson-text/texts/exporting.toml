@@ -125,7 +125,7 @@ text = "Exporting {percent:plain}%"
 
 [out_dash]
 kind = "error"
-text = "--out: leave it away to write to standard output, or give ./- for a file of this name"
+text = "--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -."
 
 [in_name]
 kind = "error"

@@ -82,8 +82,8 @@ export const readingFile: Text = /* @__PURE__ */ made(`Reading the file…`);
 /** hint: Record {number} · {share} */
 export const scrollTip = (number: string, share: string): Text => made(`Record ${number} · ${share}`);
 
-/** action: Continue the search */
-export const searchOn: Text = /* @__PURE__ */ made(`Continue the search`);
+/** action: Continue */
+export const searchOn: Text = /* @__PURE__ */ made(`Continue`);
 
 /** status: Search stopped */
 export const searchStopped: Text = /* @__PURE__ */ made(`Search stopped`);

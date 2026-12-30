@@ -70,7 +70,7 @@ text = 'Missing "{sign}"'
 kind = "error"
 code = "filter"
 where = "under the filter field"
-text = "This filter has too many levels of ( )"
+text = "This filter has too many levels"
 
 [unmatched_parenthesis]
 kind = "error"
