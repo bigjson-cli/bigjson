@@ -7,6 +7,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import type { FileTab, TabFile } from '../src/files.ts';
 import type { OpenFile, SessionView } from '../src/protocol/index.ts';
+import { SEARCH_MAX } from '../src/scope.ts';
 import { Session } from '../src/session.ts';
 import { specOf } from '../src/wanted.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
@@ -906,6 +907,94 @@ describe('what happens in between', () => {
       expect(session.tallies.all).toMatchObject({ matched: 40 });
       session.client.close();
     }
+  });
+
+  describe('a filter on its way, with several files in view', () => {
+    const open = async () => {
+      const shown = await show({ samples: [...SAMPLES, ONE] });
+      const { session, backend, file } = shown;
+      session.choose({ files: [1, 2], before: null, last: 1 });
+      await settle();
+      session.closePart(file(1).place);
+      await settle();
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      return shown;
+    };
+
+    it('is not that of a view which only the list has asked for', async () => {
+      const { session, backend, file } = await open();
+      session.standAt(file(1));
+      void session.setSearch('jsonl', { isNow: true });
+      void session.setFilter('n >= 5');
+      const before = backend.count('view.open');
+      session.closePart(file(0).place);
+      session.openPart(file(0).place);
+      const [asked] = backend.requests('view.open').slice(before);
+      expect(asked).toMatchObject({ file: 1, spec: null });
+      backend.release();
+      await settle();
+      for (const { place } of [file(0), file(1)]) {
+        expect(place.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+      }
+    });
+
+    it('a key in the search goes on when the list asks for another file', async () => {
+      const { session, backend, file } = await open();
+      backend.release();
+      const applied = session.setSearch('jsonl');
+      session.closePart(file(1).place);
+      session.openPart(file(1).place);
+      expect(await applied).toBe(true);
+      expect(session.place?.filter?.search).toBe('jsonl');
+    });
+
+    it('in a list inside of a file is no news for the files', async () => {
+      const { session, backend, file } = await open();
+      void session.setFilter('n >= 5');
+      session.zoomTo(['0', 'list']);
+      void session.setFilter('. >= 6');
+      session.activate(file(1));
+      backend.release();
+      await settle();
+      expect(session.place?.filter?.text).toBe('n >= 5');
+    });
+
+    it.each([
+      ['another one', 'n >= 7'],
+      ['none', ''],
+      ['the same one', 'n >= 5'],
+    ])('gives way to %s from the next file in the list', async (_, text) => {
+      const { session, backend, file, history } = await open();
+      backend.release();
+      session.openPart(file(1).place);
+      await settle();
+      const notice = vi.fn();
+      session.on('notice', notice);
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const first = session.setFilter('n >= 5');
+      session.standAt(file(1));
+      const second = session.setFilter(text);
+      backend.release();
+      expect([await first, await second]).toEqual([text === 'n >= 5', true]);
+      await settle();
+      expect(session.place?.filter?.text ?? '').toBe(text);
+      expect(await history()).toEqual(text ? [text] : []);
+      expect(notice).not.toHaveBeenCalled();
+    });
+  });
+
+  it('a search that cannot be asked for makes no view on its way old', async () => {
+    const { session, backend } = await show();
+    await session.setSearch('x'.repeat(SEARCH_MAX + 1), { isNow: true });
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const applied = session.setFilter('n >= 5');
+    const before = backend.count('view.open');
+    session.zoomTo(['0', 'list']);
+    session.zoomTo([]);
+    // That of the list inside, and no other.
+    expect(backend.count('view.open')).toBe(before + 1);
+    backend.release();
+    expect(await applied).toBe(true);
   });
 
   it('`Show in context` goes on behind a look into a list', async () => {

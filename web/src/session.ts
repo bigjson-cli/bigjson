@@ -812,7 +812,8 @@ export class Session {
   openPart(place: Place): void {
     const own = this.#placeOfLine(place.file.info.id);
     if (!own || own !== place || own.windows || own.opening) return;
-    void this.#open(own, this.#nextOf(own));
+    // What is on its way elsewhere opens it once more when it is there.
+    void this.#open(own, own.applied);
   }
 
   /** Lets go of the view of a file in view. It is opened again when somebody comes near. */
@@ -1618,6 +1619,17 @@ export class Session {
     return isNews ? opening : null;
   }
 
+  /** A newer search or filter ends what is on its way in the other files. `next`: its view. */
+  #endNews(by: TabPlace, next: Promise<boolean>): void {
+    if (by.scope !== this.#scope) return;
+    for (const place of this.#roots) {
+      const news = place === by ? null : this.#newsOf(place);
+      if (!news) continue;
+      news.next = next;
+      place.opening = null;
+    }
+  }
+
   /**
    * Another file is shown while a search or a filter was on its way: it goes along. `false`: none
    * was, or the view here has it already.
@@ -1628,7 +1640,7 @@ export class Session {
     const { pause, windows, opening } = place;
     // The search can have ended without a view while no list was on the screen.
     const isOld = opening
-      ? !opening.held && opening.wanted.search !== place.search
+      ? !opening.held && opening.wanted.search !== place.nextSearch
       : windows !== null && !isSearchApplied(place);
     const isBehind = pause !== null || isOld;
     // Then the view that is on its way here is old, too.
@@ -1674,11 +1686,14 @@ export class Session {
       return Promise.resolve(false);
     }
     if (place.scope === this.#scope) this.#orphan = null;
-    // It has the search of now, or ends it: nothing is left to wait for.
-    const { pause } = place;
-    clearTimeout(pause?.timer);
-    place.pause = null;
     const { held } = to;
+    // With the search of now, or without any, nothing is left to wait for. The view of another file
+    // in the list has only what is applied.
+    const pause = held || wanted.search === place.nextSearch ? place.pause : null;
+    if (pause) {
+      clearTimeout(pause.timer);
+      place.pause = null;
+    }
     const request: Opening = {
       ...{ wanted, isOpen: Promise.resolve(false), next: null },
       ...(held && { held }),
@@ -1686,6 +1701,7 @@ export class Session {
     place.opening = request;
     place.failed = null;
     request.isOpen = this.#opened(place, request, limits);
+    if (this.#newsOf(place)) this.#endNews(place, request.isOpen);
     pause?.end(request.isOpen);
     return request.isOpen;
   }
@@ -2086,6 +2102,7 @@ export class Session {
     const { joins } = place;
     if (this.#isShown(place, wanted)) {
       place.opening = null; // a view that is on its way is not wanted any more
+      this.#endNews(place, Promise.resolve(true));
     } else if (
       !(await this.#open(place, wanted)) ||
       // Below the stage of a session it is only a part of what is applied.
