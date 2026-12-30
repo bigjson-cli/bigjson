@@ -5,7 +5,7 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 ## For every brief
 
 - Start from the present `main`. Commit identity, commit messages, branches and texts by the rules in `docs/HANDOFF.md`.
-- **Texts after l1.** A new text goes into `crates/bigjson-text/texts/<area>.toml`; run `cargo texts`; commit the TOML and what is written from it (Rust and TypeScript); use it through a strict door; run `cargo test -p bigjson-text-tools`. Values stand by name; `by = "count"` names the number that chooses between one and other. A string that is no text gets `// not a text: <reason>`. Only packages that move old texts run `cargo not-moved`. Never put words of ours through `data()`, `told()` or `Text::data()`.
+- **Texts after l1.** A new text goes into `crates/bigjson-text/texts/<area>.toml`; run `cargo texts`; commit the TOML and what is written from it (Rust and TypeScript); use it through a strict door; run `cargo test -p bigjson-text-tools`. Values stand by name; `by = "count"` names the number that chooses between one and other. A string that is no text gets `// not a text: <reason>`. Never put words of ours through `data()`, `told()` or `Text::data()`.
 - A word that the dictionary refuses goes to the coordinator, not into `old.txt`: `old.txt` is only for texts that existed before.
 - A package that adds a crate to the core or the program runs `cargo metadata --manifest-path fuzz/Cargo.toml` and commits `fuzz/Cargo.lock`.
 - A seam that spells words in a file (`#[error]`, markup) wins over "all texts in one place" only where the plan says so.
@@ -165,7 +165,6 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - `text()` stands in `layout.ts`; the areas `help_dialog`, `index_panel` and `records` exist. Point the old literals at `help_dialog.unfold_record` and `help_dialog.add_with_and`. `rowactions` can use `filter_bar.click_to_use`. The line in `index.html`, `lastUsed`, `keyLabel` and `top_bar.session_state` are still open.
 
 ### l5b
-- The three lines left in `not-moved.txt` for `demo/queries/` (`analysis.ts` 6, `pattern.ts` 4, `run.ts` 4) have no owner in the map: l5b takes them once l3c has made the messages.
 - The demo's own forms of "This file is not open.", "This view is not open." and "A list inside a record cannot be indexed." differ from those of the program. `This value is too long` also stands in `PROG/src/export.rs`, which goes with l3c.
 
 ### l6a
