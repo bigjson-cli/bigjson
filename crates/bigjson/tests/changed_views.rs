@@ -14,6 +14,7 @@ use bigjson_core::limits::WINDOW_MAX_TEXT_BYTES;
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 use support::indexes::{field_files, index, logs, pass_threads, with_logs};
+#[cfg(target_os = "linux")]
 use support::program::Program;
 use support::server::{
     OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
@@ -1658,6 +1659,7 @@ fn with_a_million_lines() -> (Program, Page) {
     (program, Page { tab, file })
 }
 
+#[cfg(target_os = "linux")]
 const LINES_OF_MILLION: u64 = 1_000_000;
 
 /// **Acceptance 3**, without the save. In the program itself, so that nothing but it is

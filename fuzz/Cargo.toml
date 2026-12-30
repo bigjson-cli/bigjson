@@ -15,6 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 bigjson-core = { path = "../crates/bigjson-core" }
+bigjson-text = { path = "../crates/bigjson-text" }
 libfuzzer-sys = "0.4.13"
 serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
 
@@ -49,6 +50,34 @@ bench = false
 [[bin]]
 name = "query_run"
 path = "fuzz_targets/query_run.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "changes"
+path = "fuzz_targets/changes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "save"
+path = "fuzz_targets/save.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raw_edit"
+path = "fuzz_targets/raw_edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "schema"
+path = "fuzz_targets/schema.rs"
 test = false
 doc = false
 bench = false

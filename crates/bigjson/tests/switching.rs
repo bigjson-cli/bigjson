@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bigjson::browse::shown_path;
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks};
+use bigjson::server::testing::{
+    Clock, Gate, Hooks, PassGate, PipedInput, indexed_chunks, lists_at_work, lists_in_use,
+};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{Text, copies, editing, indexes, quitting, sessions};
@@ -959,6 +961,41 @@ fn a_list_that_is_closed_at_once_is_saved_too() {
     // The files are handed over, and their indexes wait for the state.
     wait_until("the state", || gate.waiting() == 1);
     tab.ask("view.close", json!({ "view": view["id"] }));
+    gate.open();
+    drop(tab);
+    let (hooks, _, _open) = no_indexing();
+    let server = server.stop().start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = orders(&mut tab, &hello["files"][0]);
+    assert_eq!(view["records"], NUMBERS);
+}
+
+/// A list that is opened when the session is there already, and closed before its state is on
+/// the disk.
+#[test]
+fn a_list_that_is_opened_before_the_state_is_written_is_saved_too() {
+    let place = Place::new();
+    place.write("b.json", with_orders());
+    let gate = Gate::new();
+    let hooks = Hooks {
+        disk_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["b.json"], hooks);
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
+    let hello = indexed(&server);
+    let mut tab = server.tab();
+    tab.ask("session.create", from_open("mine"));
+    wait_until("the state", || gate.waiting() == 1);
+    let view = orders(&mut tab, &hello["files"][0]);
+    orders_indexed(&mut tab, &view);
+    // Else the thread of its index, or the end of the view, can hold the index long enough.
+    wait_until("the end of its index", || {
+        lists_at_work(server.running()) == 0
+    });
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    wait_until("the end of its use", || lists_in_use(server.running()) == 0);
     gate.open();
     drop(tab);
     let (hooks, _, _open) = no_indexing();

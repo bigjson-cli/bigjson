@@ -3,8 +3,8 @@
 #
 # What a run costs while the repository is private, by the prices in ci.yml (Linux
 # $0.006, Windows $0.010, macOS $0.062 a minute): with the values that stand in the
-# form, about $3. These are estimates, for no job here has run on GitHub. About $2 of
-# it is the fuzzer (five jobs of a little over an hour), and most of the rest macOS.
+# form, about $5. These are estimates, for no job here has run on GitHub. About $3.50 of
+# it is the fuzzer (nine jobs of a little over an hour), and most of the rest macOS.
 name: Hardening
 
 on:
@@ -164,7 +164,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [scan, document, conditions, queries, query_run]
+        target:
+          - scan
+          - document
+          - conditions
+          - queries
+          - query_run
+          - changes
+          - save
+          - raw_edit
+          - schema
     runs-on: ubuntu-24.04
     # A job of GitHub ends after 360 minutes at most: the 300 of the form and the build.
     timeout-minutes: 340
