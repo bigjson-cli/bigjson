@@ -35,12 +35,13 @@ pub(super) enum Which {
     File(u64),
     /// It starts there in the text that the change with this number has brought. A bulk
     /// change brings its text to many places, and `anchor` tells them apart: see
-    /// [`Which::anchor`]. For a single change it is 0.
+    /// [`Which::anchor`]. For a single change it is 0, and in the place of an item of a list it is
+    /// odd.
     Text { seq: u64, at: u64, anchor: u64 },
 }
 
 impl Which {
-    /// A number that stands for this value, and for no other one.
+    /// A number that stands for this value, and for no other one. It is even.
     pub fn anchor(self) -> u64 {
         let (kind, seq, at, anchor) = match self {
             Self::File(at) => (0_u8, 0, at, 0),
@@ -49,7 +50,12 @@ impl Which {
         // A bulk change can ask for a million of them.
         let mut hash = DefaultHasher::new();
         (kind, seq, at, anchor).hash(&mut hash);
-        hash.finish()
+        hash.finish() & !1
+    }
+
+    /// Whether it is the text that a bulk change has put in the place of an item of a list.
+    fn is_for_item(self) -> bool {
+        matches!(self, Self::Text { at: 0, anchor, .. } if anchor & 1 == 1)
     }
 
     /// Whether only one value can ever have this name. A bulk change can bring its text to
@@ -78,8 +84,6 @@ pub(super) struct Names {
     /// Where the text of a bulk change stands in which the value began. `None`: its last name is
     /// that of no other value.
     within: Option<Arc<Brought>>,
-    /// A bulk change has put a text in the place of this item of a list. See [`Names::lasting`].
-    is_item: bool,
 }
 
 impl std::ops::Deref for Names {
@@ -108,7 +112,6 @@ impl<const N: usize> From<[Which; N]> for Names {
         Self {
             all: all.into(),
             within: None,
-            is_item: false,
         }
     }
 }
@@ -125,15 +128,12 @@ impl Names {
     /// an item is there only as long as that item, and is never a value of its own: so of an item
     /// the names of its beginning say all. With every name, each bulk change would double them.
     fn lasting(&self, is_item: bool) -> &[Which] {
-        if !is_item && !self.is_item {
+        if !is_item && !self.iter().any(|one| one.is_for_item()) {
             return &self.all;
         }
-        let own = |last: &Which| {
-            self.iter()
-                .rposition(|one| !one.is_beside(*last) && one != last)
-        };
-        let from = self.last().and_then(own).map_or(0, |at| at + 1);
-        &self.all[from..]
+        let is_other = |last: Which| move |one: &Which| *one != last && !one.is_beside(last);
+        let before = (self.last()).and_then(|last| self.iter().rposition(is_other(*last)));
+        &self.all[before.map_or(0, |at| at + 1)..]
     }
 
     /// Whether these can be the names of one value at two moments, between which an earlier change
@@ -214,8 +214,6 @@ pub(super) struct Brought {
     pub replaced: Option<Names>,
     /// The names of the object, when a text has come to it or to what is around it.
     pub around: Option<Names>,
-    /// It took the place of an item of a list.
-    pub is_item: bool,
 }
 
 impl Brought {
@@ -274,7 +272,6 @@ impl Part {
             anchors: Box::default(),
             replaced: Some(names),
             around: None,
-            is_item: false,
         });
         Self {
             start: 0,
@@ -284,22 +281,21 @@ impl Part {
         }
     }
 
-    /// The same for a bulk change. `object` are the names of the object around the member. An item of
-    /// a list has none. `None`: neither that nor a value is given.
-    pub fn of_bulk(seq: u64, object: Option<&Names>, replaced: Option<Names>) -> Option<Self> {
-        let (is_item, around) = (object.is_none(), object.or(replaced.as_ref())?.clone());
-        let anchors = some_of(around.lasting(is_item).iter(), NAMES_MAX);
+    /// The same for a bulk change. `around` are the names of the object, or of the value when that
+    /// is an item of a list.
+    pub fn of_bulk(seq: u64, around: &Names, is_item: bool, replaced: Option<Names>) -> Self {
+        let anchors = some_of(around.lasting(is_item).iter(), NAMES_MAX).into_iter();
+        let anchors = anchors.map(|which| which.anchor() | u64::from(is_item));
         let brought = Brought {
-            anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
+            anchors: anchors.collect(),
             replaced,
             // An object of the file is told by its name alone.
-            around: (around.len() > 1 || around.within.is_some()).then_some(around),
-            is_item,
+            around: (around.len() > 1 || around.within.is_some()).then(|| around.clone()),
         };
-        Some(Self {
+        Self {
             brought: Some(Arc::new(brought)),
             ..Self::whole(seq, None)
-        })
+        }
     }
 
     fn anchors(&self) -> &[u64] {
@@ -352,13 +348,9 @@ pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
         Some(names) => names.within.clone(),
         None => part.brought.clone().filter(|one| !one.anchors.is_empty()),
     };
-    let is_item =
-        inside == 0 && part.from == 0 && part.brought.as_ref().is_some_and(|one| one.is_item)
-            || replaced.is_some_and(|names| names.is_item);
     Some(Names {
         all: some_of(all.into_iter(), NAMES_MAX).into(),
         within,
-        is_item,
     })
 }
 
@@ -1792,7 +1784,6 @@ mod tests {
                         anchors: [edit.span.start].into(),
                         replaced: Some([first].into()),
                         around: None,
-                        is_item: false,
                     })),
                     ..Part::whole(step + 1, None)
                 };
@@ -1857,7 +1848,7 @@ mod tests {
         let own: Names = [Which::File(7)].into();
         let mut names = own.clone();
         for seq in 1..=1_000 {
-            let part = Part::of_bulk(seq, Some(&own), Some(names.clone())).expect("a part");
+            let part = Part::of_bulk(seq, &own, false, Some(names.clone()));
             names = which_at(&[part], 0).expect("a value");
             let count = usize::try_from(seq).expect("it is small") + 1;
             assert_eq!(names.len(), count.min(NAMES_MAX));
@@ -1865,7 +1856,7 @@ mod tests {
             assert!(matches!(names[0], Which::Text { seq: newest, .. } if newest == seq));
         }
         // What is brought into it has a name for each of these, up to its own limit.
-        let part = Part::of_bulk(2_000, Some(&names), None).expect("a part");
+        let part = Part::of_bulk(2_000, &names, false, None);
         let inside = which_at(&[part], 3).expect("a value");
         assert_eq!(inside.len(), NAMES_MAX);
         let last = Which::Text {
