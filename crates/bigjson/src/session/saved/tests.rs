@@ -59,6 +59,7 @@ fn has_files(current: &Current, paths: &[&str]) {
                 kind: None,
                 origin: Origin::Named,
                 is_held: false,
+                is_link: false,
                 indexed: Vec::new(),
             });
         }
@@ -500,7 +501,7 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
     let state = current.locked().state();
     for file in &state.files {
         let why = Failure::said(ErrorCode::NotFound, Text::data("There is no such file"));
-        current.is_missing(file, why, false);
+        current.is_missing(file, why);
     }
     let many = (0..8).map(|number| SessionPlace {
         file: odd[0].clone(),

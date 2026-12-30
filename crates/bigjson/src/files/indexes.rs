@@ -746,6 +746,7 @@ impl File {
     /// Whether its state can come into its folder later.
     pub(super) fn has_no_home(&self) {
         self.indexes.is_homeless.store(true, Ordering::Release);
+        self.hold_no_longer();
         self.wake_indexes();
     }
 

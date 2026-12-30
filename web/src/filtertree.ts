@@ -697,6 +697,7 @@ class Tree implements FilterTree, Owner {
   #drawn: Level | null = null;
   /** A field for which a row is still to be made. */
   #field: string | null;
+  readonly #onRow: () => void;
   /** The row that gets the focus first. */
   #first: Row | null = null;
   /** The focus was here, or is wanted here, and there was no box for it. */
@@ -708,9 +709,13 @@ class Tree implements FilterTree, Owner {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #fields: { of: ProfileGetAnswer; byPath: Map<string, Field> } | null = null;
 
-  constructor(popup: TreePopup, { field = null }: { field?: string | null }) {
+  constructor(
+    popup: TreePopup,
+    { field = null, onRow = () => {} }: { field?: string | null; onRow?: () => void },
+  ) {
     this.#popup = popup;
     this.#field = field;
+    this.#onRow = onRow;
     this.host = h('div.filter-tree', {}, this.#body, this.#list.el);
     this.#listen();
     this.changed();
@@ -740,6 +745,7 @@ class Tree implements FilterTree, Owner {
     if (this.#field !== null) {
       const field = this.#field;
       this.#field = null;
+      this.#onRow();
       this.#addField(tree, field);
       return; // the draft has told of its change
     }
@@ -1110,7 +1116,10 @@ function comparisonsOf(offers: readonly Completion[]): Comparison[] {
   ];
 }
 
-/** `field`: a new row for it, with the focus in its value. */
-export function filterTree(popup: TreePopup, options: { field?: string } = {}): FilterTree {
+/** `field`: a new row for it, with the focus in its value. `onRow` is called when it is there. */
+export function filterTree(
+  popup: TreePopup,
+  options: { field?: string; onRow?: () => void } = {},
+): FilterTree {
   return new Tree(popup, options);
 }

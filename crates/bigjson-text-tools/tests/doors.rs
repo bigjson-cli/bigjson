@@ -1039,7 +1039,7 @@ fn snake(name: &str) -> String {
 
 /// Messages of screens that a package at work, or one that is about to begin, builds: the id of
 /// the message, and the package. A line goes when its message is used.
-const LATER: [(&str, &str); 1] = [("sidebar.kind_and_state", "l6b, on the branch link-reason")];
+const LATER: [(&str, &str); 0] = [];
 
 /// The messages that nobody uses and that are not in the list; and the lines of the list that
 /// are not needed any more.
@@ -1150,14 +1150,10 @@ const LANGUAGES: &str = "the filter and the query are two languages, and each sa
 
 /// Messages with the same words and the same kind, and why they are not one. The ids of a line
 /// are sorted.
-const SAME: [(&[&str], &str); 21] = [
+const SAME: [(&[&str], &str); 19] = [
     (
         &["bulk_edit.one_sample", "filter_syntax.group_the_record"],
         "one is above an example, the other is a part of the help",
-    ),
-    (
-        &["common.open", "sidebar.open_missing"],
-        "`sidebar.toml` was in the hands of l6b: it can use `common.open`",
     ),
     (
         &["filter_popup.apply", "record_editor.apply"],
@@ -1226,10 +1222,6 @@ const SAME: [(&[&str], &str); 21] = [
     (
         &["filters.unknown_type_meant", "queries.unknown_type_meant"],
         LANGUAGES,
-    ),
-    (
-        &["pending.bar_of", "sidebar.kind_and_state"],
-        "two parts beside each other, and other ones in each",
     ),
     (
         &["pending.switch_while_saving", "quitting.stop_and_switch"],

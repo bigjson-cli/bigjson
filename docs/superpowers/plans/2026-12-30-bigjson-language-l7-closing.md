@@ -44,9 +44,8 @@ Counted with `grep` over the source, the tests in the files among them.
   arm there went. The page shows it: `ContainerIndexes.refused` is `session` then.
 - **Parts of a line that are texts** (`1,204 matches · 3.2%`) go through `joined`, which takes texts
   and one of three signs, and not through `data`.
-- **`sidebar.open_missing` stays beside `common.open`,** and `sidebar.kind_and_state` stands in `LATER`:
-  `sidebar.toml` is in the hands of l6b. `banners.start_again` and `export_dialog` "Where " are still
-  sentences that go on in an element; `around` of `dom.ts` can make them whole.
+- **Left:** `banners.start_again` and "Where " of `export_dialog` are still sentences that go on in an
+  element; `around` of `dom.ts` can make them whole.
 - **Maps in `docs/spec/`:** ids and names that this package changes are corrected. `check.mjs` has 122
   errors at the start, from the simple view. They are not of this package, and no lock of a function
   that was out of date before is written.

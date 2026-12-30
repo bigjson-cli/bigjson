@@ -85,8 +85,8 @@ text = "The filter was not removed: the connection to bigjson was lost"
 
 [not_applied_reopened]
 kind = "error"
-text = "The filter was not applied, because the records were opened again. Press Enter to apply it."
+text = "The filter was not applied, because the records were opened again. Apply it again."
 
 [not_removed_reopened]
 kind = "error"
-text = "The filter was not removed, because the records were opened again. Press Enter to remove it."
+text = "The filter was not removed, because the records were opened again. Remove it again."

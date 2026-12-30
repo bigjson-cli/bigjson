@@ -4,7 +4,7 @@ import { type ClientState, messageOf } from './client.ts';
 import { $, h, icon, say } from './dom.ts';
 import type { FileTab } from './files.ts';
 import { openDialog } from './layers.ts';
-import type { FileId, MendHow } from './protocol/index.ts';
+import type { FileId, MendHow, MissingFile } from './protocol/index.ts';
 import { reloadFile, shownName } from './saveas.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -200,6 +200,9 @@ function mountSinceBanner(session: Session): void {
   session.on('session files disk', update);
 }
 
+/** Whether a file of the session was not even tried: it waits for a word of the user. */
+export const isHeld = ({ why }: MissingFile): boolean => why === 'held' || why === 'link';
+
 /** The files that a request to mend is out for. */
 const mending = new WeakMap<Session, Set<string>>();
 
@@ -227,7 +230,8 @@ export async function mendOnce(
 }
 
 /**
- * Files of a session that somebody else made are not opened on sight. The banner
+ * Files of a session that somebody else made are not opened on sight, nor is one whose link
+ * leads out of the project now. The banner
  * stands above the records, or on the empty screen when there are none.
  */
 function mountHeldBanner(session: Session): void {
@@ -236,12 +240,13 @@ function mountHeldBanner(session: Session): void {
   const openAll = h('button.btn', { type: 'button', onclick: () => void open() }, banners.openAll);
   const banner = h('div.banner.held', { role: 'status', hidden: true }, text, show, openAll);
 
-  const held = () => session.saved?.missing.filter(({ why }) => why === 'held').map(({ path }) => path) ?? [];
+  const held = () => session.saved?.missing.filter(isHeld) ?? [];
+  const paths = () => held().map(({ path }) => path);
 
   function showThem(): void {
     openDialog({
       title: banners.notOpenedTitle,
-      body: h('ul.paths', {}, ...held().map((path) => h('li', {}, data(path)))),
+      body: h('ul.paths', {}, ...paths().map((path) => h('li', {}, data(path)))),
       actions: [{ label: common.close, primary: true }],
     });
   }
@@ -249,7 +254,7 @@ function mountHeldBanner(session: Session): void {
   async function open(): Promise<void> {
     openAll.disabled = true;
     try {
-      await mendOnce(session, held(), 'open');
+      await mendOnce(session, paths(), 'open');
     } catch (error) {
       session.tell(messageOf(error));
     }
@@ -257,10 +262,13 @@ function mountHeldBanner(session: Session): void {
   }
 
   function update(): void {
-    const { length } = held();
+    const files = held();
+    const { length } = files;
     banner.hidden = length === 0;
     if (length === 0) return;
-    say(text, banners.madeByAnother(length));
+    // Links alone are the reason only in a session of the user's own.
+    const isLinks = files.every(({ why }) => why === 'link');
+    say(text, isLinks ? banners.linksLeadOut(length) : banners.madeByAnother(length));
     const place = session.files.length > 0 ? $('viewport') : $('empty').firstElementChild;
     if (place && banner.nextElementSibling !== place) place.before(banner);
   }

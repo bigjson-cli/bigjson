@@ -25,7 +25,10 @@ vi.mock('../src/searchbar.ts', async () => {
   return { mountSearchBar: () => $('search-bar').append(h('i', { id: 'count-progress' })) };
 });
 
-afterEach(closePages);
+afterEach(() => {
+  closePages();
+  vi.restoreAllMocks();
+});
 
 const few = (name = 'few.jsonl') => ({
   ...fileOf(Array.from({ length: 100 }, (_, n) => JSON.stringify({ level: n % 2 ? 'error' : 'info', n }))),
@@ -49,6 +52,23 @@ interface Opened {
 }
 
 const toasts = () => [...document.querySelectorAll('.toast')].map((one) => one.textContent);
+
+/** A toast stands for 3.5 seconds. */
+function shortenToasts(): void {
+  const later = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, time?: number) =>
+    later(run, time === 3_500 ? 30 : time)) as typeof setTimeout);
+}
+
+/** Takes away the toasts, those that wait among them, and leaves the popup open. */
+async function goneToasts(): Promise<string[]> {
+  const said: string[] = [];
+  for (let one = toasts()[0]; one != null; one = toasts()[0]) {
+    said.push(one);
+    await until(() => toasts()[0] !== one, 'the next toast');
+  }
+  return said;
+}
 
 const LEFT = 'box-of-the-tree';
 
@@ -572,6 +592,96 @@ it('a reason that the popup does not show any more is told elsewhere', async () 
   expect(toasts()).toEqual(['Too busy']);
 });
 
+it('no other notice is lost while a filter is being applied', async () => {
+  shortenToasts();
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  /** Applies the draft, tells of other things meanwhile, and then lets the answer come. */
+  const during = async (...told: string[]) => {
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    key('Enter', { ctrlKey: true });
+    await until(() => session.place?.applying != null, 'the filter on its way');
+    for (const text of told) session.tell(data(text));
+    expect(toasts()).toEqual([]);
+  };
+  // Refused: the foot has the reason of the filter, and the others are told one after the other.
+  await during('One', 'Two');
+  backend.lose();
+  await says(filterBar.notAppliedLost);
+  expect(await goneToasts()).toEqual(['One', 'Two']);
+  expect(popup.isOpen).toBe(true);
+  // From then on a notice is shown at once.
+  session.tell(data('Three'));
+  expect(await goneToasts()).toEqual(['Three']);
+  await until(() => session.client.state === 'open', 'the connection');
+  // Applied: the popup goes, and what was told meanwhile is shown.
+  await during('Four');
+  backend.reply = () => undefined;
+  backend.release();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(await goneToasts()).toEqual(['Four']);
+});
+
+it.each([
+  ['the popup was closed meanwhile', true],
+  ['the refusal names a place in the text', false],
+])('a notice is told, too, when %s', async (_, isClosed) => {
+  if (isClosed) shortenToasts();
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  // The answer comes when the notice is there.
+  let answer = () => {};
+  const isTold = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const set = session.setFilter.bind(session);
+  vi.spyOn(session, 'setFilter').mockImplementation(async (text) => {
+    await isTold;
+    return set(text);
+  });
+  const span = isClosed ? {} : { span: { start: 4, end: 5 } };
+  backend.reply = ({ op, id }) =>
+    op === 'view.open'
+      ? { ev: 'error', re: id, code: isClosed ? 'busy' : 'filter', message: 'Refused', ...span }
+      : undefined;
+  key('Enter', { ctrlKey: true });
+  await until(() => vi.mocked(session.setFilter).mock.calls.length === 1, 'the filter on its way');
+  session.tell(data('Another'));
+  expect(toasts()).toEqual([]);
+  if (isClosed) key('Escape');
+  expect(popup.isOpen).toBe(!isClosed);
+  answer();
+  if (!isClosed) await says(filterBar.atLineColumn(5, 1, 'Refused'));
+  // Without a popup the refusal is a toast as well, and comes first.
+  if (isClosed) await until(() => toasts()[0] === 'Refused', 'the refusal');
+  if (isClosed) await until(() => toasts()[0] === 'Another', 'the other notice');
+  expect(toasts()).toEqual(['Another']);
+});
+
+it('Tab stays in the popup', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  const cross = inPopup<HTMLElement>(`[aria-label="${common.close}"]`);
+  const first = inPopup<HTMLElement>('.popup-head [role="tab"][tabindex="0"]');
+  apply().focus();
+  expect(key('Tab')).toBe(true);
+  expect(document.activeElement).toBe(first);
+  expect(key('Tab', { shiftKey: true })).toBe(true);
+  expect(document.activeElement).toBe(apply());
+  // Between them the browser goes on by itself.
+  cross.focus();
+  expect(key('Tab')).toBe(false);
+  expect(document.activeElement).toBe(cross);
+});
+
 it('without a connection the tree says that it was lost, as Code does', async () => {
   const { backend, session, popup, draft } = await page();
   popup.open();
@@ -1030,6 +1140,33 @@ it('the real tree, lists and code work on one draft', async () => {
   await says(filterPopup.chooseValue('level'));
   expect(boxes().map(({ value }) => value)).toEqual(['n', '90', 'level', '']);
   expect(document.activeElement).toBe(boxes()[3]);
+});
+
+it('a field that was clicked over an error gets its row once the text is mended', async () => {
+  const { session } = await openPage({ samples: [few()] });
+  session.setFilterView('code');
+  const popup = mountFilterPopup(session);
+  const boxes = () => [...(frame()?.querySelectorAll<HTMLInputElement>('.popup-edit input') ?? [])];
+  popup.open();
+  type('level ==');
+  popup.close();
+  popup.open({ field: 'n' });
+  await until(() => inPopup('.ft-note button') !== null, 'the way to the code');
+  inPopup<HTMLElement>('.ft-note button').click();
+  type('level == "error"');
+  named(filterPopup.tree)?.click();
+  await until(() => boxes().length === 4, 'the row of the field');
+  expect(boxes().map(({ value }) => value)).toEqual(['level', 'error', 'n', '']);
+  expect(document.activeElement).toBe(boxes()[3]);
+  // Once: the next look into the tree makes no other row, and neither does the next opening.
+  named(filterPopup.code)?.click();
+  named(filterPopup.tree)?.click();
+  await settle();
+  expect(boxes()).toHaveLength(4);
+  popup.close();
+  popup.open();
+  await settle();
+  expect(boxes()).toHaveLength(4);
 });
 
 it('it works in an object, too', async () => {

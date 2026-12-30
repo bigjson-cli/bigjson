@@ -16,6 +16,9 @@ export const deleted = (name: string): Text => made(`${`\u2068${name}\u2069`} wa
 /** empty: This file has no records */
 export const fileEmpty: Text = /* @__PURE__ */ made(`This file has no records`);
 
+/** warning: {count:file} was not opened: a link leads out of the project now | {count:file} were not opened: each has a link that leads out of the project now */
+export const linksLeadOut = (count: number): Text => count === 1 ? made(`${plural(count, 'file', 'files')} was not opened: a link leads out of the project now`) : made(`${plural(count, 'file', 'files')} were not opened: each has a link that leads out of the project now`);
+
 /** empty: This list is empty */
 export const listEmpty: Text = /* @__PURE__ */ made(`This list is empty`);
 

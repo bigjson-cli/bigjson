@@ -1,6 +1,6 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
-import { mendOnce } from './banner.ts';
+import { isHeld, mendOnce } from './banner.ts';
 import { listChanged } from './chosen.ts';
 import { messageOf, RequestError } from './client.ts';
 import { cut } from './completion.ts';
@@ -18,6 +18,7 @@ import type { FieldsInView, Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
+import * as fileTexts from './texts/files.ts';
 import * as inViewTexts from './texts/files_in_view.ts';
 import * as filters from './texts/filters.ts';
 import * as layout from './texts/layout.ts';
@@ -184,6 +185,7 @@ function questionOf(session: Session, files: readonly FileTab[]): Question | nul
 /** Why a file of the session is not open, as the second line of its row says it. */
 function reasonOf({ why, message }: MissingFile): Text {
   if (why === 'held') return texts.notOpened;
+  if (why === 'link') return fileTexts.linkLeadsOut;
   if (why === 'not_found') return texts.notFound;
   if (why === 'no_permission') return texts.noPermission;
   return told(message);
@@ -202,9 +204,12 @@ function mountFiles(session: Session, to: SidebarActions): void {
   }
 
   function menuOfMissing(path: string): (MenuItem | '-')[] {
-    const why = session.saved?.missing.find((file) => file.path === path)?.why;
+    const missing = session.saved?.missing.find((file) => file.path === path);
     return [
-      { label: why === 'held' ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
+      {
+        label: missing && isHeld(missing) ? common.open : common.tryAgain,
+        run: () => tryMend(path, 'open'),
+      },
       { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
       '-',
       { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },
@@ -245,6 +250,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     const share = building?.percent ?? (indexed < 1 ? Math.floor(indexed * 100) : 0);
     return {
       ...{ id: info.id, name: info.name, path: info.path, isList: info.holds === 'list' },
+      isObject: info.holds === 'object',
       ...{ records: found, size: info.size, share },
       state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
       hasChanges: pending.count > 0,

@@ -584,6 +584,10 @@ impl SavedSessions {
                 }
             };
             file.is_held |= !is_own && !self.place.is_inside(&path, &self.settings.read_link);
+            // Nobody else says why the user is asked. A bigjson that does not know the field
+            // keeps what somebody else wrote there, below its own seal. So only a path in the
+            // project counts: no other one is ever held for its link.
+            file.is_link &= is_own && file.is_held && self.place.is_written_inside(&path);
         }
         Ok((content, is_own))
     }
@@ -1010,8 +1014,11 @@ pub(crate) struct SavedFile {
     /// alone does not tell it.
     pub kind: Option<FileKind>,
     pub origin: Origin,
-    /// Somebody else named this file, and the user has not said yet to open it.
+    /// The user has not said yet to open it: somebody else named it, or its link leads out of
+    /// the project.
     pub is_held: bool,
+    /// It is held for its link alone, in a session of the user's own.
+    pub is_link: bool,
     pub indexed: Vec<IndexedFields>,
 }
 

@@ -864,7 +864,7 @@ impl Files {
                 ..progress(old.id, (0, 0))
             })));
             match &known {
-                Some((current, file)) => current.is_missing(file, why, false),
+                Some((current, file)) => current.is_missing(file, why),
                 None => hub.tell_failure(why),
             }
             hub.tell_files();

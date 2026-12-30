@@ -188,7 +188,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   function showSum(): void {
     const sum = session.countInView;
     // The files are counted for the list at the side, too, and go on. A search for records can be stopped.
-    stop.hidden = !session.inView.some(({ place }) => place.windows?.searching);
+    stop.hidden = !session.placesInView.some(({ windows }) => windows?.searching);
     progress.hidden = !sum?.isCounting;
     let text: Text | '' = '';
     if (sum?.isWhole) {
@@ -271,8 +271,16 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   }
 
   function showUnmarked(): void {
-    const places = session.isOneOfSeveral ? session.inView.map(({ place }) => place) : [session.place];
-    unmarked.hidden = !places.some((place) => place?.filter && isGivenUp(place.filter));
+    unmarked.hidden = !session.placesInView.some(({ filter }) => filter && isGivenUp(filter));
+  }
+
+  /** A number is one of the file of the first row. The other places are those of all files in view. */
+  function hintInFiles(known: number | null): Text {
+    const { active, inView } = session;
+    const name = active?.info.name ?? '';
+    return known === null
+      ? statusBar.goHintInFilesUnread(name, inView.length)
+      : statusBar.goHintInFiles(known, name, inView.length);
   }
 
   function openGoTo(): void {
@@ -284,9 +292,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     });
     const known = total();
     const hinted = known === null ? statusBar.goHint : statusBar.goHintUpTo(known);
-    const { active, isOneOfSeveral } = session;
-    const of = isOneOfSeveral && active ? pending.barOf(active.info.name, hinted) : hinted;
-    const note = h('p.form-note', {}, of);
+    const note = h('p.form-note', {}, session.isOneOfSeveral ? hintInFiles(known) : hinted);
     const form = h(
       'form.goto',
       {

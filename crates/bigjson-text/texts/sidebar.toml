@@ -130,11 +130,6 @@ text = "bigjson is still opening this file. Try again in a moment."
 
 # The dialog that opens files, `openfiles.ts`.
 
-[open_missing]
-kind = "action"
-where = "the menu of a file of the session that is not open"
-text = "Open"
-
 [find_it]
 kind = "action"
 where = "the menu of a file that is not open"
@@ -173,15 +168,15 @@ kind = "reader"
 where = "the button at a file"
 text = "Close {name}"
 
-[kind_and_state]
-kind = "status"
-where = "the second line of a file, such as `JSONL · indexing 40%`"
-text = "{kind} · {state:text}"
-
 [records_and_size]
 kind = "status"
 where = "the second line of a file, behind its kind"
 text = "{count:record} · {size:bytes}"
+
+[members_and_size]
+kind = "status"
+where = "the second line of a file that is one object"
+text = "{count:key} · {size:bytes}"
 
 [billions_and_size]
 kind = "status"

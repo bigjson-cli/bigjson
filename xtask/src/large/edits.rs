@@ -48,6 +48,12 @@ const SMALL_BYTES_MAX: u64 = 20_000_000;
 /// busy disk take as long for it as for a large one.
 const SAVE_TIME_LEAST: Duration = Duration::from_secs(5);
 
+/// The steps that save, by their names in the table.
+const ONE_VALUE_STEP: &str = "change one value and save";
+const BULK_STEP: &str = "save a bulk change";
+const KILLED_STEP: &str = "save it again, killed five times";
+const WITHOUT_ROOM_STEP: &str = "save on a disk without room";
+
 const COPY: &str = "edited.jsonl";
 const SMALL_DISK: &str = "small-disk";
 
@@ -55,18 +61,20 @@ impl Job {
     /// All of them. bigjson does not save in place on Windows.
     pub(super) fn edits(&mut self) {
         if cfg!(windows) {
-            self.left_out("change one value and save", "there is no Save on Windows");
+            for step in [ONE_VALUE_STEP, BULK_STEP, KILLED_STEP, WITHOUT_ROOM_STEP] {
+                self.left_out(step, "there is no Save on Windows");
+            }
             return;
         }
-        self.step("change one value and save", Self::one_value);
-        self.step("save a bulk change", Self::bulk);
-        self.step("save it again, killed five times", Self::killed);
+        self.step(ONE_VALUE_STEP, Self::one_value);
+        self.step(BULK_STEP, Self::bulk);
+        self.step(KILLED_STEP, Self::killed);
         let _ = fs::remove_file(self.copy());
         match small_disk(&self.folder, self.small_bytes() * 3 / 2) {
-            Ok(folder) => self.step("save on a disk without room", |job, peak| {
+            Ok(folder) => self.step(WITHOUT_ROOM_STEP, |job, peak| {
                 job.without_room(&folder, peak)
             }),
-            Err(Failed(why)) => self.left_out("save on a disk without room", &why),
+            Err(Failed(why)) => self.left_out(WITHOUT_ROOM_STEP, &why),
         }
         free_small_disk(&self.folder);
     }

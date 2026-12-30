@@ -12,6 +12,7 @@ import { $ } from '../src/dom.ts';
 import { buildingOf, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
+import * as fileTexts from '../src/texts/files.ts';
 import * as indexPanelTexts from '../src/texts/index_panel.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as texts from '../src/texts/sidebar.ts';
@@ -101,12 +102,14 @@ describe.each([
     await tellMissing(backend, session.saved as OpenSession, [
       gone('/a/users.jsonl', 'not_found'),
       gone('/a/prices.json', 'held'),
+      gone('/a/linked.json', 'link'),
       gone('/a/secret.json', 'no_permission'),
       gone('/b/odd.json', 'read_failed', 'The disk was removed.'),
     ]);
     expect(missingTexts()).toEqual([
       ['users.jsonl', texts.notFound],
       ['prices.json', texts.notOpened],
+      ['linked.json', 'Not opened: a link leads out of the project now'],
       ['secret.json', texts.noPermission],
       ['odd.json', 'The disk was removed.'],
     ]);
@@ -140,8 +143,8 @@ describe.each([
     expect(labels()).toEqual([common.tryAgain, texts.findIt, texts.takeOutOfSession]);
     press('Escape');
     moreOf('users.jsonl').click();
-    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
-    item(texts.openMissing).click();
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
+    item(common.open).click();
     expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
     await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
     // Find it: the Open dialog picks one file.
@@ -214,7 +217,7 @@ describe.each([
     const { backend } = await open({ sessions: [{ name: 'theirs', files: held, held, state: 'open' }] });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('events-2026-12.jsonl').click();
-    item(texts.openMissing).click();
+    item(common.open).click();
     const all = button('Open them all', banner('held') as HTMLElement);
     all.click();
     // As a press that came before the button was disabled.
@@ -438,6 +441,35 @@ describe.each([
     button('Open them all', banner('held') as HTMLElement).click();
     await until(() => toasts() === 'No.', 'the reason');
     expect(button('Open them all', banner('held') as HTMLElement).disabled).toBe(false);
+  });
+
+  it('a link that leads out names nobody', async () => {
+    const links = [pathOf(events), pathOf(users)];
+    const { session, backend } = await open({
+      sessions: [{ name: 'mine', files: [pathOf(orders), ...links], links, state: 'open' }],
+    });
+    const mend = vi.spyOn(session, 'mendFiles');
+    const said = () => banner('held')?.querySelector('span')?.textContent;
+    expect(said()).toBe('2 files were not opened: each has a link that leads out of the project now');
+    expect(missingTexts().map(([, reason]) => reason)).toEqual([
+      fileTexts.linkLeadsOut,
+      fileTexts.linkLeadsOut,
+    ]);
+    const saved = session.saved as OpenSession;
+    await tellMissing(backend, saved, [gone(links[0] as string, 'link'), gone('/a/x.json', 'not_found')]);
+    expect(said()).toBe('1 file was not opened: a link leads out of the project now');
+    // With a file that somebody else named it is about both.
+    await tellMissing(backend, saved, [gone(links[0] as string, 'link'), gone(links[1] as string, 'held')]);
+    expect(said()).toBe('This session was made by somebody else. 2 files were not opened.');
+    // The menu and the buttons are those of a held file.
+    moreOf(events.name).click();
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
+    button('Show them', banner('held') as HTMLElement).click();
+    expect([...(dialog()?.querySelectorAll('.paths li') ?? [])].map((li) => li.textContent)).toEqual(links);
+    button('Close', dialog() as HTMLElement).click();
+    button('Open them all', banner('held') as HTMLElement).click();
+    await until(() => session.files.length === 3, 'the files');
+    expect(mend).toHaveBeenCalledExactlyOnceWith(links, 'open', undefined);
   });
 
   it('an empty session says so', async () => {
@@ -792,7 +824,7 @@ describe.each([
     expect(row.querySelector('.info')?.textContent).toBe('indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     // What stands between the count and the size.
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' records · ');
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' keys · ');
   });
 
   it('the field card offers the index', async () => {

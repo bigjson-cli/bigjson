@@ -95,11 +95,11 @@ pub fn indexes_of_some(count: u64, size: u64) -> Text { let count = format::numb
 /// label: JSON files
 pub static JSON_FILES: Text = Text::fixed("JSON files");
 
-/// status: {kind} · {state:text}
-pub fn kind_and_state(kind: impl Display, state: &Text) -> Text { Text::made(format!("{kind} · {state}")) }
-
 /// hint: {share} look like {kind}
 pub fn look_like(kind: impl Display, share: impl Display) -> Text { Text::made(format!("{share} look like {kind}")) }
+
+/// status: {count:key} · {size:bytes}
+pub fn members_and_size(count: u64, size: u64) -> Text { let count = format::counted(count, "key", "keys"); let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
 
 /// empty: No matching field
 pub static NO_FIELD: Text = Text::fixed("No matching field");
@@ -121,9 +121,6 @@ pub fn open_count(count: u64) -> Text { let count = format::counted(count, "file
 
 /// action: Open file
 pub static OPEN_FILE: Text = Text::fixed("Open file");
-
-/// action: Open
-pub static OPEN_MISSING: Text = Text::fixed("Open");
 
 /// title: Open files
 pub static OPEN_TITLE: Text = Text::fixed("Open files");

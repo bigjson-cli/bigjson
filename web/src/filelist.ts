@@ -32,6 +32,8 @@ export interface ListedFile {
   readonly path: string;
   /** One that is an object is viewed on its own. */
   readonly isList: boolean;
+  /** Its members are counted in place of records. */
+  readonly isObject: boolean;
   readonly records: number;
   /** In bytes. */
   readonly size: number;
@@ -297,7 +299,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   }
 
   function showFile(file: ListedFile, inView: ReadonlySet<FileId>, hasBox: boolean): void {
-    const { id, isList, state, share } = file;
+    const { id, isList, isObject, state, share } = file;
+    const counted = isObject ? sidebar.membersAndSize : recordsAndSize;
     const { before } = host.chosen;
     const { row, close } = rows.get(id) as FileRow;
     const isIn = inView.has(id);
@@ -317,7 +320,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       boxHint: isList ? hintOfBox : texts.oneObject,
       nameHint: isAlone ? hintOfOne : texts.viewOnly,
       ...{ says: host.says(id), hasChanges: file.hasChanges },
-      info: state ?? recordsAndSize(file.records, file.size),
+      info: state ?? counted(file.records, file.size),
     });
     const label = sidebar.closeNamed(file.name);
     if (close.getAttribute('aria-label') !== label) sayAs(close, 'aria-label', label);

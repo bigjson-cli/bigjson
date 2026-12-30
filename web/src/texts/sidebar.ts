@@ -91,11 +91,11 @@ export const indexesOfSome = (count: number, size: number): Text => made(`The in
 /** label: JSON files */
 export const jsonFiles: Text = /* @__PURE__ */ made(`JSON files`);
 
-/** status: {kind} · {state:text} */
-export const kindAndState = (kind: string, state: Text): Text => made(`${kind} · ${state}`);
-
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
+
+/** status: {count:key} · {size:bytes} */
+export const membersAndSize = (count: number, size: number): Text => made(`${plural(count, 'key', 'keys')} · ${formatBytes(size)}`);
 
 /** empty: No matching field */
 export const noField: Text = /* @__PURE__ */ made(`No matching field`);
@@ -117,9 +117,6 @@ export const openCount = (count: number): Text => made(`Open ${plural(count, 'fi
 
 /** action: Open file */
 export const openFile: Text = /* @__PURE__ */ made(`Open file`);
-
-/** action: Open */
-export const openMissing: Text = /* @__PURE__ */ made(`Open`);
 
 /** title: Open files */
 export const openTitle: Text = /* @__PURE__ */ made(`Open files`);

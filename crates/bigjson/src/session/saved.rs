@@ -17,7 +17,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
 use bigjson_core::limits::{MESSAGE_MAX_BYTES, MIB, SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
 use bigjson_core::saved::IndexFolder;
-use bigjson_text::{Text, sessions};
+use bigjson_text::{Text, files, sessions};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -339,12 +339,25 @@ impl Current {
 
     /// Says that a file is not open, and why. A new reason takes the place of the old
     /// one.
-    pub fn is_missing(&self, file: &SavedFile, why: Failure, is_held: bool) {
+    pub fn is_missing(&self, file: &SavedFile, why: Failure) {
+        self.is_not_open(file, MissingWhy::Failed(why.code()), why.text().clone());
+    }
+
+    /// The same for one that waits for a word of the user.
+    pub fn is_held(&self, file: &SavedFile, why: Held) {
+        let message = match why {
+            Held::Held => &files::MADE_BY_ANOTHER,
+            Held::Link => &files::LINK_LEADS_OUT,
+        };
+        self.is_not_open(file, MissingWhy::Held(why), message.clone());
+    }
+
+    fn is_not_open(&self, file: &SavedFile, why: MissingWhy, message: Text) {
         let row = MissingRow {
             path: shown_path(&self.path_of(&file.place)),
             name: self.name_of(&file.place),
             why,
-            is_held,
+            message,
         };
         let mut missing = lock(&self.missing);
         match missing.iter_mut().find(|(key, _)| *key == file.key) {
@@ -369,11 +382,13 @@ impl Current {
         lock(&self.open_at).insert(key.clone(), shown_path(path));
     }
 
-    /// The reasons, but for the files that somebody else named: they were not opened.
+    /// The reasons, but for the files that wait for a word of the user.
     pub fn why_missing(&self) -> Vec<Failure> {
         let missing = lock(&self.missing);
-        let failed = missing.iter().filter(|(_, row)| !row.is_held);
-        let failed = failed.map(|(_, row)| row.why.clone());
+        let failed = missing.iter().filter_map(|(_, row)| match row.why {
+            MissingWhy::Failed(code) => Some(Failure::said(code, row.message.clone())),
+            MissingWhy::Held(_) => None,
+        });
         failed.collect()
     }
 
@@ -1034,9 +1049,8 @@ pub(crate) fn name_beside(copy: &Path) -> Option<String> {
 pub struct MissingRow {
     pub path: String,
     pub name: String,
-    pub why: Failure,
-    /// Somebody else wrote the session, and the user has not said yet that it may be opened.
-    pub is_held: bool,
+    pub why: MissingWhy,
+    pub message: Text,
 }
 
 impl From<MissingRow> for MissingFile {
@@ -1044,12 +1058,8 @@ impl From<MissingRow> for MissingFile {
         Self {
             path: row.path,
             name: row.name,
-            message: row.why.message().to_owned(),
-            why: if row.is_held {
-                MissingWhy::Held(Held::Held)
-            } else {
-                MissingWhy::Failed(row.why.code())
-            },
+            why: row.why,
+            message: row.message.into(),
         }
     }
 }

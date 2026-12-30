@@ -36,6 +36,7 @@ name = "bigjson-fuzz"
 version = "0.0.0"
 dependencies = [
  "bigjson-core",
+ "bigjson-text",
  "libfuzzer-sys",
  "serde_json",
 ]

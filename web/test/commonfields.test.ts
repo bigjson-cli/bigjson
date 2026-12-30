@@ -202,20 +202,31 @@ it('no more files are named than the program takes', async () => {
   expect(host.fields.files).toHaveLength(TALLY_FILES_MAX);
 });
 
-it('a profile is the same when its fields and shares are', () => {
-  const of = (...fields: [string, number][]) =>
-    ({ ...profileOf(9), fields: fields.map(([path, presence]) => ({ path, presence })) }) as ProfileGetAnswer;
-  const one = of(['a', 1], ['b', 0.5]);
-  expect(isSameProfile(one, of(['a', 1], ['b', 0.5]))).toBe(true);
+it('a profile is the same only when it says the same of every field', () => {
+  const field = { path: 'n', inArray: false, presence: 1, types: [{ type: 'integer', share: 1 }] };
+  const numbers = { min: '1', median: '2', p95: '3', max: '3' };
+  const of = (more: object = {}, own: object = {}) =>
+    ({
+      ...profileOf(9),
+      fields: [{ ...field, top: [{ value: '1', share: 0.5 }], numbers, ...own }],
+      suggestions: [{ group: 'values', text: 'n == 1', share: 0.5, field: 'n' }],
+      ...more,
+    }) as ProfileGetAnswer;
+  // The number of the request is no part of what it says.
+  expect(isSameProfile(of({ re: 1 }), of({ re: 2 }))).toBe(true);
   for (const other of [
-    { ...one, sampled: 8 },
-    { ...one, whole: false },
-    of(['a', 1]),
-    of(['a', 1], ['b', 0.5], ['c', 1]),
-    of(['a', 1], ['c', 0.5]),
-    of(['a', 1], ['b', 0.4]),
+    of({ sampled: 8 }),
+    of({ whole: false }),
+    of({ partly: true }),
+    of({ fields: [] }),
+    of({ suggestions: [] }),
+    of({}, { path: 'm' }),
+    of({}, { presence: 0.5 }),
+    of({}, { types: [{ type: 'string', share: 1 }] }),
+    of({}, { top: [{ value: '2', share: 0.5 }] }),
+    of({}, { numbers: { ...numbers, max: '4' } }),
   ]) {
-    expect(isSameProfile(one, other)).toBe(false);
+    expect(isSameProfile(of(), other)).toBe(false);
   }
 });
 
