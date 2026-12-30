@@ -22,6 +22,11 @@ export class FoldState {
   readonly #touched = new Map<RecordId, Touched>();
   readonly #full = new Set<string>();
 
+  /** Whether a record is open, as far as the folds know: `false` when all stand on one line. */
+  get isAnyOpen(): boolean {
+    return this.expanded || [...this.#touched.keys()].some((id) => this.isOpen(id, []));
+  }
+
   isOpen(id: RecordId, path: ValuePath): boolean {
     const own = this.#touched.get(id);
     const choice = own?.nodes.get(keyOf(path));

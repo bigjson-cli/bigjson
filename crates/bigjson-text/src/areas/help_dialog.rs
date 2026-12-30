@@ -68,6 +68,9 @@ pub static FOCUS_FILTER: Text = Text::fixed("Focus the filter");
 /// help: Go to a record or percentage
 pub static GO_TO: Text = Text::fixed("Go to a record or percentage");
 
+/// help: Go to the search
+pub static GO_TO_SEARCH: Text = Text::fixed("Go to the search");
+
 /// title: Filter
 pub static GROUP_FILTER: Text = Text::fixed("Filter");
 
@@ -110,6 +113,9 @@ pub static OPEN_COMPLETION: Text = Text::fixed("Open completion");
 /// help: Open files
 pub static OPEN_FILES: Text = Text::fixed("Open files");
 
+/// help: Open the filter
+pub static OPEN_FILTER: Text = Text::fixed("Open the filter");
+
 /// label: ⌥ click
 pub static OPTION_CLICK: Text = Text::fixed("⌥ click");
 
@@ -133,6 +139,9 @@ pub static QUERY_FUNCTIONS: Text = Text::fixed("Write exists(x), not \"x != unde
 
 /// help: In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'"
 pub static QUERY_ITEM_ITSELF: Text = Text::fixed("In a method the item is \".\": write r.tags.some(. == \"beta\"), not \"t == 'beta'\"");
+
+/// help: Go to the records
+pub static SEARCH_TO_RECORDS: Text = Text::fixed("Go to the records");
 
 /// label: Shift click
 pub static SHIFT_CLICK: Text = Text::fixed("Shift click");

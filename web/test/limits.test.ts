@@ -44,6 +44,8 @@ import {
   STAGE_NAME_CHARS,
   STAGE_TEXTS_BYTES,
   STAGES,
+  TALLY_FILES,
+  TALLY_FILES_AT_ONCE,
   TOUCHED_IDS,
   UNINDEXED_FIELDS,
   WINDOW_TEXT_BYTES,
@@ -145,6 +147,8 @@ it.each([
   ['CHANGED_PATHS_MAX', CHANGED_PATHS],
   ['BULK_PREVIEW_RECORDS', BULK_PREVIEW],
   ['CHANGE_TEXT_MAX_CHARS', CHANGE_TEXT_CHARS],
+  ['TALLY_FILES_MAX', TALLY_FILES],
+  ['TALLY_FILES_AT_ONCE', TALLY_FILES_AT_ONCE],
 ])('%s is the same in the demo', (name, value) => {
   expect(value).toBe(rust(name));
 });
@@ -161,8 +165,8 @@ it('the limits are those of the program', async () => {
 });
 
 describe('limits equal the Rust file', () => {
-  it('all fourteen are there', () => {
-    expect(Object.keys(ui)).toHaveLength(14);
+  it('all seventeen are there', () => {
+    expect(Object.keys(ui)).toHaveLength(17);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {
