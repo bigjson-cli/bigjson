@@ -281,7 +281,7 @@ pending changes. They are gone when bigjson has ended or crashed, also in a sess
 **Save** (`Ctrl S`, `⌘ S` on a Mac) writes a new file beside yours, `.<name>.bigjson-….tmp`,
 and gives it the name of your file in one step.
 
-- **What it keeps:** every byte that you did not change, also odd spacing, broken lines, line
+- **What it keeps:** every byte that you did not change, also odd spacing, broken records, line
   ends and the end of the file without one; the permission bits; a link that leads to the
   file. The owner stays only when root saves, and access lists and extended attributes are
   not kept.
@@ -294,19 +294,19 @@ and gives it the name of your file in one step.
   can export the pending changes as JSON. The same holds for a file that only grew, when you
   have changed its last record and that had no line end yet.
 
-**When another program goes on writing** to the file, such as a server to its log, bigjson
+**When another program continues to write** to the file, such as a server to its log, bigjson
 asks first. What was written until the save ends is in the new file. Most programs keep the old
 file open, so everything that they write after that goes into a file that nobody can open any
 more, and is lost. bigjson looks for this right after the save and once more 10 seconds
 later, and shows a warning. What comes later than that is not noticed.
 
-**Save as** writes to another path, and the page goes on in the new file. The old file stays
+**Save as** writes to another path, and the page continues in the new file. The old file stays
 as it is. The dialog opens by itself, with the reason, when Save cannot do it: the file has a
 second name (a hard link), is write-protected or in a folder that takes no new file, the disk
 is full, or it is a copy that bigjson deletes, such as a dropped file or piped data. After
 `Replace` to the question `Replace it?` the file that was there is gone. For piped data, bigjson
-stops reading when you save it under a name, and deletes its copy: what comes through the pipe
-after that is lost.
+stops reading when you save it under a name, and deletes its copy: what is added after that
+is lost.
 
 **Exports** from the page have the pending changes in them, as they were when the export
 began, also when you save meanwhile. `bigjson export` on the command line reads the file on
