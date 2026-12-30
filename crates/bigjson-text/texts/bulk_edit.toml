@@ -25,16 +25,6 @@ kind = "action"
 where = "the menu `Bulk edit`"
 text = "Delete matching records…"
 
-[export_matches]
-kind = "action"
-where = "the menu `Bulk edit`"
-text = "Export matching records…"
-
-[apply_first]
-kind = "hint"
-where = "the button `Bulk edit` when it is off without a filter"
-text = "Apply a filter first"
-
 [set_title]
 kind = "title"
 text = "Set a field"

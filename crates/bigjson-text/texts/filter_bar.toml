@@ -17,19 +17,6 @@ text = "{message} (line {line:plain}, column {column:plain})"
 kind = "placeholder"
 text = 'Filter records, such as level == "error" and latency_ms > 500'
 
-[at_column]
-kind = "error"
-where = "under the filter bar"
-text = "{message} (column {column:plain})"
-
-[applying]
-kind = "status"
-text = "Applying…"
-
-[enter_to_apply]
-kind = "hint"
-text = "Enter to apply"
-
 [remove_star]
 kind = "action"
 text = "Remove star"
@@ -50,22 +37,10 @@ text = "Filters you use appear here"
 kind = "action"
 text = "Clear history"
 
-[recent_filters]
-kind = "reader"
-text = "Recent filters"
-
 [click_to_use]
 kind = "hint"
 where = "tooltip of an example and of a suggestion"
 text = 'Click to use it. Shift click to add it with "and".'
-
-[syntax]
-kind = "reader"
-text = "Filter syntax"
-
-[so_far]
-kind = "status"
-text = "{count:number} so far"
 
 [matches]
 kind = "status"
@@ -79,125 +54,21 @@ text = "Compare"
 kind = "help"
 text = "equals"
 
-[is_not_or_missing]
-kind = "help"
-text = "is not, or is missing"
-
-[also_comparisons]
-kind = "help"
-text = "also >= < <="
-
-[dates_need_no_quotes]
-kind = "help"
-text = "dates need no quotes"
-
-[text_group]
-kind = "help"
-text = "Text"
-
-[icontains_ignores_case]
-kind = "help"
-text = "icontains ignores case"
-
-[also_endswith]
-kind = "help"
-text = "also endswith"
-
 [regular_expression]
 kind = "help"
 text = "regular expression"
-
-[anywhere]
-kind = "help"
-text = "anywhere in the record"
-
-[sets]
-kind = "help"
-text = "Sets"
-
-[one_of_these]
-kind = "help"
-text = "one of these"
-
-[none_of_these]
-kind = "help"
-text = "none of these"
-
-[existence_and_types]
-kind = "help"
-text = "Existence and types"
-
-[also_exists]
-kind = "help"
-text = "also exists(…)"
-
-[present_but_null]
-kind = "help"
-text = "present, but null"
-
-[type_of_value]
-kind = "help"
-text = "type of the value"
-
-[type_as_text]
-kind = "help"
-text = "type as text"
 
 [formats]
 kind = "help"
 text = "Formats"
 
-[also_uuid]
-kind = "help"
-text = "also uuid, date-time, url"
-
-[also_ipv4]
-kind = "help"
-text = "also ipv4, json, int"
-
 [arrays]
 kind = "help"
 text = "Arrays"
 
-[any_element]
-kind = "help"
-text = "any item"
-
-[one_element_both]
-kind = "help"
-text = "one item, both"
-
 [how_many_elements]
 kind = "help"
 text = "how many items"
-
-[holds_this_value]
-kind = "help"
-text = "holds this value"
-
-[value_length]
-kind = "help"
-text = "length"
-
-[combine]
-kind = "help"
-text = "Combine"
-
-[either]
-kind = "help"
-text = "either"
-
-[opposite]
-kind = "help"
-text = "opposite"
-
-[grouped]
-kind = "help"
-text = "group"
-
-[record_info]
-kind = "help"
-text = "Record info"
 
 [record_number]
 kind = "help"
@@ -214,18 +85,6 @@ text = "broken records"
 [raw_text]
 kind = "help"
 text = "the raw text"
-
-[calculate_and_names]
-kind = "help"
-text = "Calculate and names"
-
-[numbers_with_minus]
-kind = "help"
-text = "numbers, with spaces around the minus"
-
-[name_in_object]
-kind = "help"
-text = "the key, in an object"
 
 [all_records]
 kind = "label"
