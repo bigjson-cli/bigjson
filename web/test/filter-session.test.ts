@@ -1593,6 +1593,59 @@ describe('a search', () => {
     expect(session.place).toMatchObject({ search: 'red', draft: '', filter: { text: '', search: 'red' } });
   });
 
+  it('whatever comes together, the records are those of the fields', async () => {
+    const words = ['', 'red', 'green', 'blue', ' '];
+    const filters = ['', 'n > 9', 'n > 20', 'level =='];
+    for (let seed = 1; seed <= 20; seed++) {
+      let state = seed * 7_919;
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      const pick = (from: readonly string[]) => from[random(from.length)] ?? '';
+      const { session, backend, client } = await open();
+      const hold = () => {
+        backend.reply = ({ op }) => (op === 'view.open' && random(2) === 0 ? 'hold' : undefined);
+      };
+      hold();
+      const ends: Promise<unknown>[] = [];
+      /** What the bar has to end with. `null`: that hangs on what was there already. */
+      let filter: string | null = '';
+      for (let step = 0; step < 8; step++) {
+        const what = random(6);
+        if (what <= 1) {
+          ends.push(session.setSearch(pick(words), { isNow: what === 0 }));
+        } else if (what <= 3) {
+          filter = pick(filters);
+          ends.push(session.setFilter(filter));
+          if (filter === 'level ==') filter = null;
+        } else if (what === 4) {
+          session.callBackFilter();
+          filter = null;
+        } else {
+          backend.release();
+          hold();
+          await settle();
+        }
+      }
+      backend.release();
+      await Promise.all(ends);
+      const place = session.place as TabPlace;
+      await until(() => !place.opening && !place.pause, `rest, seed ${seed}`);
+      const { search = '', text = '' } = place.filter ?? {};
+      expect(search, `seed ${seed}`).toBe(place.search.trim() ? place.search : '');
+      if (filter !== null) expect(text, `seed ${seed}`).toBe(filter);
+      const above = Number(text.slice(4) || -1);
+      const rest = ['red', 'green', 'blue'].indexOf(search);
+      const found = Array.from({ length: 300 }, (_, n) => n).filter(
+        (n) => n > above && (!search || n % 3 === rest),
+      );
+      if (place.filter) await until(() => place.count?.done === true, `the count, seed ${seed}`);
+      expect(place.count?.matched ?? 300, `seed ${seed}`).toBe(found.length);
+      client.close();
+    }
+  }, 60_000);
+
   it('nor what is typed into the bar before that', async () => {
     const shown = await open();
     const { session, backend, line } = shown;

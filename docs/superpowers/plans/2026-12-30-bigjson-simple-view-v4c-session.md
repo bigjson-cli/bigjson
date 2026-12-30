@@ -8,7 +8,7 @@
 - [x] 4. `draftOf`, and what becomes of the draft when another filter is applied
 - [x] 5. `filterView`
 - [x] 6. The places in other files that read an empty `filter.text` as "a stage"
-- [ ] 7. `claude/simple` and the parts merged, the fakes out, all checks
+- [x] 7. `claude/simple` and the parts merged, the fakes out, all checks
 
 ## Decisions
 
