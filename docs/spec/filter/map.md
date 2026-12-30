@@ -1,5 +1,5 @@
 # map: filter
-release bigjson=19837567724abeb06728ad28372b12db50b7b18d
+release bigjson=85f85c2219ef96cb4e327a1397e00b055abdd051
 
 ## about
 search | the field "Search the records" in the bar above the records: a text that is looked for in the whole record; its count stands in the field
@@ -163,8 +163,8 @@ read: analyze [error, start, message]
 look: the sentence at the bottom of the popup
 g1 * page | each row of `Tree` has its field and its value; a row with neither is no part of the filter and does not count | - | text filter_popup.choose_field; filter_popup.choose_value; filter_popup.choose_other | fn filterpopup#missing; filterpopup#openFrame
 g2 * page | the last answer for this text has no error | FilterError.message | text filter_bar.at_line_column | fn filterpopup#openFrame
-g3 * page | what stands in `Tree` was read by the server within 800 milliseconds | - | text filter_popup.reading | fn filterpopup#openFrame
-g4 * page | the page is connected to bigjson | - | text filter_bar.not_applied_lost | fn session#Session.#tellLost
+g3 * page | the page is connected to bigjson | - | text filter_bar.not_applied_lost | fn filterpopup#openFrame; session#Session.#tellLost
+g4 * page | what stands in `Tree` was read by the server within 800 milliseconds | - | text filter_popup.reading | fn filterpopup#openFrame
 g5 * filter | the text has at most 1 MiB | - | text filters.too_long | fn prefs::check_length
 g6 * filter | the search and the filter alone need at most 1 GiB of memory, as guessed from their texts | - | text filters.needs_too_much_memory | fn files::conditions::Limits::check
 g7 * filter | there is room for them beside the open filters of all tabs | - | text filters.no_room | fn files::conditions::Limits::check
@@ -212,7 +212,7 @@ screen: the tab at the right of the popup; a click on a row
 fn: filterlists#filterLists; filterlists#byGroup; core::profile::suggest::Suggestions::finish; filterdraft#FilterDraft.add
 read: profile.get [suggestions, text, share, group]
 look: the groups, and "Reading a sample…" until the sample is there
-g1 * page | the draft has no error | - | text filter_popup.mend_first | fn filterhelp#blocked
+g1 * page | the draft has no error, and the server has not refused to read it | - | text filter_popup.mend_first | fn filterhelp#blocked
 g2 * page | the draft is not too long for the tree | - | text filter_popup.too_long | fn filterhelp#blocked
 fx: the filter goes into the draft with `and`; nothing is applied
 
@@ -225,7 +225,7 @@ screen: the tab at the right of the popup; a click on a row, or a click with Shi
 fn: filterlists#filterLists; filterlists#recentEntries; filterdraft#FilterDraft.replace; filterdraft#FilterDraft.add
 read: prefs.get [history, text, starred]
 look: the list, or "Filters you use appear here"
-g1 * page | for a click with Shift: the draft has no error | - | text filter_popup.mend_first | fn filterhelp#blocked
+g1 * page | for a click with Shift: the draft has no error, and the server has not refused to read it | - | text filter_popup.mend_first | fn filterhelp#blocked
 g2 * page | for a click with Shift: the draft is not too long for the tree | - | text filter_popup.too_long | fn filterhelp#blocked
 fx: a click puts the filter in the place of the draft, one with Shift adds it with `and`; nothing is applied
 
@@ -241,7 +241,7 @@ look: the group
 g1 * filter | the filters on the way to the stage have together at most 1 MiB | StageFilter.text | text stages.filters_too_long_together | fn session::chain::Chain::of
 g2 * regex | they have together at most 100 regular expressions | StageFilter.text | text filters.too_many_stage_patterns | fn core::cond::chain::parsed
 g3 * filter | they can be written as one filter | StageFilter.text | text stages.too_long_for_one_filter | fn session::stages::copy_of
-g4 * page | for a click with Shift: the draft has no error, and is not too long for the tree | - | text filter_popup.mend_first; filter_popup.too_long | fn filterhelp#blocked
+g4 * page | for a click with Shift: the draft has no error, the server has not refused to read it, and it is not too long for the tree | - | text filter_popup.mend_first; filter_popup.too_long | fn filterhelp#blocked
 fx: the way to this stage goes into the draft as one filter, with Shift beside what is there; no stage changes and nothing is applied
 
 ### A-11 none "Add to the filter"
@@ -252,7 +252,7 @@ who: any tab
 screen: an operator in the tab `Syntax` of the popup, and the button in its card
 fn: filterhelp#filterHelp; filterdraft#FilterDraft.add
 look: the card of the operator
-g1 * page | the draft has no error | - | text filter_popup.mend_first | fn filterhelp#blocked
+g1 * page | the draft has no error, and the server has not refused to read it | - | text filter_popup.mend_first | fn filterhelp#blocked
 g2 * page | the draft is not too long for the tree | - | text filter_popup.too_long | fn filterhelp#blocked
 fx: the usage in the card goes into the draft with `and`; nothing is applied
 
@@ -277,7 +277,7 @@ screen: a click on a field in the sidebar
 fn: sidebar#mountFields; filterpopup#mountFilterPopup; filtertree#Tree.changed
 read: profile.get [fields, path, presence, types]
 look: the popup, as `Tree`
-g1 * page | the draft has no error, and is not too long for the tree; else the row is added when that is mended, in `Tree` or in `Code`, as long as the popup stays open | - | text filter_popup.has_error; filter_popup.too_long | fn filtertree#Tree.changed
+g1 * page | the draft has no error, and is not too long for the tree; else the row is added when that is mended, after a mend in `Code` with the next click on `Tree`, as long as the popup stays open | - | text filter_popup.has_error; filter_popup.too_long | fn filtertree#Tree.changed; filterpopup#openFrame
 fx: the popup opens with a new row for this field and the caret in its value; a row of this field that has no value yet is used; nothing is applied
 
 ### A-14 none "Filters"
@@ -330,11 +330,11 @@ api: view.open
 perm: any
 who: any tab
 screen: the button beside `Show all records`
-fn: dataview#mountDataView; session#Session.choose; tallies#Tallies.all
+fn: dataview#mountDataView; chosen#viewAll; session#Session.choose; tallies#Tallies.all
 look: the message in the place of the records
-g1 * page | not every open file is in view, and no list inside of a file is | - | text - | fn dataview#mountDataView
+g1 * page | what is in view is no list inside of a file and no file that is one object, and an open file that is a list is not in view | - | text - | fn dataview#mountDataView; chosen#allInView
 g2 * page | records that match were counted in the other files | FileCount.matched | text - | fn tallies#Tallies.all
-fx: all open files are in view, also one that is one object; the lists keep search and filter (files)
+fx: all open files that are lists are in view, with the same search and filter, and the focus goes to the records; a file that is one object stays out (files)
 
 ### A-19 none "Show in context"
 actor: person
@@ -352,10 +352,10 @@ actor: person
 api: view.open
 perm: any
 who: any tab
-screen: the button below "Something went wrong while filtering", in the place of the records of one file
+screen: the button below "Something went wrong while filtering", in the place of the records of one file; with several files in view in the row of a file that cannot be shown
 fn: dataview#mountDataView; session#Session.tryAgain
-look: the message in the place of the records
-fx: the records are opened again with the same search and filter
+look: the message in the place of the records, or the row
+fx: the records are opened again with the same search and filter, in each file in view that has failed, whose count was stopped or has failed, or that is another file now
 
 ### A-21 none
 actor: system
@@ -436,7 +436,7 @@ R-21 | a row without a field or without a value is no part of the filter yet: `C
 R-22 | a value in `Tree` without quotes is read as a number, a date, true, false or null when it looks like one; in a field in which the sample has seen texts alone, only as a date or null; else it is a text, and quotes make it one | fn filtervalue#rightOf | at A-4
 R-23 | a mistake at the end of the text is told 800 milliseconds after the last key, or at once when the box is left or `Apply` is wanted; as long as the list of completions is open it waits | fn filterpopup#openFrame | at A-4; A-5
 R-24 | the same filter in another layout is the same filter: `Apply` closes the popup, and the history gets no second entry | fn filterpopup#openFrame; session#Session.setFilter | at A-5
-R-25 | a refused filter leaves the records and the applied filter as they are; the popup says why and stays open; without the popup the page says it, and the text stays as the draft when no other one stands there | fn session#Session.#openFailed; searchbar#mountSearchBar; filterpopup#openFrame | at A-5; A-12; A-14
+R-25 | a refused filter leaves the records and the applied filter as they are; the popup says why, once, and stays open; without the popup the page says it, and the text stays as the draft when no other one stands there | fn session#Session.#openFailed; searchbar#mountSearchBar; filterpopup#openFrame | at A-5; A-12; A-14
 R-26 | a filter of `Filter by this` or of the card of a field is asked as in A-5, from the connection on; what is wrong stands in a message of the page | fn session#Session.useCondition; session#Session.setFilter | at A-12; A-14
 R-27 | the memory of a filter is guessed from its text; what is guessed below 16 MiB has to fit in 1 GiB beside other small ones only, and two of them are allowed in each tab whatever the others take; the filter that is replaced does not count | fn files::conditions::Limits::check; files::guess::filter_bytes | at A-1; A-5; A-22
 R-28 | `Clear` in the popup empties the draft and applies nothing: `Apply` of an empty draft removes the filter, and the search stays | fn filterpopup#openFrame | at A-4; A-5
@@ -461,10 +461,13 @@ R-46 | when the file grows, the new records are tested, and the count goes on | 
 R-47 | the last text alone is answered by `analyze` for each kind of question; an older one ends without an answer, but what it has begun to read is waited for, which takes seconds with many heavy regular expressions | fn session::analyze::until_replaced; server::work::Typed::run | at A-4; A-7
 R-48 | `bigjson export` says what is wrong with --in, --out and the query before the filter, and with the filter before the file; it has no search | fn export::command::export | at A-24
 R-49 | names of fields and the texts of `==`, `!=`, `in`, `contains`, `startswith` and `endswith` are compared letter for letter, so that "Error" is not "error"; `icontains` and a regular expression with the flag i find any letter case; a text alone, as "error", is looked for in the whole record, letter for letter too | fn core::cond::eval::test_text | at A-5; A-24
+R-50 | Tab goes round in the popup and does not leave it | fn filterpopup#openFrame | at A-3
+R-51 | when a file was read again and is another one, a list inside of it is looked for by the name of the member of the document that it is or is in, and keeps search, filter and draft; until it is found, its completions, its fields, the check of its draft and its stages wait; without such a name, or when nothing has it, the file itself or the part around it is shown | fn session#Session.ofList; session#Session.#find; session#Session.#found; files#TabFile.putBack | at A-3; A-4; A-7; A-10; A-23
+R-52 | when a record is changed, a count that was stopped is put right for the records that were counted, and stays stopped | fn session::filter::tell_count | at A-15; A-21
 
 ## effects
 E-1 | a filter is applied | it goes first into the history, of the open session or else of the user; when that has no room, the filter is applied all the same (storage) | fn session#Session.#remember | at A-5; A-12; A-14
-E-2 | a search or a filter is applied | `Export…` and `Bulk edit` in the menu `More` take the records that are left (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
+E-2 | a search or a filter is applied | with one file in view `Export…` and `Bulk edit` in the menu `More` take the records that are left; with several both are off, with "show one file first" (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
 E-3 | a search or a filter is applied while a session is open | the session keeps both, for the lists together, and for each list inside of a file and each object; a draft is not kept (sessions) | fn savestate#viewOf | at A-1; A-5; A-6
 E-4 | a count took more than 1 second, and the filter reads fields that could have an index | the status bar offers "Index {field}" or "Index {count:number} fields" (indexes) | fn statusbar#mountStatusBar | at A-21
 E-5 | indexes have answered at least half of the count of one file | "· index" stands behind the count (indexes) | fn statusbar#mountStatusBar | at A-21
