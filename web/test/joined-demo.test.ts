@@ -162,7 +162,7 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
   }
 
   const places = new Map(infos.map((info) => [`${info.id}`, new Place(info)]));
-  const joined = new Joined([...places.values()], { changed: () => scroller.changed(), draw: rowOf });
+  const joined = new Joined([...places.values()], { changed: (hold) => scroller.changed(hold), draw: rowOf });
   const host = document.createElement('div');
   document.body.replaceChildren(host);
   /** The ids of the records of a file that is read alone. */
@@ -333,7 +333,7 @@ it('a file whose windows fail, and one that cannot be opened', async () => {
     return refuse(message);
   };
   const readable = list.all.filter((key) => !/^[23]\//.test(key));
-  const expected = readable.toSpliced(30, 0, '3/');
+  const expected = readable.toSpliced(30, 0, '2/unread', '3/');
   list.expect(expected);
   list.start();
   await until(() => list.keys().length > 20, 'the first rows');
@@ -442,3 +442,58 @@ it(
   },
   LONG,
 );
+
+it('one failure from below: the last records take the place of the row, and nothing is passed unseen', async () => {
+  const list = await show([100, 1_000, 50]);
+  let failures = 0;
+  list.backend.reply = (message) => {
+    const { view } = list.places.get('2')?.source?.windows ?? {};
+    if (message.op !== 'view.window' || message.view !== view?.id || failures > 0) return undefined;
+    failures += 1;
+    return failure('internal');
+  };
+  const third = list.all.findIndex((key) => key.startsWith('3/'));
+  list.expect(list.all.toSpliced(third, 0, '2/unread'));
+  list.start();
+  await until(() => list.keys().length > 20, 'the first rows');
+  // Near the end, so that the file above is met from below.
+  list.scroller.jump({ id: list.all[third] as string }, 1, 'top');
+  await until(() => list.keys().some((key) => key.startsWith('3/')), 'the last file');
+  await list.scroll(() => list.scroller.moveBy(-LINE), '2/unread', false);
+  await settle();
+  expect(list.keys().slice(0, 2)).toEqual(['2/unread', list.all[third]]);
+  list.scroller.moveBy(-LINE);
+  await until(() => list.keys()[0] === list.all[third - 1], 'the last record of the file');
+  await settle();
+  expect(list.keys()).toContain(list.all[third]);
+  expect(list.keys()).not.toContain('2/unread');
+  list.expect(list.all); // the row has gone
+  list.wrong.length = 0;
+  await list.scroll(() => list.scroller.moveBy(-3 * LINE), list.all[third - 60] as string, false);
+  expect(list.wrong).toEqual([]);
+});
+
+it('the end stays the end when records take the place of a row above it', async () => {
+  const list = await show([100, 1_000, 5]);
+  let isBroken = true;
+  list.backend.reply = (message) => {
+    const { view } = list.places.get('2')?.source?.windows ?? {};
+    return isBroken && message.op === 'view.window' && message.view === view?.id
+      ? failure('internal')
+      : undefined;
+  };
+  list.expect([]);
+  list.start();
+  await until(() => list.keys().length > 20, 'the first rows');
+  list.scroller.jump({ fraction: 1 }, -1, 'bottom');
+  await until(() => list.keys().includes('2/unread') && list.keys().length === 20, 'the end');
+  await settle();
+  const last = list.all.slice(-5);
+  expect(list.keys().slice(-6)).toEqual(['2/unread', ...last]);
+  isBroken = false;
+  list.joined.moved();
+  list.scroller.schedule();
+  await until(() => !list.keys().includes('2/unread'), 'the records');
+  await settle();
+  expect(list.keys()).toEqual(list.all.slice(-20));
+});
