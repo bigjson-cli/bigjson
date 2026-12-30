@@ -546,7 +546,7 @@ R-57 | A file that a tab did not open itself, from another tab or from piped dat
 R-58 | After files are closed, those that are left of the ones in view stay in view, else another open one; one that could not be closed comes back into view, unless the user has chosen others meanwhile | fn sidebar#closeFiles; session#Session.closeAll; chosen#listChanged | at T-7; A-12
 R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object: the tab that has asked for that shows it alone, another tab goes on with the others that were in view; its box says "one object, so it is viewed on its own" | fn chosen#toggle; chosen#viewOnly; chosen#listChanged; filelist#mountFileList; session#Session.#reloaded; session#Session.#stayInView | at A-9; A-13; A-14
 R-60 | With more than 20 open files the list has a field `Find a file`, which looks for them by name; `Close {count:file}` below the list closes all that it has found | fn filelist#mountFileList | at T-7; A-12
-R-61 | The row of a file has its records and its size, or its keys and its size when it is one object | fn filelist#mountFileList | at T-1; T-2; A-1; A-9; A-13; A-14
+R-61 | The row of a file has its records and its size, or its keys and its size when it is one object; while the file is being indexed, or an index on a field is built, how far that is stands there instead | fn filelist#mountFileList; sidebar#mountFiles; indexpanel#buildingOf | at T-1; T-2; A-1; A-9; A-13; A-14
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9
