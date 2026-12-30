@@ -82,15 +82,14 @@ function amountOf(place: Place): { records: number; broken: number | null; isWho
 
 /**
  * `null`: the user has stopped it. A download is written under a path that means
- * nothing to the user: a message that could name one is not shown.
+ * nothing to the user: a message that could name one is not shown. That of `write_failed`
+ * names none for a download, and has the reason of the system.
  */
 function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | null {
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
   if (code === 'no_space') return texts.noSpaceDownload;
-  // Such as "8 downloads are waiting already", which says what to do.
-  if (code === 'write_failed' && !/[\\/]/.test(message)) return message;
-  const isAboutPath = ['write_failed', 'exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
+  const isAboutPath = ['exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 

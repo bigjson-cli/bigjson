@@ -330,6 +330,8 @@ it('the actions stand as in the preview', async () => {
   const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
   const names = shown.map((action) => action.getAttribute('aria-label'));
   expect(names).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+  // A button with only an icon has the same words as its tooltip.
+  expect(shown.map((action) => action.getAttribute('title'))).toEqual(names);
 });
 
 it('filter by a broken line', async () => {
@@ -967,8 +969,52 @@ describe('a menu that was open while another tab', () => {
   };
   it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'file.reload');
-    expect([session.place?.editor, notices]).toEqual([null, [editing.recordsNotOpen]]);
+    expect([session.place?.editor, notices]).toEqual([null, [editing.menuOutdated]]);
   });
+  it('had the file read again opens no field for a new name', async () => {
+    const page = await withMenu(fileOf(['{"n":1}', '{"n":2}']));
+    const { session, items, backend } = page;
+    await page.openMenu(1, ['n']);
+    const entry = items().find(({ textContent }) => textContent === editing.renameKey);
+    const { windows } = session.place ?? {};
+    const other = connect(backend.server);
+    await other.ask('file.reload', { file: 1 });
+    await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+    await settle();
+    entry?.click();
+    await settle();
+    other.transport.close();
+    expect(document.querySelector('.new-key')).toBeNull();
+    expect(page.notices).toEqual([editing.menuOutdated]);
+  });
+  it.each([editing.deleteRecord, editing.duplicateRecord, editing.restoreRecord, editing.renameKey])(
+    'has deleted a record and saved: %s',
+    async (label) => {
+      const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+      const { session, items, backend } = page;
+      const id = page.id(2);
+      const other = connect(backend.server);
+      const remove = (one: string) =>
+        other.ask('change.add', { file: 1, change: { kind: 'delete', container: [], id: one } });
+      if (label === editing.restoreRecord) await remove(id);
+      await settle();
+      await page.openMenu(2, label === editing.renameKey ? ['n'] : undefined);
+      const entry = items().find(({ textContent }) => textContent === label);
+      expect(entry).toBeDefined();
+      const { windows } = session.place ?? {};
+      if (label !== editing.restoreRecord) await remove(id);
+      await other.ask('save', { file: 1 });
+      await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+      await settle();
+      const sent = page.sent().length;
+      entry?.click();
+      await settle();
+      other.transport.close();
+      expect(page.notices).toHaveLength(1);
+      expect(page.notices[0]).toContain('This menu is out of date. Open it again');
+      expect(page.sent()).toHaveLength(sent);
+    },
+  );
   it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'change.add');
     expect(session.place?.editor).not.toBeNull();

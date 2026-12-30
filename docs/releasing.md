@@ -149,7 +149,6 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 
 | What | Who | Where the proof is |
 |---|---|---|
-| The page offers no editing | the package that hides it | its pull request |
 | All checks of the rules for sessions pass on the commit | a session on Linux | its report |
 | No fault is open that the release must not have | coordinator | `docs/HANDOFF.md`, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |
