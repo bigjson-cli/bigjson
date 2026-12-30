@@ -24,6 +24,7 @@ browse::upload::Upload::write 6b86908961fcb362
 browse::upload::copy_into 3372e63b6ed2ecd7
 browse::upload::last_part 63b5e5e021788ed8
 cli::Sources::from_arg_matches bc52df659fb26664
+cli::Sources::input 0bdd5f44f219a171
 client#ProtocolClient.#lost 231a29bf8ebba695
 client#ProtocolClient.#send e48c06b6e2a65daf
 core::doc::detect_kind 6fc7510d4bcb6d5c
