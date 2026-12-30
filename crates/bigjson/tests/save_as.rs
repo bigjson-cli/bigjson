@@ -1528,7 +1528,12 @@ fn a_copy_becomes_an_old_one_while_a_save_writes() {
 
 #[test]
 fn a_target_in_a_folder_of_bigjson() {
-    let server = Place::new().start_with(&["--session", "s"], quiet(Hooks::default()));
+    // The time stands still, so nothing but a save could write the state of the session.
+    let hooks = quiet(Hooks {
+        clock: Some(Clock::new()),
+        ..Hooks::default()
+    });
+    let server = Place::new().start_with(&["--session", "s"], hooks);
     let page = dropped(&server, server.tab(), "1\n2\n");
     let copy = PathBuf::from(page.file["path"].as_str().expect("a path"));
     let mut plain = Page::new(&server, "a.jsonl", "7\n8\n");
