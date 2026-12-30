@@ -57,12 +57,13 @@ export function rightOf(
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */
 export function shownRight({ op, right }: Pick<Row, 'op' | 'right'>, seen: readonly ValueType[]): string {
+  const written = new Set(right.map(({ text }) => text));
   const shown = right.map(({ is, text, plain }) => {
     if (is !== 'text' || plain === undefined) return text;
     // In a list `"a` and `b"` beside each other would be one text.
     if (/^["']/.test(plain)) return text;
     // Two values of a list never look the same: `"1", 1`.
-    if (right.some((other) => other.text === plain)) return text;
+    if (written.has(plain)) return text;
     const again = rightOf({ op, rightIs: 'value' }, plain, seen);
     return again.length === 1 && again[0]?.text === text ? plain : text;
   });
