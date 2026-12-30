@@ -363,10 +363,12 @@ describe('a list that the index has not reached', () => {
           for (let at = 0; at < 4; at++) await step(true);
           if (!isBefore) session.zoomTo([list]);
           await isOpen(session);
-          expect(session.place).toMatchObject({ stage: 1, filter: { text: filter }, search, draft: filter });
+          // The stage of the session with this filter, and not with `total > 2`.
+          const text = filter ? `(total > 1) and (${filter})` : 'total > 1';
+          expect(session.place).toMatchObject({ joins: null, filter: { text }, search, draft: text });
           expect(session.place?.filter?.search ?? '').toBe(search);
-          const within = [...(search ? [{ text: search, search: true }] : []), { text: 'total > 1' }];
-          expect(JSON.parse(asked.at(-1) as string)[1]).toEqual({ mode: 'filter', text: filter, within });
+          const within = search ? { within: [{ text: search, search: true }] } : {};
+          expect(JSON.parse(asked.at(-1) as string)[1]).toEqual({ mode: 'filter', text, ...within });
         });
       }
     }
