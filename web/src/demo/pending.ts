@@ -2,6 +2,7 @@
 // read, and a step is made in one go; `overlay.ts` says how a record looks after them. The
 // rules of the texts are those of the program, by the cases of
 // `crates/bigjson-core/tests/edits/cases.json`.
+import { bytesApart } from '../format.ts';
 import type {
   BulkAction,
   BulkPreviewAnswer,
@@ -123,22 +124,17 @@ const refused = (text: Text) => new Refusal('change_refused', text);
 const isDeletedText = () => refused(editing.isDeleted);
 /** The id of a record of the file, or of a new one. */
 export const IS_ID = /^(?:\d+|(?:\d+|start)\+\d+)$/;
-const badId = (place: string) => new Refusal('bad_id', files.badId(place));
+const badId = () => new Refusal('bad_id', files.badId);
 // not a text: only a page with a fault asks for a bulk change without a filter
 const noFilter = () => new Refusal('bad_request', terminal.messageUnreadable('no filter'));
-const tooLarge = (bytes: number, limit: number) => new Refusal('too_large', files.tooLarge(bytes, limit));
+const tooLarge = (bytes: number, limit: number) =>
+  new Refusal('too_large', files.tooLarge(...bytesApart(bytes, limit)));
 
 /** Without the white space around it. A value on one line stays as it was typed. */
 function trimmed(text: string): string {
   const { from, to } = valueIn(text);
   return text.slice(from, to);
 }
-
-/** The value to which a path leads is not there: the program names it by the last step. */
-const badPath = (path: ValuePath) => {
-  const last = path.at(-1);
-  return badId(last === undefined ? '[]' : cut(typeof last === 'string' ? wellFormed(last) : `${last}`));
-};
 
 /** Nothing can be changed in a record that is marked deleted. */
 function checkAround({ unit, index }: Place): void {
@@ -309,7 +305,7 @@ export class DemoPending {
     const place = overlay.place(container);
     const rows = this.rowsThere(file, container);
     const cursor = rows.find(record);
-    if (!cursor) throw badId(record);
+    if (!cursor) throw badId();
     const found = overlay.pathInFile(place, cursor.id ?? cursor.index, path);
     if (!found) throw gone();
     return found;
@@ -572,7 +568,7 @@ export class DemoPending {
     if ('text' in change) checkText(change.text);
     if ('to' in change) checkText(change.to);
     const named = change.kind === 'insert' ? change.after : change.id;
-    if (named !== null && !IS_ID.test(named)) throw badId(named);
+    if (named !== null && !IS_ID.test(named)) throw badId();
     this.#server.checkReached(file, container);
     const place = overlay.place(container);
     checkAround(place);
@@ -584,7 +580,7 @@ export class DemoPending {
 
     const cursor = rows.find(change.id);
     const row = cursor && rows.rowAt(cursor);
-    if (!row) throw badId(change.id);
+    if (!row) throw badId();
     if (row.state === 'deleted') throw isDeletedText();
     const { key, record } = row;
     const facts = { container, id: change.id, number: this.#numberOf(file, container, rows, key) };
@@ -604,8 +600,8 @@ export class DemoPending {
     if (list && position !== undefined) {
       const item = typeof position === 'number' ? list.keyAt(position) : null;
       const itemRow = item === null ? null : list.row(item);
-      if (!itemRow) throw badPath(path);
-      if (change.kind === 'rename' && inItem.length === 0) throw badPath([]);
+      if (!itemRow) throw badId();
+      if (change.kind === 'rename' && inItem.length === 0) throw badId();
       const at = { unit: list, index: null, inner: null };
       const made = this.#edit(change, inItem, at, list, itemRow, seq, true);
       if (!made) return null;
@@ -632,17 +628,17 @@ export class DemoPending {
       const to = wellFormed(change.to);
       const nth = change.nth ?? undefined;
       if (last === undefined) {
-        if (record.key === undefined) throw badPath([]);
+        if (record.key === undefined) throw badId();
         // The id says which one it is. A number of another one does not belong to it.
-        if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badPath([record.key]);
+        if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badId();
         if (record.key === to) return null;
         if (rows.hasMember(to)) throw new Refusal('exists', editing.nameTaken);
         const entry = { seq, kind: 'rename', path, before: cut(record.key), after: cut(to) };
         return { entry, effect: effectOn(place, key, { do: 'key', to }, seq), bytes: utf8Length(to) };
       }
-      if (!valueAt(record.text, path)) throw badPath(path);
-      if (typeof last !== 'string') throw badPath([]);
-      if (!valueAt(record.text, path, undefined, nth)) throw badPath(path);
+      if (!valueAt(record.text, path)) throw badId();
+      if (typeof last !== 'string') throw badId();
+      if (!valueAt(record.text, path, undefined, nth)) throw badId();
       if (wellFormed(last) === to) return null;
       if (valueAt(record.text, [...path.slice(0, -1), to])) throw new Refusal('exists', editing.nameTaken);
       const entry = { seq, kind: 'rename', path, before: cut(last), after: cut(to) };
@@ -670,7 +666,7 @@ export class DemoPending {
     }
     const value = valueAt(record.text, path);
     // Only a bulk change adds a member that is not there.
-    if (!value) throw badPath(path);
+    if (!value) throw badId();
     checkJson(change.text);
     const before = record.text.slice(value.from, value.to);
     const styleOfValue = () =>
@@ -699,7 +695,7 @@ export class DemoPending {
     const after = change.kind === 'insert' ? change.after : change.id;
     const cursor = after === null ? null : rows.find(after);
     const row = cursor && rows.rowAt(cursor);
-    if (after !== null && !row) throw badId(after);
+    if (after !== null && !row) throw badId();
     const anchor = cursor?.index ?? -1;
     let text: string;
     if (change.kind === 'insert') {

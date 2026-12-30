@@ -213,15 +213,15 @@ describe('what a row shows', () => {
 
   it('nothing narrows the list: its size alone', () => {
     mount();
-    expect(lines(1)).toEqual([texts.recordsAndSize(data('1,000'), 5000)]);
-    expect(lines(0)).toEqual([texts.recordsAndSize(data('6,000'), 30_000)]);
+    expect(lines(1)).toEqual([texts.recordsAndSize(1000, 5000)]);
+    expect(lines(0)).toEqual([texts.recordsAndSize(6000, 30_000)]);
   });
 
   it('the matches and their size, above its own size', () => {
     mount({ all: known(84, 24_000) });
     host.counts.set(1, known(84, 24_000)).set(2, known(0)).set(3, { is: 'counting', matched: 5 });
     host.show();
-    expect(lines(1)).toEqual([view.matchesWithSize(84, 24_000), texts.recordsAndSize(data('1,000'), 5000)]);
+    expect(lines(1)).toEqual([view.matchesWithSize(84, 24_000), texts.recordsAndSize(1000, 5000)]);
     expect(lines(2)[0]).toBe(view.matched(0));
     expect(lines(3)[0]).toBe('…');
     expect(lines(0)[0]).toBe(view.matchesWithSize(84, 24_000));
@@ -234,7 +234,7 @@ describe('what a row shows', () => {
     // The filter is taken away again.
     host.counts.clear();
     host.show();
-    expect(lines(2)).toEqual([texts.recordsAndSize(data('2,000'), 10_000)]);
+    expect(lines(2)).toEqual([texts.recordsAndSize(2000, 10_000)]);
   });
 
   it('an index that is being built, and changes that are not saved', () => {
@@ -271,7 +271,7 @@ describe('a file that is one object', () => {
     expect(box(2).getAttribute('aria-checked')).toBe('true');
     click(name(0));
     expect(host.chosen.files).toEqual([1, 3]);
-    expect(lines(0)).toEqual([texts.recordsAndSize(data('4,000'), 20_000)]);
+    expect(lines(0)).toEqual([texts.recordsAndSize(4000, 20_000)]);
   });
 });
 
@@ -382,6 +382,18 @@ describe('the menu of a file', () => {
     }
     expect(host.picked).toEqual(['file 1', 'file 2', 'file 3']);
     expect(host.chosen.files).toEqual([1]);
+  });
+
+  it('its name for a reader has that of the file', () => {
+    mount({ missing: [{ path: '/data/gone.json', name: 'gone.json', reason: texts.files }] });
+    const named = shown('.more').map((button) =>
+      (button.getAttribute('aria-labelledby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id))
+        .map((one) => one && (labelOf(one) ?? one.textContent)),
+    );
+    const files = ['file-1.json', 'file-2.json', 'file-3.json', 'gone.json'];
+    expect(named).toEqual(files.map((one) => [common.more, one]));
   });
 
   it('and the button that closes it', () => {
@@ -520,6 +532,14 @@ describe('files come and go', () => {
   it('the focus of All files goes to the one file that is left', () => {
     mount();
     name(0).focus();
+    host.files = [file(1)];
+    host.show();
+    expect(document.activeElement).toBe(names()[0]);
+  });
+
+  it('the focus of a box that goes is that of the name beside it', () => {
+    mount();
+    box(1).focus();
     host.files = [file(1)];
     host.show();
     expect(document.activeElement).toBe(names()[0]);

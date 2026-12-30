@@ -4,8 +4,8 @@
 import { plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
-/** warning: This file changed on the disk. Reload it to see the new content. */
-export const changed: Text = /* @__PURE__ */ made(`This file changed on the disk. Reload it to see the new content.`);
+/** warning: {name:apart} changed on the disk. Reload it to see the new content. */
+export const changed = (name: string): Text => made(`${`\u2068${name}\u2069`} changed on the disk. Reload it to see the new content.`);
 
 /** action: Close */
 export const close: Text = /* @__PURE__ */ made(`Close`);
@@ -13,8 +13,8 @@ export const close: Text = /* @__PURE__ */ made(`Close`);
 /** status: Connecting again… */
 export const connecting: Text = /* @__PURE__ */ made(`Connecting again…`);
 
-/** warning: This file was deleted. bigjson still shows what it had open. */
-export const deleted: Text = /* @__PURE__ */ made(`This file was deleted. bigjson still shows what it had open.`);
+/** warning: {name:apart} was deleted. bigjson still shows what it had open. */
+export const deleted = (name: string): Text => made(`${`\u2068${name}\u2069`} was deleted. bigjson still shows what it had open.`);
 
 /** empty: This file has no records */
 export const fileEmpty: Text = /* @__PURE__ */ made(`This file has no records`);

@@ -26,6 +26,12 @@ pub fn asked(lost: &Text, question: &Text) -> Text { Text::made(format!("{lost}.
 /// status: A change is being made
 pub static CHANGE_RUNS: Text = Text::fixed("A change is being made");
 
+/// status: Piped data is still arriving
+pub static DATA_COMES: Text = Text::fixed("Piped data is still arriving");
+
+/// status: The piped data is in no session
+pub static DATA_IN_NO_SESSION: Text = Text::fixed("The piped data is in no session");
+
 /// part: piped data is still arriving
 pub static DATA_STILL_COMES: Text = Text::fixed("piped data is still arriving");
 
@@ -38,6 +44,9 @@ pub static END_WITHOUT_CHANGE: Text = Text::fixed("Press Ctrl+C again to end big
 /// warning: Press Ctrl+C again to end bigjson without saving them
 pub static END_WITHOUT_SAVING: Text = Text::fixed("Press Ctrl+C again to end bigjson without saving them");
 
+/// status: An export is running
+pub static EXPORT_RUNS: Text = Text::fixed("An export is running");
+
 /// part: {file} has pending changes
 pub fn has_changes(file: impl Display) -> Text { Text::made(format!("{file} has pending changes")) }
 
@@ -49,6 +58,9 @@ pub fn in_terminal(how: &Text, lost: &Text) -> Text { Text::made(format!("{lost}
 
 /// part: {file} is being saved
 pub fn is_saved(file: impl Display) -> Text { Text::made(format!("{file} is being saved")) }
+
+/// part: it is in no session
+pub static IT_IN_NO_SESSION: Text = Text::fixed("it is in no session");
 
 /// part: {before}, {next:text}
 pub fn listed(before: impl Display, next: &Text) -> Text { Text::made(format!("{before}, {next}")) }

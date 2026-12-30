@@ -71,7 +71,7 @@ not_found | "One of these files is not a missing file of this session" | text se
 session_busy | "The session {name} is open in another bigjson" | text sessions.open_elsewhere
 session_damaged | "The session {name} cannot be read: {reason:text}" | text sessions.cannot_be_read
 session_damaged | "{name} in its folder is a link, or of another kind" | text sessions.link_in_folder
-session_damaged | "its state has more than {max:plain} MiB" | text sessions.state_too_large
+session_damaged | "its state has more than {max:bytes}" | text sessions.state_too_large
 session_damaged | "its lock is a link or a folder" | text sessions.lock_is_no_file
 session_damaged | "a path in it leads outside of its project" | text sessions.leads_outside
 session_damaged | "it is not as expected: {error:system}" | text sessions.not_as_expected
@@ -79,11 +79,11 @@ session_damaged | "{name} is not as expected: {error:system}" | text sessions.fi
 session_damaged | "the field {name} is missing" | text sessions.field_missing
 session_damaged | "a field is there twice" | text sessions.field_twice
 session_damaged | "it is not UTF-8: {error:system}" | text sessions.not_utf8
-session_damaged | "it has more than {max:plain} values" | text sessions.too_many_values
+session_damaged | "it has more than {max:number} values" | text sessions.too_many_values
 session_damaged | "it was made by a newer version of bigjson" | text sessions.newer_version
 session_damaged | "it does not say its format" | text sessions.no_format
 session_damaged | "its name is not allowed" | text sessions.name_not_allowed
-session_damaged | "it has more than {max:plain} files" | text sessions.more_files_than
+session_damaged | "it has more than {max:file}" | text sessions.more_files_than
 session_damaged | "two files have the same key" | text sessions.same_key
 session_damaged | "the name of a copy is not one of bigjson" | text sessions.foreign_copy_name
 session_damaged | "the key of a file is not one of bigjson" | text sessions.foreign_key
@@ -115,19 +115,19 @@ saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "An export is running. Stop it and switch?" | text sessions.export_running
 busy | "Piped data is still arriving. Stop reading it and switch?" | text sessions.input_open
 busy | "The piped data is in no session. Delete it and switch?" | text sessions.piped_in_no_session
-unsaved | "The {unsaved}. Switch and lose what changed?" | text sessions.unsaved_switch
-unsaved | "{first}, and the {unsaved}. {question:text}" | text sessions.and_unsaved
+unsaved | "The session {name} cannot be saved: {reason:system}. Switch and lose what changed?" | text sessions.unsaved_switch
+unsaved | "{first}, and the session {name} cannot be saved: {reason:system}. {question:text}" | text sessions.and_unsaved
 busy | "Switch, and lose both?" | text sessions.lose_both
 unsaved | "Continue without it, and lose what changed?" | text sessions.go_on_and_lose
 busy | "Piped data is still arriving. Save without it?" | text sessions.data_still_coming
-bad_name | "A name has 1 to {max:plain} characters, without / and \" | text sessions.name_length
+bad_name | "A name has 1 to {max:character}, without / and \" | text sessions.name_length
 exists | "There is a session {name} already" | text sessions.name_taken
 too_large | "The session has no room for this name. Remove a file or a starred filter first." | text sessions.no_room_for_name
-too_large | "a session has room for {max:plain} MiB" | text sessions.room_in_mib
-too_large | "a session has room for {max:plain} values" | text sessions.room_in_values
-too_large | "a session has at most {max:plain} files" | text sessions.too_many_files
-too_large | "The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
-too_large | "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
+too_large | "a session has room for {max:bytes}" | text sessions.room_in_bytes
+too_large | "a session has room for {max:number} values" | text sessions.room_in_values
+too_large | "a session has at most {max:file}" | text sessions.too_many_files
+too_large | "The session has no room for the stages of {lists:number} list in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
+too_large | "The session has no room for the stages of {lists:number} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | text sessions.no_room_for_stages
 too_large | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session does not remember {name}: {reason:text}" | text sessions.not_remembered
 write_failed | "The session cannot be saved: {reason:system}" | text sessions.not_saved
@@ -151,10 +151,10 @@ outside_root | "Not opened: somebody else made this session" | text files.made_b
 outside_root | "Not opened: a link leads out of the project now" | text files.link_leads_out
 internal | "The folder {path} cannot be used for sessions: {error:system}" | text sessions.folder_unusable
 internal | "The folder of sessions, {path}, cannot be used: {reason:system}" | text sessions.folder_of_sessions_unusable
-internal | "{count:plain} sessions have the name {name}. The one that was used last is open." | text sessions.same_name
+internal | "{count:number} sessions have the name {name}. The one that was used last is open." | text sessions.same_name
 internal | "The folder of the session {name} knows no locks. Do not open it in another bigjson at the same time: both would lose changes." | text sessions.no_locks
-internal | "{count:plain} file was not opened. {who:text}." | text sessions.not_opened
-internal | "{count:plain} files were not opened. {who:text}." | text sessions.not_opened
+internal | "{count:file} was not opened. {who:text}." | text sessions.not_opened
+internal | "{count:file} were not opened. {who:text}." | text sessions.not_opened
 internal | "The page asks for each of them" | text sessions.page_asks
 internal | "Somebody else made this session, so the page asks for each of them" | text sessions.page_asks_as_another_made_it
 internal | "it is a link or a file" | text sessions.link_or_file
@@ -414,10 +414,10 @@ perm: any
 who: any tab
 screen: the menu of a row in the dialog of sessions, or in the dialog `Storage`
 fn: session::switch::delete; saved_sessions::SavedSessions::delete; saved_sessions::disk::Disk::remove_session
-read: session.list [id, name, state, files, first, bytes]
+read: session.list [id, name, state, files, piped, bytes]
 look: the rows of the dialog of sessions
 g1 * page | it is not the session that is open here | OpenSession.id | text session_dialogs.leave_first | fn sessionspanel#openList
-g2 * page | the user has said yes | SessionInfo.name; SessionInfo.bytes; SessionInfo.first | text session_dialogs.delete_title; session_dialogs.delete_text; session_dialogs.copies_of_pipe; session_dialogs.copies_maybe_of_pipe | fn sessionspanel#confirmDelete
+g2 * page | the user has said yes | SessionInfo.name; SessionInfo.bytes; SessionInfo.piped | text session_dialogs.delete_title; session_dialogs.delete_text; session_dialogs.copies_of_pipe | fn sessionspanel#confirmDelete
 g3 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g4 * not_found | the session is still there | SessionInfo.id | text sessions.no_such_session | fn saved_sessions::SavedSessions::session_folder
 g5 * busy | it is not open here | OpenSession.id | text sessions.is_open | fn saved_sessions::SavedSessions::delete
@@ -755,7 +755,7 @@ E-11 | another session is being opened, or an empty one made | the tab that aske
 E-12 | another tab says yes to a switch while a save of this tab runs | when the switch ends the save, this tab says "{file:apart} is no longer open. Check whether it was saved."; the tab that said yes, and one that had stopped its save itself, do not say it; a save that is giving its file the name comes to its end first, and is told as every save (file-changes) | fn files::hub::Hub::begin_switch; files::switch::Files::alone; session::tab::Tab::stop_steps; saveas#runSave; session#Session.#switch; changes#Changes.leaveSaves; changes#Changes.hasStopped | at T-1; T-5; T-7
 E-13 | bigjson is ended while a save of a tab runs | when the answer that the save was stopped still reaches the tab, it says "{file:apart} is no longer open. Check whether it was saved.", but not when it had stopped the save itself; when no answer reaches it, it says "The connection to bigjson was lost" (file-changes) | fn server::Running::stop_within; files::hub::Hub::stop; saveas#runSave; saveas#saveFailed | at T-9
 E-14 | the file on the screen, or a list inside of a file, is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter the list has none, the filter stays as a draft, and the page says "The stages of this file are too long for one filter. They are in Recent."; the session keeps the stages, and names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; savestate#saved | at T-5; T-6
-E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen are those of all files in view, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; savestate#wantedOf | at T-5; T-6
+E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen, or of the one that is shown because that one is missing, are those of all files that are lists, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more; a file that is one object keeps its filter and its stage, and gives them to no other (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; session#Session.#restore; savestate#wantedOf | at T-5; T-6
 
 ## fields
 SessionInfo.id | string | the name of the folder
@@ -763,6 +763,7 @@ SessionInfo.name | string | for a damaged one, the name of its folder
 SessionInfo.state | SessionState | free, open, elsewhere, damaged
 SessionInfo.files | number | how many files it names
 SessionInfo.first | list of strings | the names of the first three files
+SessionInfo.piped | number | the files that came through a pipe
 SessionInfo.bytes | number | everything in its folder
 SessionInfo.usedAt | number | milliseconds since 1970, UTC; the list has the newest first
 SessionListAnswer.folder | string | the folder of sessions
@@ -795,9 +796,9 @@ MissingFile.name | string | the name for the user
 MissingFile.why | error code or held | why it is not open
 MissingFile.message | string | the sentence
 SessionView.active | string or null | the file on the screen
-SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`
+SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`, and each file that is one object has its own; while an object is on the screen its place has the one of `wanted`, too, and its own is not kept
 SessionView.chosen | list of strings | the files in view
-SessionView.wanted | SessionWanted | search and filter of the files in view
+SessionView.wanted | SessionWanted | search and filter of the files that are lists; the page leaves it and `chosen` out while a file that is one object is on the screen with a filter of its own and the lists have neither
 SessionPlace.query | string | the query of the last export of the list
 state.format | number | 1
 state.name | string | the name
@@ -812,5 +813,5 @@ state.queries | list | queries with their stars
 session.updated | "Session {name} was opened in another tab" | another session is open or none, or it has another name or other missing files; after files.updated
 files.updated | nothing | the list of open files has changed; before session.updated
 error | "The session cannot be saved: {reason:system}" | the state cannot be written, once until it can be again
-error | "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | the state has no room for stages, once for each file
+error | "The session has no room for the stages of {lists:number} lists in {file}. They are gone when you close the file, leave the session or end bigjson." | the state has no room for stages, once for each file
 error | "The session does not remember {name}: {reason:text}" | the session cannot remember a file that is open

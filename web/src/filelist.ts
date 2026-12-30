@@ -12,7 +12,6 @@ import {
 } from './chosen.ts';
 import { icon } from './dom.ts';
 import { h, openMenu, type StrictItem, say, sayAs } from './doors.ts';
-import { formatCount } from './format.ts';
 import type { FileId } from './protocol/index.ts';
 import type { Says } from './tallies.ts';
 import { data, type Text } from './text.ts';
@@ -75,8 +74,10 @@ export interface FileListHost {
 }
 
 /** Billions are written short: the full number does not fit the sidebar. */
-const shortCount = (count: number): Text =>
-  count >= 1e9 ? sidebar.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
+const recordsAndSize = (count: number, size: number): Text =>
+  count >= 1e9
+    ? sidebar.billionsAndSize(+(count / 1e9).toFixed(1), size)
+    : sidebar.recordsAndSize(count, size);
 
 /** What the box and the name of a row show. */
 interface Shown {
@@ -100,7 +101,7 @@ interface Shown {
 class Row {
   readonly box: HTMLButtonElement;
   readonly pick: HTMLButtonElement;
-  readonly #name = h('span.of-file');
+  readonly name = h('span.of-file');
   readonly #changed = h('i.changed', {
     ...{ role: 'img', 'aria-label': hasChanges, title: hasChanges, hidden: true },
   });
@@ -121,7 +122,7 @@ class Row {
     this.pick = h(
       'button.pick.open',
       { type: 'button', onclick: onName },
-      h('span.name', {}, this.#name, this.#changed),
+      h('span.name', {}, this.name, this.#changed),
       this.#info,
     );
     item.append(this.box, this.pick, this.#bar);
@@ -133,8 +134,8 @@ class Row {
     this.#now = now;
     const { box, pick, item } = this;
     const { says, isIn, isAlone, isOff } = shown;
-    say(this.#name, shown.name);
-    if (shown.path) sayAs(this.#name, 'title', shown.path);
+    say(this.name, shown.name);
+    if (shown.path) sayAs(this.name, 'title', shown.path);
     this.#changed.hidden = !shown.hasChanges;
     this.#bar.style.width = shown.share > 0 ? `${shown.share}%` : '0px';
     say(this.#info, shown.info);
@@ -165,9 +166,17 @@ function wordsOf(says: Says): Text {
 const iconButton = (cls: 'more' | 'close', props: Parameters<typeof h>[1]) =>
   h(`button.icon-btn.row-button.${cls}`, { type: 'button', ...props }, icon(cls));
 
-const moreButton = () => {
+let named = 0;
+
+/** A reader says `More` and the name of the file, which stands in `name`. */
+const moreButton = (name: HTMLElement) => {
   const { more } = common;
-  return iconButton('more', { 'aria-label': more, title: more, 'aria-haspopup': 'menu' });
+  const button = iconButton('more', { 'aria-label': more, title: more, 'aria-haspopup': 'menu' });
+  named += 1;
+  Object.assign(name, { id: `listed-name-${named}` });
+  Object.assign(button, { id: `listed-more-${named}` });
+  button.setAttribute('aria-labelledby', `${button.id} ${name.id}`);
+  return button;
 };
 
 interface FileRow {
@@ -257,7 +266,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       (event) => clicked(id, event, true),
       (event) => clicked(id, event, false),
     );
-    const more = moreButton();
+    const more = moreButton(row.name);
     more.onclick = () => openMenu(more, host.menuOf(id, more), { align: 'right', label: common.more });
     const close = iconButton('close', { title: common.close, onclick: () => host.close([id]) });
     row.item.append(more, close);
@@ -265,7 +274,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   }
 
   function makeMissing({ path, name: named }: MissingOne): MissingRow {
-    const [name, reason, more] = [h('span.name'), h('small.reason'), moreButton()];
+    const [name, reason] = [h('span.name'), h('small.reason')];
+    const more = moreButton(name);
     const open = h('button.pick.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
     for (const button of [open, more]) {
       button.onclick = () => openMenu(button, host.menuOfMissing(path), { label: data(named) });
@@ -282,7 +292,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     all.show({
       ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false, isOff: false },
       ...{ boxHint: hint, nameHint: hint, says: host.all, share: 0, hasChanges: false },
-      info: sidebar.recordsAndSize(shortCount(sum('records')), sum('size')),
+      info: recordsAndSize(sum('records'), sum('size')),
     });
   }
 
@@ -307,7 +317,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       boxHint: isList ? hintOfBox : texts.oneObject,
       nameHint: isAlone ? hintOfOne : texts.viewOnly,
       ...{ says: host.says(id), hasChanges: file.hasChanges },
-      info: state ?? sidebar.recordsAndSize(shortCount(file.records), file.size),
+      info: state ?? recordsAndSize(file.records, file.size),
     });
     const label = sidebar.closeNamed(file.name);
     if (close.getAttribute('aria-label') !== label) sayAs(close, 'aria-label', label);
@@ -371,6 +381,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     if (only !== alone && only !== null) rows.get(only)?.row.item.scrollIntoView?.({ block: 'nearest' });
     alone = only;
     if (focused >= 0) refocus(focused, lost);
+    // Without a box, its focus is that of the name beside it.
+    else if (isOne) [...rows.values()].find(({ row }) => row.box === focus)?.row.pick.focus();
   }
 
   /** The row with the focus has gone. */

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
+import { formatBytes } from '../src/format.ts';
 import type {
   Change,
   Field,
@@ -13,7 +14,6 @@ import type {
   Suggestion,
   SuggestionGroup,
 } from '../src/protocol/index.ts';
-import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesInView from '../src/texts/files_in_view.ts';
 import * as filters from '../src/texts/filters.ts';
@@ -22,7 +22,7 @@ import * as sidebarTexts from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as suggested from '../src/texts/suggestions.ts';
 import { type TestBackend, until } from './backend.ts';
-import { connect } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
@@ -71,8 +71,14 @@ it('a file row while indexing', async () => {
   progress(size * 0.42, 420_000, false);
   expect(info()).toBe(statusBar.indexingPercent(42));
   expect(bar()).toBe('42%');
-  progress(size, 1_000_000, true);
-  expect(info()).toBe(sidebarTexts.recordsAndSize(data('1,000,000'), size));
+  for (const [records, said] of [
+    [1, '1 record'],
+    [1_000_000, '1,000,000 records'],
+    [1_240_000_000, '1.2 billion records'],
+  ] as const) {
+    progress(size, records, true);
+    expect(info()).toBe(`${said} · ${formatBytes(size)}`);
+  }
   expect(bar()).toBe('0px');
 });
 
@@ -425,6 +431,8 @@ it('the field list', async () => {
     ['two', filters.typeMix, ''],
     ['all', filters.typeBool, ''],
   ]);
+  const mixed = [...$('fields').querySelectorAll('.type')].map(({ classList }) => classList.contains('mix'));
+  expect(mixed).toEqual([false, true, false]);
   expect($('field-count').textContent).toBe('3');
   closePages();
   await withProfile(profile(fields, true));
@@ -1065,5 +1073,18 @@ describe('the files in view', () => {
     await until(() => session.notice === 'It has changes.', 'the refusal');
     await until(() => session.active === session.files[0], 'the file of before');
     expect(session.chosen.files).toEqual([1, 3]);
+  });
+
+  it('a file that is taken out of view while another one closes stays out', async () => {
+    const { session, backend } = await openPage({ samples: three() });
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    backend.reply = ({ op }) => (op === 'file.close' ? 'hold' : undefined);
+    $('files').querySelectorAll<HTMLElement>('li.file .close')[2]?.click();
+    boxes()[2]?.click();
+    expect(session.chosen.files).toEqual([1]);
+    backend.release();
+    await until(() => session.files.length === 2, 'the closed file');
+    await settle();
+    expect(session.chosen.files).toEqual([1]);
   });
 });

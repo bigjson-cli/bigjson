@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatBytes } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** action: Add */
@@ -87,8 +88,8 @@ export const todayAt = (time: string): Text => made(`today, ${time}`);
 /** empty: Nothing is known about the indexes yet */
 export const unknown: Text = /* @__PURE__ */ made(`Nothing is known about the indexes yet`);
 
-/** status: {used} of {max} used */
-export const used = (max: string, used: string): Text => made(`${used} of ${max} used`);
+/** status: {used:bytes} of {max:bytes} used */
+export const used = (max: number, used: number): Text => made(`${formatBytes(used)} of ${formatBytes(max)} used`);
 
 /** part: yesterday, {time} */
 export const yesterdayAt = (time: string): Text => made(`yesterday, ${time}`);

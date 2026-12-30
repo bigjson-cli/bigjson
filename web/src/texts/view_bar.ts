@@ -76,12 +76,6 @@ export const recentStages: Text = /* @__PURE__ */ made(`Stages of before`);
 /** action: Remove the filter */
 export const removeFilter: Text = /* @__PURE__ */ made(`Remove the filter`);
 
-/** action: Schema */
-export const schemaButton: Text = /* @__PURE__ */ made(`Schema`);
-
-/** hint: Check the records against a schema */
-export const schemaHint: Text = /* @__PURE__ */ made(`Check the records against a schema`);
-
 /** placeholder: Search the records */
 export const search: Text = /* @__PURE__ */ made(`Search the records`);
 

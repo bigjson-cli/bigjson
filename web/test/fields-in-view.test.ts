@@ -7,6 +7,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { filterLists } from '../src/filterlists.ts';
 import type { FileId } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
@@ -99,6 +100,29 @@ it('the suggested filters are for all in view', async () => {
     use.textContent?.startsWith('missing(level)'),
   );
   expect(share?.querySelector('span')?.textContent).toBe('25%');
+});
+
+it('says when there is nothing to suggest, for one file and for several', async () => {
+  const empty = ['x.jsonl', 'y.jsonl'].map((name) => lines(name, 3, () => ({})));
+  const shown = await showView({ samples: [...empty, ...SAMPLES] }, {});
+  shownViews.push(shown);
+  const { session } = shown;
+  await until(() => session.fields.profile !== null, 'the profile of one file');
+  expect(session.fields.profile?.suggestions).toEqual([]);
+  const draft = { state: { is: 'empty' }, tree: null, add: async () => {}, replace: async () => {} };
+  const { host } = filterLists({ session, draft } as unknown as Parameters<typeof filterLists>[0]);
+  document.body.append(host);
+  host.querySelector<HTMLButtonElement>('[role="tab"]')?.click();
+  const said = () => host.querySelector('.list')?.textContent;
+  expect(said()).toBe(suggestions.none);
+  const both = session.listed.slice(0, 2);
+  session.choose(viewAll(session.chosen, both));
+  await until(() => session.fields.files === 2 && session.fields.profile !== null, 'the fields of both');
+  expect(said()).toBe(suggestions.none);
+  // Something to suggest takes its place.
+  session.activate(session.files[2] as (typeof session.files)[number]);
+  await until(() => said()?.includes('level') === true, 'the suggested filters');
+  expect(said()).not.toContain(suggestions.none);
 });
 
 it('news of one of the files, and a new connection, ask again', async () => {

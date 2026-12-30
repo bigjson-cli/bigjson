@@ -333,7 +333,8 @@ export class TabPlace extends InScope implements Place {
   indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
-    super(file.view, path);
+    // The members of an object are no records: what narrows those says nothing about them.
+    super(() => (path.length === 0 && file.info.holds === 'list' ? file.view : null));
     this.file = file;
     this.path = path;
     this.folds.depth = depth;
@@ -650,7 +651,7 @@ export class TabFile implements FileTab {
 
   /**
    * Puts the places of a session in the place of those that are here, without a view. What narrows
-   * the file itself is not among them: `Scope.restore`.
+   * the files in view is not among them: `Scope.restore`.
    * `false`: these are here already.
    */
   restore(places: readonly SessionPlace[], depth: number): boolean {
@@ -667,8 +668,10 @@ export class TabFile implements FileTab {
       place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
       place.joinsWith = filter ?? '';
       place.hadStage = stage !== undefined;
-      if (container.length > 0) {
-        place.scope.restore({ ...(search && { search }), ...(filter && { filter }) });
+      if (place.scope !== this.view) {
+        // The members of a file are not searched.
+        const isSearched = search && container.length > 0;
+        place.scope.restore({ ...(isSearched && { search }), ...(filter && { filter }) });
       }
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

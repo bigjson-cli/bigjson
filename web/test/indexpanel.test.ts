@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import { buildingText, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
+import { buildingOf, indexEntry, indexPanel, mentions } from '../src/indexpanel.ts';
 import type { FieldIndexInfo, IndexInfo, IndexState } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import { data, type Text } from '../src/text.ts';
@@ -539,7 +539,7 @@ describe.each([
     const { panel, backend, session } = await page();
     panel.open();
     await until(() => inDrawer('.idx-usage').textContent !== '', 'the usage');
-    expect(inDrawer('.idx-usage').textContent).toMatch(new RegExp(`^${texts.used('50 GB', '.+')}$`));
+    expect(inDrawer('.idx-usage').textContent).toMatch(/^\S+ [KMG]?B of 50 GB used$/);
     const asked = backend.count('storage.get');
     typeField('level');
     press('Enter', input());
@@ -564,17 +564,17 @@ describe.each([
     const usage = () => inDrawer('.idx-usage').textContent;
     push([field('level', 'building', { bytes: 100_000_000 }), field('ts', 'building', { bytes: 0 })]);
     const asked = () => backend.count('storage.get');
-    await until(() => usage() === texts.used('50 GB', '2 GB'), 'the usage');
+    await until(() => usage() === texts.used(50e9, 2e9), 'the usage');
     const before = asked();
     push([
       field('level', 'building', { bytes: 400_000_000 }),
       field('ts', 'building', { bytes: 1_200_000_000 }),
     ]);
-    await until(() => usage() === texts.used('50 GB', '3.5 GB'), 'what was built since');
+    await until(() => usage() === texts.used(50e9, 3.5e9), 'what was built since');
     expect(asked()).toBe(before);
     // The end asks again, and that answer counts.
     push([field('level', 'ready', { bytes: 400_000_000 }), field('ts', 'ready', { bytes: 1_300_000_000 })]);
-    await until(() => asked() === before + 1 && usage() === texts.used('50 GB', '2 GB'), 'the answer');
+    await until(() => asked() === before + 1 && usage() === texts.used(50e9, 2e9), 'the answer');
   });
 
   it('every way leads on', async () => {
@@ -729,10 +729,10 @@ describe.each([
         ? { fieldIndexes: 2_000_000_000, fieldIndexesMax: 50_000_000_000 }
         : undefined;
     push([field('level', 'building')]);
-    await until(() => inDrawer('.idx-usage').textContent === texts.used('50 GB', '2 GB'), 'the newer one');
+    await until(() => inDrawer('.idx-usage').textContent === texts.used(50e9, 2e9), 'the newer one');
     backend.release();
     await settle();
-    expect(inDrawer('.idx-usage').textContent).toBe(texts.used('50 GB', '2 GB'));
+    expect(inDrawer('.idx-usage').textContent).toBe(texts.used(50e9, 2e9));
   });
 
   it('a narrow sidebar does not lie over the drawer', async () => {
@@ -852,14 +852,15 @@ describe.each([
     // The index of the records comes first.
     await until(() => session.indexes !== null, 'the indexes');
     expect(file.indexed).toBeLessThan(1);
-    expect(buildingText(session, file)).toBeNull();
+    expect(buildingOf(file)).toBeNull();
     while (file.indexed < 1) {
       step.next();
       await settle();
     }
     push([field('level', 'building'), field('user', 'building', { share: 0.9 })]);
-    await until(() => buildingText(session, file) === texts.indexingPath('level', 40), 'the text');
+    await until(() => buildingOf(file) !== null, 'the text');
+    expect(buildingOf(file)).toEqual({ text: texts.indexingPath('level', 40), percent: 40 });
     push([field('level', 'ready')]);
-    await until(() => buildingText(session, file) === null, 'none');
+    await until(() => buildingOf(file) === null, 'none');
   });
 });
