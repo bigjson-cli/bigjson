@@ -1,32 +1,12 @@
 // How many records of each open file match, also of files that are not in view (design of the
 // simple view, section 7). One tally of the program counts them; what it has told is kept here.
 // No DOM.
-import type { FileId } from './protocol/index.ts';
+import type { FileCount, FileId, TallyCounts, TallyId } from './protocol/index.ts';
 
 /** Files that one tally takes. */
 export const TALLY_FILES_MAX = 500;
 /** So many filters keep their counts. While a search is typed, each pause makes another one. */
 export const KEPT_FILTERS = 20;
-
-/** What the program says of a file. */
-export interface FileCount {
-  readonly file: FileId;
-  /** The change state that was counted. */
-  readonly rev: number;
-  readonly matched: number;
-  /** What the matches take in the file. */
-  readonly bytes: number;
-  readonly checked: number;
-  readonly done: boolean;
-  /** It cannot be counted. The other numbers say nothing then. */
-  readonly failed?: boolean;
-}
-
-export interface TallyCounts {
-  readonly tally: number;
-  readonly counts: readonly FileCount[];
-  readonly done: boolean;
-}
 
 /** An open file, as the page knows it now. */
 export interface Countable {
@@ -41,8 +21,8 @@ export interface Countable {
 
 export interface TallyHost {
   /** Counts these files in this order, by what narrows the list now. `null`: it was refused. */
-  open(files: readonly FileId[]): Promise<number | null>;
-  close(tally: number): void;
+  open(files: readonly FileId[]): Promise<TallyId | null>;
+  close(tally: TallyId): void;
   /** `of` and `all` can say something else. */
   changed(): void;
 }
@@ -68,7 +48,7 @@ interface Running {
   /** Those of which it has told something. */
   readonly begun: Set<FileId>;
   /** `null` until the answer is there. */
-  tally: number | null;
+  tally: TallyId | null;
   /** What came before the answer. */
   readonly early: TallyCounts[];
 }
