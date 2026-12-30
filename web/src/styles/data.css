@@ -219,7 +219,7 @@
 .found-at > .path,
 .found-at > .part {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 3ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }

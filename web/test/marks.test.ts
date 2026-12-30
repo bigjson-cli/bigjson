@@ -172,6 +172,10 @@ describe('the work of the marks', () => {
     ]);
     // The letters twice, as they are written and with the escapes read, and no product of the two.
     expect(marks.steps).toBeLessThan(3 * text.length);
+    // Without an escape the second reading is not needed.
+    const before = marks.steps;
+    marks.put(element, 'x'.repeat(1_000), marks.newLine());
+    expect(marks.steps - before).toBeLessThan(1_100);
   });
 
   it('a text gets only so much work', () => {

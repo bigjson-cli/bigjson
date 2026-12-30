@@ -3,9 +3,12 @@
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppliedFilter } from '../src/files.ts';
+import { FoldState } from '../src/folds.ts';
 import { around, type Found, foundIn } from '../src/found.ts';
-import { Search } from '../src/marks.ts';
-import type { Highlight } from '../src/protocol/index.ts';
+import { buildLines, type Line } from '../src/lines.ts';
+import { Marks, Search } from '../src/marks.ts';
+import type { Highlight, ViewRecord } from '../src/protocol/index.ts';
+import { renderLine, showFound } from '../src/render.ts';
 import { until } from './backend.ts';
 import { drawn, fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -193,6 +196,7 @@ describe('the first place', () => {
     expect(told(foundIn(text, '"level":"err'))).toEqual([['level'], '"error"', '"err']);
     expect(told(foundIn(text, 'error"'))).toEqual([['level'], '"error"', 'error"']);
     expect(told(foundIn(text, ',"n"'))).toEqual([['n'], null, null]);
+    expect(told(foundIn('{"a":{"b":1}}', 'A":{"b"'))).toEqual([['a'], null, null]);
     expect(told(foundIn('{"a":[{}]}', '}]'))).toEqual([[], '{"a":[{}]}', '}]']);
   });
 
@@ -333,6 +337,11 @@ describe('in the rows', () => {
     expect(marks()).toEqual(['ran out of', 'time']);
     // The text of the server for the search is not looked for in lower case: `İ` is not found.
     expect((await searched(['{"a":"İ i"}'], 'i')).marks()).toEqual(['i']);
+    // One that the server does not give for the search is that of the filter.
+    const only = new Marks({ text: 'a', search: 'b', highlights: [icontains('a')], unindexed: [] });
+    const element = document.createElement('span');
+    only.put(element, 'a b c', only.newLine());
+    expect([...element.querySelectorAll('mark')].map(({ textContent }) => textContent)).toEqual(['a', 'b']);
     // The same text in the filter counts for itself.
     expect((await searched(['{"a":"İ i"}'], 'i', { filter: [icontains('i')] })).marks()).toEqual(['İ', 'i']);
     expect((await searched(['{"a":"\\u00e9"}'], 'é')).marks()).toEqual(['\\u00e9']);
@@ -347,6 +356,38 @@ describe('in the rows', () => {
     expect(right(2)?.querySelector('mark')?.textContent).toBe('needle'); // its letters are not drawn at all
   });
 
+  it('the sign for the rest is no part of the text', async () => {
+    // The 700 letters that are drawn end where the place begins.
+    const { right, marks } = await searched([`{"a":"${'x'.repeat(694)}needle"}`], 'needle');
+    expect(marks()).toEqual([]);
+    expect(right()).not.toBeNull();
+  });
+
+  it('a broken record that is open, and a view that is hidden', () => {
+    const text = `{"a":"${wide}needle`;
+    const record = { id: '1', at: 0, number: 1, bytes: 9_000, valid: false, text, cut: true } as ViewRecord;
+    const marks = new Marks({ text: '', search: 'needle', highlights: [], unindexed: [] });
+    const shown = (isOpen: boolean) => {
+      const folds = new FoldState();
+      folds.expanded = isOpen;
+      const opened = () => ({ state: 'text' as const, text, bytes: 9_000, cut: false });
+      const [line] = buildLines({ record, folds, isMember: false, children: null, openWhole: 1_000, opened });
+      const host = document.createElement('div');
+      host.append(renderLine(line as Line, record, false, marks));
+      return host;
+    };
+    const hasRight = (host: HTMLElement) => {
+      showFound(host);
+      return host.querySelector('.found-at') !== null;
+    };
+    expect(hasRight(shown(true))).toBe(false);
+    const closed = shown(false);
+    screenWidth = 0;
+    expect(hasRight(closed)).toBe(false);
+    screenWidth = 800;
+    expect(hasRight(closed)).toBe(true);
+  });
+
   it('the first place counts, not a later one', async () => {
     const { right } = await searched([`{"needle":"${wide}needle"}`], 'needle');
     expect(right()).toBeNull();
@@ -356,12 +397,13 @@ describe('in the rows', () => {
     const { right } = await searched([`{"a":{"b":"${wide}","user_id":1}}`], 'USER');
     expect(right()?.textContent).toBe('a.user_id');
     expect(right()?.querySelector('mark')?.textContent).toBe('user');
-    expect(right()?.hasAttribute('aria-label')).toBe(false);
+    expect(right()?.getAttribute('aria-label')).toBe('Found at a.user_id');
   });
 
   it('a broken record shows it beside its reason', async () => {
     const { rows, right, marks } = await searched([`{"a":"${wide}needle`], 'needle', { valid: false });
     expect(right()?.textContent).toBe('…xxxxxxxxneedle');
+    expect(right()?.getAttribute('aria-label')).toBe('Found: …xxxxxxxxneedle');
     expect(marks()).toEqual(['needle']);
     const beside = [...(rows()[0]?.children ?? [])].map(({ className }) => className);
     expect(beside).toEqual(['gut', 'code', 'why found-at', 'why']);

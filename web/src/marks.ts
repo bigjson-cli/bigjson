@@ -683,6 +683,10 @@ const isShort = (text: string) =>
   text.length <= PATTERN_TEXT_BYTES && new TextEncoder().encode(text).length <= PATTERN_TEXT_BYTES;
 
 function fill(element: HTMLElement, text: string, ranges: readonly Range[], after: string): void {
+  if (ranges.length === 0) {
+    say(element, data(text + after)); // most texts of a row
+    return;
+  }
   const parts: (Node | string)[] = [];
   let at = 0;
   for (const { start, end } of ranges) {

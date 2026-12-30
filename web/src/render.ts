@@ -155,17 +155,19 @@ function foundNote({ text, found, search }: Closed, isBroken: boolean): HTMLElem
   const { path, value, place } = foundAt(text, found[0] as Range, isBroken);
   const name = path.length > 0 ? pathText(path) : '';
   // Of a name that was found, the end of the path shows.
-  if (value === null) return h('span.why.found-at', {}, partAround(name, search.placesIn(name).at(-1)));
-  const part = partAround(value, place ?? undefined);
-  if (name === '') return h('span.why.found-at', {}, part);
-  const shownName = data(around(name, START).behind);
-  const label = viewBar.foundAt(shownName, part.textContent);
-  const props = { role: 'img', 'aria-label': label };
-  return h('span.why.found-at', props, h('span.path', {}, shownName), h('span', {}, COLON), part);
+  const part = value === null ? partAround(name, search.placesIn(name).at(-1)) : partAround(value, place);
+  const said = part.textContent;
+  if (value === null) return foundRow(viewBar.foundName(said), part);
+  if (name === '') return foundRow(viewBar.foundNear(said), part);
+  const start = data(around(name, START).behind);
+  return foundRow(viewBar.foundAt(start, said), h('span.path', {}, start), h('span', {}, COLON), part);
 }
 
-function partAround(text: string, place: Range = START): HTMLElement {
-  const { before, marked, behind } = around(text, place);
+const foundRow = (label: Text, ...parts: HTMLElement[]) =>
+  h('span.why.found-at', { role: 'img', 'aria-label': label }, ...parts);
+
+function partAround(text: string, place: Range | null = START): HTMLElement {
+  const { before, marked, behind } = around(text, place ?? START);
   const mark = marked === '' ? null : h('mark', {}, data(marked));
   const part = h('span.part', {}, data(before), mark, data(behind));
   const letters = before.length + Math.min(marked.length, MARK_LETTERS) + SPARE_LETTERS;
