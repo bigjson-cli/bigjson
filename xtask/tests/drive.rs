@@ -317,12 +317,12 @@ fn the_peak_can_be_forgotten() {
         let first = driven.memory().unwrap();
         assert!(first.peak >= LONG as u64, "{first:?}");
         assert!(first.own > 0, "{first:?}");
-        // The profile may still have the record in its hands.
+        // The profile may still have the record in its hands, and take a little more: a peak
+        // above the first one is wrong only when it stays.
         let until = Instant::now() + PATIENCE;
         loop {
             assert!(driven.forget_peak());
             let second = driven.memory().unwrap();
-            assert!(second.peak <= first.peak, "{second:?} after {first:?}");
             if second.peak < first.peak - LONG as u64 / 2 {
                 break;
             }
