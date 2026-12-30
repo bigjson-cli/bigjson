@@ -2605,7 +2605,7 @@ code.after {
   min-height: 0;
 }
 .popup-edit {
-  min-height: 250px;
+  min-height: min(250px, 100%);
   padding: 10px;
   overflow: auto;
 }
