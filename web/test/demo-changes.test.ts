@@ -38,7 +38,6 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
-import * as sessions from '../src/texts/sessions.ts';
 import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
