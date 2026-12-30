@@ -2639,10 +2639,10 @@ code.after {
     flex: 0 1 auto;
   }
   .ft-two input {
-    padding-left: 26px;
+    padding-left: 32px;
   }
   .ft-switch {
-    width: 18px;
+    width: 24px;
   }
   .ft-switch .long {
     display: none;
@@ -2651,7 +2651,7 @@ code.after {
     display: inline;
   }
   .ft-row .icon-btn {
-    width: 22px;
+    width: 24px;
   }
 }
 @media (max-width: 520px) {
@@ -3017,6 +3017,9 @@ code.after {
   .lists,
   .lists-body {
     height: auto;
+  }
+  .lists-body {
+    min-height: calc(100vh - 262px);
   }
   .lists .list {
     overflow: visible;

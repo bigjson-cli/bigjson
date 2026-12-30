@@ -37,7 +37,6 @@ const lines = (name = 'events.jsonl'): SampleFile => ({
 interface Options {
   file?: SampleFile;
   filter?: string;
-  isReadOnly?: boolean;
   /** The count is told by the test. */
   isCounting?: boolean;
   /** Files besides the first one. */
@@ -48,22 +47,9 @@ interface Options {
 
 /** A page with a filter, and the dialog. */
 async function exporting(options: Options = {}) {
-  const { file = lines(), filter = 'n >= 0', isReadOnly, isCounting, others = [], before } = options;
+  const { file = lines(), filter = 'n >= 0', isCounting, others = [], before } = options;
   const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
-  const page = await openPage({ samples: [file, ...others], ...filtering }, (backend) => {
-    if (!isReadOnly) return;
-    // Everything else as the demo says it.
-    const { connect } = backend;
-    backend.connect = () => {
-      const transport = connect.call(backend);
-      const { onMessage } = transport;
-      transport.onMessage = (listener) =>
-        onMessage.call(transport, (message) =>
-          listener('limits' in message ? { ...message, readOnly: true } : message),
-        );
-      return transport;
-    };
-  });
+  const page = await openPage({ samples: [file, ...others], ...filtering });
   const { backend, session } = page;
   await session.setFilter(filter);
   const count = (facts: Partial<ViewCount>) => {
@@ -346,7 +332,7 @@ it('an export can be stopped', async () => {
 
 it('an error stays in the dialog', async () => {
   const { backend, click, error, dialogs, path, type, says, query } = await exporting();
-  for (const code of ['no_space', 'write_failed', 'outside_root'] satisfies ErrorCode[]) {
+  for (const code of ['no_space', 'write_failed', 'no_permission'] satisfies ErrorCode[]) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, `${code} <b>here</b>`) : undefined);
     await click(exportTexts.doExport);
     expect(error()).toBe(`${code} <b>here</b>`);
@@ -381,7 +367,7 @@ it('a failed download shows no path', async () => {
   const answers: [ErrorCode, string, string][] = [
     ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
     ['exists', `${path} exists`, exportTexts.notWritten],
-    ['outside_root', `${path} is outside`, exportTexts.notWritten],
+    ['no_permission', `${path} is not yours`, exportTexts.notWritten],
     // Of these the program names no path, and says why, or what to do.
     [
       'write_failed',
@@ -395,20 +381,6 @@ it('a failed download shows no path', async () => {
     await click(common.download);
     expect(error()).toBe(shown);
   }
-});
-
-it('read only offers a download', async () => {
-  const { dialog, names, says, exports, click, session } = await exporting({ isReadOnly: true });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  expect(session.readOnly).toBe(true);
-  expect(dialog().querySelector('input.write-to')).toBeNull();
-  expect(says()).not.toContain(exportTexts.writeTo);
-  expect(names(dialog())).toEqual([common.cancel, common.download]);
-  await click(common.download);
-  expect(exports()).toEqual([{ format: 'jsonl' }]);
-  closePages();
-  const other = await exporting();
-  expect(other.names(other.dialog())).toEqual([common.cancel, common.download, exportTexts.doExport]);
 });
 
 it('a download is a link', async () => {
@@ -531,9 +503,6 @@ it('nothing is written for another view', async () => {
 it('the focus is where the work begins', async () => {
   const { path } = await exporting();
   expect(document.activeElement).toBe(path());
-  closePages();
-  const { dialog } = await exporting({ isReadOnly: true });
-  expect(document.activeElement).toBe(button(common.download, dialog()));
 });
 
 describe('the end of a stopped export', () => {
@@ -1194,13 +1163,6 @@ it('enter with a modifier exports', async () => {
   chord(inField.area());
   await settle();
   expect(inField.exports()).toHaveLength(3);
-  closePages();
-
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  const readOnly = await exporting({ isReadOnly: true });
-  chord(readOnly.area());
-  await ended(readOnly.dialogs);
-  expect(readOnly.exports()).toEqual([{ format: 'jsonl' }]);
 });
 
 it('closing takes everything along', async () => {

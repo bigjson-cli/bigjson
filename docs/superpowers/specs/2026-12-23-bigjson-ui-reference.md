@@ -1004,7 +1004,7 @@ They stay in the file list, below the open ones, in the muted color. They cannot
       Not opened: somebody else made this session
 ```
 
-- The second line has the reason: `Not found` · `You are not allowed to read it` · `Outside the folders of --root` · `Not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
+- The second line has the reason: `Not found` · `You are not allowed to read it` · `Not opened: somebody else made this session` · otherwise the message. The tooltip has the full path.
 - A click, `Enter`, or `More` opens a menu: `Try again` (or `Open` for one that was not opened on sight), `Find it…` (the Open dialog, which picks one file), divider, `Remove from the session`.
 - When files were not opened on sight, a banner above the data view: `This session was made by somebody else. N files were not opened.` with `Show them` (a dialog with their full paths) and `Open them all`. Files inside the project are open already (design document, section 14a, "What is trusted").
 - With all files missing, the content shows `None of the files of this session can be opened`, with the list in the sidebar.
@@ -1197,7 +1197,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 ### The query
 
-- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
+- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`.
 
@@ -1236,7 +1236,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 | Key | Where | Action | Dialog |
 |---|---|---|---|
-| `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`, or `Download` with `--read-only`; nothing while the button is disabled | yes |
+| `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`; nothing while the button is disabled | yes |
 | `Enter` | query field | A new line; with the completion list open: accept | **no** |
 | `Tab` | query field | Accept a completion; else to the next control | yes, as for the filter |
 | `Ctrl Space`; `↓` on the last line | query field | Open completion | yes, as for the filter |
@@ -1363,7 +1363,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 
 ## 21. Editing in the product **[product]**
 
-What pending changes are and what Save does: [design document](2026-12-23-bigjson-design.md), sections 10 and 11. This section has the dialogs, the questions and the messages as they are built. Where it says nothing, section 7 holds. With `--read-only` there is no control of this section, `Enter`, a double-click and the keys of the group `Edit` do nothing, and the server refuses each change.
+What pending changes are and what Save does: [design document](2026-12-23-bigjson-design.md), sections 10 and 11. This section has the dialogs, the questions and the messages as they are built. Where it says nothing, section 7 holds.
 
 ### Where section 7 no longer holds
 

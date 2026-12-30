@@ -389,6 +389,20 @@ it('a line is found fast in a large and deep record', () => {
   expect(performance.now() - start).toBeLessThan(500);
 }, 60_000);
 
+it('a record in a list of several files is open under its own id, not under the name of its row', () => {
+  const record = recordOf('{"a":{"b":[1]},"c":2}');
+  const folds = new FoldState();
+  const kindsNow = () => kinds(linesOf(record, { folds, name: '3/7' }));
+  expect(kindsNow()).toBe('compact');
+  folds.setOpen('7', [], true);
+  folds.setOpen('7', ['a'], true);
+  folds.setOpen('7', ['a', 'b'], false);
+  expect(kindsNow()).toBe('open open folded close value close');
+  folds.setOpen('7', ['a'], false);
+  expect(kindsNow()).toBe('open folded value close');
+  expect(linesOf(record, { folds, name: '3/7' }).every(({ id }) => id === '3/7')).toBe(true);
+});
+
 describe('what a line says of the changes of its record', () => {
   const record = recordOf('{"a":{"b":[1,{"c":2}]},"d":3}');
   const statesOf = (facts: Partial<ViewRecord>) =>

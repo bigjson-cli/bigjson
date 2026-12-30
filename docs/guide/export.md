@@ -25,7 +25,7 @@ The dialog **Export records**, or **Export matching records** with a filter, has
 | **Preview** | The first outputs, before the export |
 | **Write to** | A path on the computer where bigjson runs |
 
-**Export** writes to that path. **Download** lets your browser save the file. With `--read-only` there is only **Download**. bigjson asks before it replaces a file, and never replaces one that is open in it. **Cancel** stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
+**Export** writes to that path. **Download** lets your browser save the file. bigjson asks before it replaces a file, and never replaces one that is open in it. **Cancel** stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
 
 The dialog says how many records are left out: broken records, and records that a query did not finish.
 

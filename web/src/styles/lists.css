@@ -303,6 +303,10 @@
   .lists-body {
     height: auto;
   }
+  /* A short list has as much room as a long one: the popup is then as high as it may be, with each. */
+  .lists-body {
+    min-height: calc(100vh - 262px);
+  }
   .lists .list {
     overflow: visible;
   }
