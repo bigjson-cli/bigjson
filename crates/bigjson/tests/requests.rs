@@ -3,7 +3,7 @@
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,8 @@ use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_pro
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
-    RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
+    RAW_EDIT_MAX_BYTES, SAMPLE_AFTER_INDEX_UNDER_BYTES, TALLY_FILES_MAX, WHOLE_TEXT_MAX_BYTES,
+    WINDOW_MAX_RECORDS,
 };
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
@@ -576,15 +577,7 @@ fn the_requests_of_this_phase_answer() {
     for (op, fields) in [
         // This one is of phase 4.
         ("schema.infer", json!({ "file": id, "container": [] })),
-        // These are of the simple view.
-        (
-            "profile.get",
-            json!({ "file": id, "container": [], "more": [id] }),
-        ),
-        (
-            "analyze",
-            json!({ "file": id, "container": [], "more": [id], "text": "a", "cursor": 1 }),
-        ),
+        // This one is of the simple view.
         (
             "export",
             json!({ "view": view, "format": "jsonl", "more": [view] }),
@@ -1274,12 +1267,157 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     }
 }
 
-/// All that wait for the first profile are told at once.
+// ------------------------------------------------------- one profile of several files
+
+fn of_several(files: &[Value]) -> Value {
+    let ids: Vec<&Value> = files.iter().map(|file| &file["id"]).collect();
+    json!({ "file": ids[0], "container": [], "more": ids[1..] })
+}
+
 #[test]
-fn waiting_profiles_leave_room_for_each_other() {
-    const REQUESTS: usize = 10;
+fn several_files_have_one_profile() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let mut open = |name: &str, content: String| tab.open(&server.write(name, content));
+    let with = open("a.jsonl", "{\"a\":1}\n".repeat(1_000));
+    let without = open("b.json", format!("[{}{{}}]", "{\"b\":1},".repeat(8_999)));
+    let object = open("c.json", "{\"c\":1}".to_owned());
+    let answer = tab.ask("profile.get", of_several(&[with.clone(), without.clone()]));
+    assert_eq!(
+        (&answer["sampled"], &answer["whole"]),
+        (&json!(10_000), &json!(true))
+    );
+    assert_eq!(
+        each(&json!({ "records": answer["fields"] }), "presence"),
+        [0.1, 0.8999]
+    );
+
+    // Each of them once, also when the page names it twice.
+    let twice = of_several(&[with.clone(), without.clone(), with.clone()]);
+    let again = tab.ask("profile.get", twice);
+    assert_eq!(
+        (&again["sampled"], &again["fields"]),
+        (&answer["sampled"], &answer["fields"])
+    );
+    let alone = tab.ask("profile.get", of_several(&[with.clone(), with.clone()]));
+    assert_eq!(alone["sampled"], 1_000);
+
+    let mut inside = of_several(&[without.clone(), with.clone()]);
+    inside["container"] = json!([0]);
+    assert_eq!(tab.refused("profile.get", inside), "bad_request");
+    let with_object = of_several(&[with.clone(), object]);
+    assert_eq!(tab.refused("profile.get", with_object), "bad_request");
+    let many = |count: usize| {
+        let more: Vec<_> = (1_000..999 + count).collect();
+        json!({ "file": with["id"], "container": [], "more": more })
+    };
+    // Those that are not open are left out.
+    let answer = tab.ask("profile.get", many(TALLY_FILES_MAX));
+    assert_eq!(answer["sampled"], 1_000);
+    let refused = tab.refused("profile.get", many(TALLY_FILES_MAX + 1));
+    assert_eq!(refused, "bad_request");
+    let nobody = json!({ "file": 1_000, "container": [], "more": [1_001] });
+    assert_eq!(tab.refused("profile.get", nobody), "not_open");
+}
+
+/// The page hears of a better one once the index of the last file is there.
+#[test]
+fn profile_ready() {
     let gate = Gate::new();
-    let held = gate.clone();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        profile: Some(Arc::new(|container, _| {
+            let is_done = container.progress().done;
+            Ok(profile(1 + u64::from(is_done), !is_done))
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    // From this size on a profile does not wait for the index.
+    let bytes = usize::try_from(SAMPLE_AFTER_INDEX_UNDER_BYTES).expect("small");
+    let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
+    let content = line.repeat(bytes / line.len());
+    let mut tab = server.tab();
+    let files = ["a.jsonl", "b.jsonl"].map(|name| tab.open(&server.write(name, &content)));
+    let fields = of_several(&files);
+    let first = tab.ask("profile.get", fields.clone());
+    assert_eq!(first["sampled"], 1);
+    gate.open();
+    // Each file has two profiles of its own, and each old answer can bring news.
+    let is_better = (0..10).any(|_| {
+        tab.event("profile.ready");
+        tab.ask("profile.get", fields.clone())["sampled"] == 2
+    });
+    assert!(is_better, "it stays as it was");
+}
+
+/// The index can come to its end, and the news of it to the tab, while the answer is on its way.
+#[test]
+fn news_follow_an_answer_that_is_old() {
+    let is_old = Arc::new(AtomicBool::new(false));
+    let provisional = Arc::clone(&is_old);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| {
+            let is_old = provisional.load(Ordering::SeqCst);
+            Ok(profile(2 - u64::from(is_old), is_old))
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let mut tab = server.tab();
+    let files = ["a.jsonl", "b.jsonl"].map(|name| tab.open(&server.write(name, "1\n")));
+    // Each file has a profile of its own.
+    for _ in &files {
+        tab.event("profile.ready");
+    }
+    // The hook says that the index was not there, and it is.
+    is_old.store(true, Ordering::SeqCst);
+    let fields = of_several(&files);
+    assert_eq!(tab.ask("profile.get", fields.clone())["sampled"], 1);
+    let news = tab.event("profile.ready");
+    assert_eq!(
+        (&news["file"], &news["container"]),
+        (&files[0]["id"], &json!([]))
+    );
+    is_old.store(false, Ordering::SeqCst);
+    assert_eq!(tab.ask("profile.get", fields)["sampled"], 2);
+    tab.listen(QUIET);
+    assert!(!tab.names().contains(&"\"profile.ready\"".to_owned()));
+}
+
+#[test]
+fn profiles_of_several_files_leave_room_for_each_other() {
+    const REQUESTS: usize = 10;
+    let long = profile_of(2_500);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| Ok(long.clone()))),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let (mut slow, mut quick) = (server.tab(), server.tab());
+    let files = ["a.jsonl", "b.jsonl"].map(|name| slow.open(&server.write(name, "1\n")));
+    let fields = of_several(&files);
+    let ids: Vec<u64> = (0..REQUESTS)
+        .map(|_| slow.send("profile.get", fields.clone()))
+        .collect();
+    let now = settled(&server);
+    // What was there when the last one began, and that one.
+    let most = ROOM_BYTES + 2_500 * 4_200;
+    assert!(now.unsent_bytes <= most, "{now:?}");
+    // Nobody else waits for the slow tab.
+    let answer = quick.ask("profile.get", fields);
+    assert_eq!(answer["fields"].as_array().map(Vec::len), Some(2_500));
+    for id in ids {
+        assert_eq!(
+            slow.answer(id)["fields"].as_array().map(Vec::len),
+            Some(2_500)
+        );
+    }
+}
+
+/// So many fields with a name of 4,000 bytes.
+fn profile_of(count: usize) -> Profile {
     let field = |number: usize| Field {
         path: FieldPath(vec![FieldStep::Key(format!(
             "{number}{}",
@@ -1291,10 +1429,19 @@ fn waiting_profiles_leave_room_for_each_other() {
         numbers: None,
         format: None,
     };
-    let long = Profile {
-        fields: (0..2_500).map(field).collect(),
+    Profile {
+        fields: (0..count).map(field).collect(),
         ..Profile::default()
-    };
+    }
+}
+
+/// All that wait for the first profile are told at once.
+#[test]
+fn waiting_profiles_leave_room_for_each_other() {
+    const REQUESTS: usize = 10;
+    let gate = Gate::new();
+    let held = gate.clone();
+    let long = profile_of(2_500);
     let hooks = Hooks {
         profile: Some(Arc::new(move |_, cancel| {
             held.wait(cancel);

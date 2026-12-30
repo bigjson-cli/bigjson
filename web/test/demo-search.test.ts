@@ -169,6 +169,8 @@ describe('the demo searches as the program', () => {
     expect(finds(text, `${'ab😀'.repeat(899)}c`)).toBe(false);
     expect(finds(text, `${'ab😀'.repeat(950)}d`)).toBe(false);
     expect(finds('😀'.repeat(1_001), '😀'.repeat(1_002))).toBe(true);
+    // The first character has two units. A step of one of them would find the same place for ever.
+    expect(finds(`${'😀'.repeat(1_000)}x`, '😀'.repeat(1_002))).toBe(false);
   });
 
   it('takes no place of a regular expression', () => {

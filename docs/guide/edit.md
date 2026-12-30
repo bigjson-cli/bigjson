@@ -1,0 +1,106 @@
+# Edit and save
+
+Nothing in your file changes until you press **Save**. Every change waits in a list of pending changes, which you can look at, undo and discard.
+
+[Open files](files.md) · [export](export.md) · [limits](limits.md)
+
+With `--read-only` there is no editing: the page has no controls for it, and bigjson writes to none of your files.
+
+```sh
+cargo xtask gen --records 1000 --out events.jsonl
+bigjson --read-only events.jsonl
+```
+
+## Change one value
+
+Double-click a value, or move to its line and press Enter. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
+
+The line gets a yellow mark. Only the bytes of that value change; every other byte of the record stays.
+
+## Change a record
+
+The menu **More** of a record or a line has:
+
+| In the menu | What it does |
+|---|---|
+| **Edit record as JSON** | The whole record in an editor. Only for a record up to 1 MiB |
+| **Rename key…** | A new name for one key. Refused when the object has that name already |
+| **Insert record below** | A new record. A green mark stands beside it. The first record also has **Insert record above** |
+| **Duplicate record** | The same record again, up to 16 MiB |
+| **Delete record** | The record stays listed, struck through, until you save. **Restore record** takes it back |
+
+In an object you cannot insert or duplicate, because a new value needs a key: edit the record around it. In a document that holds one single value there is no place for another one.
+
+A new or replaced value cannot be zoomed into until you save.
+
+## Change many records at once
+
+A bulk change does one thing to every record that the filter lets through:
+
+| Change | On each record |
+|---|---|
+| Set a field | The value is replaced. When the record has no such field but the object around it exists, the field is added |
+| Remove a field | The field is removed |
+| Rename a field | The field gets the new name. A field that has that name already is removed |
+| Delete the records | The record is marked deleted |
+
+<!-- after v12: how to open a bulk change: the menu More, then Bulk edit, and the names of its four entries -->
+<!-- after v12: how to say which records, by the filter and the search -->
+
+A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
+
+A bulk change takes the records that matched when you added it. It is one step to undo. A broken record matches no filter on a field, so a bulk change that deletes leaves it: filter on `$valid == false` to find it.
+
+## Undo, redo, discard
+
+The bar below the records counts the pending changes. **Changes** opens the list of them: a click on one goes to its record, and **Revert** takes back one change.
+
+| Key | What it does |
+|---|---|
+| Ctrl Z (⌘ Z) | Undo the last step |
+| Ctrl Shift Z or Ctrl Y (⌘ Shift Z or ⌘ Y) | Do it again |
+| Ctrl S (⌘ S) | Save |
+
+**Discard all** takes back every change. It asks first, and even this can be undone.
+
+A record that was changed and no longer matches the filter stays listed with `no longer matches`, until the filter is applied again.
+
+Pending changes live in memory. **They are lost if bigjson is killed or crashes.** The page asks before you close the tab, and Ctrl+C in the terminal names the files with pending changes and waits for a second Ctrl+C. When you close the terminal, or the connection to a server ends, bigjson ends without asking. Pending changes are not kept in a [session](sessions.md).
+
+## Save
+
+**Save** writes a new copy of the file beside it, then puts it in the place of the old one. So a save that fails leaves your file as it was.
+
+What Save keeps and what it does not:
+
+| Kept | Not kept |
+|---|---|
+| Every byte of records that you did not change, line ends, a byte-order mark, the newline at the end or its absence, permission bits, and the group where the system allows it | Access-control lists, extended attributes, and the owner when the file belongs to somebody else. Only root keeps that owner |
+
+A symbolic link stays a link: bigjson writes the file that it points to. A file with several hard links is not saved in place, because Save would change only one of them: use **Save as…**.
+
+What Save needs:
+
+- Free disk space equal to the size of the new file.
+- A folder that accepts a new file.
+- Linux or macOS. On Windows bigjson cannot save in place yet: use **Save as…**.
+
+While a save runs, you can read and scroll, but not change. **Stop** ends it, and your changes stay pending.
+
+## Save as
+
+**Save as…** writes the file with its changes under another path, and opens that file in place of the old one. The old file stays as it was. bigjson asks before it replaces a file that exists. Where Save cannot work, the message offers it.
+
+A dropped file that was copied, and piped data, are copies of bigjson: **Save** refuses them when bigjson would delete them, and **Save as…** keeps your work.
+
+## When something goes wrong
+
+| What happens | What you see, and what to do |
+|---|---|
+| Not enough free space | The message says how much is needed and how much is free. Free some space, or use **Save as…** to another disk |
+| Another program changed the file | A message stands above the records, and Save refuses. Both offer **Export pending changes**, a list of your changes, and **Reload**, which discards them |
+| Lines were added to the end of a JSONL file, and the program still writes | **Save anyway** is asked. What that program adds after the save is lost if it keeps the file open. A message above the records says so when it happens |
+| Another tab saved or read the file again while you made a change | `The file was saved or read again, so nothing was changed. Try again.` |
+| The write fails | `… was not saved`, with the reason. Your file is unchanged and your changes are pending |
+
+**Export pending changes** downloads a JSON file with the changes, so that they are not lost when you have to reload. They cannot be applied to a file that has changed. When the file was changed in place, **Save as…** is not offered, because the old content is gone.

@@ -257,6 +257,18 @@ fn a_filter_that_is_too_heavy_is_not_compiled() {
     assert_eq!(answer["message"], filters::NEEDS_TOO_MUCH_MEMORY.as_str());
 }
 
+/// Each character of a search stands for itself, so what looks like an expression is none.
+#[test]
+fn a_search_is_not_as_heavy_as_a_filter() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let text = "n matches /[a-c].{1400}x/ or ".repeat(100);
+    assert!(guessed_filter_bytes(&text, pass_threads()) > GIB);
+    let mut fields = with_filter(&file, json!([]), "");
+    fields["spec"]["within"] = json!([{ "text": text, "search": true }]);
+    let view = tab.ask("view.open", fields)["view"].take();
+    assert_eq!(tab.counted(&view)["matched"], 0);
+}
+
 /// The number of matches is on screen, and stays there.
 #[test]
 fn a_count_that_is_done_survives_a_change() {

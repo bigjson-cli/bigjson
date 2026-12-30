@@ -20,6 +20,7 @@ import type {
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
+import { InScope, Scope } from './scope.ts';
 import type { Left, Shown } from './stages.ts';
 import * as records from './texts/records.ts';
 import { NOTHING, type Wanted } from './wanted.ts';
@@ -286,7 +287,7 @@ export interface Pause {
 }
 
 /** `Place`, with what only the session needs. */
-export class TabPlace implements Place {
+export class TabPlace extends InScope implements Place {
   readonly file: TabFile;
   /** Only a save changes it. */
   path: ContainerPath;
@@ -299,7 +300,6 @@ export class TabPlace implements Place {
   profile: ProfileGetAnswer | null = null;
   indexes: ContainerIndexes | null = null;
   found = 0;
-  filter: AppliedFilter | null = null;
   stages: readonly Stage[] = [];
   stage: Shown = null;
   /**
@@ -327,18 +327,8 @@ export class TabPlace implements Place {
   readonly left = new Map<Shown, Left>();
   /** The records of stages that were counted to the end. */
   readonly stageCounts = new Map<StageId, number>();
-  search = '';
-  /** `null`: the search in the field is applied, or on its way. */
-  pause: Pause | null = null;
-  filterDraft: FilterDraft | null = null;
-  /** Why the server has not read the draft with this text. */
-  unread: { readonly text: string; readonly message: string } | null = null;
-  /** The words of an applied filter, once the draft has them from the server: see `wordsOf`. */
-  known: { readonly filter: string; readonly words: string } | null = null;
-  draft = '';
   queryDraft = '';
   query: string | null = null;
-  refused: Refused | null = null;
   count: ViewCount | null = null;
   editor: Editor | null = null;
   /** The records above one behind which a new one is being written, the nearest first. */
@@ -361,6 +351,7 @@ export class TabPlace implements Place {
   indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
+    super(file.view, path);
     this.file = file;
     this.path = path;
     this.folds.depth = depth;
@@ -519,6 +510,8 @@ const idsOf = (saved: SavedAnchor | null): ReadonlyMap<RecordId, RecordId> =>
 /** `FileTab`, with what only the session needs. */
 export class TabFile implements FileTab {
   info: OpenFile;
+  /** What narrows the records of the files in view. */
+  readonly view: Scope;
   indexed = 0;
   found = 0;
   pending: Pending = NOTHING_PENDING;
@@ -540,8 +533,9 @@ export class TabFile implements FileTab {
   readonly #labels = new Map<string, Label>();
 
   /** @param depth  how deep records open at first */
-  constructor(info: OpenFile, depth: number) {
+  constructor(info: OpenFile, depth: number, view = new Scope()) {
     this.info = info;
+    this.view = view;
     this.#place = this.placeAt([], depth);
     this.#takeRecords(info.records);
     this.#takePending();
@@ -679,7 +673,8 @@ export class TabFile implements FileTab {
   }
 
   /**
-   * Puts the places of a session in the place of those that are here, without a view.
+   * Puts the places of a session in the place of those that are here, without a view. What narrows
+   * the file itself is not among them: `Scope.restore`.
    * `false`: these are here already.
    */
   restore(places: readonly SessionPlace[], depth: number): boolean {
@@ -699,12 +694,9 @@ export class TabFile implements FileTab {
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }
-      const isFiltered = Boolean(filter) || Boolean(search?.trim());
-      place.filter = isFiltered
-        ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }
-        : null;
-      place.search = search ?? '';
-      place.draft = filter ?? '';
+      if (container.length > 0) {
+        place.scope.restore({ ...(search && { search }), ...(filter && { filter }) });
+      }
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;
       place.fraction = fraction;

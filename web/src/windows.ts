@@ -54,6 +54,8 @@ interface Edge {
   ended: boolean;
   /** The last request failed, and nothing has moved since. */
   blocked: boolean;
+  /** Why it failed. */
+  failure: RequestError | null;
   /** It had ended before a change that nobody here can place. That is told until a fetch knows more. */
   isUnsure: boolean;
   fetch: Running | null;
@@ -109,7 +111,7 @@ const nothing = () => {};
 /** The longest line end. It is no part of a record. */
 const LINE_END = 2;
 const opposite = (dir: Direction): Direction => (dir === 1 ? -1 : 1);
-const noEdge = (): Edge => ({ ended: false, blocked: false, isUnsure: false, fetch: null });
+const noEdge = (): Edge => ({ ended: false, blocked: false, failure: null, isUnsure: false, fetch: null });
 /** It is not in the file. Such a record never has a number, also when it was marked deleted. */
 const isNew = ({ number, estimate, state }: ViewRecord) =>
   state === 'inserted' || (state === 'deleted' && number === null && estimate === undefined);
@@ -608,8 +610,8 @@ export class Windows {
       return;
     }
     if (error.code !== 'cancelled' && error.code !== 'bad_id') {
-      this.#edges[1].blocked = true;
-      this.#edges[-1].blocked = true;
+      this.#block(1, error);
+      this.#block(-1, error);
       this.#report(error);
     }
     this.#startNext();
@@ -881,9 +883,31 @@ export class Windows {
     Object.assign(this.#edges[dir], noEdge());
   }
 
+  #block(dir: Direction, error: RequestError): void {
+    this.#edges[dir].blocked = true;
+    this.#edges[dir].failure = error;
+  }
+
+  /**
+   * Why the records beyond the last one that is here could not be read that way. `null`: they could,
+   * nobody has asked, they are asked for again, or the view has gone and another one will come.
+   */
+  failure(dir: Direction): RequestError | null {
+    const { failure } = this.#edges[dir];
+    const hasGone = failure?.code === 'not_open' || failure?.code === 'disconnected';
+    return hasGone ? null : failure;
+  }
+
+  /** What has failed is asked for again as soon as somebody needs it. */
+  retry(): void {
+    this.#unblock();
+  }
+
   #unblock(): void {
-    this.#edges[1].blocked = false;
-    this.#edges[-1].blocked = false;
+    for (const edge of Object.values(this.#edges)) {
+      edge.blocked = false;
+      edge.failure = null;
+    }
     this.#lookedFor = null;
   }
 
@@ -944,8 +968,12 @@ export class Windows {
       this.#askByFraction();
       return;
     }
-    edge.blocked = true;
-    if (error.code !== 'cancelled') this.#report(error);
+    if (error.code === 'cancelled') {
+      edge.blocked = true;
+      return;
+    }
+    this.#block(dir, error);
+    this.#report(error);
   }
 
   /** The first and last position that must stay: the screen, or the place asked for last. */

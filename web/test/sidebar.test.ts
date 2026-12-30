@@ -628,7 +628,7 @@ describe('a card over the new profile of a file that grows', () => {
     point('pointerenter');
     vi.advanceTimersByTime(350);
     expect(card()).not.toBeNull();
-    vi.spyOn(session, 'place', 'get').mockReturnValue({ ...(session.place as object) } as never);
+    vi.spyOn(session, 'place', 'get').mockReturnValue(Object.create(session.place) as never);
     session.emit('place');
     expect(card()).toBeNull();
     expect(rows()).toHaveLength(2);
