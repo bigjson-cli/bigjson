@@ -31,7 +31,9 @@ function savedStage(stage: Stage | SessionStage, place: Place): SessionStage {
 }
 
 function saved(place: Place, file: string): SessionPlace {
-  const { path, filter, query, anchor, fraction, stage } = place;
+  const { path, filter, query, anchor, fraction } = place;
+  // As long as it was not joined with the filter, it is still what the session shows.
+  const stage = place.stage ?? (place as TabPlace).joins;
   // Without their filters: the server has them, and takes only from here where each was left.
   const stages = (place as TabPlace).outline ?? place.stages;
   const at = savedAnchor(anchor);

@@ -15,12 +15,12 @@
 // draws what it has, and `changed` tells when to go on.
 import { h, say } from './doors.ts';
 import type { Anchor, LineRef } from './files.ts';
+import { shownText } from './format.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
 import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { Scrollbar } from './scrollbar.ts';
-import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as reader from './texts/reader.ts';

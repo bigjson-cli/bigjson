@@ -4,14 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
+import { joinedText } from '../src/demo/stages.ts';
 import type { FileTab, TabPlace } from '../src/files.ts';
-import type { ContainerPath, SessionStage, SessionView, ViewSpec } from '../src/protocol/index.ts';
+import type { ContainerPath, SessionStage, SessionView } from '../src/protocol/index.ts';
 import { placesFor, viewOf } from '../src/savestate.ts';
 import { Session } from '../src/session.ts';
 import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
-import { noteChains } from './chains.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -145,18 +145,14 @@ describe.each([
       { id: 4, parent: 3, text: 'n > 50', fraction: 0 },
     ];
     const place = { file: NUMBERS, container: [], anchor: at(401), fraction: 0.4, stages, stage: 3 };
-    let specs: (ViewSpec | null)[] = [];
-    const { session, numbers } = await show(
-      { sessions: [{ ...WORK, view: { active: NUMBERS, places: [place] }, state: 'open' }] },
-      (backend) => {
-        specs = noteChains(backend);
-      },
-    );
-    const within = [{ text: 'odd == true' }, { text: 'n > 500', rest: true }];
-    expect(specs[0]).toEqual({ mode: 'filter', text: '', within });
+    const { session, numbers, backend } = await show({
+      sessions: [{ ...WORK, view: { active: NUMBERS, places: [place] }, state: 'open' }],
+    });
+    const text = joinedText([{ text: 'odd == true' }, { text: 'n > 500', rest: true }]);
+    expect(backend.requests('view.open').map(({ spec }) => spec)).toEqual([{ mode: 'filter', text }]);
     expect(numbers()[0]).toBe('402');
     expect(session.place).toMatchObject({
-      ...{ stage: 3, draft: '', isDraft: false, filter: { text: '' }, count: { matched: 250 } },
+      ...{ stage: null, draft: text, isDraft: false, filter: { text }, count: { matched: 250 } },
       stages: [{ id: 1, name: 'odd ones', text: 'odd == true' }, { id: 3 }, { id: 4 }],
     });
     const { left } = session.place as TabPlace;
