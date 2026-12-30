@@ -46,7 +46,6 @@ const MARKUP = `
   <symbol id="i-expand" viewBox="0 0 16 16"><path d="M5 5l3-3 3 3M5 11l3 3 3-3M3 8h10"/></symbol>
   <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.250"/><path d="M10.200 10.200l3.300 3.300"/></symbol>
-  <symbol id="i-schema" viewBox="0 0 16 16"><path d="M2.500 4.500l1.500 1.500 2.500-3M2.500 11l1.500 1.500 2.500-3M9 5h4.500M9 11.500h4.500"/></symbol>
   <symbol id="i-dots" viewBox="0 0 16 16"><path d="M8 3.500v.01M8 8v.01M8 12.500v.01" stroke-width="2"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"/><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500"/></symbol>
   <symbol id="i-edit" viewBox="0 0 16 16"><path d="M3 13l.6-2.900 7-7 2.300 2.300-7 7zM9.300 4.400l2.300 2.300"/></symbol>

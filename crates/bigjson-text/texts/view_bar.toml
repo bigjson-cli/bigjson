@@ -33,14 +33,6 @@ kind = "hint"
 where = "tooltip of the button, with its key"
 text = "Filter ({key:data})"
 
-[schema_button]
-kind = "action"
-text = "Schema"
-
-[schema_hint]
-kind = "hint"
-text = "Check the records against a schema"
-
 [more]
 kind = "reader"
 where = "the button `⋮` of the menu"

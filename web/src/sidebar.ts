@@ -96,7 +96,10 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
       const next = [...session.inView, ...session.files].find((file) => !open.includes(file));
       /** Those that could not be closed are in view again, unless the user has gone on. */
       const back = () => {
-        const hasMoved = session.active !== before && session.active !== next;
+        const expected = listChanged(made, session.listed, null).files;
+        const hasMoved =
+          (session.active !== before && session.active !== next) ||
+          (expected.length > 0 && String(expected) !== String(session.chosen.files));
         const left = listChanged(chosen, session.listed, null);
         const isSame = String(left.files) === String(session.chosen.files);
         if (!hasMoved && !isSame && left.files.length > 0) session.choose(left);
@@ -105,7 +108,9 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
         back();
         asked.busy?.(refused);
       };
-      void session.closeAll(open, { ...asked, ...(asked.busy && { busy }) }).then(back);
+      const closed = session.closeAll(open, { ...asked, ...(asked.busy && { busy }) });
+      const made = session.chosen;
+      void closed.then(back);
     },
   });
 }

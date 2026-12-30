@@ -1435,6 +1435,27 @@ describe('a search', () => {
     expect(notices).toHaveLength(1);
   });
 
+  it('two that are refused are not asked for in turn', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    await session.setSearch('red', { isNow });
+    backend.sent.length = 0;
+    // Both, from now on: also the one that is applied.
+    backend.reply = (message) => {
+      const isBad = message.op === 'view.open' && /blue|red/.test(JSON.stringify(message.spec));
+      return isBad && opened(shown).length < 20 ? { ...failure('regex'), link: 0 } : undefined;
+    };
+    expect(await session.setSearch('blue', { isNow })).toBe(false);
+    expect(await session.setFilter('n > 9')).toBe(true);
+    expect(opened(shown)).toEqual([
+      ['blue', ''],
+      ['red', 'n > 9'],
+      ['blue', 'n > 9'],
+      [null, 'n > 9'],
+    ]);
+    expect(session.place?.filter).not.toHaveProperty('search');
+  });
+
   it('a filter that comes with a search that is refused is applied all the same', async () => {
     const shown = await open();
     const { session, backend } = shown;
