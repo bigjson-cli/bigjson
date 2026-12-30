@@ -604,6 +604,7 @@ impl Filtered {
             let places = pass.densities().flat_map(Density::places);
             Count {
                 matched: tally.matched + of_new(|new| new.matched),
+                matched_bytes: tally.matched_bytes,
                 // Until a change is looked at, these are the records from before it.
                 checked: match total {
                     Some(total) if !done => checked.min(total),
@@ -802,6 +803,10 @@ pub struct TestedChunk {
 pub struct Count {
     /// Records that match.
     pub matched: u64,
+    /// The bytes that they take in the file, each from its start to the start of the next one,
+    /// and the last one of a chunk to the end of its text. A changed record counts with its size
+    /// in the file, and a new one with nothing.
+    pub matched_bytes: u64,
     /// Records that were tested.
     pub checked: u64,
     /// The number of records of the container, as soon as it is known.

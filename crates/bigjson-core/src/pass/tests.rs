@@ -2629,6 +2629,77 @@ fn a_whole_chunk_counts_like_its_records() {
     }
 }
 
+/// What a condition finds in a file with chunks and reads of so many bytes.
+fn bytes_found(text: &str, condition: &str, is_document: bool, chunk_bytes: u64) -> (u64, u64) {
+    let read_bytes = 4;
+    let source = Arc::new(text.as_bytes().to_vec());
+    let file: Arc<dyn Container> = if is_document {
+        let sizes = Sizes {
+            chunk_bytes,
+            read_bytes,
+        };
+        let root = Containers::with_sizes(sizes).document(source, 0);
+        root.expect("it opens")
+    } else {
+        Arc::new(crate::jsonl::Lines::with_chunks(
+            source,
+            0,
+            chunk_bytes,
+            read_bytes,
+        ))
+    };
+    file.index(&Cancel::new()).expect("it reads");
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = ByCondition::of(condition);
+    let count = wait_until_done(&passes.open(&file, "x", test, 0, 0, no_news()));
+    (count.matched, count.matched_bytes)
+}
+
+#[test]
+fn the_bytes_of_the_matches() {
+    let lines = |text: &str, chunk| bytes_found(text, ". == 1", false, chunk);
+    // With the line end, however it is written, but for the last one of the chunk.
+    assert_eq!(lines("1\n2\n1\n2\n", 100), (2, 4));
+    assert_eq!(lines("1\r\n2\r\n1\r\n2\r\n", 100), (2, 6));
+    assert_eq!(lines("1\n2\n1\n", 100), (2, 3));
+    assert_eq!(lines("1\n2\n1\r\n", 100), (2, 3));
+    assert_eq!(lines("1\n2\n1", 100), (2, 3));
+    // The blanks of a line are its text.
+    assert_eq!(lines("2\n 1 \n", 100), (1, 3));
+    assert_eq!(lines("2\n2\n", 100), (0, 0));
+    assert_eq!(lines("", 100), (0, 0));
+
+    let array = |text: &str| bytes_found(text, ". == 1", true, 100);
+    // An item to the start of the next one, with the comma and the blanks between them.
+    assert_eq!(array("[ 1 , 2 ,\n1  ]"), (2, 5));
+    assert_eq!(array("[1,1]"), (2, 3));
+    // A member begins with its name.
+    assert_eq!(array("{\"a\": 1, \"b\": 2, \"c\": 1}"), (2, 14));
+
+    // One that goes on over several chunks belongs to the first of them.
+    let long = format!("[{}]", "7,".repeat(50));
+    let text = format!("{long}\n2\n{long}\n2\n");
+    let found = bytes_found(&text, "$bytes > 50", false, 10);
+    assert_eq!(found, (2, 2 * long.len() as u64));
+    // The same in chunks that hold both of its neighbours.
+    let found = bytes_found(&text, "$bytes > 50", false, 1_000);
+    assert_eq!(found, (2, 2 * (long.len() as u64 + 1)));
+}
+
+#[test]
+fn every_record_is_the_whole_file() {
+    let line = |number: u64| format!("{{\"a\":{number}}}\r\n");
+    let text: String = (0..3_000).map(line).collect();
+    // One chunk: no record goes over a border, and the last line end belongs to no record.
+    let (matched, bytes) = bytes_found(&text, "a >= 0", false, 1 << 20);
+    assert_eq!((matched, bytes), (3_000, text.len() as u64 - 2));
+    let items: Vec<String> = (0..3_000).map(|number| number.to_string()).collect();
+    let text = format!("[{} ]", items.join(" ,\n"));
+    let (matched, bytes) = bytes_found(&text, ". >= 0", true, 1 << 20);
+    assert_eq!((matched, bytes), (3_000, text.len() as u64 - 3));
+}
+
 /// The offset and the length of each read.
 type Reads = Arc<Mutex<Vec<(u64, u64)>>>;
 

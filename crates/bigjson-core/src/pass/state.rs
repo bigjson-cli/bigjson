@@ -157,6 +157,7 @@ enum NewSlot {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) matched: u64,
+    pub(super) matched_bytes: u64,
     pub(super) checked: u64,
     pub(super) too_large: u64,
     pub(super) large: u64,
@@ -256,6 +257,7 @@ pub(super) enum Here {
 impl Tally {
     fn add(&mut self, checked: &Checked) {
         self.matched += u64::from(checked.matched);
+        self.matched_bytes += checked.matched_bytes;
         self.checked += u64::from(checked.left());
         self.too_large += checked.too_large.len() as u64;
         self.large += checked.large.len() as u64;
@@ -271,6 +273,7 @@ impl Tally {
 
     fn remove(&mut self, checked: &Checked) {
         self.matched -= u64::from(checked.matched);
+        self.matched_bytes -= checked.matched_bytes;
         self.checked -= u64::from(checked.left());
         self.too_large -= checked.too_large.len() as u64;
         self.large -= checked.large.len() as u64;
