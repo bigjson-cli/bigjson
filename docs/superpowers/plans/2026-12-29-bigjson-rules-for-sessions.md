@@ -20,10 +20,19 @@ Nobody watches the session. Do not ask and do not wait for an answer: decide, go
 - When a seam must change, stop and report it. A seam that is only wider than needed stays. Where the plan and the code on `main` differ, the code is right, and the report names the place.
 - Where the plan and the spec disagree, or a given test seems wrong: do not pick silently. Follow the spec where it is clear, finish what does not depend on the point, and report it exactly.
 - Every guard has a test that was seen to fail with the guard taken out. Tests decide by state, not by time, and every test can fail. A test with processes, threads or files fails and never hangs, stops every process that it starts, and works in a folder of its own. Sessions run as root: no test counts on refused rights.
-- Nothing changes under `design/`, and nothing under `docs/superpowers/specs/` unless the brief says so. No new crate, no new npm package, no `unsafe`. Nothing is installed beyond what the commands of the repository fetch, unless the brief says so.
+- `design/mockup/` never changes; the rest of `design/` follows the page ("The design" below). Nothing changes under `docs/superpowers/specs/` unless the brief says so. No new crate, no new npm package, no `unsafe`. Nothing is installed beyond what the commands of the repository fetch, unless the brief says so.
 - If the network refuses a download: name the host in the report and go on without it. No way around it.
 - Never look up, install or publish `bigjson` or the scope `@bigjson` on npm; no `npm publish`, no `npm login`.
 - No personal data in a file or a message: no name of a person, no mail outside of `example.com`, no path of a home folder, no real address, no password, no key. The identity above goes into git's own configuration and nowhere else.
+
+## The design
+
+**The designed pages and the design system are always up to date (owner, 2026-12-30).** They are in `design/`, and `design/README.md` says how they are made.
+
+- A package that changes a style, a part or what a screen shows changes `design/` in the same branch: `npx vitest run test/design.test.ts -u` and `npm run design -- -u` in `web/`. Look at the difference first: every line of it is a change that the package meant.
+- A new screen, dialog or state gets its own file: a line in `design/screens/screens.json` and a step in `web/design/steps.ts`. A new or changed part gets its preview and rules in `design/system/components/`.
+- The report names the screens and parts that changed, or says "none".
+- After the merge the coordinator brings the two artifacts up to date with `node design/artifacts.ts <folder>`.
 
 ## Texts
 
@@ -59,10 +68,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 cargo test -p bigjson-text-tools
 (cd web && npm run contract && npm run e2e -- --trace off --project=chromium)
+(cd web && npm run design)
 git status --porcelain    # prints nothing
 ```
 
-- `BIGJSON_BIN` is the release program for the last two of `web/`. `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium`; never run `playwright install`.
+- `BIGJSON_BIN` is the release program for `contract` and `e2e`. `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium`; never run `playwright install`.
 - Cargo commands run one after another, never two at once in one checkout, and nothing heavy beside the tests.
 - The disk is a fixed allowance: delete build folders and generated files that are no longer needed.
 - The hand-off `docs/HANDOFF.md` lists the tests that fail now and then under load. Repeat such a one alone and say so. A failing test that is not in the list is the package's to look into.
