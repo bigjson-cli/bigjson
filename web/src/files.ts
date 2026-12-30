@@ -302,13 +302,18 @@ export class TabPlace implements Place {
   filter: AppliedFilter | null = null;
   stages: readonly Stage[] = [];
   stage: Shown = null;
+  /**
+   * The stage that a session has shown here. The first view is one filter for the way to it and
+   * for the filter that stood below it: until then the session keeps both. `null`: none.
+   */
+  joins: StageId | null = null;
   editing: StageId | null = null;
   /**
    * The stages as the session told them, when a message had no room for their filters: only where
    * each was left. The tree is asked for before the first view is opened. `null`: it is `stages`.
    */
   outline: readonly SessionStage[] | null = null;
-  /** That its stage is gone, until somebody looks at the place. */
+  /** What became of its stages, until somebody looks at the place. */
   untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
   waiting: Asked | null = null;
@@ -688,11 +693,11 @@ export class TabFile implements FileTab {
       place.outline = stages.some(({ text }) => text === '') ? stages : null;
       place.stages = place.outline ? [] : stages.map(({ anchor: _, fraction: __, ...one }) => one);
       // Anybody can have written the state: a stage that is not there is none.
-      place.stage = stages.find(({ id }) => id === stage)?.id ?? null;
+      place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
       for (const one of stages) {
         place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
       }
-      const isFiltered = Boolean(filter) || Boolean(search?.trim()) || place.stage !== null;
+      const isFiltered = Boolean(filter) || Boolean(search?.trim());
       place.filter = isFiltered
         ? { text: filter ?? '', ...(search && { search }), highlights: [], unindexed: [] }
         : null;
