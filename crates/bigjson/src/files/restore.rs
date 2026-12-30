@@ -2094,6 +2094,7 @@ mod tests {
     /// A place with two stages, the second one on the screen.
     fn place_with_stages(file: &str, container: ContainerPath) -> SessionPlace {
         SessionPlace {
+            search: None,
             file: file.to_owned(),
             container,
             filter: Some("b == 1".to_owned()),
