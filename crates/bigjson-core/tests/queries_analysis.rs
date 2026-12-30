@@ -1934,12 +1934,12 @@ fn a_message_fits_the_page() {
         let name = "n".repeat(200_000);
         let error = |text: &str| analysed(text).error.expect("it is wrong");
         let found = error(&format!("$.map(r => {name})"));
-        assert_eq!(found.message.as_str().chars().count(), 299);
+        assert_eq!(found.message.as_str().chars().count(), 298);
         assert!(
             found.message.as_str().starts_with("Unknown name \"nnn"),
             "{found:?}"
         );
-        assert!(found.message.as_str().ends_with("nnn\"."), "{found:?}");
+        assert!(found.message.as_str().ends_with("nnn\""), "{found:?}");
         assert!(found.message.as_str().contains('…'));
         assert_eq!(found.span.map(|span| span.end - span.start), Some(200_000));
         assert_eq!(

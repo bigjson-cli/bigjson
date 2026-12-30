@@ -418,7 +418,7 @@ describe.each([
     ],
     [
       'a session that cannot be written and piped data',
-      both('What was piped in is in no session'),
+      both('The piped data is in no session'),
       NOT_SAVABLE,
       false,
     ],
