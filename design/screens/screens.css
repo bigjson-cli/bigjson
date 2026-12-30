@@ -953,6 +953,9 @@ mark {
   width: 26px;
   height: 24px;
 }
+.row-actions [aria-disabled="true"] {
+  color: var(--text-faint);
+}
 .conditions {
   max-width: min(420px, calc(100vw - 16px));
 }
@@ -3164,6 +3167,12 @@ code.after {
 }
 .filter-text:is(:hover, [data-hover]):not(:disabled) {
   border-color: var(--border-strong);
+}
+.filter-text span {
+  unicode-bidi: isolate;
+}
+.zoom-lists .menu {
+  max-width: min(360px, calc(100vw - 24px));
 }
 .view-menu .item {
   min-height: 28px;

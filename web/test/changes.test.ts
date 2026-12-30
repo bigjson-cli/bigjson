@@ -301,7 +301,7 @@ it('a change while saving is not sent', async () => {
   ];
   const done = await Promise.all(calls.map((call) => call()));
   expect(done).toEqual([null, false, false, undefined, undefined, undefined]);
-  expect(changes.mayEdit('0')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(false);
   expect(notices).toEqual(new Array(calls.length + 1).fill(editing.waitForSave));
   await expect(changes.addBulk(one.place, { op: 'delete' })).rejects.toMatchObject({
     ...{ code: 'saving', message: editing.waitForSave },
@@ -319,7 +319,7 @@ it('with `--read-only` nothing is asked for', async () => {
   const { changes, client, session, backend, one, sent, notices } = await show();
   Object.assign(client.hello as object, { readOnly: true });
   one.pending = { ...one.pending, count: 1 };
-  expect(changes.mayEdit('0')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(false);
   expect(await changes.add(set('0'))).toBeNull();
   await Promise.all([
     changes.undo(),
@@ -689,12 +689,12 @@ describe('an editor lives with its place', () => {
 it('what can be edited', async () => {
   const { changes, one, notices } = await show();
   const { windows } = one.place;
-  expect(changes.mayEdit('0')).toBe(true);
-  expect(changes.mayEdit('no such record')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(true);
+  expect(changes.mayEdit({ id: 'no such record' })).toBe(false);
   expect(notices).toEqual([]);
   const record = windows?.record('0') as ViewRecord;
   vi.spyOn(windows as NonNullable<typeof windows>, 'record').mockReturnValue({ ...record, state: 'deleted' });
-  expect(changes.mayEdit('0')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(false);
   expect(notices).toEqual([editing.isDeleted]);
 });
 

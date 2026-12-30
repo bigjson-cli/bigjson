@@ -27,9 +27,6 @@ export const applyRecord: Text = /* @__PURE__ */ made(`Apply the new JSON of a r
 /** help: Apply the new value */
 export const applyValue: Text = /* @__PURE__ */ made(`Apply the new value`);
 
-/** help: Back to the applied filter */
-export const backToApplied: Text = /* @__PURE__ */ made(`Back to the applied filter`);
-
 /** help: Back to the parent list */
 export const backToParent: Text = /* @__PURE__ */ made(`Back to the parent list`);
 
@@ -53,9 +50,6 @@ export const exportKeys: Text = /* @__PURE__ */ made(`Export, in the export dial
 
 /** help: First, last record */
 export const firstLast: Text = /* @__PURE__ */ made(`First, last record`);
-
-/** help: Focus the filter */
-export const focusFilter: Text = /* @__PURE__ */ made(`Focus the filter`);
 
 /** help: Go to a record or percentage */
 export const goTo: Text = /* @__PURE__ */ made(`Go to a record or percentage`);

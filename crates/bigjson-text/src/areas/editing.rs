@@ -107,6 +107,12 @@ pub fn not_json(reason: &Text) -> Text { Text::made(format!("Not valid JSON: {re
 /// error: The file was saved or read again, so nothing was changed. Try again.
 pub static NOTHING_CHANGED: Text = Text::fixed("The file was saved or read again, so nothing was changed. Try again.");
 
+/// part: show one file first
+pub static ONE_FILE_FIRST: Text = Text::fixed("show one file first");
+
+/// error: Show one file to edit its records
+pub static ONE_FILE_TO_EDIT: Text = Text::fixed("Show one file to edit its records");
+
 /// error: These records are not open
 pub static RECORDS_NOT_OPEN: Text = Text::fixed("These records are not open");
 

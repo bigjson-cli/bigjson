@@ -8,6 +8,7 @@ import type {
   ContainerIndexes,
   ContainerPath,
   FileChanged,
+  FileId,
   Highlight,
   OpenFile,
   ProfileGetAnswer,
@@ -46,6 +47,8 @@ export type LineKind =
  */
 export interface LineRef {
   id: RecordId;
+  /** Of which file, when several are in view. Without it, it is the one of `Session.place`. */
+  file?: FileId;
   key: string;
   path: ValuePath;
   kind: LineKind;
@@ -54,6 +57,10 @@ export interface LineRef {
   /** Which of the members with the last name of a path was meant, from 1, when there can be several. */
   nth?: number;
 }
+
+/** Its file as the last argument of a call, when it has one. */
+export const inFile = ({ file }: Pick<LineRef, 'file'>): [file?: FileId] =>
+  file === undefined ? [] : [file];
 
 /** The place on screen. `line` counts the lines of the record from 0. */
 export interface Anchor {
@@ -349,7 +356,7 @@ export class TabPlace extends InScope implements Place {
 
   /** The same with what stands in the search field: what the next view shows. */
   get wanted(): Wanted {
-    return { ...this.applied, search: this.search };
+    return { ...this.applied, search: this.nextSearch };
   }
 
   get isDraft(): boolean {

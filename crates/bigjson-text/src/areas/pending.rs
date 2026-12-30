@@ -14,6 +14,9 @@ pub static BAR: Text = Text::fixed("Pending changes");
 /// status: {count:change}
 pub fn bar_count(count: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); Text::made(count) }
 
+/// status: {file:data} · {state:text}
+pub fn bar_of(file: impl Display, state: &Text) -> Text { Text::made(format!("{file} · {state}")) }
+
 /// label: Delete {count:record} where
 pub fn bulk_delete(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("Delete {count} where")) }
 

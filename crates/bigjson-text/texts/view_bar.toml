@@ -15,6 +15,11 @@ kind = "hint"
 where = "in the empty field, which is off there, and its tooltip"
 text = "An object has no records to search"
 
+[search_too_long]
+kind = "notification"
+where = "the text stays in the field, and the search of before stays applied"
+text = "This search is too long"
+
 [clear_search]
 kind = "action"
 text = "Clear the search"

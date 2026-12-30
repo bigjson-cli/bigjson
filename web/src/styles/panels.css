@@ -127,6 +127,9 @@
   width: 26px;
   height: 24px;
 }
+.row-actions [aria-disabled="true"] {
+  color: var(--text-faint);
+}
 /* The conditions for a value: a long one is cut, and its tooltip has it whole. */
 .conditions {
   max-width: min(420px, calc(100vw - 16px));

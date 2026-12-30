@@ -8,6 +8,7 @@ import type { FileTab, Place, TabPlace } from '../src/files.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as records from '../src/texts/records.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -1367,6 +1368,94 @@ describe('a search', () => {
     expect(await search).toBe(false);
     await settle();
     expect(opened(shown)).toEqual([['red', 'n > 9']]);
+  });
+
+  it('one that is too long is not sent, and the one before stays', async () => {
+    const shown = await open();
+    const { session } = shown;
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    // The longest is sent.
+    const most = 'r'.repeat(50_000);
+    expect(await session.setSearch(most, { isNow })).toBe(true);
+    expect(await session.setSearch('red', { isNow })).toBe(true);
+    expect([opened(shown), notices]).toEqual([
+      [
+        [most, ''],
+        ['red', ''],
+      ],
+      [],
+    ]);
+    const long = `${most}r`;
+    expect(await session.setSearch(long, { isNow })).toBe(false);
+    expect(notices).toEqual([viewBar.searchTooLong]);
+    expect(session.place).toMatchObject({ search: long, filter: { search: 'red' } });
+    // A filter goes with the search that is applied, and so does what the user goes on with.
+    expect(await session.setFilter('n > 9')).toBe(true);
+    expect(await session.setFilter('')).toBe(true);
+    expect(opened(shown).slice(2)).toEqual([
+      ['red', 'n > 9'],
+      ['red', ''],
+    ]);
+    // Typed, it is told after the pause, and once.
+    expect(await session.setSearch(`${long}r`)).toBe(false);
+    expect(notices).toHaveLength(2);
+    expect(await session.setSearch('', { isNow })).toBe(true);
+    expect(session.place).toMatchObject({ search: '', filter: null });
+    expect(notices).toHaveLength(2);
+  });
+
+  it('one that is refused is told, and not asked for again', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    await session.setSearch('red', { isNow });
+    const refused = { ...failure('regex'), link: 0, span: { start: 0, end: 4 } };
+    backend.reply = (message) => {
+      const isBad = message.op === 'view.open' && JSON.stringify(message.spec).includes('blue');
+      return isBad ? refused : undefined;
+    };
+    expect(await session.setSearch('blue', { isNow })).toBe(false);
+    expect(notices).toEqual([viewBar.searchTooLong]);
+    expect(session.place).toMatchObject({ search: 'blue', refused: null, filter: { search: 'red' } });
+    backend.sent.length = 0;
+    expect(await session.setFilter('n > 9')).toBe(true);
+    expect(opened(shown)).toEqual([['red', 'n > 9']]);
+    expect(notices).toHaveLength(1);
+  });
+
+  it('a filter that comes with a search that is refused is applied all the same', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    backend.reply = (message) => {
+      const isBad = message.op === 'view.open' && JSON.stringify(message.spec).includes('blue');
+      return isBad ? { ...failure('filter'), link: 0 } : undefined;
+    };
+    const search = session.setSearch('blue');
+    expect(await session.setFilter('n > 9')).toBe(true);
+    expect(await search).toBe(false);
+    expect(opened(shown)).toEqual([
+      ['blue', 'n > 9'],
+      [null, 'n > 9'],
+    ]);
+    expect(session.place).toMatchObject({ search: 'blue', refused: null, isDraft: false });
+    expect(session.place?.filter).not.toHaveProperty('search');
+  });
+
+  it('an applied search that is refused at last leaves the filter', async () => {
+    const shown = await open();
+    const { session, backend } = shown;
+    await session.setSearch('blue', { isNow });
+    await session.setFilter('n > 9');
+    backend.reply = (message) => {
+      const isBad = message.op === 'view.open' && JSON.stringify(message.spec).includes('blue');
+      return isBad ? { ...failure('filter'), link: 0 } : undefined;
+    };
+    backend.sent.length = 0;
+    await session.setFilter('n > 8');
+    expect(opened(shown).at(-1)).toEqual([null, 'n > 8']);
+    expect(session.place?.filter).toMatchObject({ text: 'n > 8' });
   });
 
   it('blanks beside a filter are none', async () => {

@@ -7,6 +7,7 @@ import type { BulkAction } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as bulkEdit from './texts/bulk_edit.ts';
+import * as editing from './texts/editing.ts';
 import * as layout from './texts/layout.ts';
 import * as viewBar from './texts/view_bar.ts';
 
@@ -151,7 +152,7 @@ function buildMenu(
   });
 
   function draw(): void {
-    const { place, canEdit, look } = session;
+    const { place, canEdit, canEditBulk, look } = session;
     const isNarrowed = Boolean(place?.filter);
     const count = place?.count ?? null;
     const found = count?.matched ?? 0;
@@ -163,7 +164,7 @@ function buildMenu(
     say(exportLabel, isNarrowed && isWhole && found ? viewBar.exportRecords(found) : viewBar.exportDialog);
 
     const isSaving = Boolean(place && place.file.pending.saving !== null);
-    const canChange = Boolean(place?.windows && isNarrowed && found > 0 && !isSaving);
+    const canChange = Boolean(canEditBulk && place?.windows && isNarrowed && found > 0 && !isSaving);
     if (!canChange) areChangesShown = false;
     bulk.hidden = !canEdit;
     turn(bulk, canChange);
@@ -184,7 +185,8 @@ function buildMenu(
 
   /** Why nothing can be changed. Not said where the reason is on the screen: nothing matches, or it is saved. */
   function reasonNow(): Text | '' {
-    const { place } = session;
+    const { place, isOneOfSeveral } = session;
+    if (isOneOfSeveral) return editing.oneFileFirst;
     if (!place?.filter) return viewBar.narrowFirst;
     const isCounting = !place.isBroken && !place.count?.done && !place.count?.cancelled;
     return isCounting && !place.count?.matched ? viewBar.stillCounting : '';

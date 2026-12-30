@@ -39,7 +39,7 @@ export function mountBulkEdit(session: Session): { open(kind: Kind): void } {
     open(kind) {
       const { place } = session;
       // Without a filter there is no count. A count that found nothing so far offers nothing.
-      if (!session.canEdit || !place?.windows || !place.count?.matched) return;
+      if (!session.canEditBulk || !place?.windows || !place.count?.matched) return;
       if (place.file.pending.saving === null) openBulk(session, place, kind);
     },
   };
