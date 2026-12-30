@@ -394,6 +394,106 @@ it('a filter that is not whole is not applied', async () => {
   expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
 });
 
+it('a row that is not finished is not applied by a key', async () => {
+  const { session, popup, draft } = await page();
+  const set = vi.spyOn(session, 'setFilter');
+  popup.open();
+  await draft().setTree(level(row('n', '>', '5'), row('status', '==')));
+  await says(filterPopup.chooseValue('status'));
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a text that changes while it waits to be applied is not applied', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a popup that was closed before its filter is there leaves the focus alone', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  key('Enter', { ctrlKey: true });
+  await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  popup.close();
+  $('viewport').focus();
+  backend.release();
+  await until(() => session.place?.filter?.text === 'n > 5', 'the filter');
+  await settle();
+  expect(document.activeElement?.id).toBe('viewport');
+});
+
+it('a code that nobody reads goes to the server after a while', async () => {
+  const opened = await page();
+  const { backend, session } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  await vi.advanceTimersByTimeAsync(799);
+  expect(set).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(set.mock.calls).toEqual([['n > 5']]);
+});
+
+it('a key of an input method is no key of the popup', async () => {
+  const opened = await page();
+  const { session, popup } = opened;
+  await openCode(opened);
+  const set = vi.spyOn(session, 'setFilter');
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  key('Escape', { isComposing: true });
+  key('Enter', { ctrlKey: true, isComposing: true });
+  await settle();
+  expect([popup.isOpen, set.mock.calls.length]).toEqual([true, 0]);
+});
+
+it('a question that the server refuses has its reason in the foot', async () => {
+  const opened = await page();
+  const { backend, popup, draft, session } = opened;
+  await openCode(opened);
+  const refuse = (message: string) => {
+    backend.reply = ({ op, id }) =>
+      op === 'analyze' ? { ev: 'error', re: id, code: 'filter', message } : undefined;
+  };
+  refuse('Much too long');
+  type('n > 5');
+  await says('Much too long');
+  expect(inPopup('.error')).not.toBeNull();
+  // Another text is another question: its answer is on its way.
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  type('n > 50');
+  await says(filterPopup.reading);
+  backend.release();
+  await says(filterPopup.notAppliedYet);
+  // A tree that cannot be read is not applied, and the reason stays.
+  named(filterPopup.tree)?.click();
+  const set = vi.spyOn(session, 'setFilter');
+  refuse('Not like this');
+  void draft().setTree(level(row('n', '>', '6')));
+  await says('Not like this');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect([popup.isOpen, state(), set.mock.calls.length]).toEqual([true, 'Not like this', 0]);
+});
+
 it('apply takes back a filter that is empty now', async () => {
   const opened = await page();
   const { session, popup } = opened;
