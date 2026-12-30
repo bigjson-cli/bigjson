@@ -57,7 +57,7 @@ export const DEMO_SESSIONS: readonly DemoSession[] = [
   { name: 'old audit', files: ['/data/audit.json'], state: 'elsewhere', age: 21 * DAY, copies: 4 * MB },
 ];
 
-const FOLDER = '/Users/you/.local/share/bigjson/sessions';
+export const FOLDER = '/Users/you/.local/share/bigjson/sessions';
 /** What the state of a session takes. */
 const STATE_BYTES = 2_048;
 /** The index of the records takes a byte for so many of the file. */

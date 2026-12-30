@@ -4,15 +4,20 @@ import type { Anchor, ContainerPath, OpenFile, RecordId, SaveAnswer } from '../p
 import type { Text } from '../text.ts';
 import * as editing from '../texts/editing.ts';
 import * as files from '../texts/files.ts';
+import * as paths from '../texts/paths.ts';
 import * as saving from '../texts/saving.ts';
 import type { Container } from './containers.ts';
 import { type Call, Refusal, TAB_CLOSED } from './handler.ts';
-import { diskOf } from './handlers/fs.ts';
+import { diskOf, START } from './handlers/fs.ts';
 import { follow } from './handlers/view.ts';
 import { type IndexingOptions, nextStep } from './indexing.ts';
 import { type Layered, layered } from './layered.ts';
-import { type DemoRows, type Key, type Overlay, pathTo, rangeNow } from './overlay.ts';
+import { type DemoRows, type Key, type Overlay, type Place, pathTo, rangeNow } from './overlay.ts';
 import type { DemoFile, DemoServer, DemoTab, DemoView } from './server.ts';
+import { FOLDER } from './sessions.ts';
+
+/** Where bigjson keeps what is its own. */
+const OWN_FOLDER = FOLDER.slice(0, FOLDER.lastIndexOf('/') + 1);
 
 /** A save tells how far it is in this many steps, `every` milliseconds apart, or when the test calls `step`. */
 export type SavingOptions = IndexingOptions;
@@ -61,23 +66,39 @@ interface Target {
 
 /** Before anything is written. */
 function look(server: DemoServer, file: DemoFile, force: boolean, target: Target | null): void {
+  if (target) mayTake(server, file, target.path);
   const { onDisk, info } = file;
   // What was opened can still be read when the file is gone, so it can be saved elsewhere.
   if (onDisk === 'changed' || (onDisk === 'gone' && !target)) throw new Refusal('changed', files.changed);
   if (onDisk === 'grown' && !target && !force) throw new Refusal('busy', saving.stillGrowing(info.name));
-  if (!target) return;
-  const { path, overwrite } = target;
+}
+
+/** Whether a new file may have this path, whatever the user says to replacing. */
+function mayTake(server: DemoServer, { info, onDisk }: DemoFile, path: string): void {
   const refuse = (text: Text) => new Refusal('write_failed', text);
-  if (path === info.path) throw new Refusal('cannot_replace', saving.ownName);
-  const open = server.files.find((other) => other.path === path);
+  // When the file is gone from its path, the new one may go there.
+  if (path === info.path && onDisk !== 'gone') throw new Refusal('cannot_replace', saving.ownName);
+  const open = server.files.find((other) => other.path === path && other.id !== info.id);
   if (open) throw refuse(saving.targetIsOpen(open.name));
-  const disk = diskOf(server);
+  if (diskOf(server).folders.has(path)) throw refuse(files.cannotBeWritten(path, files.aFolder));
+}
+
+/** The full path of a target, as the program works it out. */
+function pathOfTarget(server: DemoServer, given: string): string {
+  const path = given.startsWith('/') ? given : `${START}/${given}`;
+  if (/(?:^|\/)\.{0,2}$/.test(given)) throw new Refusal('not_found', paths.noFileName);
+  const steps: string[] = [];
+  for (const step of path.split('/')) {
+    if (step === '..') steps.pop();
+    else if (step !== '' && step !== '.') steps.push(step);
+  }
+  const full = `/${steps.join('/')}`;
+  const folder = `/${steps.slice(0, -1).join('/')}`;
+  if (`${full}/`.startsWith(OWN_FOLDER)) throw new Refusal('write_failed', saving.targetInOwnFolder);
   // not a text: the words of a system
-  const [isFolder, noFolder] = ['Is a directory (os error 21)', 'No such file or directory (os error 2)'];
-  if (disk.folders.has(path)) throw refuse(files.cannotBeWritten(path, isFolder));
-  const folder = path.slice(0, path.lastIndexOf('/')) || '/';
-  if (!path.startsWith('/') || !disk.folders.has(folder)) throw refuse(files.cannotBeWritten(path, noFolder));
-  if (disk.files.has(path) && !overwrite) throw new Refusal('exists', files.exists(nameOf(path)));
+  const noFolder = 'No such file or directory (os error 2)';
+  if (diskOf(server).folders.has(folder)) return full;
+  throw new Refusal('write_failed', files.cannotBeWritten(given, noFolder));
 }
 
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -85,11 +106,12 @@ const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 /** `save`, and with a `target` `save.as`. */
 export async function saveFile(
   file: DemoFile,
-  { force, target }: { force: boolean; target: Target | null },
+  { force, target: given }: { force: boolean; target: Target | null },
   call: Call,
 ): Promise<SaveAnswer> {
   const { server, tab, signal } = call;
   if (file.saving) throw new Refusal('saving', editing.waitForSave);
+  const target = given && { ...given, path: pathOfTarget(server, given.path) };
   const { pending } = server;
   const overlay = pending.overlayOf(file);
   if (pending.count(file) === 0 && !target) {
@@ -115,25 +137,32 @@ export async function saveFile(
     server.failSaveAt = null;
     throw faultAt(step, file.info);
   };
-  const { size: total } = file.info;
+  let total = 0;
   const tell = (share: number) =>
     server.sendToAll({
       ...{ ev: 'save.progress', file: file.info.id, written: Math.floor(total * share), total, done: false },
     });
   const tellFailed = () => {
-    const facts = { file: file.info.id, written: 0, total, done: true, failed: true };
+    const facts = { file: file.info.id, written: 0, total: 0, done: true, failed: true };
     // After the answer to the tab that asked.
     setTimeout(() => server.isOpen(file) && server.sendToAll({ ev: 'save.progress', ...facts }));
   };
   let root: Layered;
   try {
+    root = await written(overlay, stopped);
+    total = file.info.size + root.end - file.root.end;
+    // The other tabs say on this where they are.
+    tell(0);
     for (const step of BEFORE_WRITING) reach(step);
+    const isThere = target && target.path !== file.info.path && diskOf(server).files.has(target.path);
+    if (isThere && !target.overwrite) {
+      throw new Refusal('exists', files.exists(nameOf(target.path)));
+    }
     const { saves } = server;
     for (let step = 0; saves && step < saves.steps; step++) {
-      tell(step / saves.steps);
+      if (step > 0) tell(step / saves.steps);
       await Promise.race([nextStep(saves), stopped]);
     }
-    root = await written(overlay, stopped);
     for (const step of AFTER_WRITING) reach(step);
     file.saving = null;
     look(server, file, force, target);
@@ -221,9 +250,17 @@ class Moved {
     this.#root = root;
   }
 
-  /** The path of a container. `null`: it is gone. */
+  /** The path of a container. `null`: it is gone, or it was never there. */
   pathOf(path: ContainerPath): ContainerPath | null {
-    const { unit, index, inner } = this.#overlay.place(path);
+    let place: Place;
+    try {
+      place = this.#overlay.place(path);
+    } catch (error) {
+      // A session can keep a place from before an earlier save.
+      if (error instanceof Refusal && error.code === 'container_gone') return null;
+      throw error;
+    }
+    const { unit, index, inner } = place;
     if (unit.isGone) return null;
     const list = unit.parent && this.#root.positionOf(unit.parent.index);
     if (unit.parent && list === null) return null;

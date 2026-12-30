@@ -2150,9 +2150,13 @@ describe.each([
     const view = await openView(other, top);
     const keep = before.map(({ id }) => id);
     await other.ask('view.hint', { view: view.id, anchor: keep.at(-1) ?? null, keep });
-    const saved = other.next('save.progress');
+    other.events.length = 0;
     await tab.ask('save', { file: 1 });
-    const [anchor] = (await saved).anchors?.filter((one) => one.view === view.id) ?? [];
+    await settle();
+    const saved = other.events.flatMap((event) =>
+      event.ev === 'save.progress' ? (event.anchors ?? []) : [],
+    );
+    const anchor = saved.find((one) => one.view === view.id);
     const after = await read(tab, anchor?.container ?? ['gone']);
     expect(textsOf(after)).toEqual(textsOf(before));
     expect(after.some(({ state }) => state)).toBe(false);

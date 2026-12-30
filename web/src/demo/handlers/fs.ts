@@ -12,7 +12,7 @@ import type { DemoServer } from '../server.ts';
 const LIST_MAX = 10_000;
 const COMPLETE_MAX = 20;
 /** The folder in which the demo was "started". */
-const START = '/var/log/shop';
+export const START = '/var/log/shop';
 
 const day = (month: number, date: number, year = 2026) => Date.UTC(year, month - 1, date, 12);
 const KB = 1000;

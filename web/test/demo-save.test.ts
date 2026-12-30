@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
+import { FOLDER } from '../src/demo/sessions.ts';
 import type { Change, ContainerPath, RecordId, ServerEvent, ViewRecord } from '../src/protocol/index.ts';
 import { until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
@@ -28,6 +29,12 @@ const DOCUMENT: SampleFile = {
     },
     { key: 'meta', value: '{"tags":["a","b"]}' },
   ],
+};
+
+/** A list without records. */
+const EMPTY = {
+  ...{ count: 0, recordBytes: 1 },
+  make: () => ({ text: '1', valid: true as const }),
 };
 
 function start(options: DemoOptions = {}, samples: SampleFile[] = [lines()]) {
@@ -121,7 +128,7 @@ describe('a save moves the ids', () => {
     tab.transport.onMessage((message) => order.push('ev' in message ? message.ev : 'answer'));
     const { file, identity, anchors } = await save(tab);
     await settle();
-    expect(order).toEqual(['answer', 'save.progress', 'files.updated', 'profile.ready']);
+    expect(order).toEqual(['save.progress', 'answer', 'save.progress', 'files.updated', 'profile.ready']);
 
     const texts = ['{"new":"é"}', '{"n":0,"things":[{"p":2},9,7]}', '{"n":1}', '{"n":3}'];
     const records = await read(tab);
@@ -142,9 +149,11 @@ describe('a save moves the ids', () => {
       { view: views.filtered.id, container: [], anchor: null, ids: {} },
     ]);
     const done = { ev: 'save.progress', file: 1, written: file.size, total: file.size, done: true };
-    expect(eventsOf(tab, 'save.progress')).toEqual([{ ...done, anchors }]);
+    const begun = { ...done, written: 0, done: false };
+    expect(eventsOf(tab, 'save.progress')).toEqual([begun, { ...done, anchors }]);
     const things = await idsOf(tab, [second as string, 'things']);
     expect(eventsOf(other, 'save.progress')).toEqual([
+      begun,
       {
         ...done,
         anchors: [
@@ -191,7 +200,7 @@ describe('a save moves the ids', () => {
     };
     expect(JSON.parse(await bytesOf(tab))).toEqual(expected);
     const [, newRows = '', newMeta = ''] = await idsOf(tab);
-    const [progress] = eventsOf(other, 'save.progress');
+    const progress = eventsOf(other, 'save.progress').at(-1);
     expect(progress?.anchors?.map(({ container }) => container)).toEqual([
       [newRows, 1, 'items'],
       [newMeta, 'tags'],
@@ -257,7 +266,7 @@ describe('a save moves the ids', () => {
     await change('2');
     forget(other);
     await save(tab);
-    expect(eventsOf(other, 'save.progress')[0]?.anchors).toEqual([
+    expect(eventsOf(other, 'save.progress').at(-1)?.anchors).toEqual([
       {
         view: list.id,
         container: [rows],
@@ -462,10 +471,11 @@ describe('a save fails where the test wants', () => {
     );
     await settle();
     const failed = { ev: 'save.progress', file: 1, done: true, failed: true };
-    expect(other.events).toEqual([expect.objectContaining(failed)]);
-    expect(other.events[0]).not.toHaveProperty('anchors');
+    const begun = { ev: 'save.progress', file: 1, written: 0, done: false };
+    expect(other.events).toEqual([begun, failed].map((one) => expect.objectContaining(one)));
+    expect(other.events[1]).not.toHaveProperty('anchors');
     // The answer comes first.
-    expect(tab.events.map(({ ev }) => ev)).toEqual(['error', 'save.progress']);
+    expect(tab.events.map(({ ev }) => ev)).toEqual(['save.progress', 'error', 'save.progress']);
     const after = [await read(tab), await openFile(tab), await tab.ask('change.list', { file: 1 })];
     expect(after).toEqual([before[0], before[1], { ...before[2], re: expect.any(Number) }]);
     await other.ask('view.hint', { view: view.id, anchor: null });
@@ -487,7 +497,10 @@ it('a fault after the last step ends the save in all tabs', async () => {
   await expect(save(tab)).rejects.toEqual(refusal('internal'));
   await settle();
   for (const one of [tab, other]) {
-    expect(eventsOf(one, 'save.progress')).toMatchObject([{ file: 1, done: true, failed: true }]);
+    expect(eventsOf(one, 'save.progress')).toMatchObject([
+      { file: 1, done: false },
+      { file: 1, done: true, failed: true },
+    ]);
   }
   await save(tab);
 });
@@ -749,9 +762,27 @@ it('save as moves the file', async () => {
     ['/test.jsonl', refusal('cannot_replace', 'This is the file that you are saving. Choose another name.')],
     ['/b.jsonl', refusal('write_failed', 'b.jsonl is open here. Choose another name.')],
     ['/c.jsonl', refusal('exists', 'c.jsonl exists')],
-    ['/none/c.jsonl', refusal('write_failed')],
-    ['c.jsonl', refusal('write_failed')],
-    ['/data', refusal('write_failed')],
+    ['/x/../data/.././c.jsonl', refusal('exists', 'c.jsonl exists')],
+    ['../../../c.jsonl', refusal('exists', 'c.jsonl exists')],
+    [
+      '/none/c.jsonl',
+      refusal('write_failed', '/none/c.jsonl cannot be written: No such file or directory (os error 2)'),
+    ],
+    ['none/c.jsonl', refusal('write_failed')],
+    ['/data', refusal('write_failed', '/data cannot be written: it is a folder')],
+    ...['', '.', '/', '/data/', '/data/.', '..'].map(
+      (path) => [path, refusal('not_found', 'The path does not end with the name of a file')] as const,
+    ),
+    ...['x.json', 'sessions/x.json'].map(
+      (name) =>
+        [
+          `${FOLDER.slice(0, FOLDER.lastIndexOf('/'))}/${name}`,
+          refusal(
+            'write_failed',
+            'bigjson keeps its own files in this folder and deletes some of them. Choose another folder.',
+          ),
+        ] as const,
+    ),
   ] as const) {
     await expect(saveAs(path), path).rejects.toEqual(reason);
   }
@@ -768,6 +799,59 @@ it('save as moves the file', async () => {
   expect(textsOf(await read(tab, [], old.id))).toEqual(LINES);
   // Without a change there is still a copy to be made.
   expect((await saveAs('/data/d.jsonl')).file.path).toBe('/data/d.jsonl');
+});
+
+it('a name alone is a file in the folder of the program', async () => {
+  const { tab } = start();
+  const { file } = await tab.ask('save.as', { file: 1, path: './c.jsonl', overwrite: false });
+  expect(file).toMatchObject({ path: '/var/log/shop/c.jsonl', name: 'c.jsonl' });
+});
+
+it('a place of a session that is no longer there does not stop a save', async () => {
+  const file = '/test.json';
+  const sessions = [{ name: 'one', files: [file], state: 'open' as const }];
+  const { tab } = start({ sessions }, [DOCUMENT]);
+  const [made = ''] = await idsOf(tab);
+  const places = [['9999'], ['9999', 1, 'items'], [made, 'no']].map((container) => ({
+    ...{ file, container, fraction: 0 },
+  }));
+  await tab.ask('session.save', { view: { active: file, places } });
+  await remove(tab, made);
+  expect((await save(tab)).file).toMatchObject({ pending: 0 });
+  expect((await tab.ask('hello', {})).session?.view?.places).toEqual([]);
+});
+
+it.each([
+  ['lines', lines([]), [], '5\n'],
+  [
+    'a list in a document',
+    { ...DOCUMENT, content: [{ key: 'rows', value: EMPTY }] },
+    ['rows'],
+    '{\n  "rows": [5]\n}\n',
+  ],
+] as const)('a list without records takes one, and is saved: %s', async (_, sample, path, bytes) => {
+  const { tab } = start({}, [sample as SampleFile]);
+  const container = path.length ? [(await idsOf(tab))[0] as string] : [];
+  expect(await read(tab, container)).toEqual([]);
+  await insert(tab, null, '5', container);
+  expect(textsOf(await read(tab, container))).toEqual(['5']);
+  expect((await save(tab)).file.size).toBe(bytes.length);
+  expect(await bytesOf(tab)).toBe(bytes);
+});
+
+it('a list that was saved often looks no more often into what it was at first', async () => {
+  const { server, tab } = start();
+  const looks = vi.spyOn(server.file(1).root, 'record');
+  const counts: number[] = [];
+  for (let round = 0; round < 6; round++) {
+    await insert(tab, null, String(round));
+    await save(tab);
+    looks.mockClear();
+    await read(tab);
+    await read(tab);
+    counts.push(looks.mock.calls.length);
+  }
+  expect(Math.max(...counts)).toBeLessThanOrEqual(4 * LINES.length);
 });
 
 it('a session follows a save', async () => {

@@ -14,6 +14,9 @@ import {
 import type { Key, Unit } from './overlay.ts';
 import { utf8Length } from './text.ts';
 
+/** So many records are kept: whoever asks for one asks for it several times. */
+const RECORDS_KEPT = 1_000;
+
 /** So many changed records are worked out in one go. */
 const RECORDS_IN_ONE_GO = 1_000;
 
@@ -56,6 +59,8 @@ export class Layered implements Container {
   readonly count: number;
   readonly #rows: Unit;
   readonly #parts: Parts;
+  /** A list that was saved often lies over all that it was before, and each looks into the one below. */
+  readonly #known = new Map<number, DemoRecord>();
 
   constructor(rows: Unit, form: Form, parts: Parts, place: { start: number; end: number; count: number }) {
     this.#rows = rows;
@@ -68,6 +73,15 @@ export class Layered implements Container {
   }
 
   record = (position: number): DemoRecord => {
+    const known = this.#known.get(position);
+    if (known) return known;
+    const record = this.#recordAt(position);
+    if (this.#known.size >= RECORDS_KEPT) this.#known.clear();
+    this.#known.set(position, record);
+    return record;
+  };
+
+  #recordAt(position: number): DemoRecord {
     const { positions, indexes, starts, ids, lists } = this.#parts;
     const part = lastUpTo(positions, position);
     const start = starts[part] ?? 0;
@@ -87,7 +101,7 @@ export class Layered implements Container {
     if (!state && at === old.at) return old;
     if (record.valid === false) return { ...record, id: String(at), at };
     return recordOf({ text: record.text, at, key: record.key });
-  };
+  }
 
   indexFrom = (offset: number): number => {
     const { positions, indexes, starts, ids } = this.#parts;
@@ -133,7 +147,7 @@ export function* layered(rows: Unit, start: number): Generator<void, Layered> {
   const { count, form = 'lines' } = container;
   const { first, gap, tail } = FORMS[form];
   // With all records goes all that stands between the brackets, unless there are new ones.
-  const isAllGone = form !== 'lines' && count > 0 && rows.deleted === count && rows.added === 0;
+  const isAllGone = form !== 'lines' && rows.deleted === count && (count === 0 || rows.added === 0);
   const parts = new Parts();
   let position = 0;
   let at = start + (isAllGone ? 1 : first);
