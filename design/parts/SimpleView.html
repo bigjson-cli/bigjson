@@ -109,7 +109,7 @@ aside h2{margin:0;padding:10px 12px 6px;color:var(--muted);font-size:12px;font-w
 #menu>button:hover:not(:disabled),#menu .sub button:hover,#menu>button:focus-visible,#menu .sub button:focus-visible{background:var(--active)}
 #menu button:focus-visible{outline-offset:-2px}
 #menu button span{flex:1}#menu button svg{width:12px;height:12px}#menu [aria-expanded=true] svg{transform:rotate(90deg)}
-#menu small{color:var(--muted);font-size:12px}#menu button:disabled{opacity:1;color:var(--faint)}
+#menu small{color:var(--muted);font-size:12px}#menu button:disabled,#menu button[aria-disabled]{opacity:1;color:var(--faint)}#menu>button[aria-disabled]:hover{background:none}
 #menu .sub{padding-left:14px}
 #menu hr{height:1px;margin:5px 0;border:0;background:var(--border)}
 #menu .levels{display:flex;align-items:center;justify-content:space-between;min-height:32px;padding:0 4px 0 8px}#menu .levels .seg{height:26px}
@@ -540,7 +540,7 @@ function menu(on,focus){const m=$('menu'),n=listed.length.toLocaleString('en'),s
 m.innerHTML=`<button role="menuitem" class="na" ${listed.length?'':'disabled'}><span>${narrowed()&&listed.length?`Export ${n} ${listed.length===1?'record':'records'}…`:'Export…'}</span></button>
 <button role="menuitem" data-m="bulk" aria-expanded="${bulk&&!!some}" ${some?'':'disabled'}><span>Bulk edit${some?` ${n} ${listed.length===1?'record':'records'}${FILES.filter((f,i)=>seen.has(i)&&f.hits).length>1?` in ${FILES.filter((f,i)=>seen.has(i)&&f.hits).length} files`:''}`:''}</span>${some?ico('right'):`<small>${check?'not in a schema check':listed.length?'search or filter first':''}</small>`}</button>${bulk&&some?`<div class="sub">${['Set a field…','Remove a field…','Rename a field…','Delete these records…'].map(x=>`<button role="menuitem" class="na">${x}</button>`).join('')}</div>`:''}
 <hr><div class="levels"><span>Expand levels</span><div class="seg" role="group" aria-label="Expand levels">${[1,2,3,'All'].map(l=>`<button data-m="l${l}" aria-pressed="${opened.size>0&&level===l}">${l}</button>`).join('')}</div></div>
-<button role="menuitem" data-m="close" ${opened.size?'':'disabled'}><span>Collapse all</span></button>
+<button role="menuitem" data-m="close" ${opened.size?'':'aria-disabled="true"'}><span>Collapse all</span></button>
 <hr><button role="menuitemcheckbox" data-m="colours" aria-checked="${colours}"><span>Colours</span>${tick(colours)}</button><button role="menuitemcheckbox" data-m="wrap" aria-checked="${wrap}"><span>Wrap long lines</span>${tick(wrap)}</button>`;(focus?m.querySelector(focus):m.querySelector('button:not(:disabled)'))?.focus({preventScroll:true})}
 const keepMenu=(s)=>{records();menu(true,s)};
 function open(){if(isOpen)return;isOpen=true;$('pop').hidden=false;side();show(view);if(view==='tree')$('edit').querySelector('input')?.focus({preventScroll:true}),hideList()}
@@ -582,7 +582,7 @@ function add(c){if(tab==='rec')tree=read(c).node;else{const add=read(c).node.kid
 document.querySelector('.tabs').onclick=e=>{const t=e.target.dataset.tab;if(t){tab=t;side();status()}};
 $('open').onclick=()=>isOpen?shut():(menu(false),open());
 $('dots').onclick=()=>{if($('menu').hidden){shut(false);menu(true)}else{menu(false);$('dots').focus()}};
-$('menu').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;const m=b.dataset.m,at=`[data-m="${m}"]`;if(m==='bulk'){bulk=!bulk;menu(true,at)}else if(m==='colours'){colours=!colours;keepMenu(at)}else if(m==='wrap'){wrap=!wrap;keepMenu(at)}else if(m==='close'){opened.clear();records();menu(false);$('dots').focus()}else{level=m==='lAll'?'All':+m[1];opened=new Set(listed.slice(0,150).map(r=>r.id));keepMenu(at)}};
+$('menu').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;const m=b.dataset.m,at=`[data-m="${m}"]`;if(m==='bulk'){bulk=!bulk;menu(true,at)}else if(m==='colours'){colours=!colours;keepMenu(at)}else if(m==='wrap'){wrap=!wrap;keepMenu(at)}else if(m==='close'){if(opened.size){opened.clear();keepMenu(at)}}else{level=m==='lAll'?'All':+m[1];opened=new Set(listed.slice(0,150).map(r=>r.id));keepMenu(at)}};
 $('menu').onkeydown=e=>{const l=[...$('menu').querySelectorAll('button:not(:disabled)')],i=l.indexOf(document.activeElement),d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();l[(i+d+l.length)%l.length].focus()}else if(e.key==='Escape'){e.stopPropagation();menu(false);$('dots').focus()}};
 let wait;$('search').oninput=()=>{clearTimeout(wait);wait=setTimeout(()=>{term=$('search').value.trim();records()},180)};
 $('search').onkeydown=e=>{if(e.key==='Escape'&&$('search').value){e.stopPropagation();$('sx').click()}else if(e.key==='Escape'||e.key==='Enter')$('rows').focus()};
