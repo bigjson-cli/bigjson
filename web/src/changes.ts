@@ -719,9 +719,16 @@ export class Changes {
     own.stop.abort();
   }
 
-  /** The yes to the question whether another session is opened: the saves of this tab end with it. */
-  leaveSaves(): void {
-    for (const file of this.#host.files) if (this.#saves.has(file)) this.#stopped.add(file);
+  /**
+   * The yes to the question whether another session is opened: the saves of this tab end with it.
+   * Gives what takes that back, for when the server refuses it: they go on then.
+   */
+  leaveSaves(): () => void {
+    const left = this.#host.files.filter((file) => this.#saves.has(file) && !this.#stopped.has(file));
+    for (const file of left) this.#stopped.add(file);
+    return () => {
+      for (const file of left) this.#stopped.delete(file);
+    };
   }
 
   /** Whether the last save of this tab was stopped here. Another tab can do it, too. */

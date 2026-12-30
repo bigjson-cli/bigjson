@@ -906,31 +906,36 @@ export class Session {
     await this.#saveNow();
     if (isOpen()) return; // another tab was faster
     const fields = { session: id, ...(force && { force }) };
-    if (force) this.changes.leaveSaves();
-    await this.#switch(() => this.client.request('session.open', fields));
+    await this.#switch(() => this.client.request('session.open', fields), force);
   }
 
   async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
     await this.#saveNow();
     const fields = { name, files, ...(force && { force }) };
-    if (force) this.changes.leaveSaves();
     // These files stay, whoever has opened them: their places are those of this tab.
     if (files === 'current') this.#arrived.clear();
-    await this.#switch(async () => {
-      const answer = await this.client.request('session.create', fields);
-      if (files === 'current') {
-        // No file changes, so there is nothing to wait for.
-        this.#takeSession(answer.session);
-        // Nothing else tells the server what is on the screen.
-        void this.#sendView();
-      }
-      return answer;
-    });
+    await this.#switch(
+      async () => {
+        const answer = await this.client.request('session.create', fields);
+        if (files === 'current') {
+          // No file changes, so there is nothing to wait for.
+          this.#takeSession(answer.session);
+          // Nothing else tells the server what is on the screen.
+          void this.#sendView();
+        }
+        return answer;
+      },
+      force && files === 'none',
+    );
   }
 
-  /** Runs a request that opens another session, and waits until this tab has it. */
-  async #switch(request: () => Promise<SessionOpenAnswer>): Promise<void> {
+  /**
+   * Runs a request that opens another session, and waits until this tab has it. `isYes`: the user has
+   * said that a save may end with it.
+   */
+  async #switch(request: () => Promise<SessionOpenAnswer>, isYes: boolean): Promise<void> {
     this.#switching += 1;
+    const takeBack = isYes ? this.changes.leaveSaves() : nothing;
     try {
       await this.#untilTold(
         async () => {
@@ -940,6 +945,9 @@ export class Session {
         // Events of a switch that another tab has asked for can come in between.
         (id) => (this.#saved?.id ?? null) === id,
       );
+    } catch (error) {
+      takeBack();
+      throw error;
     } finally {
       this.#switching -= 1;
       this.#planSave(); // it has waited; after a switch there is nothing left

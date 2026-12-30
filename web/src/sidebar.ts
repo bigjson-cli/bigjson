@@ -526,6 +526,12 @@ function mountFields(session: Session): void {
   });
 }
 
+/** A field that is listed. */
+interface Row {
+  button: HTMLButtonElement;
+  field: Field;
+}
+
 /** The card beside a field. It opens after a rest, and closes after a moment away. */
 function fieldCard(session: Session) {
   let shown: HTMLElement | null = null;
@@ -533,7 +539,7 @@ function fieldCard(session: Session) {
   let of: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The fields that are listed, by their paths. */
-  const rows = new Map<string, { button: HTMLButtonElement; field: Field }>();
+  const rows = new Map<string, Row>();
   /** The rows are drawn anew: what the browser tells of the focus then is nobody's doing. */
   let isHeld = false;
 
@@ -582,20 +588,27 @@ function fieldCard(session: Session) {
     shown = el;
     of = field.path;
     document.body.append(el);
-    const at = button.getBoundingClientRect();
     // In a narrow window there is no room beside the sidebar: the card lies over the field.
-    el.style.left = `${Math.max(8, Math.min(at.right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
-    el.style.top = `${Math.max(8, Math.min(at.top - 6, window.innerHeight - el.offsetHeight - 8))}px`;
+    const { right } = button.getBoundingClientRect();
+    el.style.left = `${Math.max(8, Math.min(right + 6, window.innerWidth - el.offsetWidth - 8))}px`;
+    setTop(el, button);
+  }
+
+  /** Beside its field, and as a whole in the window. */
+  function setTop(card: HTMLElement, button: HTMLElement): void {
+    const { top } = button.getBoundingClientRect();
+    card.style.top = `${Math.max(8, Math.min(top - 6, window.innerHeight - card.offsetHeight - 8))}px`;
   }
 
   /** What the card says by the newest profile. The focus stays at its button, if it had one. */
-  function drawAgain(card: HTMLElement, field: Field): void {
+  function drawAgain(card: HTMLElement, { button, field }: Row): void {
     const next = content(session, field, close);
     const textOf = (parts: Iterable<Element>) => [...parts].map((part) => part.outerHTML).join('');
     if (textOf(next) === textOf(card.children)) return;
     const buttons = () => [...card.querySelectorAll('button')];
     const at = buttons().indexOf(document.activeElement as HTMLButtonElement);
     card.replaceChildren(...next);
+    setTop(card, button); // it can be higher now
     if (at >= 0) (buttons()[at] ?? card).focus({ preventScroll: true });
   }
 
@@ -605,7 +618,7 @@ function fieldCard(session: Session) {
     rows.clear();
     draw();
     const row = of === null ? undefined : rows.get(of);
-    if (shown && row) drawAgain(shown, row.field);
+    if (shown && row) drawAgain(shown, row);
     else if (shown) close();
     isHeld = false;
   }

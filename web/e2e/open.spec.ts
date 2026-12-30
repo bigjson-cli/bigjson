@@ -161,6 +161,17 @@ test('a narrow window shows the names of the files, and the folder in which they
     true,
     0,
   ]);
+  // A folder has neither size nor date, and stands in one line, too.
+  await page.locator('.browser-bar .crumbs button').nth(-2).click();
+  const row = page.getByRole('option', { name: 'here' });
+  const cells = await row.evaluate((el) =>
+    [...el.children]
+      .filter((one) => one.getClientRects().length > 0)
+      .map((one) => one.getBoundingClientRect().top),
+  );
+  expect(cells).toHaveLength(3);
+  expect(Math.max(...cells) - Math.min(...cells)).toBeLessThan(26);
+  await row.click();
   const crumbs = page.locator('.browser-bar .crumbs');
   const last = crumbs.getByRole('button').last();
   await expect(last).toHaveText('here');

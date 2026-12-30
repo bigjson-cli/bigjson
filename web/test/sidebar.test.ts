@@ -582,6 +582,19 @@ describe('a card over the new profile of a file that grows', () => {
     vi.advanceTimersByTime(200);
     expect(card()).toBeNull();
   });
+  it('stays in the window when it gets higher', async () => {
+    const { shown, take } = await withCard();
+    const button = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    button.mockReturnValue({ right: 200, top: 700 } as DOMRect);
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get');
+    vi.stubGlobal('innerHeight', 768);
+    height.mockReturnValue(50);
+    take(top('1'));
+    expect(shown.style.top).toBe('694px');
+    height.mockReturnValue(300);
+    take(top('2'));
+    expect(shown.style.top).toBe('460px');
+  });
   it('keeps the focus at its button', async () => {
     const { shown, take } = await withCard();
     take(top('1'));

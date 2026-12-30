@@ -708,6 +708,37 @@ describe('Save', () => {
     },
   );
 
+  it.each(['a new session', 'one that is there'])(
+    'a yes that the server refuses stops nothing, and that of another tab is told: %s',
+    async (how) => {
+      const stepper = new Stepper();
+      const one = await page({
+        saving: { steps: 3, step: stepper },
+        sessions: [{ name: 'there', files: [] }],
+      });
+      const { session, backend, other, id, file } = one;
+      const there = (await session.sessions()).sessions[0]?.id ?? '';
+      const notices: (string | null)[] = [];
+      session.on('notice', () => notices.push(session.notice));
+      await change(one, set(id(0)));
+      save();
+      await until(() => file.pending.saving !== null, 'the save');
+      backend.reply = ({ op }) => (op.startsWith('session.') ? failure('exists') : undefined);
+      const mine =
+        how === 'a new session'
+          ? session.createSession('mine', 'none', true)
+          : session.openSession(there, true);
+      await expect(mine).rejects.toMatchObject({ code: 'exists' });
+      expect(file.pending.saving).not.toBeNull();
+      const switched = { name: 'theirs', files: 'none' } as const;
+      await expect(other.ask('session.create', switched)).rejects.toMatchObject({ code: 'busy' });
+      await other.ask('session.create', { ...switched, force: true });
+      await until(() => session.files.length === 0, 'the switch');
+      await settle();
+      expect(notices).toContain(pending.closedWhileSaving('a.jsonl'));
+    },
+  );
+
   it('a save of a file that is not on the screen any more names it', async () => {
     const stepper = new Stepper();
     const one = await page({ samples: [lines(), lines('b.jsonl')], saving: { steps: 1, step: stepper } });
