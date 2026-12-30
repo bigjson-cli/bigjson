@@ -1,0 +1,189 @@
+# The filter as a popup: design
+
+Date: 2026-12-30. **Approved by the owner on that day**, from a working preview. **Not built.** It is built after the first release. The points marked **[filled in]** settle what the preview left open.
+
+When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjson-ui-reference.md): "Filter bar" and "Suggestion strip" in section 3, most of section 5, and the row `Ctrl Enter` in section 20. The language does not change: it stays that of the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), called "Conditions" here.
+
+## 1. What it is
+
+- A click on the filter opens a popup. In it the filter can be read and edited with more room.
+- The popup shows the filter in one of two ways. **Code** is a text area with one test per line. **Tree** has levels of `and` and `or`, and each test is a row with one field, one comparison and one value.
+- Both edit the same draft. Nothing changes in the records before `Apply`.
+- The suggestions move from the strip outside into the popup. The strip goes away, and the records get its 34px.
+
+## 2. The closed bar
+
+| Part | What it does |
+|---|---|
+| The field | A button that looks like today's input. It shows the applied filter on one line, in colours, cut with `…`. A click, `Enter`, `Space` or `/` opens the popup |
+| Its text without a filter | `Click to filter the records` |
+| Summary | As today: `N so far`, `N match · P%`. When the draft differs and the popup is closed: `Changes not applied` |
+| `×` | Removes the filter and empties the draft, as today |
+| Arrow | Shows that the field opens |
+
+- On one line, every run of white space between two tokens is one space. Text in quotes stays as it is.
+- The buttons `Recent filters` and `Filter syntax` move into the popup.
+- `Next stage`, `Export…` and `Bulk edit` stay where they are.
+- **In an object container [filled in]** there is nothing to filter. The field shows `Zoom into a list to filter its records`, and a click opens a menu of the lists, `name · N items`. A choice zooms in. This menu takes the place of the chips `name N items · Zoom in`.
+- In `Schema check` the field is hidden, as today.
+
+## 3. The popup
+
+It stands below the field, at its left edge. It is 920px wide at most, and leaves 8px at each side and 10px at the bottom of the content.
+
+| Part | Content |
+|---|---|
+| Head | `Code` and `Tree`, then `Tidy up` (only in Code), then `×` |
+| Left | The editor of the chosen view |
+| Right, 288px | `Suggested`, `Recent`, `Syntax`: one of them at a time |
+| Foot | The state of the draft, then `Clear`, then `Apply` with its key |
+
+- It opens in the view that was used last. This is a setting that is kept between runs. The first time it is Tree.
+- **State of the draft:** `Applied`, `No filter`, `Not applied yet`, or what is wrong. `Apply` is off while something is wrong or missing.
+- `Apply` closes the popup, and the focus goes back to the field. **[filled in]** If the server refuses the filter, the popup stays open and the foot says why.
+- `×`, `Esc` and a press outside close it. The draft stays, also a row that is not finished, as long as the page is open.
+- `Clear` empties the draft. It does not apply that.
+- It is no modal dialog. Like every popover it closes when another one opens.
+
+## 4. Code
+
+- Opening the view lays the text out: one test per line, `and` or `or` at the start of the line, the content of a group in parentheses two spaces further in. In Conditions line breaks are white space, so the meaning does not change.
+
+```
+level == "error"
+and latency_ms > timeout_ms
+and (
+  service == "api"
+  or path startswith "/v1/orders"
+)
+```
+
+- While the user types, the layout is theirs. `Tidy up` lays the text out again. **[filled in]** A text with an error is never laid out: it is shown as it was typed.
+- **[filled in]** The layout moves white space only. It takes away no parentheses and changes no word.
+- Colours, errors and the completion list are those of today's filter bar. An error says its line and column. One at the very end waits 800ms, as today.
+- `Enter` starts a new line, with the indentation of the line before. `Ctrl Enter` / `⌘ Enter` applies. This is how the query of the export dialog and the JSON editor work already.
+- A text above 20,000 characters is neither coloured nor laid out, as today.
+
+## 5. Tree
+
+### Levels
+
+- The top is one level. A level joins its rows and levels with `and` or `or`, which a switch at its head changes. Beside it stand `not`, which turns the result of the level around, and a short hint: `all must pass` or `one is enough`.
+- At the end of each level: `+ Filter` adds a row, `+ and/or level` adds a level with two empty rows. The new level joins with the other word.
+- A button on a row puts the row into a new level of its own. A button on a row or a level removes it. A level that becomes empty goes too, except the top.
+- **[filled in]** Six levels are shown. What lies deeper is a row of code.
+
+### Rows
+
+One row is one test: a field, a comparison, and a value.
+
+- **Field:** a box to type in or to choose from. The list has the fields of the container with type and share. What is typed is a path as Conditions writes it, so a name with a space is `."user agent"`; a choice from the list is written right. The box also takes a `$` name, and one function around one path, such as `len(tags)`.
+- **Comparison:** a list with the words of Conditions and their meaning. It offers what fits the types of the field, by the rules of the completion list, and always `exists` and `missing`. A new row has `==`.
+- **Value or field:** the right side is a value or another field, so `latency_ms > timeout_ms` is a row. A small switch at the left of the box says which: `value` or `field`. The list offers the most frequent values first and then the fields of the same type. A choice sets the switch. It is there for `==`, `!=`, `>`, `>=`, `<`, `<=`, `contains`, `icontains`, `startswith` and `endswith`; the others take no field in Conditions.
+- `exists` and `missing` have no value. `in` and `not in` take several values with commas between them, and a choice from the list adds one. `is` and `is not` offer the types and formats. `matches` takes a pattern, with or without its `/`.
+
+### How a value is written **[filled in]**
+
+The user types `error`, and the filter gets `"error"`. The rules, the first that fits:
+
+1. Text in quotes is taken as it stands.
+2. `null` is null.
+3. A date such as `2026-12-15`, with or without a time, is a date.
+4. `true`, `false` and a number are what they look like. When the sample has seen nothing but text in the field, they are text: `"200"`.
+5. Everything else is text and gets quotes.
+
+A row shows a text without its quotes, except where these rules would then read it as something else. So `code == "200"` shows `"200"` with quotes in a field that has numbers too.
+
+### What is not one field and one value
+
+A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 100 and qty >= 2)`, a text that is searched in the whole record, and everything else that does not fit a row stands in the tree as **one row of code**: a box with its text, which can be edited there. Nothing of a filter is ever left out of the tree.
+
+### The tree never changes a meaning **[filled in]**
+
+- Showing a filter in Tree changes nothing. Only an edit there writes the text anew.
+- An edit changes the words of the box that was edited. Every other box keeps its words, and a row of code keeps its whole text.
+- `not (tags[*] == "a")` is not made into `tags[*] != "a"`: the first asks that no item is `a`, the second that some item is not. So a `not` before a single test is shown with its comparison: `not ==`, `not contains`.
+- When the tree writes the text, parentheses that change nothing go, `&&`, `||`, `!` and `=` become `and`, `or`, `not` and `==`, and the layout is that of Code.
+- While the text has an error, Tree shows `The tree can show the filter once its text has no error.` and a button that leads to Code.
+- A row without a field or without a value is not part of the filter yet. The foot says what is missing, such as `Choose a value for status`. A row that is wholly empty counts for nothing.
+- What is wrong in a row, such as a field name that cannot be read, is marked at that row.
+
+## 6. Suggested, Recent, Syntax
+
+| List | Content | Click | Shift-click |
+|---|---|---|---|
+| Suggested | All suggested filters in their groups with their share, as `More…` shows them today | Adds it with `and` | the same |
+| Recent | The filters used last, starred ones first, each with its star | Replaces the draft | Adds it with `and` |
+| Syntax | The examples of the cheat sheet with their meaning | Adds it with `and` | the same |
+
+- Adding works on the draft, not on the applied filter. When the top level joins with `or`, or has a `not`, it becomes a level of its own first. An empty draft becomes the filter that was added.
+- While the draft has an error, only Recent works.
+- Nothing here applies a filter. Outside of the popup, `Filter by this` and the field card go on applying at once, and Shift-click there adds to the applied filter.
+
+## 7. Undo **[filled in]**
+
+`Ctrl Z` and `Ctrl Shift Z` in the popup undo and redo steps of the draft, in both views. They never reach the pending changes of the file while the focus is in the popup.
+
+## 8. Stages
+
+- `Edit the filter` of a stage opens the popup with the filter of the stage. `Apply` changes the stage. Closing the popup in any other way leaves the stage as it was and drops that draft.
+- `Next stage` makes a stage of the draft, as today. Its key stays `N`. The key `Ctrl Enter` "apply, and make it a stage" goes away, because it applies now.
+
+## 9. Keyboard
+
+| Key | Where | Action |
+|---|---|---|
+| `/` | global | Open the popup, with the focus in the editor |
+| `Ctrl Enter` / `⌘ Enter` | popup | Apply |
+| `Enter` | Code | New line. With the completion list open: accept |
+| `Enter` | a box in Tree | Apply. With a list open and a row chosen: accept |
+| `↓` | a box in Tree | Open its list |
+| `Tab` | a list | Accept and go on to the next box |
+| `Ctrl Space` | Code | Open the completion list |
+| `Esc` | popup | Close the list; else close the popup and keep the draft |
+| `Ctrl Z`, `Ctrl Shift Z` | popup | Undo, redo the draft |
+
+The step of today's `Esc` that brings the applied filter back into the input goes away. The applied filter is the first entry in Recent.
+
+## 10. Narrow windows
+
+- At 720px and less the lists stand below the editor, and both scroll together. Head and foot stay.
+- At 520px and less a row has two lines: the field with its buttons, then comparison and value.
+- For a finger, buttons are 36px wide and 40px high at least, and text in boxes is 16px, so that the page does not zoom.
+
+## 11. For screen readers
+
+- The popup is a dialog with the name `Filter`. The two views are tabs, and so are the three lists.
+- A level is a group with its hint as its name. The buttons of a row name what they act on, such as `Remove the filter on latency_ms`.
+- The state of the draft is announced when it changes, not on every key.
+
+## 12. What the program has to do
+
+**Only the program knows what a filter means.** That rule of the page stays, so the page reads no filter itself.
+
+- **`analyze` can give the tree.** The request gets `tree?: true`, and the answer then `tree?`, which is there when the text has no error. A node is one of:
+
+| Node | Content |
+|---|---|
+| level | `join` (`and`, `or`), `not`, its nodes in order |
+| row | `not`, `field`, `op`, and for the right side what it is (`text`, `number`, `bool`, `null`, `date`, `pattern`, `list`, `kind`, `field`) and its text |
+| code | its text |
+
+  Each node has its place in the text (`start`, `end`), as tokens have, so that an error can be shown at its row. **[filled in]** With more than 500 nodes there is no tree, and the view says `This filter is too long for the tree`.
+- **The completion list** offers fields after a comparison too, behind the values: those of the same type. Code and Tree both use it.
+- **The page** writes text from the tree (section 5) in one module of its own. It asks `analyze` for everything that it writes.
+- **The demo** does the same as the program. One set of cases in `2026-12-23-bigjson-conditions-cases.json` proves it for both: text, and the tree that it gives.
+- **Settings:** `stripFolded` goes, `filterView` (`code`, `tree`) comes. A settings file that still has the old one is read without a complaint.
+
+## 13. How it is proved
+
+1. For every filter in the cases, and for 10,000 random ones: the text that the tree writes gives the same tree again, and matches the same records as the filter before, in the program and in the demo. Records with missing fields, lists and broken lines are among them.
+2. For the same filters: the layout of Code changes white space only.
+3. Each rule of section 5 for a value has a case in both directions, from the box to the text and back.
+4. In a real browser: open with the mouse and with `/`; build the filter of section 4 in Tree with the keyboard alone; change to Code, where it reads as printed there; apply it, and see the count that the same text gives on the command line.
+5. The checks for contrast, names and focus pass in both looks, at 1280px, 700px and 390px.
+6. The records on the screen do not move while the popup opens and closes.
+
+## 14. Not in it
+
+Rows cannot be dragged. The tree does not rename, save or share filters. The query of the export dialog and the bulk changes keep their own fields.
