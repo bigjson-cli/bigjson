@@ -379,8 +379,8 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// `outside_root`, `not_found`, `no_permission`, `is_folder`, `encoding`,
-    /// `read_failed`, `changed`.
+    /// `not_found`, `no_permission`, `is_folder`, `encoding`, `read_failed`,
+    /// `changed`.
     pub fn open(&self, path: &Path, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
         self.open_from(path, kind, Origin::Named, &Cancel::new())
     }
@@ -1588,7 +1588,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(folder.path(), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let files = Files::new(folders, access, false, Work::new(), Hooks::default());
         let hub = files.hub();
         // Nothing is told as long as the hub is held.
@@ -1620,7 +1620,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -1681,7 +1681,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
