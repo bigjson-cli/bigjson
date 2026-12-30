@@ -28,8 +28,8 @@ fn which_names_are_allowed() {
         let checked = checked_name(name);
         assert_eq!(checked.as_deref().ok(), result, "{name:?}");
         if let Err(failure) = checked {
-            assert_eq!(failure.code, ErrorCode::BadName);
-            assert_eq!(failure.message, sessions::name_length(64).as_str());
+            assert_eq!(failure.code(), ErrorCode::BadName);
+            assert_eq!(failure.message(), sessions::name_length(64).as_str());
         }
     }
 }
@@ -108,8 +108,8 @@ fn names_differ_only_by_more_than_case() {
         let audit = make(&sessions, "Audit", State::default());
         let failure = sessions.create("audit", State::default()).err();
         let failure = failure.expect("the name is taken");
-        assert_eq!(failure.code, ErrorCode::Exists);
-        assert_eq!(failure.message, sessions::name_taken("audit").as_str());
+        assert_eq!(failure.code(), ErrorCode::Exists);
+        assert_eq!(failure.message(), sessions::name_taken("audit").as_str());
         assert_eq!(sessions.find(" aUDIT "), Ok(Some(audit.clone())));
         assert_eq!(sessions.find("audits"), Ok(None));
 
@@ -169,8 +169,8 @@ fn a_name_from_outside_is_no_folder() {
         ];
         for failure in failures {
             let failure = failure.expect("there is no such session");
-            assert_eq!(failure.code, ErrorCode::NotFound);
-            assert!(failure.message.len() < 200, "{}", failure.message);
+            assert_eq!(failure.code(), ErrorCode::NotFound);
+            assert!(failure.message().len() < 200, "{}", failure.message());
         }
     }
     assert_eq!(everything(&place.root), before);
@@ -196,6 +196,6 @@ fn without_a_session_nothing_is_made() {
     let file = place.file("file");
     let result = SavedSessions::new(&place.folders(), Some(&file));
     let failure = result.err().expect("a file is no folder");
-    assert_eq!(failure.code, ErrorCode::Internal);
-    assert!(failure.message.contains("file"), "{}", failure.message);
+    assert_eq!(failure.code(), ErrorCode::Internal);
+    assert!(failure.message().contains("file"), "{}", failure.message());
 }

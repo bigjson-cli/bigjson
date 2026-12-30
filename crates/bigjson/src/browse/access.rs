@@ -132,7 +132,7 @@ impl Access {
         let real = self
             .real(folder)
             .map_err(|error| match path_failure(folder, error) {
-                failure if failure.code == ErrorCode::NotFound => not_a_folder(folder),
+                failure if failure.code() == ErrorCode::NotFound => not_a_folder(folder),
                 failure => failure,
             })?;
         if !real.is_dir() {

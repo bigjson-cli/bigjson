@@ -1,9 +1,9 @@
 // The pending bar below the records, and the drawer `Changes`.
-import { $, icon, keyLabel } from './dom.ts';
-import { type Dialog, h, openDialog, say } from './doors.ts';
+import { $, h, icon, keyLabel, say } from './dom.ts';
 import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import { shownText } from './format.ts';
+import { type Dialog, openDialog } from './layers.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
 import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
@@ -12,6 +12,7 @@ import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import { restOf } from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
+import * as records from './texts/records.ts';
 import { wasSearched } from './texts/view_bar.ts';
 
 /** So many characters of a value, a path or a filter are shown. The server cuts them there, too. */
@@ -51,7 +52,7 @@ const shown = (text: string): Text => data(shownText(text, SHOWN));
 
 /** The record of a change. Of a new one, its number is that of the record which it follows. */
 function recordOf({ id, number }: { id: string; number: number | null }): Text {
-  if (!id.includes('+')) return number === null ? pending.recordSomewhere : pending.record(number);
+  if (!id.includes('+')) return number === null ? records.unnumbered : records.numbered(number);
   if (id.startsWith('start+')) return pending.newRecordFirst;
   return number === null ? pending.newRecord : pending.newRecordAfter(number);
 }
@@ -315,8 +316,8 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   const footer = {
     text: h('span.form-note'),
     discard: h('button.btn', { type: 'button', onclick: discard }, pending.discardAll),
-    stop: h('button.btn', { type: 'button', onclick: stop, hidden: true }, pending.stopSaving),
-    save: h('button.btn.primary', { type: 'button', onclick: () => void save() }, pending.save),
+    stop: h('button.btn', { type: 'button', onclick: stop, hidden: true }, common.stop),
+    save: h('button.btn.primary', { type: 'button', onclick: () => void save() }, common.save),
   };
   const content = [
     h('header', {}, h('h2', {}, pending.changes), h('span.grow'), closeButton),

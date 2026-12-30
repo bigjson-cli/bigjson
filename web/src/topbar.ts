@@ -2,8 +2,7 @@
 // is open.
 import { START_COMMAND } from './banner.ts';
 import { allInView } from './chosen.ts';
-import { $, keyLabel } from './dom.ts';
-import { h, say, sayAs } from './doors.ts';
+import { $, h, keyLabel, say, sayAs } from './dom.ts';
 import type { SessionInfo } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { lastUsed, STATES, switchTo } from './sessionspanel.ts';
@@ -53,7 +52,7 @@ function mountGoOn(session: Session, to: TopbarActions): void {
       say(name, data(info.name));
       say(count, topBar.sessionFiles(info.files));
       // The words for the times and the states are those of the list of sessions.
-      say(used, data(lastUsed(info.usedAt)));
+      say(used, lastUsed(info.usedAt));
       button.disabled = info.state === 'elsewhere' || info.state === 'damaged';
       const state = STATES[info.state];
       sayAs(button, 'title', state === '' ? data(info.name) : topBar.sessionState(info.name, state));

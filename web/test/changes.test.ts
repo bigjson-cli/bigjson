@@ -1846,7 +1846,7 @@ describe('a file that another tab has read again', () => {
     backend.push({ ev: 'files.updated', files: [two.info] });
     isSame(false);
     expect(await added).toBeNull();
-    expect([sent(), notices]).toEqual([[], [editing.recordsNotOpen]]);
+    expect([sent(), notices]).toEqual([[], [records.notOpen]]);
   });
   it('a question that comes while a change waits is waited for, too', async () => {
     const { changes, one, sent, notices } = await show();

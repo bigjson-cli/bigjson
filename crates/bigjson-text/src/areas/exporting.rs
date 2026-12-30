@@ -11,9 +11,6 @@ use crate::{Text, format};
 /// error: {sentence}. Add --overwrite to replace it.
 pub fn add_overwrite(sentence: impl Display) -> Text { Text::made(format!("{sentence}. Add --overwrite to replace it.")) }
 
-/// error: {message} (line {line:plain}, column {column:plain})
-pub fn at_place(column: u64, line: u64, message: impl Display) -> Text { Text::made(format!("{message} (line {line}, column {column})")) }
-
 /// hint: The columns are the fields of a sample. Name them with --query to be sure.
 pub static COLUMNS_SAMPLED: Text = Text::fixed("The columns are the fields of a sample. Name them with --query to be sure.");
 
@@ -70,6 +67,9 @@ pub static NOT_IN_FOLDER: Text = Text::fixed("the file is not in its folder");
 
 /// error: {option}: {name} is not UTF-8 text
 pub fn not_utf8_file(name: impl Display, option: impl Display) -> Text { Text::made(format!("{option}: {name} is not UTF-8 text")) }
+
+/// error: {option}: {problem:text}
+pub fn of_option(option: impl Display, problem: &Text) -> Text { Text::made(format!("{option}: {problem}")) }
 
 /// error: --out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.
 pub static OUT_DASH: Text = Text::fixed("--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.");

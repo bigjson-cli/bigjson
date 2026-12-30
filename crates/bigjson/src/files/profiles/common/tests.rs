@@ -252,7 +252,7 @@ fn a_file_that_goes() {
         place.files.close(id).expect("it closes");
     }
     let failure = runtime.block_on(place.ask(&ids)).err();
-    assert_eq!(failure.expect("none is open").code, ErrorCode::NotOpen);
+    assert_eq!(failure.expect("none is open").code(), ErrorCode::NotOpen);
     runtime.block_on(async { drop(place) });
 }
 
@@ -294,7 +294,7 @@ fn files_without_an_index_are_left_out() {
         };
         let (place, ids) = Place::with(hooks, &["a", "b"]);
         let failure = place.ask(&ids).await.err().expect("none has an index");
-        assert_eq!(failure.code, ErrorCode::ReadFailed);
+        assert_eq!(failure.code(), ErrorCode::ReadFailed);
         assert_eq!((place.attempts(), place.running()), (0, 0));
     });
 }

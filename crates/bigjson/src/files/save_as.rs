@@ -87,7 +87,7 @@ impl Files {
         access.resolve_new(path).map_err(|failure| {
             let is_folder = |folder: &Path| access.resolve(folder).map(|real| real.is_dir());
             let is_missing = match path.parent().map(is_folder) {
-                Some(Err(why)) => why.code == ErrorCode::NotFound,
+                Some(Err(why)) => why.code() == ErrorCode::NotFound,
                 Some(Ok(is_folder)) => !is_folder,
                 None => false,
             };

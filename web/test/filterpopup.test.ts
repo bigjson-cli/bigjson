@@ -74,7 +74,7 @@ const LEFT = 'box-of-the-tree';
 
 async function page(samples: SampleFile[] = [few()], options = {}): Promise<Opened> {
   const { backend, session } = await openPage({ samples, ...options });
-  $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, 'Filter'));
+  $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, data('Filter')));
   const trees: Made[] = [];
   const lists: Made[] = [];
   const part = (all: Made[], popup: PopupHost, field?: string): PopupPart => {
@@ -910,7 +910,7 @@ it('keys without a focus belong to the popup, and not to the page', async () => 
   document.addEventListener('keydown', heard);
   /** The element with the focus goes, and the focus with it. */
   const lose = () => {
-    const gone = h('button', { type: 'button' }, 'x');
+    const gone = h('button', { type: 'button' }, data('x'));
     inPopup('.popup-side').append(gone);
     gone.focus();
     gone.remove();

@@ -53,11 +53,6 @@ text = "You can zoom in as soon as the number of the record is known"
 
 # The view of the records, `dataview.ts`.
 
-[search_on]
-kind = "action"
-where = "after a search that was stopped"
-text = "Continue"
-
 [searching_checked]
 kind = "status"
 where = "a note over the records"
@@ -84,10 +79,6 @@ text = "Search stopped · {count:record} checked"
 kind = "hint"
 where = "beside the thumb of the scrollbar while it is dragged"
 text = "Record {number} · {share}"
-
-[no_match]
-kind = "empty"
-text = "No record matches the filter"
 
 # The rows of the records, `render.ts`.
 

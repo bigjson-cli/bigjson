@@ -179,7 +179,7 @@ fn a_damaged_file_gives_defaults_once() {
         let (store, failure) = Store::open(folder.path());
         assert_eq!(store.prefs(), defaults());
         assert_eq!(
-            failure.map(|failure| failure.code),
+            failure.map(|failure| failure.code()),
             Some(ErrorCode::Internal)
         );
 
@@ -205,11 +205,11 @@ fn a_file_that_cannot_be_read_is_not_replaced() {
     fs::create_dir(file(folder.path())).expect("a folder");
     let (store, failure) = Store::open(folder.path());
     assert_eq!(
-        failure.map(|failure| failure.code),
+        failure.map(|failure| failure.code()),
         Some(ErrorCode::Internal)
     );
     let refusal = store.set(PrefsSet::Wrap(true)).expect_err("it is a folder");
-    assert_eq!(refusal.code, ErrorCode::Internal);
+    assert_eq!(refusal.code(), ErrorCode::Internal);
     assert!(store.prefs().wrap);
     assert!(file(folder.path()).is_dir());
 }
@@ -388,8 +388,8 @@ fn a_filter_that_is_too_long_is_not_kept() {
     use_filter(&store, &longest);
     let too_long = PrefsSet::HistoryUse(format!("{longest}x"));
     let failure = store.set(too_long).expect_err("it is too long");
-    assert_eq!(failure.code, ErrorCode::Filter);
-    assert_eq!(failure.message, filters::TOO_LONG.as_str());
+    assert_eq!(failure.code(), ErrorCode::Filter);
+    assert_eq!(failure.message(), filters::TOO_LONG.as_str());
     // Not compared with `assert_eq`: its message would have both texts.
     assert!(history(folder.path(), &store) == [(longest, false)]);
 }
@@ -456,8 +456,8 @@ fn a_history_full_of_stars_takes_no_more() {
     let failure = store
         .set(PrefsSet::HistoryUse("a".to_owned()))
         .expect_err("there is no room");
-    assert_eq!(failure.code, ErrorCode::Filter);
-    assert_eq!(failure.message, filters::HISTORY_FULL.as_str());
+    assert_eq!(failure.code(), ErrorCode::Filter);
+    assert_eq!(failure.message(), filters::HISTORY_FULL.as_str());
     let before = [("3", true), ("2", true), ("1", true), ("0", true)];
     assert_eq!(beginnings(&store.prefs().history), before);
     assert_eq!(beginnings(&open(folder.path()).prefs().history), before);
@@ -531,7 +531,7 @@ fn open_blocked(config: &Path) -> Store {
 fn use_filter_unstored(store: &Store, text: &str) {
     let failure = store.set(PrefsSet::HistoryUse(text.to_owned()));
     assert_eq!(
-        failure.map_err(|failure| failure.code),
+        failure.map_err(|failure| failure.code()),
         Err(ErrorCode::Internal)
     );
 }
@@ -648,7 +648,7 @@ fn a_folder_that_cannot_be_written() {
     let failure = store
         .set(PrefsSet::Wrap(true))
         .expect_err("nothing can be stored");
-    assert_eq!(failure.code, ErrorCode::Internal);
+    assert_eq!(failure.code(), ErrorCode::Internal);
     assert!(store.prefs().wrap);
 }
 
@@ -868,8 +868,8 @@ fn the_history_of_queries_has_its_limits() {
     assert_eq!(before.queries.len(), 8);
     let refusal = store.set(PrefsSet::QueryUse("a".to_owned()));
     let refusal = refusal.expect_err("there is no room");
-    assert_eq!(refusal.code, ErrorCode::Query);
-    assert_eq!(refusal.message, queries::HISTORY_FULL.as_str());
+    assert_eq!(refusal.code(), ErrorCode::Query);
+    assert_eq!(refusal.message(), queries::HISTORY_FULL.as_str());
     assert!(store.prefs() == before);
     assert!(open(folder.path()).prefs() == before);
     // One of them needs no more room, and the filters have their own.
@@ -886,8 +886,8 @@ fn a_query_that_is_too_long_is_refused() {
     use_query(&store, &longest);
     let too_long = store.set(PrefsSet::QueryUse(format!("{longest}x")));
     let failure = too_long.expect_err("it is too long");
-    assert_eq!(failure.code, ErrorCode::Query);
-    assert_eq!(failure.message, queries::TOO_LONG.as_str());
+    assert_eq!(failure.code(), ErrorCode::Query);
+    assert_eq!(failure.message(), queries::TOO_LONG.as_str());
     assert!(queries(folder.path(), &store) == [(longest, false)]);
 }
 

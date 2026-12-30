@@ -265,7 +265,7 @@ impl Files {
         let work = || self.save_noted(id, goal, noted, &told, &mut answer, cancel);
         let ended = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(internal()));
         if let Err(failure) = ended {
-            tracing::debug!("A file was not saved: {:?}", failure.code);
+            tracing::debug!("A file was not saved: {:?}", failure.code());
             // First, so that the tab that asked hears the reason.
             if let Some(answer) = answer.take() {
                 answer(Err(&failure));
@@ -528,7 +528,7 @@ impl Files {
         grown: u64,
         failure: Failure,
     ) -> Failure {
-        match failure.code {
+        match failure.code() {
             ErrorCode::Changed => {
                 self.look_now(file);
                 if let Goal::InPlace { force } = goal

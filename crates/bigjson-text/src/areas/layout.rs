@@ -53,9 +53,6 @@ pub static DROP_TO_OPEN: Text = Text::fixed("Drop to open");
 /// title: Fields
 pub static FIELDS: Text = Text::fixed("Fields");
 
-/// title: Files
-pub static FILES: Text = Text::fixed("Files");
-
 /// reader: Filter
 pub static FILTER: Text = Text::fixed("Filter");
 

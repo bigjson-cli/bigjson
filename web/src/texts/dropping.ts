@@ -19,8 +19,8 @@ export const copying: Text = /* @__PURE__ */ made(`Copying…`);
 /** action: Done */
 export const done: Text = /* @__PURE__ */ made(`Done`);
 
-/** status: Found:  */
-export const found: Text = /* @__PURE__ */ made(`Found: `);
+/** status: Found: {path} */
+export const found = (path: string): Text => made(`Found: ${path}`);
 
 /** reader: Full path */
 export const fullPath: Text = /* @__PURE__ */ made(`Full path`);
@@ -40,17 +40,11 @@ export const notThisFile: Text = /* @__PURE__ */ made(`Not this file`);
 /** action: Open a copy (needs {size:bytes} free) */
 export const openCopy = (size: number): Text => made(`Open a copy (needs ${formatBytes(size)} free)`);
 
-/** action: Open */
-export const openFile: Text = /* @__PURE__ */ made(`Open`);
-
 /** title: Opening the dropped file */
 export const openingDroppedFile: Text = /* @__PURE__ */ made(`Opening the dropped file`);
 
 /** title: Opening {count:number} dropped files */
 export const openingDroppedFiles = (count: number): Text => made(`Opening ${formatCount(count)} dropped files`);
-
-/** status: Opening {path}… */
-export const openingPath = (path: string): Text => made(`Opening ${path}…`);
 
 /** placeholder: Paste its full path */
 export const pathPlaceholder: Text = /* @__PURE__ */ made(`Paste its full path`);

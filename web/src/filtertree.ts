@@ -2,8 +2,7 @@
 // and one value (design of the popup, section 5). It edits the draft. What a text means, only the
 // server knows: the rules for the words of a box stand in `filtervalue.ts`.
 import { cut } from './completion.ts';
-import { icon } from './dom.ts';
-import { h, say, sayAs } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
 import type { FilterDraft } from './filterdraft.ts';
 import { type Code, hasRight, isOfList, type Level, type Row, writtenOf } from './filtertext.ts';
 import { rightOf, shownRight, switchOf, typesOf } from './filtervalue.ts';

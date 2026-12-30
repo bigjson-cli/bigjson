@@ -143,8 +143,8 @@ fn a_session_is_open_once() {
         (&sessions, SessionState::Open),
     ] {
         let failure = sessions.open(&made).err().expect("it is open");
-        assert_eq!(failure.code, ErrorCode::SessionBusy);
-        assert_eq!(failure.message, sessions::open_elsewhere("a b").as_str());
+        assert_eq!(failure.code(), ErrorCode::SessionBusy);
+        assert_eq!(failure.message(), sessions::open_elsewhere("a b").as_str());
         assert_eq!(listed(sessions, &made), state);
     }
     // What the other one may not do with it.

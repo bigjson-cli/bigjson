@@ -366,7 +366,7 @@ describe('the fields say what is wrong', () => {
     of.type('path', 'n');
     of.type('value', 'pro');
     await settled();
-    expect([of.problem(), of.add().disabled]).toEqual([bulkEdit.notJsonValue, true]);
+    expect([of.problem(), of.add().disabled]).toEqual([exportTexts.notJson, true]);
     expect(of.previews().at(-1)).toEqual({ op: 'delete' });
   });
 
@@ -401,7 +401,7 @@ it('an error is tied to the field that it is about', async () => {
   expect(marked()).toEqual([none, none]);
   of.type('path', 'n');
   of.type('value', 'x');
-  expect(of.one('#bulk-problem').textContent).toBe(bulkEdit.notJsonValue);
+  expect(of.one('#bulk-problem').textContent).toBe(exportTexts.notJson);
   expect(marked()).toEqual([none, wrong]);
   of.type('value', '1');
   of.type('path', 'a..b');
@@ -947,7 +947,7 @@ it('a message that stays is not written again', async () => {
   of.type('value', 'x');
   const node = of.one('.dialog-error').firstChild;
   of.type('value', 'xy');
-  expect(of.problem()).toBe(bulkEdit.notJsonValue);
+  expect(of.problem()).toBe(exportTexts.notJson);
   expect(of.one('.dialog-error').firstChild).toBe(node);
 });
 
@@ -1043,7 +1043,7 @@ it('a new record is called so above its preview', async () => {
     (one) => one.querySelector('span')?.textContent ?? null,
   );
   // A record with no number that is not new has no title.
-  expect(titles).toEqual([bulkEdit.sampleNew, null]);
+  expect(titles).toEqual([pending.newRecord, null]);
 });
 
 it('a new name is taken letter by letter', async () => {

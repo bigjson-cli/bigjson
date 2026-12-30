@@ -2,12 +2,11 @@
 // while there is something to say, the line of the breadcrumb and the line with the filter.
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
-import { $, icon } from './dom.ts';
-import { h, openMenu, say, sayAs, toast } from './doors.ts';
+import { $, h, icon, say, sayAs } from './dom.ts';
 import type { Place, Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
-import { closePopover, togglePopover } from './layers.ts';
+import { closePopover, openMenu, toast, togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';

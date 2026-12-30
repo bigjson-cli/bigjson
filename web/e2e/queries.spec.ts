@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as queries from '../src/texts/queries.ts';
 import {
@@ -38,8 +39,7 @@ const below = (page: Page): Locator => dialog(page).locator('.preview-status');
 const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: exportTexts.formatLabel });
 const button = (page: Page, name: string): Locator => dialog(page).getByRole('button', { name, exact: true });
 const completions = (page: Page): Locator => dialog(page).getByRole('listbox').getByRole('option');
-const told = (page: Page): Locator =>
-  page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
+const told = (page: Page): Locator => page.getByText(new RegExp(`^${exporting.wrote(0).split('0')[0]}\\d`));
 
 async function openExport(page: Page): Promise<void> {
   await pressExport(page);
@@ -91,7 +91,7 @@ test('writes a query with completion', async ({ page, run }, testInfo) => {
   await page.keyboard.press('ControlOrMeta+Enter');
   const broken = 2_000 - events.length;
   await expect(told(page)).toContainText(
-    exportTexts.exported(events.length) + exportTexts.exportedTo(path) + exportTexts.exportedBroken(broken),
+    exporting.wrote(events.length) + exportTexts.exportedTo(path) + exportTexts.exportedBroken(broken),
   );
   expect(linesOf(path)).toEqual(outputs);
 });
@@ -120,7 +120,7 @@ test('exports a table for a spreadsheet', async ({ page, run }, testInfo) => {
   const path = testInfo.outputPath('errors.csv');
   await writeTo(page, path);
   await button(page, exportTexts.doExport).click();
-  await expect(told(page)).toContainText(exportTexts.exported(found) + exportTexts.exportedTo(path));
+  await expect(told(page)).toContainText(exporting.wrote(found) + exportTexts.exportedTo(path));
   const bytes = readFileSync(path);
   expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   const rows = bytes.subarray(3).toString().split('\r\n');

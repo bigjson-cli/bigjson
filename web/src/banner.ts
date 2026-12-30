@@ -1,17 +1,18 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
-import type { ClientState } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, say } from './doors.ts';
+import { type ClientState, messageOf } from './client.ts';
+import { $, h, icon, say } from './dom.ts';
 import type { FileTab } from './files.ts';
+import { openDialog } from './layers.ts';
 import type { FileId, MendHow, MissingFile } from './protocol/index.ts';
 import { reloadFile, shownName } from './saveas.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as pending from './texts/pending.ts';
+import * as terminal from './texts/terminal.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx @bigjson/cli'; // not a text: a command, the same in every language
@@ -166,7 +167,7 @@ function mountLateBanner(session: Session): void {
 function mountSinceBanner(session: Session): void {
   const close = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': banners.close, title: banners.close, onclick: hide },
+    { type: 'button', 'aria-label': common.close, title: common.close, onclick: hide },
     icon('close'),
   );
   const text = h('span', {}, banners.sinceSession);
@@ -255,7 +256,7 @@ function mountHeldBanner(session: Session): void {
     openDialog({
       title: banners.notOpenedTitle,
       body: h('ul.paths', {}, ...paths().map((path) => h('li', {}, data(path)))),
-      actions: [{ label: banners.close, primary: true }],
+      actions: [{ label: common.close, primary: true }],
     });
   }
 
@@ -264,7 +265,7 @@ function mountHeldBanner(session: Session): void {
     try {
       await mendOnce(session, paths(), 'open');
     } catch (error) {
-      session.tell((error as Error).message);
+      session.tell(messageOf(error));
     }
     openAll.disabled = false;
   }
@@ -350,7 +351,7 @@ function mountConnectionBanner(session: Session): void {
     else if (state === 'stopped') {
       const command = startCommand(session);
       banner.replaceChildren(
-        h('strong', {}, banners.stopped),
+        h('strong', {}, terminal.serverStopped),
         command === null
           ? h('span', {}, banners.startWithSession)
           : h('span', {}, banners.startAgain, h('code', {}, data(command))),
@@ -393,7 +394,7 @@ function reasonText(session: Session, reason: 'empty' | 'failed'): Text | '' {
   if (!place) return '';
   if (reason === 'failed') {
     // A fault of the page is not told to the user.
-    return place.failed && place.failed.code !== 'bad_request' ? told(place.failed.message) : '';
+    return place.failed && place.failed.code !== 'bad_request' ? place.failed.message : '';
   }
   if (place.windows?.view.kind === 'object') return banners.objectEmpty;
   return place.path.length === 0 ? banners.fileEmpty : banners.listEmpty;
