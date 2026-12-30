@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bigjson_core::limits::TESTED_ALONE_ABOVE_BYTES;
+use bigjson_core::path::FieldPath;
+use bigjson_core::profile::SeenType;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
@@ -14,6 +16,7 @@ use crate::folders::Folders;
 use crate::protocol::ErrorCode;
 use crate::server::testing::{Gate, Hooks, runtime};
 use crate::server::work::Work;
+use crate::session::tab::Stops;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -359,5 +362,163 @@ fn one_that_was_begun_before_is_not_enough() {
             asked.expect("a profile");
         }
         assert_eq!(place.attempts(), 2);
+    });
+}
+
+/// Files with thousands of long names: eight choices of them would take more than a gigabyte.
+#[test]
+fn the_kept_ones_take_little_memory() {
+    run_test(async {
+        let field = |number: usize| Field {
+            path: FieldPath(vec![FieldStep::Key(format!(
+                "{number}{}",
+                "x".repeat(3_900)
+            ))]),
+            presence: 1.0,
+            types: vec![(SeenType::Null, 1.0)],
+            values: Vec::new(),
+            numbers: None,
+            format: None,
+        };
+        // 5 MB in the profile, and as much in the answer.
+        let long = Profile {
+            fields: (0..1_300).map(field).collect(),
+            ..Profile::default()
+        };
+        let hooks = Hooks {
+            profile: Some(Arc::new(move |_, _| Ok(long.clone()))),
+            ..Hooks::default()
+        };
+        let numbers: Vec<_> = (0..=KEPT_MAX).map(|at| at.to_string()).collect();
+        let numbers: Vec<_> = numbers.iter().map(|number| &**number).collect();
+        let (place, ids) = Place::with(hooks, &numbers);
+        for &id in &ids[1..] {
+            place.ask(&[ids[0], id]).await.expect("a profile");
+        }
+        let one = place
+            .ask(&[ids[0], ids[KEPT_MAX]])
+            .await
+            .expect("it is kept");
+        assert!((10_100_000..11_500_000).contains(&one.bytes), "{}", one.bytes);
+        let kept = lock(&place.files.shared.common.state).kept.len();
+        assert_eq!(kept, KEPT_MAX_BYTES / one.bytes);
+        assert!(kept < KEPT_MAX);
+
+        // One that is larger than all may be stays alone.
+        let huge = Common {
+            ids: Vec::new(),
+            members: Vec::new(),
+            left_out: Vec::new(),
+            profile: Arc::clone(&one.profile),
+            answer: Arc::clone(&one.answer),
+            is_small: false,
+            bytes: KEPT_MAX_BYTES + 1,
+        };
+        let mut state = lock(&place.files.shared.common.state);
+        state.keep(Arc::new(huge));
+        assert_eq!(state.kept.len(), 1);
+        assert!(state.kept[0].ids.is_empty());
+    });
+}
+
+/// It is closed before its index is there. That is no failure, or each new request would try to
+/// read it again.
+#[test]
+fn a_file_that_goes_before_its_index_has_not_failed() {
+    run_test(async {
+        let gate = Gate::new();
+        let _opened = OpenAtEnd(gate.clone());
+        let hooks = Hooks {
+            index_gate: Some(gate.clone()),
+            ..Hooks::default()
+        };
+        let (place, ids) = Place::with(hooks, &["a", "b"]);
+        // The first one is waited for before the second one.
+        let order = [ids[1], ids[0]];
+        let mut asked = Box::pin(place.files.common(&order));
+        assert!((&mut asked).now_or_never().is_none());
+        until("the way to the index", || gate.waiting() > 0).await;
+        // Long enough for the request to wait: nothing tells of that.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        place.files.close(ids[1]).expect("it closes");
+        gate.open();
+        let common = timeout(PATIENCE, asked).await.expect("in time");
+        let common = common.expect("a profile");
+        assert_eq!(
+            (names(&common), &common.left_out[..]),
+            (vec!["a".to_owned()], &[][..])
+        );
+    });
+}
+
+/// Another tab has got a better one while this one waited for its turn to answer.
+#[test]
+fn the_newest_one_is_the_answer() {
+    run_test(async {
+        let (place, ids) = Place::with(Hooks::default(), &["a", "b"]);
+        let old = place.ask(&ids).await.expect("a profile");
+        let telling = Arc::clone(&place.files.shared.common.telling);
+        let told = telling.lock_owned().await;
+        let tab = place.files.hub().add_tab().expect("it runs");
+        let call = tab.begin(1, Stops::AtOnce).expect("there is room");
+        let mut answered = Box::pin(place.files.answer_common(&tab, &call, &ids));
+        // It has the old one, and waits.
+        assert!((&mut answered).now_or_never().is_none());
+        let mut answer = ProfileGetAnswer::clone(&old.answer);
+        answer.sampled = 77;
+        let newer = Common {
+            ids: ids.clone(),
+            members: Vec::new(),
+            left_out: Vec::new(),
+            profile: Arc::clone(&old.profile),
+            answer: Arc::new(answer),
+            is_small: false,
+            bytes: 0,
+        };
+        lock(&place.files.shared.common.state).keep(Arc::new(newer));
+        drop(told);
+        timeout(PATIENCE, answered)
+            .await
+            .expect("in time")
+            .expect("an answer");
+        let text = timeout(PATIENCE, tab.next()).await.expect("in time");
+        let message: serde_json::Value =
+            serde_json::from_str(&text.expect("the tab is open")).expect("JSON");
+        assert_eq!(
+            (&message["re"], &message["sampled"]),
+            (&1.into(), &77.into())
+        );
+    });
+}
+
+/// Somebody asks just when the last one has gone. The sample goes on for them.
+#[test]
+fn who_comes_at_the_last_moment_gets_an_answer() {
+    run_test(async {
+        let (place, ids) = Place::with(Hooks::default(), &["a", "b"]);
+        let (sender, first) = watch::channel(None);
+        let news = Arc::new(sender);
+        let late = {
+            let mut state = lock(&place.files.shared.common.state);
+            state.running.push(Running {
+                ids: ids.clone(),
+                news: Arc::clone(&news),
+            });
+            drop(first);
+            place.files.shared.runtime.spawn(run(
+                place.files.clone(),
+                ids.clone(),
+                Arc::clone(&news),
+            ));
+            // By then it has seen that nobody waits, and stands before this lock. If it has not,
+            // this test proves nothing, and passes.
+            std::thread::sleep(Duration::from_millis(100));
+            news.subscribe()
+        };
+        let mut late = late;
+        let taken = timeout(PATIENCE, late.wait_for(Option::is_some)).await;
+        let taken = taken.expect("in time").expect("it goes on").clone();
+        let common = taken.expect("a result").expect("a profile");
+        assert_eq!(names(&common), ["a", "b"]);
     });
 }
