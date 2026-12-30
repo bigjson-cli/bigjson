@@ -256,7 +256,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     const { place } = session;
     const refused = place?.refused ?? null;
     if (!place || !refused) return;
-    const isTold = refused === toldOf || popup.isOpen;
+    const isTold = refused === toldOf;
     toldOf = refused;
     if (popup.isOpen) return;
     const { draft: text, filterDraft: draft } = place;

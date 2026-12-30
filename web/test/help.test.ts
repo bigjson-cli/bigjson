@@ -11,7 +11,7 @@ import { closePages, openPage, press } from './panels-page.ts';
 const { save, undo, redo } = vi.hoisted(() => ({ save: vi.fn(), undo: vi.fn(), redo: vi.fn() }));
 vi.mock('../src/pending.ts', () => ({ mountPending: () => ({ save, undo, redo }) }));
 
-const [, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
+const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
 afterEach(closePages);
 afterEach(() => {
@@ -161,6 +161,35 @@ it('global keys', async () => {
   for (const name of ['g', 'Backspace']) expect(key(name)).toBe(false);
   expect(key('o', { ctrlKey: true })).toBe(false);
   expect([goTo(), browser(), up.mock.calls.length]).toEqual([null, null, 0]);
+});
+
+it('the keys of the search and the filter', async () => {
+  const { session } = await openPage({ samples: [events] });
+  const press = (name: string) =>
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  const field = $('search') as HTMLInputElement;
+  const popup = () => document.querySelector('.filter-popup');
+  field.value = 'abc';
+  field.setSelectionRange(1, 1);
+  press('/');
+  expect(document.activeElement).toBe(field);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 3]);
+  field.blur();
+  for (const name of ['f', 'F']) {
+    press(name);
+    expect(popup()).not.toBeNull();
+    $('filter-button').click();
+    expect(popup()).toBeNull();
+  }
+
+  // Without a file there is nothing to look in.
+  await session.close(session.files[0] as (typeof session.files)[number]);
+  expect(session.active).toBeNull();
+  (document.activeElement as HTMLElement | null)?.blur();
+  // The browser keeps both keys.
+  expect([press('/'), press('f')]).toEqual([true, true]);
+  expect(document.activeElement).not.toBe(field);
+  expect(popup()).toBeNull();
 });
 
 it('the keys of sessions and indexes', async () => {

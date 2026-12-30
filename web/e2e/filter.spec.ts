@@ -4,6 +4,7 @@
 import { appendFileSync, copyFileSync, existsSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
@@ -12,6 +13,7 @@ import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import {
   answered,
   applied,
@@ -22,13 +24,16 @@ import {
   hasMarks,
   matches,
   numbers,
+  openBulkChange,
   openCode,
+  openExport,
   openPage,
   record,
   rows,
   screen,
   search,
   test,
+  toggleLook,
   topNumber,
   zoomIntoOrders,
 } from './page.ts';
@@ -122,6 +127,101 @@ test('searches in any letter case, beside the filter', async ({ page, run }) => 
   await expect.poll(() => matches(page)).toBe(lines(path).filter((line) => levelOf(line) === 'info').length);
   await page.locator('#filter-remove').click();
   await expect(count(page)).toBeHidden();
+});
+
+test('every old control has a new place', async ({ page, run }) => {
+  test.setTimeout(90_000);
+  const [events, document] = [twoThousand(), orders()];
+  await openPage(page, await run({ files: [events] }));
+  const popup = page.getByRole('dialog', { name: layout.filter });
+  const list = (name: string) => popup.getByRole('tab', { name, exact: true }).click();
+  const press = (key: string) => page.keyboard.press(key);
+
+  await test.step('the filter input, its suggestions, history, syntax, errors, and clear', async () => {
+    await press('f');
+    await list(filterPopup.suggested);
+    await popup.locator('.lists .use').first().click();
+    await list(filterPopup.syntax);
+    await expect(popup.locator('.lists code').first()).toBeVisible();
+    await popup.getByRole('button', { name: filterPopup.clear, exact: true }).click();
+    await popup.getByRole('tab', { name: filterPopup.code }).click();
+    await page.keyboard.type('level ==');
+    await expect(popup.getByRole('button', { name: filterPopup.apply })).toBeDisabled();
+    await page.keyboard.type(' "error"');
+    await expect(popup).toContainText(filterPopup.notAppliedYet);
+    await press('ControlOrMeta+Enter');
+    await expect(applied(page)).toHaveText('level == "error"');
+    await press('f');
+    await list(filterPopup.recent);
+    await expect(popup.locator('.lists .use')).toContainText(['level == "error"']);
+    await press('Escape');
+    await expect(popup).toHaveCount(0);
+  });
+
+  await test.step('the summary, the export, and the four changes', async () => {
+    const found = await matches(page);
+    await expect(page.locator('#search-count')).toContainText(`${found} match`);
+    const box = page.getByRole('dialog');
+    await openExport(page);
+    await expect(box).toBeVisible();
+    await press('Escape');
+    for (const name of [
+      bulkEdit.setField,
+      bulkEdit.removeField,
+      bulkEdit.renameField,
+      bulkEdit.deleteMatches,
+    ]) {
+      await openBulkChange(page, name);
+      await expect(box).toBeVisible();
+      await press('Escape');
+      await expect(box).toHaveCount(0);
+    }
+    await page.locator('#filter-remove').click();
+    await expect(applied(page)).toBeHidden();
+  });
+
+  await test.step('the levels, collapse all, the colors, and long lines', async () => {
+    const view = page.locator('#viewport');
+    // A record that is open has its members on rows of their own.
+    const first = record(page, '1');
+    await view.focus();
+    await press('Home');
+    await expect(first).toContainText('"level"');
+    await page.locator('#view-menu').click();
+    await page.getByRole('menuitemradio', { name: '2' }).click();
+    await expect(first).not.toContainText('"level"');
+    await page.getByRole('menuitem', { name: viewBar.collapseAll }).click();
+    await expect(first).toContainText('"level"');
+    await press('Escape');
+    await toggleLook(page, layout.colours);
+    await expect(view).toHaveClass(/plain/);
+    await toggleLook(page);
+    await expect(view).toHaveClass(/wrap/);
+  });
+
+  await test.step('the keys', async () => {
+    const field = page.locator('#search');
+    await press('/');
+    await expect(field).toBeFocused();
+    await page.keyboard.type('checkout');
+    await press('Enter');
+    await expect(page.locator('#viewport')).toBeFocused();
+    expect(await matches(page)).toBeGreaterThan(0);
+    await press('/');
+    await press('Escape');
+    await expect(field).toHaveValue('');
+    await press('Escape');
+    await expect(page.locator('#viewport')).toBeFocused();
+  });
+
+  await test.step('the lists of a document, and the way back', async () => {
+    await openPage(page, await run({ files: [document] }));
+    await page.locator('#zoom-into').click();
+    await page.getByRole('menuitem', { name: /^orders/ }).click();
+    await expect(page.locator('#crumbs button')).toHaveCount(2);
+    await page.locator('#crumbs button').first().click();
+    await expect(page.locator('#zoom-into')).toBeVisible();
+  });
 });
 
 test('with nothing on, the records stand right below the bar', async ({ page, run }) => {
