@@ -1889,6 +1889,17 @@ fn threads() -> usize {
     names.filter(|name| name.trim() == "edits").count()
 }
 
+/// All of them have ended. A thread that was joined stands in the list for a moment longer: the
+/// system takes it out only after it has told the one who waits.
+#[cfg(target_os = "linux")]
+fn no_threads_are_left() {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while threads() > 0 {
+        assert!(std::time::Instant::now() < until, "{} are left", threads());
+        std::thread::yield_now();
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn edits_can_be_stopped() {
@@ -1920,7 +1931,7 @@ fn edits_can_be_stopped() {
         );
         // They wait for room now, and all of them end with it.
         drop(edits);
-        assert_eq!(threads(), 0);
+        no_threads_are_left();
     }
     // One that nobody ever asked has started nothing.
     drop(overlay.edits(NonZeroUsize::new(4).expect("some")));
