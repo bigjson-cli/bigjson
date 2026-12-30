@@ -100,7 +100,9 @@ export function arrowKeys(container: HTMLElement, selector = 'button:not(:disabl
   container.addEventListener('keydown', (event) => {
     const items = [...container.querySelectorAll<HTMLElement>(selector)];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+    // Until one of them has the focus, `↑` goes to the last.
+    const up = Math.max(at, 0) - 1;
+    const to = { ArrowDown: at + 1, ArrowUp: up, Home: 0, End: items.length - 1 }[event.key];
     if (to === undefined || items.length === 0) return;
     event.preventDefault();
     items[(to + items.length) % items.length]?.focus();

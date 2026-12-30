@@ -277,6 +277,8 @@ test('every shortcut', async ({ page, run }) => {
     await expect(card).toBeVisible();
     await press('ArrowRight');
     await expect(card).toBeFocused();
+    await press('ArrowUp');
+    await expect(card.getByRole('button').last()).toBeFocused();
     await press('ArrowLeft');
     await expect(field).toBeFocused();
     await expect(card).toHaveCount(0);
