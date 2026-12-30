@@ -247,8 +247,9 @@ fn a_spent_budget_offers_nothing_wrong() {
     });
 }
 
-/// Steps that make objects of the one before, with names that hide each other.
-fn chain(numbers: &[usize]) -> String {
+/// Steps that make objects of the one before, with names that hide each other: `most` of them
+/// at most, and one at least.
+fn chain(numbers: &[usize], most: usize) -> String {
     const PARTS: [&str; 16] = [
         "...x",
         "...x.u",
@@ -290,17 +291,53 @@ fn chain(numbers: &[usize]) -> String {
         text = "$.map(r=>r.l".to_owned();
     }
     let end = next(ENDS.len());
-    for _ in 0..=next(6) {
+    for _ in 0..(next(6) + 1).min(most) {
         let parts: Vec<_> = (0..=next(4)).map(|_| PARTS[next(PARTS.len())]).collect();
         text += &format!(".map(x=>({{{}}}))", parts.join(","));
     }
     text + ".map(x=>" + ENDS[end]
 }
 
+/// Whether each offer with little budget is one of those with all of it, with the same detail.
+/// Gives the number of all.
+///
+/// A list that is as long as it may be can lack some of them, and any profile has chains with
+/// so many. Such a chain loses its last steps until the list is whole.
+fn compare_offers(
+    numbers: &[usize],
+    limits: (usize, usize, usize),
+) -> Result<usize, TestCaseError> {
+    let profile = fields_with_one_name();
+    let offers = |text: &str| {
+        analyze(text, text.len(), ContainerKind::List, false, Some(&profile)).completions
+    };
+    let (mut text, mut few, mut all) = (String::new(), Vec::new(), Vec::new());
+    with_a_stack(|| {
+        for most in (1..=6).rev() {
+            text = chain(numbers, most);
+            all = offers(&text);
+            if all.len() < 100 {
+                break;
+            }
+        }
+        few = work::with_limits(limits, || offers(&text));
+    });
+    prop_assert!(all.len() < 100, "none is left out for its place: {}", text);
+    for offer in few {
+        prop_assert!(
+            all.contains(&offer),
+            "{}: {:?} is not in {:?}",
+            text,
+            offer,
+            all
+        );
+    }
+    Ok(all.len())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(3_000))]
 
-    /// Each offer with little budget is one of those with all of it, with the same detail.
     #[test]
     fn fewer_offers_are_no_other_ones(
         numbers in prop::collection::vec(0_usize..10_000, 0..32),
@@ -308,19 +345,33 @@ proptest! {
         letters in prop_oneof![0_usize..200, Just(usize::MAX)],
         depth in prop_oneof![0_usize..12, Just(200)],
     ) {
-        let text = chain(&numbers);
-        let profile = fields_with_one_name();
-        let offers = || {
-            analyze(&text, text.len(), ContainerKind::List, false, Some(&profile)).completions
-        };
-        let (mut few, mut all) = (Vec::new(), Vec::new());
-        with_a_stack(|| {
-            few = work::with_limits((steps, letters, depth), offers);
-            all = offers();
-        });
-        prop_assert!(all.len() < 100, "none is left out for its place");
-        for offer in few {
-            prop_assert!(all.contains(&offer), "{}: {:?} is not in {:?}", text, offer, all);
+        compare_offers(&numbers, (steps, letters, depth))?;
+    }
+}
+
+/// A chain whose list is full. A run of the test above found it.
+#[test]
+fn a_chain_with_too_many_offers_is_shortened() {
+    let numbers = [
+        0, 1693, 184, 474, 0, 0, 0, 887, 0, 0, 0, 4003, 5594, 7092, 4984, 9451, 3245, 12, 644,
+        1491, 0, 2059, 3736, 1531,
+    ];
+    let profile = fields_with_one_name();
+    let text = chain(&numbers, 6);
+    with_a_stack(|| {
+        let whole = analyze(
+            &text,
+            text.len(),
+            ContainerKind::List,
+            false,
+            Some(&profile),
+        );
+        assert_eq!(whole.completions.len(), 100);
+    });
+    for steps in [0, 1, 10, 50, 100, 200, 399] {
+        for limits in [(steps, 0, 0), (steps, usize::MAX, 200), (steps, 100, 5)] {
+            let all = compare_offers(&numbers, limits).unwrap_or_else(|error| panic!("{error}"));
+            assert!(all > 5, "enough is left to compare: {all}");
         }
     }
 }

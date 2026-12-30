@@ -217,6 +217,14 @@ class Rows implements Source {
     return typeof next === 'string' ? next : next.id;
   }
 
+  failure(dir: Direction): Text | null {
+    return this.windows.failure(dir)?.message ?? null;
+  }
+
+  retry(): void {
+    this.windows.retry();
+  }
+
   /** The bytes of the container, or of the file from its start on while its end is not known. */
   get length(): number {
     const { start, end } = this.windows.view;

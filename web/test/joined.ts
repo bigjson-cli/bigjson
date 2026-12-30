@@ -39,6 +39,8 @@ export class World {
   }
 }
 
+export const BROKEN = data('The disk is broken.');
+
 /** So many records come with one answer. */
 const WINDOW = 3;
 
@@ -55,7 +57,8 @@ export class FakeSource implements Source {
   /** It is known that nothing stands above, or below. */
   ended: Record<Direction, boolean> = { 1: false, [-1]: false };
   #fetching: Record<Direction, boolean> = { 1: false, [-1]: false };
-  #blocked = false;
+  /** Which windows beside have failed. */
+  #blocked: Record<Direction, boolean> = { 1: false, [-1]: false };
   #search: FakeSearch | null = null;
   stopped = false;
   isPartly = false;
@@ -98,22 +101,28 @@ export class FakeSource implements Source {
     return 'pending';
   }
   #fetch(dir: Direction): void {
-    if (this.#fetching[dir] || this.#blocked || this.stopped) return;
+    if (this.#fetching[dir] || this.#blocked[dir] || this.stopped) return;
     this.#fetching[dir] = true;
     this.file.world.later(() => {
       if (this.file.source !== this || !this.#fetching[dir]) return;
       this.#fetching[dir] = false;
-      if (this.file.failsBeside > 0 || this.file.isUnreadable) {
+      const [first, end] = this.here;
+      if (this.file.failsBeside > 0 || this.file.isUnreadable || !this.file.canRead(first - 1, end, dir)) {
         this.file.failsBeside -= 1;
-        this.#blocked = true;
+        this.#blocked[dir] = true;
+        this.file.tell();
         return;
       }
-      const [first, end] = this.here;
       this.ended[dir] = dir === 1 ? end + WINDOW >= this.ids.length : first - WINDOW <= 0;
       this.here =
         dir === 1 ? [first, Math.min(this.ids.length, end + WINDOW)] : [Math.max(0, first - WINDOW), end];
       this.file.tell();
     });
+  }
+
+  failure = (dir: Direction): Text | null => (this.#blocked[dir] ? this.file.why : null);
+  retry(): void {
+    this.#blocked = { 1: false, [-1]: false };
   }
 
   fraction(id: RecordId, share: number): number {
@@ -124,7 +133,7 @@ export class FakeSource implements Source {
     this.seeks += 1;
     this.file.seeks += 1;
     this.stopped = false;
-    this.#blocked = false;
+    this.retry();
     if (this.ids.length === 0 && this.ended[1] && this.ended[-1]) {
       found(null);
       return;
@@ -134,7 +143,7 @@ export class FakeSource implements Source {
     this.file.world.later(() => {
       if (this.#search !== search || this.file.source !== this) return;
       this.#search = null;
-      if (this.file.isUnreadable) this.#blocked = true;
+      if (this.file.isUnreadable || !this.file.canLand(search)) this.#blocked = { 1: true, [-1]: true };
       else found(this.#land(search));
       this.file.tell();
     });
@@ -176,6 +185,17 @@ export class FakeSource implements Source {
     this.moves += 1;
     this.stopped = false;
   }
+  /** The records are other ones: what was here is read again. */
+  refresh(): void {
+    this.here = [0, 0];
+    this.ended = { 1: false, [-1]: false };
+    this.#fetching = { 1: false, [-1]: false };
+    this.retry();
+    const search = this.#search;
+    this.#search = null;
+    if (search) this.seek(search.from, search.dir, search.found);
+    this.file.tell();
+  }
   /** Records were added at the end. */
   grown(): void {
     this.ended[1] = false;
@@ -196,10 +216,15 @@ export class FakeFile implements Part {
   bytes: number;
   isEmpty = false;
   isCounting = false;
+  reading = '';
   source: FakeSource | null = null;
   failed: Text | null = null;
   /** Every window of it fails. */
   isUnreadable = false;
+  /** What is told of a window that fails. */
+  why: Text | null = BROKEN;
+  /** From this record on nothing can be read. */
+  brokenFrom = Number.POSITIVE_INFINITY;
   /** `view.open` is refused. */
   isRefused = false;
   /** So many windows beside the records that are here fail. */
@@ -216,6 +241,23 @@ export class FakeFile implements Part {
     this.key = key;
     this.bytes = bytes;
     this.ids = Array.from({ length: count }, (_, at) => `${at}`);
+  }
+  /** Whether the window above or below can be read. */
+  canRead(above: number, below: number, dir: Direction): boolean {
+    const last = dir === 1 ? Math.min(this.ids.length, below + WINDOW) - 1 : above;
+    return last < this.brokenFrom;
+  }
+  canLand({ from, dir }: FakeSearch): boolean {
+    const count = this.ids.length;
+    const at = 'fraction' in from ? Math.min(count - 1, Math.floor(from.fraction * count)) : 0;
+    return (dir === 1 ? Math.min(count, at + WINDOW) - 1 : at) < this.brokenFrom;
+  }
+  /** Its records are other ones, by an edit or because it was read again. */
+  become(count: number): void {
+    this.ids = Array.from({ length: count }, (_, at) => `${at}`);
+    this.reading += '.';
+    this.source?.refresh();
+    this.tell();
   }
   open(): void {
     if (this.#isOpening) return;
@@ -234,7 +276,8 @@ export class FakeFile implements Part {
   }
   get keys(): RowKey[] {
     if (this.isRefused) return [`${this.key}/`];
-    return this.isUnreadable ? [] : this.ids.map((id) => `${this.key}/${id}`);
+    if (this.isUnreadable) return [`${this.key}/unread`];
+    return this.ids.map((id) => `${this.key}/${id}`);
   }
 }
 
@@ -244,6 +287,8 @@ export interface List {
   joined: Joined;
   /** How often the host was called. */
   calls: () => number;
+  /** The rows that were to keep their place. */
+  held: RowKey[];
   /** Where a search has ended. `undefined`: it was not called. */
   find(from: WindowFrom, dir?: Direction): RowKey | null | undefined;
   /** The keys from one on. It throws when the list waits and nothing is on its way. */
@@ -256,12 +301,14 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
   const files = counts.map((count, at) => new FakeFile(world, `f${at}`, count));
   prepare(files);
   let calls = 0;
+  const held: RowKey[] = [];
   const joined = new Joined(files, {
-    changed: () => {
+    changed: (hold) => {
       calls += 1;
+      if (hold !== undefined) held.push(hold);
     },
     draw: () => {
-      throw new Error('not drawn');
+      throw new Error('for the host');
     },
   });
   for (const file of files) file.tell = () => joined.changed();
@@ -276,6 +323,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
   const walk: List['walk'] = (from, dir) => {
     const keys = [from];
     for (let at = from; ; ) {
+      joined.look(at, at, dir); // a screen of one row
       let next = joined.next(at, dir);
       while (next === 'pending') {
         if (!world.step()) throw new Error(`The list waits for ever behind ${at}.`);
@@ -286,7 +334,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
       at = next;
     }
   };
-  return { world, files, joined, calls: () => calls, find, walk };
+  return { world, files, joined, calls: () => calls, held, find, walk };
 }
 
 export const keysOf = (files: readonly FakeFile[]): RowKey[] => files.flatMap(({ keys }) => keys);

@@ -432,8 +432,9 @@ interface Waiting {
 }
 
 /**
- * The highlights of a filter without the one that the server gives for the search. It is a text in
- * lower case, and the search finds more: escapes, and another case of a few letters.
+ * The highlights of a filter without the one that the server gives for the search: the text as it
+ * was typed, with `ignoreCase`. The marks of such a text compare both sides in lower case, and the
+ * search finds more: escapes, and another case of a few letters.
  */
 function ofFilter({ highlights, search }: AppliedFilter): readonly Highlight[] {
   const [first, ...others] = highlights;

@@ -28,7 +28,7 @@ use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Stops, Tab};
 use super::{
     analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
-    switch, windows,
+    switch, tally, windows,
 };
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -121,10 +121,10 @@ impl Reader {
             changes::note_seen(&self.app.files, &self.tab, &call, file);
         }
         // In the order in which they came.
-        let number = if matches!(request, ClientRequest::SessionSave(_)) {
-            self.app.files.number_of_view()
-        } else {
-            0
+        let number = match request {
+            ClientRequest::SessionSave(_) => self.app.files.number_of_view(),
+            ClientRequest::TallyOpen(_) => self.tab.new_tally(),
+            _ => 0,
         };
         let mut before = None;
         let mut done = None;
@@ -189,7 +189,7 @@ pub(super) struct Context {
     pub app: Arc<App>,
     pub tab: Arc<Tab>,
     pub call: Arc<Call>,
-    /// Of a `session.save`: which one it is.
+    /// Of a `session.save` and a `tally.open`: which one it is.
     pub number: u64,
     /// The next request that has to wait for this one begins when it is dropped.
     turn: Arc<Mutex<Option<oneshot::Sender<()>>>>,
@@ -272,6 +272,8 @@ impl Context {
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
             ClientRequest::ViewHint(request) => self.hint(&request),
             ClientRequest::ViewClose(request) => self.close_view(&request).await,
+            ClientRequest::TallyOpen(request) => tally::open(self, request).await,
+            ClientRequest::TallyClose(request) => tally::close(self, request).await,
             ClientRequest::RecordGet(request) => records::answer(self, request).await,
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
@@ -307,11 +309,6 @@ impl Context {
             ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
             ClientRequest::Save(request) => save::save(self, request).await,
             ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
-            // No tally can be open yet.
-            ClientRequest::TallyClose(_) => {
-                self.answer(&Empty {});
-                Ok(())
-            }
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -660,12 +657,14 @@ impl Context {
         request: ProfileGet,
         charge: Option<OwnedSemaphorePermit>,
     ) -> Result<(), Failure> {
-        if !request.more.is_empty() {
-            return Err(not_yet());
+        let files = &self.app.files;
+        let (file, container) = (request.file, &request.container);
+        if let Some(ids) = analyze::several(files, file, container, &request.more)? {
+            drop(charge);
+            return files.answer_common(&self.tab, &self.call, &ids).await;
         }
         let (_file, track) = self.track(request.file, request.container).await?;
         drop(charge);
-        let files = &self.app.files;
         files.answer_profile(&self.tab, &self.call, &track);
         // It is taken only as long as somebody holds the container.
         self.call.ended().await;

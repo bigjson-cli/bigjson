@@ -519,7 +519,7 @@ describe.each([
     await session.setFilter('n >= 10');
     await until(() => numbers()[0] === '11', 'the filter');
     session.activate(file(DOCUMENT));
-    await until(() => Boolean(session.place?.anchor), 'the document');
+    await until(() => Boolean(session.place?.windows), 'the document');
     session.zoomTo(listA);
     await until(() => Boolean(session.place?.windows), 'the list');
     session.goTo({ number: 300 });
@@ -530,17 +530,17 @@ describe.each([
     await settle();
     expect(backend.requests('session.save').map(({ view }) => view)).toEqual([
       {
-        active: DOCUMENT,
+        ...{ active: DOCUMENT, chosen: [DOCUMENT], wanted: { filter: 'n >= 10' } },
         places: [
           {
-            ...{ file: NUMBERS, container: [], filter: 'n >= 10', fraction: expect.any(Number) },
+            ...{ file: NUMBERS, container: [], fraction: expect.any(Number) },
             anchor: { id: idIn(NUMBERS, 10), line: 0, px: 0 },
           },
           {
             ...{ file: DOCUMENT, container: listA, fraction: expect.any(Number) },
             anchor: { id: idIn(DOCUMENT, 299, true), line: 0, px: 0 },
           },
-          { file: DOCUMENT, container: [], anchor: expect.anything(), fraction: expect.any(Number) },
+          { file: DOCUMENT, container: [], filter: 'n >= 10', fraction: expect.any(Number) },
         ],
       },
     ]);

@@ -286,11 +286,11 @@ describe('a newer filter on its way is not thrown away', () => {
       session.activate(file(n));
       await until(() => Boolean(session.place?.windows), 'the other file');
     }
-    // Of the others only as many stay open as ever.
+    // It went along to them, and only as many stay open as ever.
     expect(session.files.map(({ place }) => place.windows !== null)).toEqual([
+      false,
+      false,
       true,
-      false,
-      false,
       true,
       true,
       true,
@@ -1607,20 +1607,24 @@ describe('a search', () => {
       const { session, file } = shown;
       const search = session.setSearch('red');
       session.activate(file(1));
-      expect(session.place).toMatchObject({ search: '', filter: null });
+      expect(session.place).toMatchObject({ search: 'red', filter: null });
       expect(await search).toBe(true);
-      expect(session.place).toMatchObject({ search: '', filter: null });
+      expect(session.place).toMatchObject({ search: 'red', filter: { search: 'red' } });
       session.activate(file(0));
       expect(session.place).toMatchObject({ search: 'red', filter: { search: 'red' } });
     });
 
-    it('but not the file', async () => {
+    it('also the file, but not the last one', async () => {
       const shown = await open({}, [numbered(20, 'other.jsonl')]);
       const { session, file } = shown;
       const search = session.setSearch('red');
       await session.close(file(0));
-      expect(await search).toBe(false);
-      expect(opened(shown)).not.toContainEqual(['red', '']);
+      expect(await search).toBe(true);
+      expect(session.place).toMatchObject({ search: 'red', filter: { search: 'red' } });
+      const blue = session.setSearch('blue');
+      await session.close(file(0));
+      expect(await blue).toBe(false);
+      expect(opened(shown)).not.toContainEqual(['blue', '']);
     });
   });
 });
@@ -1637,10 +1641,10 @@ describe('the draft of the popup', () => {
     return { ...shown, place, draft };
   };
 
-  it('begins with the applied filter, and is one for each list', async () => {
+  it('begins with the applied filter, and is one for all files and one for each list', async () => {
     const { session, place, draft, file, backend } = await drafted('n > 9', [
       numbered(20),
-      numbered(10, 'other.jsonl'),
+      { ...fileOf(['{"n": 10, "l": [1]}']), name: 'other.jsonl' },
     ]);
     expect(draft).toMatchObject({ text: 'n > 9', state: { is: 'right' } });
     expect(draft.tree?.nodes).toHaveLength(1);
@@ -1648,6 +1652,8 @@ describe('the draft of the popup', () => {
     expect(session.draftOf(place)).toBe(draft);
     expect(place.filterDraft).toBe(draft);
     session.activate(file(1));
+    expect(session.draftOf(session.place as Place)).toBe(draft);
+    session.zoomTo(['0', 'l']);
     const other = session.draftOf(session.place as Place);
     expect(other).not.toBe(draft);
     expect(other.state).toEqual({ is: 'empty' });
@@ -1728,11 +1734,11 @@ describe('the draft of the popup', () => {
   });
 
   it('an answer that was lost is asked for again', async () => {
-    const samples = [numbered(20), numbered(10, 'other.jsonl')];
-    const { session, backend, client, draft, file } = await drafted('n > 9', samples);
+    const samples = [{ ...fileOf(['{"n": 10, "l": [1]}']), name: 'list.jsonl' }];
+    const { session, backend, client, draft } = await drafted('n > 9', samples);
     backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
     const typed = draft.setText('n > 10');
-    session.activate(file(1));
+    session.zoomTo(['0', 'l']);
     void session.draftOf(session.place as Place).setText('n > 1'); // it ends the request before
     backend.release();
     await typed;
@@ -1741,7 +1747,7 @@ describe('the draft of the popup', () => {
     const asked = backend.count('analyze');
     await draft.setText('n > 12');
     expect(backend.count('analyze')).toBe(asked);
-    session.activate(file(0));
+    session.zoomTo([]);
     await until(() => draft.state.is === 'right', 'the answer');
 
     backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);

@@ -50,6 +50,10 @@ export interface Source {
   lines(id: RecordId): readonly Line[];
   draw(line: Line): HTMLElement;
   next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end';
+  /** While `next` is `pending`: why what is beyond could not be read. A list of several files goes on behind it. */
+  failure(dir: Direction): Text | null;
+  /** What has failed is asked for again when `next` needs it. */
+  retry(): void;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
   /** `found` gets `null` when there are no records. It is not called when the search fails or is replaced. */
@@ -470,10 +474,18 @@ export class Scroller {
     this.schedule();
   }
 
-  /** Records, texts or the state of a search have changed. */
-  changed(): void {
+  /**
+   * Records, texts or the state of a search have changed. `hold`: a row that keeps its place on the
+   * screen, when it is there: something has come above it.
+   */
+  changed(hold?: RecordId): void {
     const source = this.#source;
     if (!source) return;
+    const held = hold === undefined ? undefined : this.#layout.rows.find(({ id }) => id === hold);
+    if (held && this.#anchor && source.has(held.id)) {
+      this.#place(held.id, held.index, held.y);
+      this.#isHeld = true;
+    }
     if (!source.stopped) this.#again = null;
     if (this.#search && !source.seeking) {
       if (source.stopped) this.#again = this.#search.again;

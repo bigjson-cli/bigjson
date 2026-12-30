@@ -146,12 +146,12 @@ it('the button in the field empties it and leaves the caret there', async () => 
   expect(isShown('search-clear')).toBe(false);
 });
 
-it('each file has its own search', async () => {
+it('a search stays when another file is shown', async () => {
   const { session } = await openBar({ samples: [events, thousand()] });
   type('timed out');
   session.activate(session.files.find((file) => file !== session.active) as never);
   await viewOf(session);
-  expect(search().value).toBe('');
+  expect(search().value).toBe('timed out');
   session.activate(session.files.find((file) => file !== session.active) as never);
   await viewOf(session);
   expect(search().value).toBe('timed out');

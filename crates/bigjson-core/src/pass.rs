@@ -218,8 +218,9 @@ pub struct Verdict {
 /// - It calls `forget` when it closes a container. Nothing tells the passes that
 ///   the last [`Arc`] of a container is gone: its results would take memory until
 ///   the next chunk of any pass is done, a [`Filtered`] is opened or dropped, or
-///   [`kept_bytes`](Self::kept_bytes) is asked. These three drop all results that
-///   are of no use any more or too many, of every container.
+///   [`kept_bytes`](Self::kept_bytes) is asked. These three drop all results of
+///   containers that are gone, those of their own container that are of no use any
+///   more, and the oldest ones when all together take too much.
 /// - It limits how many exports run at once. Each [`InOrder`] always waits for
 ///   chunks, and all searches that wait take turns, chunk by chunk. So beside `n`
 ///   exports a new search gets about every `n + 1`th chunk: a window that needs 10
@@ -354,7 +355,8 @@ impl Passes {
         let (news, gone, shed) = {
             let mut state = self.state();
             let news = state.commit(&job, result);
-            (news, state.clean(self.max_bytes), state.take_shed())
+            let gone = state.clean(address_of(&job.container), self.max_bytes);
+            (news, gone, state.take_shed())
         };
         // This only saves time. This thread itself takes the next chunk, also one
         // that is to be tested again, and the others that wait for the number of a
@@ -447,7 +449,8 @@ impl Passes {
         };
         let mut state = self.state();
         let (pass, hold, spare) = state.open(container, name, test, rev, focus, news);
-        let gone = (state.clean(self.max_bytes), state.take_shed());
+        let gone = state.clean(address_of(container), self.max_bytes);
+        let gone = (gone, state.take_shed());
         drop(state);
         self.work.notify_all();
         drop((spare, gone));
@@ -491,7 +494,7 @@ impl Passes {
     pub fn kept_bytes(&self) -> u64 {
         let (gone, bytes) = {
             let mut state = self.state();
-            (state.clean(self.max_bytes), state.bytes())
+            (state.clean_all(self.max_bytes), state.bytes())
         };
         drop(gone);
         bytes
@@ -510,6 +513,10 @@ pub struct Question<'a> {
     pub rev: u64,
     /// The offset of the place on the screen.
     pub focus: u64,
+}
+
+fn address_of(container: &Arc<dyn Container>) -> usize {
+    state::address(Arc::as_ptr(container)).addr()
 }
 
 /// Calls each of them, and drops it. The lock is free.
@@ -604,6 +611,7 @@ impl Filtered {
             let places = pass.densities().flat_map(Density::places);
             Count {
                 matched: tally.matched + of_new(|new| new.matched),
+                matched_bytes: tally.matched_bytes,
                 // Until a change is looked at, these are the records from before it.
                 checked: match total {
                     Some(total) if !done => checked.min(total),
@@ -660,7 +668,8 @@ impl Filtered {
         };
         let mut state = self.passes.state();
         let (pass, hold, spare) = state.change(&self.container, (self.pass, self.hold), change);
-        let gone = (state.clean(self.passes.max_bytes), state.take_shed());
+        let gone = state.clean(address_of(&self.container), self.passes.max_bytes);
+        let gone = (gone, state.take_shed());
         drop(state);
         self.passes.work.notify_all();
         drop((spare, gone));
@@ -802,6 +811,10 @@ pub struct TestedChunk {
 pub struct Count {
     /// Records that match.
     pub matched: u64,
+    /// The bytes that they take in the file, each from its start to the start of the next one,
+    /// and the last one of a chunk to the end of its text. A changed record counts with its size
+    /// in the file, and a new one with nothing.
+    pub matched_bytes: u64,
     /// Records that were tested.
     pub checked: u64,
     /// The number of records of the container, as soon as it is known.
