@@ -1,21 +1,24 @@
 # bigjson: hand-off
 
-Written 2026-12-29 (UTC), in place of the one of 2026-12-27 (`git show 154c66e:docs/HANDOFF.md` has it). Repository `nullseal/bigjson`.
+Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 
 ## Where things stand
 
-**This commit is made to be released as `0.2.0`:** the viewer, the filter, sessions, field indexes, stages, and exports with queries. It offers no editing: `EDITING_OFFERED` in `crates/bigjson/src/server.rs` hides it until the program can save. Nothing is published yet. How to release: `docs/releasing.md`.
+**Phase 3 is complete: bigjson edits and saves files.** The first release, `0.2.0`, is made from this state, with editing (the owner, 2026-12-30: "let focus on phase 3, then we can make a release"). Nothing is published yet. How to release: `docs/releasing.md`.
 
 | Phase | State |
 |---|---|
 | 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
 | One filter syntax, in the filter bar and in queries | complete |
-| 3 Editing | On `main`: 16 of 22. Built on branches: f2, g1, q, p, g2. Then j |
+| 3 Editing | complete, 22 of 22. What is proven: "Acceptance" in its plan |
 | 4 Schema check | On `main`: s1. Built on branches: a1, b, a2. Then the rest of the map in plan 4 |
-| 5 Hardening | Part one, and the checks of the release (r). Part two comes after phases 3 and 4 |
-| Language | About 10 of 14. Next: l3c, round 3 (after f2), then l6a with l6d, l6b, l7 |
+| 5 Hardening | Part one, and the checks of the release (r). Part two comes after phase 4 |
+| Language | About 10 of 14. l3c, round 3, is built on a branch; then l6a with l6d, l6b, l7 |
+| The design in the source | complete: `design/`, held by `npm run design` in `web/` |
+| Filter popup, with Code and Tree | The design is approved (2026-12-30). To be built after the release: `2026-12-30-bigjson-filter-popup-design.md` |
 | Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
 | Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
+| Other data sources; import of CSV and other files | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, with the UI reference, the Conditions, Queries and Schema references and the style guide beside it.
 Plans, all in `docs/superpowers/plans/`:
@@ -27,22 +30,18 @@ Plans, all in `docs/superpowers/plans/`:
 
 ## What comes next
 
-1. **The release.** The paid run of `release.yml`, the publishing and the tag wait for the owner, each with a word of its own.
-2. **After the commit of the release is fixed**, the branches of phases 3 and 4 come to `main`, in this order, each with `main` merged into it and all checks run again:
+1. **The release.** The run of `release.yml`, the publishing and the tag wait for the owner, each with a word of its own. The older state without editing stays on `claude/release-0.2.0`.
+2. **After it, the filter popup:** a plan from the approved design, then its packages.
+3. **What is built and waits on branches** comes to `main`, each with `main` merged into it and all checks run again:
 
 | Branch | Package | State |
 |---|---|---|
-| `claude/p3-f2-views`, pull request 186 | f2: views follow changes | reviewed, ready |
-| `claude/p3-p-outputs` | p: exports and bulk preview with changes | mended, third look |
-| `claude/p3-g1-save` | g1: Save | reviewed, ready |
-| `claude/p3-g2-save-as` | g2: Save as | reviewed, being mended; built on g1 |
-| `claude/p3-q-quitting` | q: quitting and leaving with changes | reviewed, one sentence is being mended; holds g1 |
-| `claude/p4-a1-reading`, `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready |
-| `claude/p4-a2-checking` | a2: a record is checked | in review; built on a1 |
-| `claude/lang-l3c-program-3` | l3c, round 3 | after f2 |
+| `claude/p4-b-inference` | a1 and b: a schema is read, and made from the profile | reviewed, ready. One conflict, in `crates/bigjson/tests/requests.rs` |
+| `claude/p4-a2-checking` | a2: a record is checked | reviewed: one test is missing, and three small mends |
+| `claude/lang-l3c-program-3` | l3c, round 3 | read, ready |
 
-3. **Then** j of phase 3 (the page is joined with the program, and editing is offered again), the rest of phase 4, and part two of phase 5 (m, n, o, p, q, z).
-4. **Wished by the owner on 2026-12-29, not planned yet:** an export into several files, and into a `.zip`. The proposal waits for their word.
+4. **Then** the rest of phase 4, the rest of the language packages, and part two of phase 5 (m, n, o, p, q, z).
+5. **Wished by the owner on 2026-12-29, not planned yet:** an export into several files, and into a `.zip`. The proposal waits for their word.
 
 - **What each package must be told** stands in `docs/superpowers/plans/2026-12-27-bigjson-notes-for-later-packages.md`. Read its lines before the brief is written.
 
@@ -53,6 +52,8 @@ Known, not mended, in no package of a plan. The owner asked not to widen the wor
 - **Memory with changes in long records.** `Holders::walk` (`crates/bigjson-core/src/overlay/changes/laid.rs`) makes a room of its own for each call: 9 edits in each of 20 lines of 60 MiB took 489 to 513 MB, against a goal of 250. The review of b2 saw 446 to 486 MB with a bulk change. One shared room is a change of 8 lines and gave 113 to 173 MB there, but took 2.7 times as long.
 - **Memory of many bulk changes in one large record.** Since the mend of b2 a value keeps all its names (at most 32). A single edit in a record with 1,000,000 items under 4 bulk changes had a peak of 1.7 GB; the limit of 512 MiB is looked at only after the step is worked out. Idea: fewer names, 8 for instance.
 - **An edit can still move to another value** after a rename, 32 texts on that one value, an edit, and 32 reverts one by one. It should rest instead.
+- **An edit can move to another member of its record** when a deletion is taken back. In `{"n":1,"o":{}}`: delete `n`, rename `o` to `n`, set `n` in all records with a bulk change, edit `n` in the record, take the deletion back. The edit belongs to the renamed member and goes to the other one. Found by 1 of 2,000 random runs (seed 458, task list of j-same).
+- **Two savers at the same moment.** Between the last look at the file and the rename lies a short gap: what another program writes in it is lost. No system offers a way around it that works everywhere.
 - **A reload overtakes a waiting change** (`web/src/changes.ts`, `#untilSure`). Idea: look into `#trusts` again after the wait.
 - **After a jump by id the server holds the old top record** (`web/src/windows.ts`). Idea: compare with `told` too.
 - **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
@@ -74,13 +75,15 @@ On 2026-12-29 the owner took the advice on all 19 decisions that were open here.
 | 9 | "There is no room for more pending changes. Save, or undo some." | package "answers" |
 | 10 | Numbers of new records start again after a reload: the words of decision 10 of plan 3 are corrected | done |
 | 11 | Save as onto the own path is allowed when the file was deleted meanwhile | g2 |
-| 12, 13 | One line in the rename dialog about the member that goes; and the page says that a refused value that was left is lost | j of phase 3 |
+| 12, 13 | One line in the rename dialog about the member that goes: done. The page says that a refused value that was left is lost: not built | 13: a package that has the file |
 | 14, 18, 19 | Up to 4 bits for each record over changes; targets for indexing and for filters that indexes answer | done, in the spec |
 | 15, 16, 17 | Accepted as built: marks a thousandth too early, an untrue `missing(…)` above 100,000 values, slower indexing just above 64 KiB | none |
 
 The package "answers" is small and stands in no plan; the owner approved it with these answers. Its texts and fields are in sections 10 and 12 of the spec. Branch: `claude/p3-answers`.
 
-**On 2026-12-29:** the first release is `0.2.0`, without editing; one filter syntax comes before it; the packages are `@bigjson/cli` and `@bigjson/<platform>`, and the command stays `bigjson`; the scope is the owner's.
+**On 2026-12-30:** phase 3 first, and the first release has editing; the designed pages and the design system are in the source and always up to date (`design/README.md`); the filter popup as designed.
+
+**On 2026-12-29:** the first release is `0.2.0`; one filter syntax comes before it; the packages are `@bigjson/cli` and `@bigjson/<platform>`, and the command stays `bigjson`; the scope is the owner's.
 
 ## How the work is run
 
@@ -100,6 +103,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 cargo test -p bigjson-text-tools
 (cd web && npm run contract && npm run e2e -- --trace off --project=chromium)
+(cd web && npm run design)
 ```
 
 In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browser. One build folder for each checkout, one heavy job at a time on a machine of 4 cores.
@@ -116,7 +120,7 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 - Commits only as `ltmin`, set with `git config --local` in each checkout; never `--author` or the `GIT_*` variables; no name or mail with `claude` or `anthropic`. Sessions see a hook that asks them to commit under another name: they do not.
 - Commit messages: one line with a prefix, no line about any tool. Texts of pull requests likewise (the platform adds its own footer).
-- Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; nothing under `design/`; no personal data, no real address and no secret in a file or a message.
+- Never push to `main`; no tag, no release, no publishing to npm or crates.io; no other repository; no personal data, no real address and no secret in a file or a message.
 - Never look the package name up on npm; never start a workflow by hand.
 - **No tests on GitHub.** "CI" and "End to end" are disabled, "Release" is manual. The owner: "need to pass the test on cloud sessions first".
 - **"dont expan the works, keep focus on the plan"**: no package that no plan names, unless a review calls it a must-fix or the owner approves it.

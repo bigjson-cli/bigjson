@@ -1,6 +1,6 @@
 # How bigjson is released
 
-The first release is `0.2.0`: the viewer, the filter, sessions, field indexes, stages, and exports with queries. It offers no editing.
+The first release is `0.2.0`: the viewer, the filter, editing and saving, sessions, field indexes, stages, and exports with queries. The schema check comes later. On Windows, Save is off: nobody has run its tests there yet.
 
 A version consists of six npm packages: `@bigjson/cli`, which holds a small launcher and gives the command `bigjson`, and one with the program for each platform, `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64` and `@bigjson/win32-x64`.
 

@@ -662,7 +662,7 @@ Footnote `Preview only: nothing was opened.`; button `Done`. Nothing is added to
 
 ### Empty state
 
-`Drop JSON or JSONL files here`, button `Open files…`, `or run: npx bigjson big.jsonl`. Any open drawer closes.
+`Drop JSON or JSONL files here`, button `Open files…`, `or run: npx @bigjson/cli big.jsonl`. Any open drawer closes.
 
 ### Switching files
 
@@ -782,7 +782,7 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns):
 
 **Schema**: `Inferred schema · N fields` · `Edited schema · N fields` · `Reading a sample…` · `Does not fit` · `Fits` · `Show every kind` · `Edit schema` · `1 record does not fit` · `N records do not fit` · `1 record fits` · `N records fit` · `Schema` · `Valid schema` · `Not valid JSON: MESSAGE` · `A schema is a JSON object` · `Reset to inferred` · `Preview supports: …` · `Counting…` · `Every record counted so far fits the schema`
 
-**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `Its 1 pending change will be lost. The file on disk stays as it is.` · `Its N pending changes will be lost. The file on disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading standard input.`, `The copy of stdin is deleted. What was piped in cannot be opened again.`, `The other files stay on the disk as they are.`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on disk…` · `Found: ` · `Could not find this file. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Copy it in instead (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `or run: npx bigjson big.jsonl`
+**Files**: `Open files` · `Path` · `Recent` · `JSON files` · `All files` · `Which files` · `Folder` · `Open file` · `Open N files` · `Cancel` · `Close FILE?` · `Its 1 pending change will be lost. The file on disk stays as it is.` · `Its N pending changes will be lost. The file on disk stays as it is.` · `Close without saving` · `Close stdin?`, `Close stdin and N other files?`, `bigjson stops reading standard input.`, `The copy of stdin is deleted. What was piped in cannot be opened again.`, `The other files stay on the disk as they are.`, `Close and delete` (all **[product]**) · `Drop to open` · `JSON, JSONL, NDJSON · any size` · `Opening the dropped file` · `Opening N dropped files` · `Locating NAME on disk…` · `Found: ` · `Could not find this file. Browsers do not reveal where a dropped file lives.` · `Paste its full path` · `Full path` · `Copy it in instead (needs SIZE free)` · `Preview only: nothing was opened.` · `Done` · `Drop JSON or JSONL files here` · `Open files…` · `or run: npx @bigjson/cli big.jsonl`
 
 **Status bar and Go to**: `indexed` · `indexing N%` · `N records` · `1 key` · `N keys` · `counting… N%` · `counting stopped at N%` · `counted in S s` · `counted first N (preview limit)` · `Cancel` · `Go to a record` · `record N · P` · `key N · P` · `Preview · sample data` · `Go to` · `Go to record` (input label) · `1204331, 60%, first or last` · `A record number up to N, a percentage, first or last` · `Enter a number, a percentage, first or last`
 
@@ -980,8 +980,7 @@ An error stands below the field at once when `Enter` or the button is pressed: `
 ### Switching
 
 - Opening another session closes all files. The button in the top bar shows the new name at once, and the data view shows `Opening NAME…` until the first file is there.
-- When an export runs: title `An export is running`, text `Opening another session stops it.`, buttons `Cancel`, `Stop it and switch`.
-- When standard input is still arriving, or was piped in without a session: title `Standard input is open`, text `Opening another session ends the reading.` and, for a copy that no session has, `What was piped in is deleted. It cannot be opened again.`, buttons `Cancel`, `Switch`.
+- When something would be lost or cut off, one dialog asks. Its text is the sentence of the server, which names every reason, such as `An export is running. Stop it and switch?` or `What was piped in is in no session. Delete it and switch?`. Title `Switch anyway?`, buttons `Cancel`, `Switch anyway`. With pending changes, and while a file is saved, title and button are those of section 21, "Questions before changes are lost".
 - Every browser tab follows. One in which nobody asked for it shows the toast `Session NAME was opened in another tab`.
 - `Leave the session` closes all files and shows the empty screen. Toast: `Left NAME. Everything in it is saved.`
 
@@ -1015,7 +1014,7 @@ They stay in the file list, below the open ones, in the muted colour. They canno
 ```text
         Drop JSON or JSONL files here
                [ Open files… ]
-        or run: npx bigjson big.jsonl
+        or run: npx @bigjson/cli big.jsonl
 
         Go on with
         api errors          3 files     2 days
