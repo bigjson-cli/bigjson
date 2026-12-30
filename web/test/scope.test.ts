@@ -6,7 +6,7 @@ const applied = (text: string, unindexed: string[] = []) => ({ text, highlights:
 
 it('search and filter stay when another file is in view', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
   orders.search = 'Ann';
   orders.draft = 'level ==';
   orders.refused = { message: 'A value is missing' };
@@ -22,7 +22,7 @@ it('search and filter stay when another file is in view', () => {
 
 it('a list inside a file has its own, and the files keep theirs', () => {
   const view = new Scope();
-  const [file, inside, other] = [[], ['0', 'items'], ['0', 'tags']].map((path) => new InScope(view, path));
+  const [file, inside, other] = [view, null, null].map((shared) => new InScope(() => shared));
   if (!file || !inside || !other) throw new Error('three places');
   file.search = 'Ann';
   expect(inside.search).toBe('');
@@ -32,9 +32,21 @@ it('a list inside a file has its own, and the files keep theirs', () => {
   expect([other.search, other.filter]).toEqual(['', null]);
 });
 
+it('a file that becomes one object leaves the others, and comes back to them', () => {
+  const view = new Scope();
+  let holds = 'list';
+  const file = new InScope(() => (holds === 'list' ? view : null));
+  file.filter = applied('a == 1', ['a']);
+  holds = 'object';
+  expect([file.filter, view.filter?.text]).toEqual([null, 'a == 1']);
+  file.filter = applied('b == 1');
+  holds = 'list';
+  expect(file.filter).toEqual(applied('a == 1'));
+});
+
 it('the fields without an index are those of each file', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
   orders.filter = applied('a == 1 and b == 2', ['a', 'b']);
   // Its own view has not answered yet.
   expect(users.filter?.unindexed).toEqual([]);
@@ -46,7 +58,7 @@ it('the fields without an index are those of each file', () => {
 });
 
 it('the same filter is the same object, so that nobody draws it again', () => {
-  const [orders, users] = [new Scope()].flatMap((view) => [new InScope(view, []), new InScope(view, [])]);
+  const [orders, users] = [new Scope()].flatMap((view) => [new InScope(() => view), new InScope(() => view)]);
   if (!orders || !users) throw new Error('two places');
   orders.filter = applied('a == 1', ['a']);
   expect(orders.filter).toBe(orders.filter);
@@ -55,7 +67,7 @@ it('the same filter is the same object, so that nobody draws it again', () => {
 
 it('a search beside the same filter is another filter', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
   orders.filter = applied('a == 1', ['a']);
   users.filter = { ...applied('a == 1', ['a']), search: 'Ann' };
   expect(orders.filter).toEqual({ ...applied('a == 1'), search: 'Ann' });
@@ -63,7 +75,7 @@ it('a search beside the same filter is another filter', () => {
 
 it('who has applied something new is told, and nobody for the same again', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(view, []), new InScope(view, [])];
+  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
   const told: InScope[] = [];
   view.onApplied = (by) => told.push(by);
   orders.filter = applied('a == 1');
@@ -76,7 +88,7 @@ it('who has applied something new is told, and nobody for the same again', () =>
 
 it('another session begins with nothing', () => {
   const view = new Scope();
-  const orders = new InScope(view, []);
+  const orders = new InScope(() => view);
   let ended = false;
   const timer = setTimeout(() => {}, 1e6);
   orders.pause = { timer, isOpen: Promise.resolve(false), end: () => (ended = true) };

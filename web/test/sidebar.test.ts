@@ -22,7 +22,7 @@ import * as sidebarTexts from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as suggested from '../src/texts/suggestions.ts';
 import { type TestBackend, until } from './backend.ts';
-import { connect } from './connect.ts';
+import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
@@ -999,5 +999,18 @@ describe('the files in view', () => {
     await until(() => session.notice === 'It has changes.', 'the refusal');
     await until(() => session.active === session.files[0], 'the file of before');
     expect(session.chosen.files).toEqual([1, 3]);
+  });
+
+  it('a file that is taken out of view while another one closes stays out', async () => {
+    const { session, backend } = await openPage({ samples: three() });
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    backend.reply = ({ op }) => (op === 'file.close' ? 'hold' : undefined);
+    $('files').querySelectorAll<HTMLElement>('li.file .close')[2]?.click();
+    boxes()[2]?.click();
+    expect(session.chosen.files).toEqual([1]);
+    backend.release();
+    await until(() => session.files.length === 2, 'the closed file');
+    await settle();
+    expect(session.chosen.files).toEqual([1]);
   });
 });

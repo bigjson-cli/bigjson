@@ -1,11 +1,11 @@
-// What one search and one filter narrow: all files in view, or one list inside of a file (design
-// of the simple view, section 7). No DOM, no requests.
+// What one search and one filter narrow: all files in view, one list inside of a file, or a file
+// that is one object (design of the simple view, section 7). No DOM, no requests.
 //
 // `CheckView` of a schema check belongs into `Scope` too, once there is one.
 
 import type { AppliedFilter, Pause, Refused } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
-import type { ContainerPath, SessionWanted } from './protocol/index.ts';
+import type { SessionWanted } from './protocol/index.ts';
 
 /** A filter as it holds for every file: what has no index is another thing in each. */
 type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
@@ -28,7 +28,7 @@ export class Scope {
   /** Why the newest filter was not applied. */
   refused: Refused | null = null;
   /** One of its lists shows another search or filter: the views of the others are old now. */
-  onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
+  onApplied: (by: InScope) => void = () => {};
 
   /** What a session remembers of it. */
   restore({ search = '', filter = '' }: SessionWanted): void {
@@ -50,7 +50,9 @@ export class Scope {
 
 /** The scope as one list sees it. The records of a file are in that of the view. */
 export class InScope {
-  readonly scope: Scope;
+  /** What narrows this list alone. A file can become a list, or one object, when it is read again. */
+  private readonly alone = new Scope();
+  private readonly shared: () => Scope | null;
   /**
    * The filter with what is of this list alone, as long as it is that of the scope. Not `#own`: a
    * test that compares places looks at copies of them.
@@ -59,8 +61,13 @@ export class InScope {
     ...{ of: null, filter: null },
   };
 
-  constructor(view: Scope, path: ContainerPath) {
-    this.scope = path.length === 0 ? view : new Scope();
+  /** `shared`: the scope of the files in view, or `null` for a list that has its own. */
+  constructor(shared: () => Scope | null) {
+    this.shared = shared;
+  }
+
+  get scope(): Scope {
+    return this.shared() ?? this.alone;
   }
 
   get search(): string {
@@ -129,6 +136,6 @@ export class InScope {
       scope.filter = ofAll;
     }
     this.own = { of: scope.filter, filter };
-    if (scope.filter !== before) scope.onApplied(this, before);
+    if (scope.filter !== before) scope.onApplied(this);
   }
 }

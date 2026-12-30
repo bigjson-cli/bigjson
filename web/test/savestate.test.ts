@@ -1,8 +1,9 @@
 // What a session remembers of the places of a tab.
 import { describe, expect, it } from 'vitest';
 import { TabFile } from '../src/files.ts';
-import type { OpenFile, SessionView } from '../src/protocol/index.ts';
+import type { OpenFile, SessionView, SessionWanted } from '../src/protocol/index.ts';
 import { placesFor, SESSION_VIEW_MAX_BYTES, viewOf, wantedOf } from '../src/savestate.ts';
+import { Scope } from '../src/scope.ts';
 
 const file = (id: number, name: string): TabFile => {
   const info: OpenFile = {
@@ -48,6 +49,31 @@ it('a view of all places', () => {
   ]);
   expect(new Set(inTwo.map((place) => place.file))).toEqual(new Set(['/two.json']));
   expect(JSON.stringify(view)).not.toMatch(/typed|and/);
+});
+
+it('an object has a filter of its own, for which the state has room when the lists have none', () => {
+  const lists = new Scope();
+  const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
+  const one = new TabFile(info, 2, lists);
+  one.place.filter = { text: '$key == "y"', highlights: [], unindexed: [] };
+  const said = (wanted: SessionWanted) => {
+    lists.restore(wanted);
+    const { chosen, wanted: sent, places } = viewOf([one], one);
+    return [chosen, sent, places[0]?.filter];
+  };
+  expect(said({})).toEqual([undefined, undefined, '$key == "y"']);
+  expect(said({ filter: 'a == 1' })).toEqual([['/one.json'], { filter: 'a == 1' }, 'a == 1']);
+  expect(said({ search: 'Ann' })).toEqual([['/one.json'], { search: 'Ann' }, undefined]);
+  // Beside another file on the screen it is only its own.
+  const two = new TabFile(file(2, 'two.json').info, 2, lists);
+  lists.restore({ filter: 'a == 1' });
+  expect(viewOf([one, two], two).places.map(({ filter }) => filter)).toEqual(['$key == "y"', 'a == 1']);
+});
+
+it('a list that was only searched is kept', () => {
+  const one = file(1, 'one.json');
+  one.placeAt(['0', 'list'], 2).scope.restore({ search: 'Ann' });
+  expect(viewOf([one], one).places).toMatchObject([{ container: [] }, { search: 'Ann' }]);
 });
 
 it('the state of a place stays readable', () => {
