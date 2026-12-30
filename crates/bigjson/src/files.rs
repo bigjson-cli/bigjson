@@ -92,6 +92,8 @@ struct Shared {
     pools: Pools,
     passes: PassThreads,
     conditions: Conditions,
+    /// The profiles of several files.
+    common: profiles::common::Commons,
     links: PassLinks,
     pub work: Work,
     hooks: Hooks,
@@ -313,6 +315,7 @@ impl Files {
             pools: Pools::default(),
             passes: PassThreads::new(work.clone()),
             conditions: Conditions::default(),
+            common: profiles::common::Commons::default(),
             links: links.clone(),
             work,
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
