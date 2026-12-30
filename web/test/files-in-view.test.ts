@@ -855,6 +855,45 @@ describe('what happens in between', () => {
     expect([ids(session), session.active?.info.id]).toEqual([[2], 2]);
   });
 
+  it.each([
+    ['on the screen', 1, [2, 3], 2],
+    ['beside it', 2, [1, 3], 1],
+  ] as const)(
+    'one that this tab reads again as an object leaves them at once: %s',
+    async (_, id, left, on) => {
+      const { session, backend, file } = await show();
+      session.choose({ files: [1, 2, 3], before: null, last: 1 });
+      await settle();
+      const heard: string[] = [];
+      session.on('files', () => heard.push(ids(session).join()));
+      const as = (holds: 'object' | 'list') => {
+        const info = { ...file(id - 1).info, holds, kind: holds === 'list' ? 'jsonl' : 'json' } as const;
+        backend.reply = ({ op }) => (op === 'file.reload' ? { file: info } : undefined);
+        return info;
+      };
+      const sent = backend.sent.length;
+      const info = as('object');
+      await session.reload(file(id - 1), 'json');
+      // Before the list of the files comes, which has nothing new to say then.
+      expect([ids(session), session.active?.info.id]).toEqual([left, on]);
+      expect(heard.at(-1)).toBe(left.join());
+      backend.push(told(session, (known) => [known.id === id ? info : known]));
+      await settle();
+      expect([ids(session), session.active?.info.id]).toEqual([left, on]);
+      // Fields and matches are those of files that hold records.
+      for (const message of backend.sent.slice(sent))
+        if (message.op === 'profile.get' && message.more)
+          expect([message.file, ...message.more]).toEqual(left);
+      as('list');
+      await session.reload(file(id - 1), 'jsonl');
+      await settle();
+      expect(session.listed.every(({ isList }) => isList)).toBe(true);
+      session.choose({ files: [1, 2, 3], before: null, last: id });
+      await settle();
+      expect(ids(session)).toEqual([1, 2, 3]);
+    },
+  );
+
   it('a file that is closed while a list is on the screen does not come back into view', async () => {
     const { session, file } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });

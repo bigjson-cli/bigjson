@@ -954,16 +954,23 @@ export class Session {
   /** The views of a file are gone. Its places stay, unless it is of another kind now. */
   #reloaded(file: TabFile, info: OpenFile): void {
     for (const place of file.places) this.#drop(place);
+    const { holds } = file.info;
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
+    // It can be one object now, which stands beside no other file. The list of the server, which comes
+    // next, has nothing new to say of it.
+    if (info.holds !== holds) {
+      this.#choice = listChanged(this.#choice, this.listed, null);
+      this.#lookAtFields();
+    }
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
     this.#common.heard(info.id);
     this.#forgetLate(file);
     this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
-    if (file === this.#active) this.#show();
+    if (!this.#leaveObject() && file === this.#active) this.#show();
     this.#findLists(file);
   }
 
@@ -1115,15 +1122,24 @@ export class Session {
         this.emit('place');
         this.#showAny(before.indexOf(active));
       } else {
-        // It can have become one object, which stands beside no other file.
-        const [first = null] = this.#choice.files;
-        const next = this.#fileOf(first);
-        if (active && next && !this.#choice.files.includes(active.info.id)) this.#activate(next);
+        this.#leaveObject();
         this.#showAny();
       }
       // Another file of the list can be on the screen already, and nobody is shown anew.
       if (this.#orphan && this.#place) this.#takeOver(this.#place);
     });
+  }
+
+  /**
+   * The file on the screen can have become one object, which stands beside no other file: another one
+   * of those in view takes its place. Says whether it did.
+   */
+  #leaveObject(): boolean {
+    const [first = null] = this.#choice.files;
+    const next = this.#fileOf(first);
+    if (!this.#active || !next || this.#choice.files.includes(this.#active.info.id)) return false;
+    this.#activate(next);
+    return true;
   }
 
   /** Shows the file at a position, or the last one, when none is active. */
