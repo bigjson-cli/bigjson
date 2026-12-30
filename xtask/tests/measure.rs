@@ -281,6 +281,7 @@ fn every_look_of_the_large_job_can_fail() {
         (
             "save a bulk change",
             &[
+                "records that match still after the change: ",
                 "records with the new level: ",
                 "records with the old level: ",
                 "the file with another level: ",
@@ -374,6 +375,19 @@ fn a_job_without_room_does_not_begin() {
     assert!(ended.problems.contains(words), "{}", ended.problems);
     assert_eq!(ended.out, "", "nothing was begun");
     assert!(!folder.path().join("out").exists());
+}
+
+#[test]
+fn a_file_without_an_error_is_no_work_for_a_bulk_change() {
+    let Some((folder, ended)) = large_of("2KB", &[]) else {
+        return;
+    };
+    assert_eq!(ended.code(), Some(1), "{}{}", ended.out, ended.problems);
+    if !cfg!(windows) {
+        let table = table(folder.path());
+        let line = line(&table, "save a bulk change");
+        assert!(line.contains("there is no error to change"), "{line}");
+    }
 }
 
 /// A job that is killed cannot take its small disk away. The next one does.
@@ -579,6 +593,13 @@ fn a_command_that_is_killed_leaves_no_program() {
             thread::sleep(Duration::from_millis(5));
         }
     };
+    // Whether a process ignores what Ctrl+C sends: bit 2 of the mask.
+    let ignores_interrupts = |id: &str| {
+        let facts = fs::read_to_string(format!("/proc/{id}/status")).unwrap_or_default();
+        let mask = facts.lines().find_map(|line| line.strip_prefix("SigIgn:"));
+        let mask = mask.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+        mask.is_some_and(|mask| mask & 2 != 0)
+    };
     for signal in ["TERM", "KILL"] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .args(["measure", "--size", "20MB", "--runs", "100"])
@@ -591,6 +612,22 @@ fn a_command_that_is_killed_leaves_no_program() {
             .spawn()
             .expect("xtask starts");
         wait_until("no program was started", &|| !running().is_empty());
+        // The shell beside the program hears Ctrl+C, too, and must stay.
+        let children = format!("/proc/{0}/task/{0}/children", command.id());
+        let guards = || {
+            let children = fs::read_to_string(&children).unwrap_or_default();
+            let shells = children.split_whitespace().filter(|id| {
+                let name = fs::read_to_string(format!("/proc/{id}/comm"));
+                name.is_ok_and(|name| name == "sh\n") && ignores_interrupts(id)
+            });
+            shells.map(str::to_owned).collect::<Vec<_>>()
+        };
+        wait_until("no shell guards the program", &|| !guards().is_empty());
+        for id in guards() {
+            let _ = Command::new("sh")
+                .args(["-c", &format!("kill -s INT {id}")])
+                .status();
+        }
         let status = Command::new("sh")
             .args(["-c", &format!("kill -s {signal} {}", command.id())])
             .status();
@@ -627,6 +664,32 @@ fn a_row_that_fails_fails_the_command() {
     // It is named all the same.
     let table = table(folder.path());
     assert!(table.contains("`open in memory` failed: "), "{table}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn saves_without_room_for_the_copies_are_left_out() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mounted = Command::new("mount")
+        .args(["-t", "tmpfs", "-o", "size=30m", "none"])
+        .arg(folder.path())
+        .stderr(Stdio::null())
+        .status();
+    if !mounted.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: this user has no small disk");
+        return;
+    }
+    let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
+    args.extend(["--write", "out/table.md", "--only", "save one"]);
+    let ended = xtask(folder.path(), &args);
+    let table = fs::read_to_string(folder.path().join("out/table.md"));
+    let _ = Command::new("umount").arg(folder.path()).status();
+    let words = "`save one value` left out: the copies need 0.0 GB";
+    assert!(table.expect("a table").contains(words), "{}", ended.out);
+    assert_eq!(ended.code(), Some(0));
 }
 
 #[test]

@@ -69,12 +69,9 @@ impl Job {
         self.path(COPY)
     }
 
-    /// Makes the copy anew. The one before goes first: there is no room for a third file.
+    /// Makes the copy anew. It takes the place of the one before.
     fn copy_anew(&self) -> Result<PathBuf, Failed> {
         let copy = self.copy();
-        if copy.exists() {
-            fs::remove_file(&copy).map_err(failed("the copy cannot be deleted"))?;
-        }
         page::copy_to_disk(&self.file(), &copy)?;
         Ok(copy)
     }
@@ -110,7 +107,7 @@ impl Job {
         let copy = self.copy_anew()?;
         let mut page = Page::start_plain(&self.program, &self.data())?;
         page.forget_peak()?;
-        let (file, errors) = change_errors(&mut page, &copy)?;
+        let (file, errors) = self.change_errors(&mut page, &copy)?;
         let took = page.save(&file)?;
         self.saved_in = Some(took);
         peak.take(&page);
@@ -133,7 +130,7 @@ impl Job {
             let is_answered = round == KILLS;
             let mut page = Page::start_plain(&self.program, &self.data())?;
             page.forget_peak()?;
-            let (file, errors) = change_errors(&mut page, &copy)?;
+            let (file, errors) = self.change_errors(&mut page, &copy)?;
             let moment = took.mul_f64((round as f64 + place) / KILLS as f64 * KILLS_SHARE);
             if is_answered {
                 page.save(&file)?;
@@ -166,7 +163,7 @@ impl Job {
         }
         // Whatever is still there, a save that may end takes it away.
         let mut page = Page::start_plain(&self.program, &self.data())?;
-        let (file, errors) = change_errors(&mut page, &copy)?;
+        let (file, errors) = self.change_errors(&mut page, &copy)?;
         page.save(&file)?;
         peak.take(&page);
         page.stop()?;
@@ -192,7 +189,7 @@ impl Job {
         let before = fs::read(&path).map_err(failed("the small file cannot be read"))?;
         let mut page = Page::start_plain(&self.program, &self.data())?;
         page.forget_peak()?;
-        let (file, errors) = change_errors(&mut page, &path)?;
+        let (file, errors) = self.change_errors(&mut page, &path)?;
         let mark = page.driven.mark();
         let id = page.driven.send("save", json!({ "file": file["id"] }))?;
         let answer = page
@@ -247,6 +244,25 @@ impl Job {
         Ok(())
     }
 
+    /// Opens the file and gives every error another level. The change is pending, and the count
+    /// after it is done. Gives the file and the number of records.
+    fn change_errors(&self, page: &mut Page, path: &Path) -> Result<(Value, u64), Failed> {
+        let file = page.open_indexed(path)?;
+        let counting = page.filter(&file, &json!([]), filter(ERRORS))?;
+        let errors = page.finish(&counting)?.matched;
+        if errors == 0 {
+            return Err(Failed("there is no error to change".to_owned()));
+        }
+        let next = page.next_count(&counting);
+        page.change_all(&file, &counting.view, "level", NEW_LEVEL)?;
+        let matched = page.finish(&next)?.matched;
+        let what = "records that match still after the change";
+        self.expect_exactly(what, &matched.into(), 0);
+        // Every save has to read it from the disk, so that one takes as long as the other.
+        let _ = cool(path);
+        Ok((file, errors))
+    }
+
     fn is_right(&self, what: &str, wrong: Option<String>) {
         let is_right = wrong.is_none();
         let why = wrong.unwrap_or_else(|| "it is as it should be".to_owned());
@@ -274,28 +290,6 @@ impl Job {
         let fault = format!("something was left on the small disk: {names:?}");
         self.looks.is_so(is_right, &fault);
     }
-}
-
-/// Opens the file and gives every error another level. The change is pending, and the count
-/// after it is done. Gives the file and the number of records.
-fn change_errors(page: &mut Page, path: &Path) -> Result<(Value, u64), Failed> {
-    let file = page.open_indexed(path)?;
-    let counting = page.filter(&file, &json!([]), filter(ERRORS))?;
-    let errors = page.finish(&counting)?.matched;
-    if errors == 0 {
-        return Err(Failed("there is no error to change".to_owned()));
-    }
-    let next = page.next_count(&counting);
-    page.change_all(&file, &counting.view, "level", NEW_LEVEL)?;
-    let matched = page.finish(&next)?.matched;
-    if matched != 0 {
-        return Err(Failed(format!(
-            "{matched} records match still after the change of all"
-        )));
-    }
-    // Every save has to read it from the disk, so that one takes as long as the other.
-    let _ = cool(path);
-    Ok((file, errors))
 }
 
 fn names_in(folder: &Path) -> Result<Vec<String>, Failed> {
@@ -420,10 +414,7 @@ fn changed_lines(old: &Path, new: &Path) -> Result<(u64, Option<String>), Failed
 fn small_disk(folder: &Path, bytes: u64) -> Result<PathBuf, Failed> {
     let folder = folder.join(SMALL_DISK);
     fs::create_dir_all(&folder).map_err(failed("the folder cannot be made"))?;
-    if let Err(error) = mount(&folder, bytes, false) {
-        let _ = fs::remove_dir(&folder);
-        return Err(error);
-    }
+    mount(&folder, bytes, false)?;
     Ok(folder)
 }
 
@@ -510,6 +501,18 @@ mod tests {
         assert_eq!(see(&old[1..]), Some(old.len() as u64 - 1));
         let longer = format!("{old}x");
         assert_eq!(see(&longer), Some(old.len() as u64));
+    }
+
+    /// Also when a file has become shorter since it was asked for its size.
+    #[test]
+    fn the_end_of_a_file_is_a_difference() {
+        let see = |old: &str, new: &str| {
+            let (mut old, mut new) = (old.as_bytes(), new.as_bytes());
+            difference(&mut old, &mut new, 3).unwrap()
+        };
+        assert_eq!(see("abc", "abcd"), None);
+        assert_eq!(see("abc", "ab"), Some(2));
+        assert_eq!(see("ab", "abc"), Some(2));
     }
 
     #[test]

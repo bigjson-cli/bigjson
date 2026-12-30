@@ -541,7 +541,7 @@ impl Page {
         self.change(file, change)
     }
 
-    /// Changes `latency_ms` in a sound record at this share of the file, and gives the place
+    /// Changes `latency_ms` in the next record that has it at this share of the file, and gives the place
     /// and the length of the old value.
     pub fn change_one(
         &mut self,
@@ -552,18 +552,13 @@ impl Page {
         let view = self.view_all(file, &json!([]))?;
         let (answer, _) = self.window(&view, json!({ "fraction": share }))?;
         let mut records = answer["records"].as_array().into_iter().flatten();
-        let record = records.find(|record| record["valid"] == true);
-        let record = record.ok_or_else(|| Failed("no record there is sound".to_owned()))?;
-        let fields = json!({ "file": file["id"], "container": [], "record": record["id"] });
-        let (whole, _) = self.ask("record.get", fields)?;
-        let place = record["at"].as_u64().zip(whole["text"].as_str());
-        let place = place.and_then(|(at, record)| {
-            let (start, length) = latency_in(record)?;
-            Some((at + start, length))
+        let found = records.find_map(|record| {
+            let (start, length) = latency_in(record["text"].as_str()?)?;
+            Some((&record["id"], (record["at"].as_u64()? + start, length)))
         });
-        let place = place.ok_or_else(|| Failed("the record has no latency_ms".to_owned()))?;
+        let (id, place) = found.ok_or_else(|| Failed("no record has latency_ms".to_owned()))?;
         let change = json!({
-            "kind": "set", "container": [], "id": record["id"], "path": ["latency_ms"],
+            "kind": "set", "container": [], "id": id, "path": ["latency_ms"],
             "text": text,
         });
         self.change(file, change)?;
@@ -931,7 +926,11 @@ mod tests {
 
     #[test]
     fn a_copy_that_fails_is_told() {
-        assert!(copy_to_disk(Path::new("no/such/file"), Path::new("no/such/copy")).is_err());
+        // The old copy is there: only `cp` knows that this is no copy.
+        let folder = tempfile::tempdir().unwrap();
+        let copy = folder.path().join("copy");
+        fs::write(&copy, "old").unwrap();
+        assert!(copy_to_disk(Path::new("no/such/file"), &copy).is_err());
     }
 
     #[test]

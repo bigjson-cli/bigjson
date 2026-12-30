@@ -903,6 +903,22 @@ mod tests {
         assert!(process.child.try_wait().unwrap().is_some());
     }
 
+    /// Its number can be that of another process by then.
+    #[test]
+    #[cfg(unix)]
+    fn a_guard_that_is_let_go_kills_nothing() {
+        let mut child =
+            shell("echo runs; i=0; while [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done");
+        let out = BufReader::new(child.stdout.take().unwrap());
+        assert_eq!(out.lines().next().unwrap().unwrap(), "runs");
+        // The shell has ended when this returns.
+        drop(Guard::of(child.id()));
+        let ended = child.try_wait().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(ended.is_none(), "{ended:?}");
+    }
+
     #[test]
     fn memory_is_read_from_the_status() {
         let status = "Name:\tbigjson\nVmHWM:\t   12 kB\nVmRSS:\t 11 kB\nRssAnon:\t    3 kB\n";

@@ -141,7 +141,6 @@ fn large(args: &Args) -> Result<bool, Failed> {
     job.all();
     let took = begun.elapsed();
     drop(job.opened.take());
-    edits::free_small_disk(&folder);
     if !args.keep {
         delete(&folder)?;
     }
