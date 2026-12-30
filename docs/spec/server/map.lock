@@ -43,6 +43,7 @@ server::access::Token::new cbb899d0ad75a385
 server::access::has_cookie 04205969c3a4332e
 server::access::is_own_origin c2b0078058c23a68
 server::access::token_of_link c5866b3c76a01c23
+server::addresses::link 68b6a5e8f06be9ef
 server::addresses::of_open_host 443a6d110901b225
 server::addresses::reachable 4409c6b8cfabb358
 server::bind 9b49e50fb456a995
@@ -69,7 +70,6 @@ server::program::of_files 67ea19298c0aeb0b
 server::program::printable 788da789637350bd
 server::program::question_about 0cc63b80ff1d84cb
 server::program::run d7d30f5bba07f8ea
-server::program::say_problem d7a1dfa1835225e1
 server::program::say_problem d7a1dfa1835225e1
 server::program::serve e0dcb44e7e105327
 server::secrets b059b0ef6691b675
