@@ -399,7 +399,11 @@ fn the_kept_ones_take_little_memory() {
             .ask(&[ids[0], ids[KEPT_MAX]])
             .await
             .expect("it is kept");
-        assert!((10_100_000..11_500_000).contains(&one.bytes), "{}", one.bytes);
+        assert!(
+            (10_100_000..11_500_000).contains(&one.bytes),
+            "{}",
+            one.bytes
+        );
         let kept = lock(&place.files.shared.common.state).kept.len();
         assert_eq!(kept, KEPT_MAX_BYTES / one.bytes);
         assert!(kept < KEPT_MAX);
