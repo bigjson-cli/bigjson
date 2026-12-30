@@ -739,7 +739,7 @@ it('a full history is told once, and is no fault of the filter', async () => {
   // That a setting cannot be stored was never told for a filter.
   backend.reply = () => undefined;
   await session.clearHistory();
-  refuse('internal', 'The setting could not be stored');
+  refuse('internal', 'The setting cannot be saved');
   await session.setFilter('n > 8');
   await settle();
   expect(notices()).toBe(2);

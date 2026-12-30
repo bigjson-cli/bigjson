@@ -40,11 +40,11 @@ export const inFolder = (path: string): Text => made(`In ${path}`);
 /** action: Open */
 export const openSession: Text = /* @__PURE__ */ made(`Open`);
 
-/** label: copies {size} */
-export const rowCopies = (size: string): Text => made(`copies ${size}`);
+/** label: Copies {size} */
+export const rowCopies = (size: string): Text => made(`Copies ${size}`);
 
-/** label: indexes {size} */
-export const rowIndexes = (size: string): Text => made(`indexes ${size}`);
+/** label: Indexes {size} */
+export const rowIndexes = (size: string): Text => made(`Indexes ${size}`);
 
 /** label: Sessions */
 export const sessions: Text = /* @__PURE__ */ made(`Sessions`);

@@ -7,8 +7,8 @@ import { made, type Text } from '../text.ts';
 /** reader: All suggestions */
 export const allSuggestions: Text = /* @__PURE__ */ made(`All suggestions`);
 
-/** label: Broken lines */
-export const brokenLines: Text = /* @__PURE__ */ made(`Broken lines`);
+/** label: Broken records */
+export const brokenLines: Text = /* @__PURE__ */ made(`Broken records`);
 
 /** label: Format outliers */
 export const formatOutliers: Text = /* @__PURE__ */ made(`Format outliers`);
@@ -28,8 +28,8 @@ export const missingFields: Text = /* @__PURE__ */ made(`Missing fields`);
 /** action: More… */
 export const moreSuggestions: Text = /* @__PURE__ */ made(`More…`);
 
-/** hint: {count:number} more are not listed. */
-export const notListed = (count: number): Text => made(`${formatCount(count)} more are not listed.`);
+/** hint: {count:number} more are not listed */
+export const notListed = (count: number): Text => made(`${formatCount(count)} more are not listed`);
 
 /** label: Nulls and empties */
 export const nullsAndEmpties: Text = /* @__PURE__ */ made(`Nulls and empties`);

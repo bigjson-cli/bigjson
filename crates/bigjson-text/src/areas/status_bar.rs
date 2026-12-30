@@ -11,11 +11,11 @@ use crate::{Text, format};
 /// notification: Copied
 pub static COPIED: Text = Text::fixed("Copied");
 
-/// status: counted in {elapsed:seconds}
+/// part: counted in {elapsed:seconds}
 pub fn counted_in(elapsed: u64) -> Text { let elapsed = format::seconds(elapsed); Text::made(format!("counted in {elapsed}")) }
 
-/// status: counting… {percent:plain}%
-pub fn counting(percent: u64) -> Text { Text::made(format!("counting… {percent}%")) }
+/// status: Counting… {percent:plain}%
+pub fn counting(percent: u64) -> Text { Text::made(format!("Counting… {percent}%")) }
 
 /// hint: Answered from the index on {fields}
 pub fn from_index_on(fields: impl Display) -> Text { Text::made(format!("Answered from the index on {fields}")) }
@@ -53,35 +53,35 @@ pub fn index_fields(count: u64) -> Text { Text::made(format!("Index {count} fiel
 /// status: · index
 pub static INDEX_MARK: Text = Text::fixed("· index");
 
-/// status: indexed
+/// part: indexed
 pub static INDEXED: Text = Text::fixed("indexed");
 
-/// status: indexing
+/// part: indexing
 pub static INDEXING: Text = Text::fixed("indexing");
 
-/// status: indexing {percent:plain}%
+/// part: indexing {percent:plain}%
 pub fn indexing_percent(percent: u64) -> Text { Text::made(format!("indexing {percent}%")) }
 
 /// status: Looking for record {number:number}…
 pub fn looking_for(number: u64) -> Text { let number = format::number(number); Text::made(format!("Looking for record {number}…")) }
 
-/// status: {count:number} match
-pub fn matches(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} match")) }
+/// status: {count:match}
+pub fn matches(count: u64) -> Text { let count = format::counted(count, "match", "matches"); Text::made(count) }
 
-/// status: member ≈{number:number} · {share:percent}
-pub fn member_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("member ≈{number} · {share}")) }
+/// status: Key number ≈{number:number} · {share:percent}
+pub fn member_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key number ≈{number} · {share}")) }
 
-/// status: member {number:number} · {share:percent}
-pub fn member_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("member {number} · {share}")) }
+/// status: Key number {number:number} · {share:percent}
+pub fn member_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Key number {number} · {share}")) }
 
-/// status: {count:member}
-pub fn members(count: u64) -> Text { let count = format::counted(count, "member", "members"); Text::made(count) }
+/// status: {count:key}
+pub fn members(count: u64) -> Text { let count = format::counted(count, "key", "keys"); Text::made(count) }
 
-/// status: record ≈{number:number} · {share:percent}
-pub fn record_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("record ≈{number} · {share}")) }
+/// status: Record ≈{number:number} · {share:percent}
+pub fn record_about(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Record ≈{number} · {share}")) }
 
-/// status: record {number:number} · {share:percent}
-pub fn record_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("record {number} · {share}")) }
+/// status: Record {number:number} · {share:percent}
+pub fn record_at(number: u64, share: f64) -> Text { let number = format::number(number); let share = format::percent(share); Text::made(format!("Record {number} · {share}")) }
 
 /// status: {count:record}
 pub fn records(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(count) }
@@ -89,11 +89,11 @@ pub fn records(count: u64) -> Text { let count = format::counted(count, "record"
 /// notification: Session {name} was opened in another tab
 pub fn session_elsewhere(name: impl Display) -> Text { Text::made(format!("Session {name} was opened in another tab")) }
 
-/// status: counting stopped at {share:percent0}
-pub fn stopped_at(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("counting stopped at {share}")) }
+/// status: Counting stopped at {share:percent0}
+pub fn stopped_at(share: f64) -> Text { let share = format::percent0(share); Text::made(format!("Counting stopped at {share}")) }
 
-/// status: {count:record} too large to test
-pub fn too_large(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} too large to test")) }
+/// status: {count:record} untested
+pub fn too_large(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("{count} untested")) }
 
-/// status: Matches of the pattern are not marked
-pub static UNMARKED: Text = Text::fixed("Matches of the pattern are not marked");
+/// status: Some matches are not marked
+pub static UNMARKED: Text = Text::fixed("Some matches are not marked");

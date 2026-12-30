@@ -8,14 +8,14 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// warning: The {count:number} stages below it are deleted too.
-pub fn below_many(count: u64) -> Text { let count = format::number(count); Text::made(format!("The {count} stages below it are deleted too.")) }
+/// warning: The {count:number} stages below it are deleted too
+pub fn below_many(count: u64) -> Text { let count = format::number(count); Text::made(format!("The {count} stages below it are deleted too")) }
 
-/// warning: The stage below it is deleted too.
-pub static BELOW_ONE: Text = Text::fixed("The stage below it is deleted too.");
+/// warning: The stage below it is deleted too
+pub static BELOW_ONE: Text = Text::fixed("The stage below it is deleted too");
 
-/// error: A chain has at most {max:plain} stages
-pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("A chain has at most {max} stages")) }
+/// error: Stages can be at most {max:plain} deep
+pub fn chain_too_deep(max: u64) -> Text { Text::made(format!("Stages can be at most {max} deep")) }
 
 /// action: Copy as one filter
 pub static COPY_AS_FILTER: Text = Text::fixed("Copy as one filter");
@@ -26,7 +26,7 @@ pub static COUNT_NOT_KNOWN: Text = Text::fixed("count not known");
 /// action: Delete…
 pub static DELETE_ACTION: Text = Text::fixed("Delete…");
 
-/// question: Delete 
+/// title: Delete 
 pub static DELETE_BEFORE: Text = Text::fixed("Delete ");
 
 /// question: Delete {label}?
@@ -41,8 +41,8 @@ pub static EDIT_FILTER: Text = Text::fixed("Edit the filter");
 /// notification: The filter of this stage was changed in another tab
 pub static EDITED_ELSEWHERE: Text = Text::fixed("The filter of this stage was changed in another tab");
 
-/// notification: The stages of this list are gone: the file has changed.
-pub static FILE_CHANGED: Text = Text::fixed("The stages of this list are gone: the file has changed.");
+/// notification: The stages of this list are gone: the file has changed
+pub static FILE_CHANGED: Text = Text::fixed("The stages of this list are gone: the file has changed");
 
 /// error: The filters of these stages are too long together. Delete some stages first.
 pub static FILTERS_TOO_LONG: Text = Text::fixed("The filters of these stages are too long together. Delete some stages first.");
@@ -53,8 +53,8 @@ pub static FILTERS_TOO_LONG_TOGETHER: Text = Text::fixed("The filters of these s
 /// error: This stage is no longer there
 pub static GONE: Text = Text::fixed("This stage is no longer there");
 
-/// warning: {gone:text} The file stays as it is.
-pub fn gone_then_file_stays(gone: &Text) -> Text { Text::made(format!("{gone} The file stays as it is.")) }
+/// warning: {gone:text}. The file stays as it is.
+pub fn gone_then_file_stays(gone: &Text) -> Text { Text::made(format!("{gone}. The file stays as it is.")) }
 
 /// error: A name has 1 to {max:plain} characters
 pub fn name_length(max: u64) -> Text { Text::made(format!("A name has 1 to {max} characters")) }
@@ -77,7 +77,7 @@ pub static RENAME_HINT: Text = Text::fixed("Without a name it is shown by its fi
 /// title: Rename the stage
 pub static RENAME_TITLE: Text = Text::fixed("Rename the stage");
 
-/// label: the rest of {other}
+/// part: the rest of {other}
 pub fn rest_of(other: impl Display) -> Text { Text::made(format!("the rest of {other}")) }
 
 /// reader: {label}, {known:text}
@@ -95,11 +95,11 @@ pub static SHOW_REST: Text = Text::fixed("The rest");
 /// notification: The stage that was shown here was deleted in another tab
 pub static SHOWN_GONE: Text = Text::fixed("The stage that was shown here was deleted in another tab");
 
-/// label: the rest
+/// part: the rest
 pub static THE_REST: Text = Text::fixed("the rest");
 
-/// error: This chain is too long for one filter
-pub static TOO_LONG_FOR_ONE_FILTER: Text = Text::fixed("This chain is too long for one filter");
+/// error: These stages are too long for one filter
+pub static TOO_LONG_FOR_ONE_FILTER: Text = Text::fixed("These stages are too long for one filter");
 
 /// error: A file has at most {max:plain} lists with stages. Delete the stages of some first.
 pub fn too_many_lists(max: u64) -> Text { Text::made(format!("A file has at most {max} lists with stages. Delete the stages of some first.")) }

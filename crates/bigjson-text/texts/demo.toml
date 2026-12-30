@@ -4,16 +4,16 @@
 kind = "error"
 code = "upload"
 where = "a file that is dropped onto the page of the demo"
-text = "The demo server keeps no copies."
+text = "The demo server keeps no copies"
 
 [reads_only_as]
 kind = "error"
 code = "internal"
 where = "a sample file that is opened or reloaded as the other kind"
-text = "The demo server reads `{name}` only as {kind}."
+text = "The demo server reads {name} only as {kind}"
 
 [failed_on]
 kind = "error"
 code = "internal"
 where = "a fault of a handler of the demo"
-text = "The demo server failed on `{op}`: {error:system}"
+text = "The demo server failed on {op}: {error:system}"

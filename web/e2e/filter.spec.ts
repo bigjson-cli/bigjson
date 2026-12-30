@@ -146,7 +146,7 @@ test('finds one match at the end', async ({ page, run }) => {
       const searched = new RegExp(note).exec(view)?.[1];
       if (searched) seen.searched.add(searched);
       const status = document.querySelector('#st-count')?.textContent ?? '';
-      if (status.startsWith('counting…')) seen.counting.add(status);
+      if (status.startsWith('Counting…')) seen.counting.add(status);
     };
     new MutationObserver(look).observe(document.body, {
       subtree: true,
@@ -181,7 +181,7 @@ test('stops a search and a count', async ({ page, run }) => {
   dropFromMemory(path);
   await filterBy(page, 'needle == true');
   await page.locator('#st-cancel').click();
-  await expect(count(page)).toHaveText(/^counting stopped at <?\d+%$/);
+  await expect(count(page)).toHaveText(/^Counting stopped at <?\d+%$/);
   await expect(page.locator('#st-cancel')).toBeHidden();
   await expect(page.locator('#count-progress')).toBeHidden();
   // The search too: no note says that it goes on, and nothing is dim.
@@ -202,7 +202,7 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(searchOn).toBeHidden();
 });
 
-test('Search on goes to where a stopped jump was going', async ({ page, run }) => {
+test('Continue goes to where a stopped jump was going', async ({ page, run }) => {
   skipElsewhere();
   test.setTimeout(600_000);
   const path = needle();
@@ -247,13 +247,13 @@ test('scrolls while it counts', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [path] }));
   dropFromMemory(path);
   await filterBy(page, 'latency_ms > 100');
-  await expect(count(page)).toContainText('counting…');
+  await expect(count(page)).toContainText('Counting…');
   times.length = 0;
   let during = 0;
   await page.locator('#viewport').hover();
   for (let turn = 0; turn < 200; turn++) {
     await page.mouse.wheel(0, 600);
-    if ((await count(page).textContent())?.startsWith('counting…')) during = turn + 1;
+    if ((await count(page).textContent())?.startsWith('Counting…')) during = turn + 1;
   }
   await screen(page);
   await expect.poll(() => sent.size, { message: 'every window was answered' }).toBe(0);
@@ -333,7 +333,7 @@ test('keeps the history', async ({ page, run }) => {
   await expect(entries).toHaveText(['status >= 500', 'level == "error"', 'Clear history']);
   await list
     .locator('.item-row', { hasText: 'level == "error"' })
-    .getByRole('button', { name: 'Star' })
+    .getByRole('button', { name: 'Add star' })
     .click();
   await expect(entries).toHaveText(['level == "error"', 'status >= 500', 'Clear history']);
   await first.stop();
@@ -432,9 +432,9 @@ test('leaves counting when the file is cut', async ({ page, run }, testInfo) => 
     await openPage(page, await run({ files: [path] }));
     dropFromMemory(path);
     await filterBy(page, 'needle == true');
-    await expect(count(page)).toContainText('counting…');
+    await expect(count(page)).toContainText('Counting…');
     truncateSync(path, Math.floor(statSync(path).size / 100));
-    await expect(count(page)).not.toContainText('counting…', { timeout: 60_000 });
+    await expect(count(page)).not.toContainText('Counting…', { timeout: 60_000 });
     await expect(page.locator('#st-cancel')).toBeHidden();
     await expect(page.locator('#count-progress')).toBeHidden();
     await expect(page.locator('.banner').first()).toBeVisible();
@@ -466,7 +466,7 @@ test('shows that a filter is being applied', async ({ page, run }) => {
   const release = await holdFilteredViews(page);
   await openPage(page, await run({ files: [twoThousand()] }));
   await filterBy(page, 'level == "error"');
-  await expect(page.locator('#filter-summary')).toHaveText('applying…');
+  await expect(page.locator('#filter-summary')).toHaveText('Applying…');
   release();
   await matches(page);
   await expect(page.locator('#filter-summary')).toContainText('match');
@@ -501,7 +501,7 @@ for (const before of ['', 'level == "warn"']) {
 
     isHolding = true;
     await filterBy(page, 'level == "error"');
-    await expect(page.locator('#filter-summary')).toHaveText('applying…');
+    await expect(page.locator('#filter-summary')).toHaveText('Applying…');
     await query(page).press('Escape');
     await expect(query(page)).toHaveValue(before);
     const closed = sent.filter((op) => op === 'view.close').length;

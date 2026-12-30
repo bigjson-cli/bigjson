@@ -11,14 +11,14 @@ use crate::{Text, format};
 /// action: All sessions…
 pub static ALL_SESSIONS: Text = Text::fixed("All sessions…");
 
-/// label: Go on with
-pub static GO_ON_WITH: Text = Text::fixed("Go on with");
+/// label: Continue with
+pub static GO_ON_WITH: Text = Text::fixed("Continue with");
 
 /// empty: {name} has no files yet
 pub fn no_files(name: impl Display) -> Text { Text::made(format!("{name} has no files yet")) }
 
-/// empty: None of the files of this session could be opened
-pub static NONE_OPENED: Text = Text::fixed("None of the files of this session could be opened");
+/// empty: None of the files of this session can be opened
+pub static NONE_OPENED: Text = Text::fixed("None of the files of this session can be opened");
 
 /// status: {count:file}
 pub fn session_files(count: u64) -> Text { let count = format::counted(count, "file", "files"); Text::made(count) }

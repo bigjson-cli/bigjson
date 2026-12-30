@@ -1228,7 +1228,7 @@ describe('copying', () => {
     give('a == 1');
     await copied;
     expect(state.text).toBe('a == 1');
-    const tooLong = 'This chain is too long for one filter';
+    const tooLong = 'These stages are too long for one filter';
     const byBrowser = recordTexts.copyRefused;
     for (const takesPromise of [true, false]) {
       clipboard({ takesPromise });

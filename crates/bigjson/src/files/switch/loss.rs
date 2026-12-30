@@ -397,7 +397,7 @@ mod tests {
                     ..saving(one)
                 },
                 "a. b.jsonl is being saved, x has pending changes, a change is being made, an \
-                 export is running, and piped data is still coming. Switch, and lose all of it?",
+                 export is running, and piped data is still arriving. Switch, and lose all of it?",
             ),
             (
                 Loss {
@@ -428,7 +428,7 @@ mod tests {
                     is_input_open: true,
                     ..nothing()
                 },
-                "Standard input is still open, and the session s cannot be saved: No. Space. \
+                "Piped data is still arriving, and the session s cannot be saved: No. Space. \
                  Switch, and lose both?",
             ),
             (
@@ -437,8 +437,8 @@ mod tests {
                     is_left_out: true,
                     ..nothing()
                 },
-                "Data is still coming through the pipe, and the session s cannot be saved: No. \
-                 Space. Go on without it, and lose what changed?",
+                "Piped data is still arriving, and the session s cannot be saved: No. Space. \
+                 Continue without it, and lose what changed?",
             ),
             (
                 Loss {

@@ -31,7 +31,7 @@ text = "The columns are the fields of the records. Start from the fields to choo
 [some_fields_note]
 kind = "hint"
 where = "behind the note on the columns, when the fields are not all known"
-text = " A field that only few records have can be missing."
+text = " They come from a sample. A field that only few records have can be missing."
 
 [guard_note]
 kind = "warning"
@@ -109,7 +109,7 @@ text = "Recent queries"
 
 [queries_empty]
 kind = "empty"
-text = "Queries you use appear here."
+text = "Queries you use appear here"
 
 [goes_into_query]
 kind = "status"
@@ -121,7 +121,7 @@ kind = "status"
 text = "{count:record} to export"
 
 [so_far]
-kind = "status"
+kind = "part"
 where = "behind the number of records, while they are counted"
 text = " so far"
 
@@ -196,15 +196,15 @@ text = "Exporting…"
 
 [no_space_download]
 kind = "error"
-text = "There is not enough space for the download."
+text = "There is not enough space for the download"
 
 [not_written]
 kind = "error"
-text = "The download cannot be written."
+text = "The download cannot be written"
 
 [replace_title]
-kind = "title"
-text = "Replace the file"
+kind = "question"
+text = "Replace the file?"
 
 [exists]
 kind = "question"

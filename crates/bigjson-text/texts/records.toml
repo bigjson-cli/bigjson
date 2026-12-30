@@ -3,33 +3,33 @@
 [unfold_fully]
 kind = "action"
 where = "menu `More` of a record"
-text = "Unfold fully"
+text = "Expand fully"
 
 [not_open]
 kind = "error"
 code = "not_open"
 where = "an export of a view that is not there"
-text = "These records are not open."
+text = "These records are not open"
 
 [no_file_open]
 kind = "error"
 code = "not_open"
-text = "No file is open."
+text = "No file is open"
 
 [numbered]
 kind = "label"
 where = "the name of a record in the breadcrumb"
-text = "record {number:number}"
+text = "Record {number:number}"
 
 [unnumbered]
 kind = "label"
 where = "the name of a record in the breadcrumb, when its number is not known"
-text = "record"
+text = "Record"
 
 [about]
 kind = "label"
 where = "the name of a record in the breadcrumb, when its number is an estimate"
-text = "record ≈{number:number}"
+text = "Record ≈{number:number}"
 
 [copy_refused]
 kind = "error"
@@ -37,53 +37,53 @@ text = "The browser did not allow copying"
 
 [part_gone]
 kind = "error"
-text = "This part of the file is gone."
+text = "This part of the file is gone"
 
 [not_read_yet]
 kind = "notification"
-text = "This part is shown as soon as the file has been read so far."
+text = "This part is shown as soon as the file has been read so far"
 
 [only_container]
 kind = "error"
-text = "Only an array or an object can be opened on its own."
+text = "You can zoom in only on a list or an object"
 
 [number_unknown]
 kind = "error"
-text = "This can be opened as soon as the number of the record is known."
+text = "You can zoom in as soon as the number of the record is known"
 
 # The view of the records, `dataview.ts`.
 
 [search_on]
 kind = "action"
 where = "after a search that was stopped"
-text = "Search on"
+text = "Continue"
 
 [searching_checked]
 kind = "status"
 where = "a note over the records"
-text = "searching… {count:number} records checked"
+text = "Searching… {count:record} checked"
 
 [reading_file]
 kind = "status"
 where = "a note over the records"
-text = "reading the file…"
+text = "Reading the file…"
 
 [searching]
 kind = "status"
-text = "searching…"
+text = "Searching…"
 
 [search_stopped]
 kind = "status"
-text = "search stopped"
+text = "Search stopped"
 
 [search_stopped_checked]
 kind = "status"
-text = "search stopped · {count:number} records checked"
+text = "Search stopped · {count:record} checked"
 
 [scroll_tip]
 kind = "hint"
 where = "beside the thumb of the scrollbar while it is dragged"
-text = "record {number} · {share}"
+text = "Record {number} · {share}"
 
 [no_match]
 kind = "empty"
@@ -163,7 +163,7 @@ text = "Actions for this line"
 [click_value]
 kind = "empty"
 where = "the menu of filters when no value is picked"
-text = "Click on a value in the record to filter by it."
+text = "Click on a value in the record to filter by it"
 
 [zoom_to_copy]
 kind = "error"

@@ -892,24 +892,24 @@ mod tests {
             })
         };
         for (text, expected) in [
-            (counted(0, 0, 0, None), "Wrote 0 records."),
-            (counted(1, 0, 0, None), "Wrote 1 record."),
+            (counted(0, 0, 0, None), "Exported 0 records"),
+            (counted(1, 0, 0, None), "Exported 1 record"),
             (
                 counted(1_204, 3, 0, None),
-                "Wrote 1,204 records. Left out 3 broken ones.",
+                "Exported 1,204 records. Left out 3 broken records.",
             ),
             (
                 counted(1_234_567, 1, 0, None),
-                "Wrote 1,234,567 records. Left out 1 broken one.",
+                "Exported 1,234,567 records. Left out 1 broken record.",
             ),
             (
                 counted(1_204, 3, 2, Some(17)),
-                "Wrote 1,204 records. Left out 3 broken ones and 2 that are too large or took too much \
-                 work: the first is record 17.",
+                "Exported 1,204 records. Left out 3 broken records and 2 records that are too large or \
+                 took too much work: the first is record 17.",
             ),
             (
                 counted(100, 0, 1, Some(1_000)),
-                "Wrote 100 records. Left out 1 that is too large or took too much work: it is \
+                "Exported 100 records. Left out 1 record that is too large or took too much work: it is \
                  record 1,000.",
             ),
         ] {
@@ -958,7 +958,7 @@ mod tests {
             ),
             (
                 sessions::list_not_found("a.json", "orders"),
-                "The list orders in a.json was not found in time, so its place is not restored.",
+                "The list orders in a.json was not found in time, so its place is not restored",
             ),
             (
                 sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),

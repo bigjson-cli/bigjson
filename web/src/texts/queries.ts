@@ -12,8 +12,8 @@ export const columnNamesTooLong: Text = /* @__PURE__ */ made(`The names of these
 /** error: Put ( ) around one of the comparisons */
 export const comparisonsNeedParentheses: Text = /* @__PURE__ */ made(`Put ( ) around one of the comparisons`);
 
-/** error: "$" stands only at the start. Inside a function use its name, such as r */
-export const dollarOnlyAtStart: Text = /* @__PURE__ */ made(`"$" stands only at the start. Inside a function use its name, such as r`);
+/** error: "$" stands only at the start. Inside a function use its name, such as r. */
+export const dollarOnlyAtStart: Text = /* @__PURE__ */ made(`"$" stands only at the start. Inside a function use its name, such as r.`);
 
 /** error: Put ( ) around "??" or around "{other}" */
 export const elseNeedsParentheses = (other: string): Text => made(`Put ( ) around "??" or around "${other}"`);
@@ -39,8 +39,8 @@ export const fieldNamesTooLong: Text = /* @__PURE__ */ made(`The names of these 
 /** error: The fields of these records are not known. Write a query that ends in {{…}} with fixed names. */
 export const fieldsUnknown: Text = /* @__PURE__ */ made(`The fields of these records are not known. Write a query that ends in {…} with fixed names.`);
 
-/** error: The names in an object are fixed. Use Object.fromEntries for others */
-export const fixedNames: Text = /* @__PURE__ */ made(`The names in an object are fixed. Use Object.fromEntries for others`);
+/** error: The names in an object are fixed. Use Object.fromEntries for others. */
+export const fixedNames: Text = /* @__PURE__ */ made(`The names in an object are fixed. Use Object.fromEntries for others.`);
 
 /** error: A function can stand only in map, flatMap and reduce */
 export const functionOnlyInShaping: Text = /* @__PURE__ */ made(`A function can stand only in map, flatMap and reduce`);
@@ -90,14 +90,14 @@ export const nameTwice = (word: string): Text => made(`This function has the nam
 /** error: This query is nested too deeply */
 export const nestedTooDeeply: Text = /* @__PURE__ */ made(`This query is nested too deeply`);
 
-/** error: "{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself */
-export const noStep = (name: string): Text => made(`"${name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself`);
+/** error: "{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself. */
+export const noStep = (name: string): Text => made(`"${name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself.`);
 
-/** error: "{run}" is not a number. Write it as JSON does: 1, 0.5, 1e3 */
-export const notANumber = (run: string): Text => made(`"${run}" is not a number. Write it as JSON does: 1, 0.5, 1e3`);
+/** error: "{run}" is not a number. Write it as JSON does: 1, 0.5 or 1e3. */
+export const notANumber = (run: string): Text => made(`"${run}" is not a number. Write it as JSON does: 1, 0.5 or 1e3.`);
 
-/** error: Nothing can be set in a query. Use == to compare */
-export const nothingIsSet: Text = /* @__PURE__ */ made(`Nothing can be set in a query. Use == to compare`);
+/** error: Nothing can be set in a query. Use == to compare. */
+export const nothingIsSet: Text = /* @__PURE__ */ made(`Nothing can be set in a query. Use == to compare.`);
 
 /** error: "{number}" is too large for a number */
 export const numberTooLarge = (number: string): Text => made(`"${number}" is too large for a number`);
@@ -123,8 +123,8 @@ export const startFromFields: Text = /* @__PURE__ */ made(`Start from the fields
 /** error: "{word}" is not part of this language: a query has no statements */
 export const statement = (word: string): Text => made(`"${word}" is not part of this language: a query has no statements`);
 
-/** error: A table needs a query that ends in {{…}} with fixed names. */
-export const tableNeedsObject: Text = /* @__PURE__ */ made(`A table needs a query that ends in {…} with fixed names.`);
+/** error: A table needs a query that ends in {{…}} with fixed names */
+export const tableNeedsObject: Text = /* @__PURE__ */ made(`A table needs a query that ends in {…} with fixed names`);
 
 /** error: This function takes one or two names: the item and its position */
 export const takesItemNames: Text = /* @__PURE__ */ made(`This function takes one or two names: the item and its position`);
@@ -138,8 +138,8 @@ export const takesResultNames: Text = /* @__PURE__ */ made(`This function takes 
 /** error: "test" is written /…/.test(s) */
 export const testIsWritten: Text = /* @__PURE__ */ made(`"test" is written /…/.test(s)`);
 
-/** error: A text in quotes ends with its line. Write \n, or use backquotes */
-export const textEndsWithLine: Text = /* @__PURE__ */ made(`A text in quotes ends with its line. Write \\n, or use backquotes`);
+/** error: A text in quotes ends with its line. Write \n, or use backquotes. */
+export const textEndsWithLine: Text = /* @__PURE__ */ made(`A text in quotes ends with its line. Write \\n, or use backquotes.`);
 
 /** error: This query is too long */
 export const tooLong: Text = /* @__PURE__ */ made(`This query is too long`);
@@ -162,32 +162,32 @@ export const unexpected = (sign: string): Text => made(`Unexpected "${sign}"`);
 /** error: This text has an escape that is not known */
 export const unknownEscape: Text = /* @__PURE__ */ made(`This text has an escape that is not known`);
 
-/** error: Unknown field "{word}". Use {known} */
-export const unknownField = (known: string, word: string): Text => made(`Unknown field "${word}". Use ${known}`);
+/** error: Unknown field "{word}". Use {known}. */
+export const unknownField = (known: string, word: string): Text => made(`Unknown field "${word}". Use ${known}.`);
 
-/** error: Unknown function "{name}". */
-export const unknownFunction = (name: string): Text => made(`Unknown function "${name}".`);
+/** error: Unknown function "{name}" */
+export const unknownFunction = (name: string): Text => made(`Unknown function "${name}"`);
 
 /** error: Unknown function "{name}". Did you mean "{meant}"? */
 export const unknownFunctionMeant = (meant: string, name: string): Text => made(`Unknown function "${name}". Did you mean "${meant}"?`);
 
-/** error: Unknown method "{name}". */
-export const unknownMethod = (name: string): Text => made(`Unknown method "${name}".`);
+/** error: Unknown method "{name}" */
+export const unknownMethod = (name: string): Text => made(`Unknown method "${name}"`);
 
 /** error: Unknown method "{name}". Did you mean "{meant}"? */
 export const unknownMethodMeant = (meant: string, name: string): Text => made(`Unknown method "${name}". Did you mean "${meant}"?`);
 
-/** error: Unknown name "{word}". */
-export const unknownName = (word: string): Text => made(`Unknown name "${word}".`);
+/** error: Unknown name "{word}" */
+export const unknownName = (word: string): Text => made(`Unknown name "${word}"`);
 
-/** error: Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen */
-export const unknownNameHyphen = (name: string, value: string, word: string): Text => made(`Unknown name "${word}". Write ${value}["${name}"] for a name with a hyphen`);
+/** error: Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen. */
+export const unknownNameHyphen = (name: string, value: string, word: string): Text => made(`Unknown name "${word}". Write ${value}["${name}"] for a name with a hyphen.`);
 
 /** error: Unknown name "{word}". Did you mean "{meant}"? */
 export const unknownNameMeant = (meant: string, word: string): Text => made(`Unknown name "${word}". Did you mean "${meant}"?`);
 
-/** error: Unknown type "{name}". */
-export const unknownType = (name: string): Text => made(`Unknown type "${name}".`);
+/** error: Unknown type "{name}" */
+export const unknownType = (name: string): Text => made(`Unknown type "${name}"`);
 
 /** error: Unknown type "{name}". Did you mean "{meant}"? */
 export const unknownTypeMeant = (meant: string, name: string): Text => made(`Unknown type "${name}". Did you mean "${meant}"?`);

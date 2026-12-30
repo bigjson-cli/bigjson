@@ -156,11 +156,11 @@ export const count = (page: Page): Locator => page.locator('#st-count');
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {
   // Until the view of the typed filter is there, the count is that of the one before.
-  await expect(page.locator('#filter-summary')).not.toHaveText(/applying…|Enter to apply/);
+  await expect(page.locator('#filter-summary')).not.toHaveText(/Applying…|Enter to apply/);
   let found: string | undefined;
   await expect(async () => {
     const text = (await count(page).textContent()) ?? '';
-    found = /^([\d,]+) match .* counted in /.exec(text)?.[1];
+    found = /^([\d,]+) match(?:es)? .* counted in /.exec(text)?.[1];
     expect(found, `the count is done: ${text}`).toBeDefined();
   }).toPass();
   return Number(found?.replaceAll(',', ''));

@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatBytes } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** reason: it is a folder */
@@ -30,8 +31,8 @@ export const fault: Text = /* @__PURE__ */ made(`Something went wrong while filt
 /** error: This file is not open */
 export const fileNotOpen: Text = /* @__PURE__ */ made(`This file is not open`);
 
-/** error: The folder does not answer. The drive may be disconnected. */
-export const folderSilent: Text = /* @__PURE__ */ made(`The folder does not answer. The drive may be disconnected.`);
+/** error: The folder does not answer. Is its disk still connected? */
+export const folderSilent: Text = /* @__PURE__ */ made(`The folder does not answer. Is its disk still connected?`);
 
 /** error: {path} is a folder */
 export const isFolder = (path: string): Text => made(`${path} is a folder`);
@@ -60,8 +61,8 @@ export const newFileDisplaced: Text = /* @__PURE__ */ made(`another file took th
 /** error: The system lets bigjson open no more files */
 export const noHandles: Text = /* @__PURE__ */ made(`The system lets bigjson open no more files`);
 
-/** error: You may not read {path} */
-export const noPermission = (path: string): Text => made(`You may not read ${path}`);
+/** error: You are not allowed to read {path} */
+export const noPermission = (path: string): Text => made(`You are not allowed to read ${path}`);
 
 /** error: There is not enough space for {path} */
 export const noSpace = (path: string): Text => made(`There is not enough space for ${path}`);
@@ -81,20 +82,20 @@ export const settingNoKey: Text = /* @__PURE__ */ made(`it has no key and value`
 /** reason: it cannot be written as JSON */
 export const settingNotJson: Text = /* @__PURE__ */ made(`it cannot be written as JSON`);
 
-/** error: The setting could not be stored: {reason:text} */
-export const settingNotStored = (reason: Text): Text => made(`The setting could not be stored: ${reason}`);
+/** error: The setting cannot be saved: {reason:text} */
+export const settingNotStored = (reason: Text): Text => made(`The setting cannot be saved: ${reason}`);
 
 /** warning: Your settings cannot be read, so the defaults are used: {reason:system} */
 export const settingsUnreadable = (reason: string): Text => made(`Your settings cannot be read, so the defaults are used: ${reason}`);
 
-/** error: This was cancelled */
-export const stopped: Text = /* @__PURE__ */ made(`This was cancelled`);
+/** error: The request was stopped */
+export const stopped: Text = /* @__PURE__ */ made(`The request was stopped`);
 
 /** error: This tab is not open */
 export const tabNotOpen: Text = /* @__PURE__ */ made(`This tab is not open`);
 
-/** error: This has {bytes:plain} bytes. The limit is {limit:plain} bytes. */
-export const tooLarge = (bytes: number, limit: number): Text => made(`This has ${bytes} bytes. The limit is ${limit} bytes.`);
+/** error: This is too large: {bytes:bytes}. The limit is {limit:bytes}. */
+export const tooLarge = (bytes: number, limit: number): Text => made(`This is too large: ${formatBytes(bytes)}. The limit is ${formatBytes(limit)}.`);
 
 /** error: Too many lists are open in this tab. Close some files. */
 export const tooManyViews: Text = /* @__PURE__ */ made(`Too many lists are open in this tab. Close some files.`);
