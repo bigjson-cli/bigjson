@@ -6,14 +6,15 @@ The package has two halves. The first has files of its own and changes nothing t
 
 ## First half: the two modules
 
-- [ ] 1. `FoldState.isAnyOpen` in `folds.ts`, for `Collapse all`
-- [ ] 2. `searchbar.ts`: the field and its count, `Filter`, `Schema` (off), the second line, the line of the breadcrumb
-- [ ] 3. `viewmenu.ts`: the menu with its entries, the levels, `Colours` and `Wrap long lines`
-- [ ] 4. `styles/bar.css`: 45px, 34px, 520px and less, a finger
-- [ ] 5. The guards taken out one by one, the checks, `v8 BAR` to the coordinator
+- [x] 1. `FoldState.isAnyOpen` in `folds.ts`, for `Collapse all`
+- [x] 2. `searchbar.ts`: the field and its count, `Filter`, `Schema` (off), the second line, the line of the breadcrumb
+- [x] 3. `viewmenu.ts`: the menu with its entries, the levels, `Colours` and `Wrap long lines`
+- [x] 4. `styles/bar.css`: 45px, 34px, 520px and less, a finger
+- [x] 5. The guards taken out one by one, the checks, `v8 BAR` to the coordinator
 
 ## Second half: the old bars go
 
+- [ ] 5a. `barseam.ts` goes: `onOneLine` and `wordsOf` come from `filtertext.ts` (`v4a`), `search`, `filterDraft` and `setSearch` from the session (`v4c`), `FilterPopup` from `filterpopup.ts` (`v5`). `searching` in `test/bar-page.ts` goes with it, and the tests of the search run on the real one
 - [ ] 6. `layout.ts`: the hosts of the new parts and the symbols `i-search`, `i-schema` and `i-dots`; the markup of `.filterbar`, `.suggest` and `.toolbar` goes. The chain and the button of the stages get a place until `v10`
 - [ ] 7. `panels.ts`: the popup, the bar and the menu are mounted; `sidebar.ts`, `help.ts`, `bulk.ts`, `bulkedit.ts`, `statusbar.ts` and `rowactions.ts` follow the tables below
 - [ ] 8. `filterbar.ts`, `suggestbar.ts`, `viewbar.ts` and their tests go; what is only theirs in `filter.css`, `layout.css` and `panels.css` goes with them
@@ -64,8 +65,8 @@ The package has two halves. The first has files of its own and changes nothing t
 | `src/rowactions.ts` | `session.useCondition` for `Filter by this`; a refusal stood in the bar | a toast with the reason |
 | `src/stagebar.ts`, `stagespanel.ts` | `#query`, `#query-box`, `#next-stage`, `#stage-chain` | They live until `v10`. **The input of a stage that is edited has no place any more:** see "Open" |
 | `src/indexpanel.ts` | `#crumbs` as a text | the same id |
-| `src/viewbar.ts` | the classes `wrap` and `plain` of `#viewport` | `viewmenu.ts` |
-| `src/filterbar.ts` | the class `stale` of `#viewport` | `searchbar.ts` |
+| `src/viewbar.ts` | the classes `wrap` and `plain` of `#viewport` | nothing: `dataview.ts` sets them too |
+| `src/filterbar.ts` | the class `stale` of `#viewport` | nothing: `dataview.ts` sets it too, but for a refusal that was about no place in the text. That one is a toast now |
 | `test/layout.test.ts` | stand-ins of the three modules | stand-ins of the new ones |
 | `test/filter-session.test.ts`, `test/stages-session.test.ts` | `applyFilter` | `session.setFilter`, `useCondition`, `enterFilter` |
 | `test/{filterbar,suggestbar,viewbar}.test.ts` | the modules | go. Each case has its row in `searchbar`, `viewmenu`, `codefield`, `filterpopup` or `filterlists.test.ts`, or is named in the report |
@@ -81,13 +82,17 @@ The package has two halves. The first has files of its own and changes nothing t
 - **`More` is made by `viewmenu.ts`**, which puts it at the end of `#search-bar`.
 - **The count is empty while another view is being opened.** That of the view before would stand beside a search to which it does not belong. The new words have no `Applying…`.
 - **A reader hears the count when it is done**, not each step on the way: `aria-busy` while it counts.
-- **The second line asks for its own tokens**, straight from the client. `session.analyze` and `session.complete` each drop the question before, and that would be one of the popup.
+- **The second line takes the words of the filter from the draft**, when that is the filter. Else it asks for them itself, straight from the client and without `tree`: the program has that in the lane of the lists (`Kind::List`), so it never ends the question of a draft. When a list ends the one of the bar, it is asked again after 200 ms. **The demo has to keep the two lanes apart too** (`REPLACED` in `demo/server.ts`): today it ends every `analyze` for a newer one.
+- **While its words are not known, the filter stands there without colours**, drawn as one line.
 - **`×` in the second line removes the applied filter and empties the draft**, as the preview does. The draft can be taken back in the popup.
 - **`Export N records…` and `Bulk edit N records` name a number only when the count is done.** Before that they stand without one.
 - **`Bulk edit` can be used as soon as something is found**, as today. `still counting` stands there while nothing is found yet.
 - **An entry that is off can have the focus** (`aria-disabled`), so that a reader hears the reason. `Collapse all` has to keep the focus anyway.
 - **No level is pressed while everything is collapsed.** The old bar had `2` pressed at the start, although nothing was open.
 - **The menu to zoom into a list has the objects too**, as the chips of today.
+
+- **The fourth entry of `Bulk edit` says `Delete matching records…`**, the words of today. The design has `Delete these records…`, which the section "Words" does not name.
+- **The accent of `Filter` lies on the ground of the page.** On that of the bar the word has 4.33 to 1 in the light look, and 4.5 is needed.
 
 ## Open
 
