@@ -5,7 +5,7 @@
 **First step**, in new files alone:
 
 - [x] 1. `chosen.ts`: the table of clicks of the design, with the preview as the second witness; files that come and go
-- [ ] 2. `tallies.ts`: which files are counted, in which order; what a file and all files say; counts that are kept
+- [x] 2. `tallies.ts`: which files are counted, in which order; what a file and all files say; counts that are kept
 - [ ] 3. `scope.ts`: what one search and one filter narrow
 
 **Second step**, after a word of the coordinator: session, files, state of the session, sidebar, title, keys.
