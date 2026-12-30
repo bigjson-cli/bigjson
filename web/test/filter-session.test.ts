@@ -1795,8 +1795,7 @@ describe('the draft of the popup', () => {
     backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
     const typed = draft.setText('n > 10');
     session.activate(file(1));
-    session.draftOf(session.place as Place);
-    void session.analyze('odd', 3); // its own request ends the one before
+    void session.draftOf(session.place as Place).setText('n > 1'); // it ends the request before
     backend.release();
     await typed;
     expect(draft.state).toEqual({ is: 'asking' });
@@ -1817,18 +1816,23 @@ describe('the draft of the popup', () => {
   });
 
   it('a list under a box and the draft', async () => {
-    const { session, backend } = await drafted('n > 9');
+    const { session, backend, draft } = await drafted('n > 9');
     backend.sent.length = 0;
-    const analyzed = session.analyze('n > 10', 6);
+    const typed = draft.setText('n > 10');
+    const input = session.analyze('n > 3', 5);
     const older = session.complete('n == ', 5);
     const completed = session.complete('odd == ', 7);
-    expect((await analyzed)?.tree).toMatchObject({ kind: 'level' });
+    await typed;
+    expect(draft).toMatchObject({ state: { is: 'right' }, answer: { tree: { kind: 'level' } } });
+    // Until v8 the bar of today asks too, in the lane of the lists of the program.
+    expect(await input).toBeNull();
     expect(await older).toBeNull();
     const list = await completed;
     expect(list?.completions.map(({ label }) => label)).toContain('true');
     expect(list).not.toHaveProperty('tree');
     expect(backend.requests('analyze').map(({ text, tree }) => [text, tree])).toEqual([
       ['n > 10', true],
+      ['n > 3', undefined],
       ['n == ', undefined],
       ['odd == ', undefined],
     ]);
