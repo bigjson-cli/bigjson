@@ -206,11 +206,9 @@
 }
 .ft-act {
   display: flex;
-  opacity: 0.55;
 }
-:is(.ft-row, .ft-head):hover .ft-act,
-.ft-act:focus-within {
-  opacity: 1;
+.ft-act .icon-btn:not(:hover, :focus-visible) {
+  color: var(--text-faint);
 }
 .ft-wrong {
   grid-column: 1 / -1;

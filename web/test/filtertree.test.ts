@@ -56,7 +56,7 @@ async function popup(text = '', options: { field?: string; records?: readonly st
   const profile = await ask('profile.get', container);
   let part: FilterTree | null = null;
   /** Lets a test hold back the answers. */
-  const gate = { hold: null as Promise<void> | null };
+  const gate = { hold: null as Promise<void> | null, isLost: false };
   const draft = new FilterDraft({
     analyze: (text, cursor) => ask('analyze', { ...container, text, cursor, tree: true }).catch(() => null),
     changed: () => part?.changed(),
@@ -70,7 +70,7 @@ async function popup(text = '', options: { field?: string; records?: readonly st
     const own = newest;
     const answer = await ask('analyze', { ...container, text: asked, cursor }).catch(() => null);
     await gate.hold;
-    return own === newest ? answer : null;
+    return own === newest && !gate.isLost ? answer : null;
   };
   const around = { session: { place: { profile }, complete }, draft, apply, showCode };
   part = filterTree(around, given);
@@ -214,6 +214,16 @@ describe('the tree', () => {
 });
 
 describe('an edit', () => {
+  it.each(['"', "'"])('is quick with a long quote %s that is never closed', async (quote) => {
+    const page = await popup();
+    const words = `.${quote}${`\\${quote}`.repeat(100_000)}`;
+    const start = performance.now();
+    await page.type(words, page.box('field'));
+    // It takes some milliseconds; it was seven seconds.
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(page.box('field').value).toBe(words);
+  });
+
   it('builds the filter of the design by keyboard alone', async () => {
     const page = await popup();
     const pick = async (words: string, into = active()) => {
@@ -374,6 +384,17 @@ describe('an edit', () => {
     expect(page.rows()).toEqual(['level | == | a', 'code | == | b']);
   });
 
+  it.each(['mixed', 'code'])('keeps a number of %s with a line break in it', async (field) => {
+    for (const gap of ['\n', '\t', ' \n ']) {
+      const page = await popup(`${field} in [-${gap}5, 3]`);
+      expect(page.box('value').value).toBe('- 5, 3');
+      await page.type('- 5, 4', page.box('value'));
+      // `code` has texts alone, so what is new there is one. What was there stays a number.
+      expect(page.draft.text).toBe(`${field} in [- 5, ${field === 'code' ? '"4"' : '4'}]`);
+      expect(page.draft.state.is).toBe('right');
+    }
+  });
+
   it('turns the switch, and empties the box', async () => {
     const page = await popup('level == "error"');
     await page.click(texts.toField);
@@ -530,6 +551,46 @@ describe('an edit', () => {
 });
 
 describe('a list', () => {
+  it('never puts an entry in place of what was typed after it', async () => {
+    const page = await popup('service in ["a"]');
+    await page.type('ap', page.box('value'));
+    expect(page.offers()).toEqual(['api']);
+    const old = page.host.querySelector<HTMLElement>('.ft-list .item');
+    // From here on no answer comes.
+    page.gate.isLost = true;
+    await page.type('one, two, bil', page.box('value'));
+    expect(page.offers()).toEqual([]);
+    await page.key('ArrowDown', 'Enter');
+    old?.click();
+    await settle();
+    expect(page.box('value').value).toBe('one, two, bil');
+    expect(page.draft.text).toBe('service in ["one", "two", "bil"]');
+    page.gate.isLost = false;
+    await page.type('one, two, bil', page.box('value'));
+    await page.key('ArrowDown', 'Enter');
+    expect(page.draft.text).toBe('service in ["one", "two", "billing"]');
+  });
+
+  it('takes no entry before the page has heard of the new text', async () => {
+    const page = await popup('service in ["a"]');
+    await page.type('ap', page.box('value'));
+    const box = page.box('value');
+    box.value = 'one, two';
+    page.host.querySelector<HTMLElement>('.ft-list .item')?.click();
+    await settle();
+    expect([page.box('value') === box, box.value]).toEqual([true, 'one, two']);
+  });
+
+  it('takes no entry for a box that was drawn anew', async () => {
+    const page = await popup('service == "a"');
+    await page.type('ap', page.box('value'));
+    const old = page.host.querySelector<HTMLElement>('.ft-list .item');
+    await page.draft.undo();
+    old?.click();
+    await settle();
+    expect(page.draft.text).toBe('service == "a"');
+  });
+
   it('does not offer what stands there already', async () => {
     const page = await popup('service == "a"');
     await page.type('ap', page.box('value'));

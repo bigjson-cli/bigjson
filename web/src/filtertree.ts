@@ -91,16 +91,26 @@ const aloneOf = (node: Node): string => writtenOf({ not: false, join: 'and', nod
 const escaped = (text: string): string =>
   text.replace(UNSEEN, (sign) => `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-/** A field as its box shows it. Between its words a line break is only white space. */
+/**
+ * A field as its box shows it. Between its words a line break is only white space. A quote that nobody
+ * closed goes to the end: to look for another end from each quote in it would take seconds.
+ */
 const shownField = (field: string): string =>
-  field.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\s+/gs, (part) => (part.trim() ? escaped(part) : ' '));
+  field.replace(/"(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|\s+/gs, (part) =>
+    part.trim() ? escaped(part) : ' ',
+  );
+
+/** The values of a row for a box of one line: a number can have a line break behind its sign. */
+const onOneLine = (right: readonly FilterValue[]): FilterValue[] =>
+  right.map((value) => (value.is === 'number' ? { ...value, text: value.text.replace(/\s+/g, ' ') } : value));
 
 /** The right side as its box shows it. In quotes an escape means the same as its sign. */
 function shownValue(row: Row, seen: readonly ValueType[]): string {
-  const shown = shownRight(row, seen);
+  const right = onOneLine(row.right);
+  const shown = shownRight({ op: row.op, right }, seen);
   if (shown.search(UNSEEN) < 0) return shown;
   if (row.rightIs === 'field') return shownField(shown);
-  return row.right.map(({ text }) => escaped(text)).join(', ');
+  return right.map(({ text }) => escaped(text)).join(', ');
 }
 
 /** How a node is drawn at this depth. The top has the depth 1. */
@@ -150,6 +160,8 @@ let lists = 0;
 class EntryList {
   readonly el: HTMLElement;
   #box: Box | null = null;
+  /** The text of the box for which the list was made. */
+  #text = '';
   #entries: readonly Entry[] = [];
   #at = -1;
   #width = 0;
@@ -176,6 +188,7 @@ class EntryList {
     this.close();
     if (entries.length === 0) return;
     this.#box = box;
+    this.#text = box.value;
     this.#entries = entries.slice(0, ENTRIES);
     this.#at = at;
     this.#width = width;
@@ -239,8 +252,9 @@ class EntryList {
 
   #take(at: number): void {
     const entry = this.#entries[at];
+    const isStale = !this.#box?.isConnected || this.#box.value !== this.#text;
     this.close();
-    entry?.take();
+    if (!isStale) entry?.take();
   }
 
   #mark(): void {
@@ -451,7 +465,10 @@ class RowView extends BoxView {
     if (part === 'field') this.node = { ...this.node, field: text.trim() };
     if (part === 'value') {
       const { isEmptyList: _, ...row } = this.node;
-      this.node = { ...row, right: rightOf(row, text, this.owner.typesOf(row), this.#drawn.right) };
+      this.node = {
+        ...row,
+        right: rightOf(row, text, this.owner.typesOf(row), onOneLine(this.#drawn.right)),
+      };
     }
     this.#follow();
     this.owner.put(this, this.node, part);
@@ -865,8 +882,9 @@ class Tree implements FilterTree, Owner {
     const typed = rightOf(node, text, seen);
     const last = isOfList(op) ? (/,\s*$/.test(text) ? undefined : typed.at(-1)) : undefined;
     const needle = isOfList(op) ? (last?.plain ?? last?.text ?? '') : text.trim();
-    const kept = last ? node.right.slice(0, -1) : node.right;
-    const has = new Set(isOfList(op) ? kept.map((value) => value.plain ?? value.text) : []);
+    /** The items beside the one that is being typed. */
+    const keptOf = ({ right }: Row) => (last ? right.slice(0, -1) : right);
+    const has = new Set(isOfList(op) ? keptOf(node).map((value) => value.plain ?? value.text) : []);
     const offers = await this.#ask(base);
     const entries = offers
       ?.filter(({ kind }) => kind !== 'function' && kind !== 'operator')
@@ -880,7 +898,7 @@ class Tree implements FilterTree, Owner {
         if (!value || has.has(value.plain ?? value.text)) return [];
         const take = () => {
           const { isEmptyList: _, ...row } = view.node;
-          view.take({ ...row, right: isOfList(op) ? [...kept, value] : [value] }, 'value');
+          view.take({ ...row, right: isOfList(op) ? [...keptOf(view.node), value] : [value] }, 'value');
         };
         return [{ ...entryOf(offer), label: value.plain ?? value.text, take }];
       });
@@ -907,6 +925,7 @@ class Tree implements FilterTree, Owner {
       const at = boxOf(event);
       if (at?.view instanceof CodeView) at.view.typed(at.box.value);
       if (!(at?.view instanceof RowView)) return;
+      this.#list.close(); // it was made for the text of before
       at.view.typed(at.box.dataset.part as Part, at.box.value);
       this.offer(at.view, at.box, false);
     });
