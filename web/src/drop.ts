@@ -1,7 +1,7 @@
 // Files that are dropped on the page. A browser never tells where such a file
 // lives, so bigjson looks for it on the disk; what it does not find can be copied.
 import { messageOf, RequestError } from './client.ts';
-import { $, h, icon } from './dom.ts';
+import { $, around, h, icon } from './dom.ts';
 import { formatBytes } from './format.ts';
 import { type Dialog, openDialog } from './layers.ts';
 import { IDENTITY_PART_BYTES } from './limits.ts';
@@ -113,7 +113,7 @@ function showDropped(session: Session, files: File[]): void {
   }
 
   async function openPath(row: Row, path: string): Promise<void> {
-    say(row, dropping.openingPath(path));
+    say(row, common.opening(path));
     const [failed] = await session.openFiles([path]);
     if (closed.signal.aborted) {
       if (failed && failed.error.code !== 'bad_request') session.tell(failed.error.message);
@@ -124,7 +124,7 @@ function showDropped(session: Session, files: File[]): void {
       return;
     }
     row.isOpen = true;
-    say(row, icon('check'), h('span', {}, dropping.found, h('code', {}, data(path))));
+    say(row, icon('check'), h('span', {}, ...around(dropping.found, h('code', {}, data(path)))));
     row.state.classList.add('ok');
     if (rows.every((other) => other.isOpen)) dialog.close();
   }
@@ -149,12 +149,7 @@ function showDropped(session: Session, files: File[]): void {
       row,
       reason ? h('span.bad', { role: 'alert' }, reason) : null,
       h('span', {}, dropping.notFound),
-      h(
-        'div.drawer-row',
-        {},
-        input,
-        h('button.btn', { type: 'button', onclick: openTyped }, dropping.openFile),
-      ),
+      h('div.drawer-row', {}, input, h('button.btn', { type: 'button', onclick: openTyped }, common.open)),
       h(
         'div.drawer-row',
         {},
@@ -213,11 +208,11 @@ function showDropped(session: Session, files: File[]): void {
     if (sure) return openPath(row, first.path);
     say(
       row,
-      h('span', {}, dropping.found, h('code', {}, data(first.path))),
+      h('span', {}, ...around(dropping.found, h('code', {}, data(first.path)))),
       h(
         'div.drawer-row',
         {},
-        h('button.btn', { type: 'button', onclick: () => openPath(row, first.path) }, dropping.openFile),
+        h('button.btn', { type: 'button', onclick: () => openPath(row, first.path) }, common.open),
         refuse(row, dropping.notThisFile),
       ),
     );

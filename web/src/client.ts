@@ -18,6 +18,7 @@ import type {
 } from './protocol/index.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
+import * as files from './texts/files.ts';
 import type { EventName, EventOf, Fields, Op, ServerMessage, Transport } from './transport.ts';
 
 export class RequestError extends Error {
@@ -164,7 +165,7 @@ class ProtocolClient implements Client {
     options: { waitsForEnd?: boolean } = {},
   ): Promise<Answers[O]> {
     return new Promise((resolve, reject) => {
-      const cancelled = () => reject(new RequestError('cancelled', common.requestStopped));
+      const cancelled = () => reject(new RequestError('cancelled', files.stopped));
       if (signal?.aborted) {
         cancelled();
         return;

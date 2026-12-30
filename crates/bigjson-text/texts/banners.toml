@@ -26,10 +26,6 @@ kind = "notification"
 where = "a file that is not on the screen"
 text = "{file}: {notification:text}"
 
-[close]
-kind = "action"
-text = "Close"
-
 [since_session]
 kind = "hint"
 text = "This file changed since the session was used. The place can differ."
@@ -54,10 +50,6 @@ other = "This session was made by somebody else. {count:file} were not opened."
 [connecting]
 kind = "status"
 text = "Connecting again…"
-
-[stopped]
-kind = "error"
-text = "bigjson has stopped"
 
 [start_with_session]
 kind = "hint"

@@ -23,6 +23,7 @@ import { type ExportSettings, isQuery, type Session } from './session.ts';
 import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/export_dialog.ts';
+import * as exporting from './texts/exporting.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
 import * as queries from './texts/queries.ts';
@@ -87,14 +88,14 @@ function amountOf(place: Place): { records: number; broken: number | null; isWho
 function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | null {
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
-  if (code === 'no_space') return texts.noSpaceDownload;
+  if (code === 'no_space') return exporting.noSpaceForDownload;
   const isAboutPath = ['exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 
 function resultOf(answer: ExportAnswer): Text {
   const { records, skipped, failed, firstFailed } = answer;
-  const parts = [texts.exported(records)];
+  const parts = [exporting.wrote(records)];
   if ('path' in answer) parts.push(texts.exportedTo(answer.path));
   if (skipped > 0) parts.push(texts.exportedBroken(skipped));
   if (failed > 0) parts.push(texts.exportedNotFinished(failed));
@@ -267,6 +268,7 @@ function openExport(session: Session, place: Place): void {
   const why = whyClosed(session, place);
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
+    // not a text: the ending of a file
     value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
     ...{ autocomplete: 'off', spellcheck: false },
   });

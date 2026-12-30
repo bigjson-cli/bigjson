@@ -75,7 +75,7 @@ pub(super) fn run(mut options: Options) -> ExitCode {
         let given = options.session_dir.as_deref();
         return match list_sessions(&folders, given) {
             Ok(lines) => {
-                let mut out = io::stdout().lock();
+                let mut out = io::stdout().lock(); // the sessions, one on a line
                 for line in lines {
                     // Written by hand: a closed output is no fault.
                     let _ = writeln!(out, "{}", printable(&line));
@@ -326,7 +326,7 @@ fn of_files(
 
 fn announce(running: &Running, opens_browser: bool) {
     // Written by hand: a closed output is no reason to end.
-    let mut out = io::stdout().lock();
+    let mut out = io::stdout().lock(); // the links
     for url in running.urls() {
         let _ = writeln!(out, "{url}");
     }

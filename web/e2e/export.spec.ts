@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileS
 import type { Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as pending from '../src/texts/pending.ts';
 import { applyFilter, expect, matches, openPage, openExport as pressExport, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
@@ -38,7 +39,7 @@ const writeTo = (page: Page, path: string) =>
 const exportButton = (page: Page) => dialog(page).getByRole('button', { name: 'Export', exact: true });
 
 /** The message after the dialog, or the program's refusal inside it. */
-const told = (page: Page) => page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
+const told = (page: Page) => page.getByText(new RegExp(`^${exporting.wrote(0).split('0')[0]}\\d`));
 
 test('exports lines', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));

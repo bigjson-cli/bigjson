@@ -109,9 +109,6 @@ export const oneFileFirst: Text = /* @__PURE__ */ made(`show one file first`);
 /** error: Show one file to edit its records */
 export const oneFileToEdit: Text = /* @__PURE__ */ made(`Show one file to edit its records`);
 
-/** error: These records are not open */
-export const recordsNotOpen: Text = /* @__PURE__ */ made(`These records are not open`);
-
 /** action: Rename key… */
 export const renameKey: Text = /* @__PURE__ */ made(`Rename key…`);
 

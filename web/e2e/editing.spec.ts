@@ -161,12 +161,12 @@ test('changes, reviews, undoes and redoes by keyboard', async ({ page, run }, te
     await tabTo(page, bar(page).getByRole('button', { name: pending.changes }));
     await press('Enter');
     await expect(drawer(page).locator('.change-title')).toHaveText([
-      pending.whatChanged(pending.record(4), pending.keyRenamed(data('n'))),
-      pending.whatChanged(pending.record(3), pending.recordDeleted),
+      pending.whatChanged(records.numbered(4), pending.keyRenamed(data('n'))),
+      pending.whatChanged(records.numbered(3), pending.recordDeleted),
       pending.newRecordAfter(2),
       pending.newRecordAfter(2),
-      pending.whatChanged(pending.record(2), pending.wholeRecord),
-      pending.whatChanged(pending.record(1), data('n')),
+      pending.whatChanged(records.numbered(2), pending.wholeRecord),
+      pending.whatChanged(records.numbered(1), data('n')),
     ]);
     const first = drawer(page).locator('.change').last();
     await expect(first.locator('.before')).toHaveText('1');

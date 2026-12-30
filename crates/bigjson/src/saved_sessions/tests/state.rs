@@ -1687,7 +1687,7 @@ fn places_with_a_tree_stay() {
     let refused = locked.refused();
     assert_eq!(refused.len(), 1);
     assert_eq!(
-        (refused[0].code(), &*refused[0].message()),
+        (refused[0].code(), refused[0].message()),
         (
             ErrorCode::TooLarge,
             sessions::no_room_for_stages("/data/a.json", 1).as_str()

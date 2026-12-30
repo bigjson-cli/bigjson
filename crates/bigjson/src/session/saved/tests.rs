@@ -410,7 +410,7 @@ fn a_dropped_tree_is_told_once() {
         let first: Vec<_> = names[..20].iter().map(|name| list(name)).collect();
         assert_eq!(left, first);
     }
-    let told: Vec<_> = told.iter().map(|it| (it.code(), &*it.message())).collect();
+    let told: Vec<_> = told.iter().map(|it| (it.code(), it.message())).collect();
     let sentence = "The session has no room for the stages of 1 list in /data/x.json. They are gone \
                     when you close the file, leave the session or end bigjson.";
     assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);

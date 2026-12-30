@@ -7,9 +7,6 @@ import { made, type Text } from '../text.ts';
 /** error: {sentence}. Add --overwrite to replace it. */
 export const addOverwrite = (sentence: string): Text => made(`${sentence}. Add --overwrite to replace it.`);
 
-/** error: {message} (line {line:plain}, column {column:plain}) */
-export const atPlace = (column: number, line: number, message: string): Text => made(`${message} (line ${line}, column ${column})`);
-
 /** hint: The columns are the fields of a sample. Name them with --query to be sure. */
 export const columnsSampled: Text = /* @__PURE__ */ made(`The columns are the fields of a sample. Name them with --query to be sure.`);
 

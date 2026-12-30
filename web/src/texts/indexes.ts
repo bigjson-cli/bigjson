@@ -34,6 +34,9 @@ export const notAField = (field: string): Text => made(`${field} cannot be index
 /** error: The old indexes of this file cannot be deleted, so they are not built again */
 export const notBuiltAgain: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted, so they are not built again`);
 
+/** error: Indexes are kept in a session */
+export const notInASession: Text = /* @__PURE__ */ made(`Indexes are kept in a session`);
+
 /** error: The old indexes of this file cannot be deleted */
 export const oldNotDeleted: Text = /* @__PURE__ */ made(`The old indexes of this file cannot be deleted`);
 

@@ -16,6 +16,8 @@ import type {
 import { isQuery } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exportingTexts from '../src/texts/exporting.ts';
+import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
@@ -228,7 +230,7 @@ it('an existing file asks', async () => {
   const { click, type, dialogs, names, exports, toast } = await exporting();
   type('/data/matches.jsonl');
   await click(exportTexts.doExport);
-  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/matches.jsonl'));
+  expect(toast()).toBe(exportingTexts.wrote(20) + exportTexts.exportedTo('/data/matches.jsonl'));
   const again = async () => {
     menuEntry('Export').click();
     type('/data/matches.jsonl');
@@ -269,7 +271,7 @@ it('the result is told after the dialog has closed', async () => {
   await click(exportTexts.doExport);
   expect(dialogs()).toEqual([]);
   expect(toast()).toBe(
-    exportTexts.exported(1_234) + exportTexts.exportedTo('/real/a.json') + exportTexts.exportedBroken(3),
+    exportingTexts.wrote(1_234) + exportTexts.exportedTo('/real/a.json') + exportTexts.exportedBroken(3),
   );
 });
 
@@ -288,7 +290,7 @@ it('an export that runs goes on when the file is saved, and a dialog without one
   const [request] = backend.requests('export');
   backend.push({ re: request?.id, ...written });
   await until(() => dialogs().length === 0, 'the end');
-  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl'));
+  expect(toast()).toBe(exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl'));
 
   // What ends it is told, although the records in the dialog are others now.
   await until(() => canUse('Export'), 'the view');
@@ -312,11 +314,11 @@ it('an export that runs goes on when the file is saved, and a dialog without one
 
 it('an export can be stopped', async () => {
   const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
-  const cancelled = failure('cancelled', common.requestStopped);
+  const cancelled = failure('cancelled', filesTexts.stopped);
   const ends = [
     [cancelled, null],
     // It was done before the server read the `cancel`.
-    [written, exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped],
+    [written, exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped],
   ] as const;
   for (const stop of [common.cancel, 'Close', 'Escape']) {
     for (const [end, told] of ends) {
@@ -379,7 +381,7 @@ it('a failed download shows no path', async () => {
   const { backend, click, error } = await exporting();
   const path = '/internal/downloads/6b1f';
   const answers: [ErrorCode, string, string][] = [
-    ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
+    ['no_space', `There is not enough space for ${path}`, exportingTexts.noSpaceForDownload],
     ['exists', `${path} exists`, exportTexts.notWritten],
     ['outside_root', `${path} is outside`, exportTexts.notWritten],
     // Of these the program names no path, and says why, or what to do.
@@ -425,7 +427,7 @@ it('a download is a link', async () => {
   expect(clicked).toEqual([['/download/a%2Fb%3Fc', true]]);
   expect(document.querySelector('a[download]')).toBeNull();
   expect(dialogs()).toEqual([]);
-  expect(toast()).toBe(exportTexts.exported(1) + exportTexts.exportedBroken(1));
+  expect(toast()).toBe(exportingTexts.wrote(1) + exportTexts.exportedBroken(1));
 });
 
 it('the dialog goes with its filter', async () => {
@@ -571,7 +573,7 @@ describe('the end of a stopped export', () => {
 
   it('it was stopped in time', async () => {
     const { fail, dialogs, toast } = await stopping();
-    fail(new RequestError('cancelled', common.requestStopped));
+    fail(new RequestError('cancelled', filesTexts.stopped));
     await settle();
     expect([dialogs().length, toast()]).toEqual([0, null]);
   });
@@ -582,7 +584,7 @@ describe('the end of a stopped export', () => {
     await settle();
     expect(dialogs()).toEqual([]);
     expect(toast()).toBe(
-      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+      exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
     );
   });
 
@@ -593,7 +595,7 @@ describe('the end of a stopped export', () => {
     end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
     expect(toast()).toBe(
-      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+      exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
     );
   });
 
@@ -1130,7 +1132,7 @@ it('the sentence at the end', async () => {
     [
       { records: 1_204, skipped: 3, failed: 1, firstFailed: 17, path: '/a.csv' },
       [
-        exportTexts.exported(1_204),
+        exportingTexts.wrote(1_204),
         exportTexts.exportedTo('/a.csv'),
         exportTexts.exportedBroken(3),
         exportTexts.exportedNotFinished(1),
@@ -1140,7 +1142,7 @@ it('the sentence at the end', async () => {
     [
       { records: 1, skipped: 0, failed: 2_000, firstFailed: 1_500, path: '/a.csv' },
       [
-        exportTexts.exported(1),
+        exportingTexts.wrote(1),
         exportTexts.exportedTo('/a.csv'),
         exportTexts.exportedNotFinished(2_000),
         exportTexts.firstNotFinished(1_500),
@@ -1148,7 +1150,7 @@ it('the sentence at the end', async () => {
     ],
     [
       { records: 0, skipped: 1, failed: 0, path: '/a.csv' },
-      exportTexts.exported(0) + exportTexts.exportedTo('/a.csv') + exportTexts.exportedBroken(1),
+      exportingTexts.wrote(0) + exportTexts.exportedTo('/a.csv') + exportTexts.exportedBroken(1),
     ],
   ];
   for (const [answer, sentence] of cases) {

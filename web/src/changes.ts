@@ -21,6 +21,7 @@ import type {
 } from './protocol/index.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
+import * as records from './texts/records.ts';
 import type { Fields, Op } from './transport.ts';
 
 /** What is known of the pending changes of a file. */
@@ -319,10 +320,7 @@ export class Changes {
     // Another question can come meanwhile: the user has the file read again while a change waits.
     for (let trust = this.#trusts.get(file); trust; trust = this.#trusts.get(file)) {
       if (await trust) continue;
-      throw new RequestError(
-        'not_open',
-        this.#isOpen(file) ? editing.nothingChanged : editing.recordsNotOpen,
-      );
+      throw new RequestError('not_open', this.#isOpen(file) ? editing.nothingChanged : records.notOpen);
     }
   }
 
@@ -835,7 +833,7 @@ function refuseWhileSaving({ pending }: FileTab): void {
 }
 
 function viewOf({ windows }: Place): number {
-  if (!windows) throw new RequestError('not_open', editing.recordsNotOpen);
+  if (!windows) throw new RequestError('not_open', records.notOpen);
   return windows.view.id;
 }
 

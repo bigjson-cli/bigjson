@@ -44,7 +44,7 @@ export const STATES: Record<SessionState, Text | ''> = {
   free: '',
   open: texts.stateOpen,
   elsewhere: texts.stateElsewhere,
-  damaged: texts.stateDamaged,
+  damaged: sessionTexts.wordDamaged,
 };
 
 const asError = (error: unknown): RequestError =>
@@ -350,7 +350,7 @@ function openSaveAs(session: Session): void {
       }
       if (error.code !== 'busy' || force) return field.explain(error);
       force = true;
-      say(question, texts.pipeQuestion);
+      say(question, sessionTexts.dataStillComing);
       question.hidden = false;
       say(form.button, texts.saveWithout);
       return null;
@@ -373,7 +373,7 @@ function openNewSession(session: Session): void {
   const kept = radio('current', keepOpen(session.files.length), true);
   const empty = radio('none', texts.startEmpty, false);
   const choices = h('div.choices', {}, kept.label, empty.label);
-  const question = h('p', { role: 'status', hidden: true }, texts.pipeQuestion);
+  const question = h('p', { role: 'status', hidden: true }, sessionTexts.dataStillComing);
   /** What the request that is out, or the last one, has asked for. */
   let sent: 'current' | 'none' = 'current';
   /** The open files are kept, without the data that still comes through the pipe. */
@@ -548,7 +548,7 @@ function openList(session: Session, ended: () => void): void {
         },
       },
       {
-        label: storage.openSession,
+        label: common.open,
         primary: true,
         run: () => {
           openSelected();
@@ -616,7 +616,7 @@ function openList(session: Session, ended: () => void): void {
       info.state === 'damaged'
         ? [remove]
         : [
-            { label: storage.openSession, disabled: !canOpen(session, info), run: () => openRow(row) },
+            { label: common.open, disabled: !canOpen(session, info), run: () => openRow(row) },
             { label: texts.renameAsk, run: () => openRename(session, info, () => change(info.id)) },
             { label: texts.duplicateAsk, run: () => openDuplicate(session, info, change) },
             '-',
@@ -815,7 +815,7 @@ export function mountSessions(
     // It holds what is seen: who speaks to the page says that.
     sayAs(button, 'aria-label', name === null ? shown : texts.sessionNamed(name));
     opening.hidden = switching.opening === null;
-    say(opening, switching.opening === null ? '' : texts.opening(switching.opening));
+    say(opening, switching.opening === null ? '' : common.opening(switching.opening));
   }
   const stops = [session.on('session connection', show), switching.on(show)];
   signal.addEventListener('abort', () => {

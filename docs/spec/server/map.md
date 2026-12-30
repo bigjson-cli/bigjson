@@ -204,8 +204,8 @@ when: the WebSocket of a tab closes, cannot be made, or `hello` is refused
 perm: any
 fn: client#ProtocolClient.#lost; client#ProtocolClient.#welcome
 look: the banner `Connecting again…`
-g1 * page | a new connection gets its answer to `hello` within 5 seconds |  | text banners.stopped | fn client#ProtocolClient.#lost
-g2 * page | the server that answers is the same run | HelloAnswer.run | text banners.stopped | fn client#ProtocolClient.#welcome
+g1 * page | a new connection gets its answer to `hello` within 5 seconds |  | text terminal.server_stopped | fn client#ProtocolClient.#lost
+g2 * page | the server that answers is the same run | HelloAnswer.run | text terminal.server_stopped | fn client#ProtocolClient.#welcome
 fx: the requests without an answer fail with `The connection to bigjson was lost`; the page takes the files and the session of the new connection, with new views
 
 ### A-15 none "Ask for something without a connection"
@@ -297,7 +297,7 @@ R-47 | the page tries to connect again about every second, for 5 seconds; after 
 R-48 | a page that has stopped says "Start it again: " with a command: the open session, with `--session-dir=` when it lies in another folder, or the open files without piped ones and without those whose path cannot be written safely; the other options of this start, such as --read-only, --root and --port, are not in it; "Start it again with this session" when the session cannot be written in a command | fn banner#mountConnectionBanner; banner#startCommand; banner#quoted | at A-14
 R-49 | --verbose logs only lines of bigjson itself; of a request its method, path and status, never the part behind `?` | fn server::program::log_to_terminal; server::http::answer | at A-1
 R-50 | a fault inside is printed as "Something went wrong inside bigjson, at {place:text}", with its place in the program only, never with its text | fn server::program::hide_panics | at A-1
-R-51 | control characters and signs that turn the direction of text are replaced in lines about problems | fn server::program::printable; server::program::complain | at A-1; A-16
+R-51 | control characters and signs that turn the direction of text are replaced in lines about problems | fn server::program::printable; server::program::say_problem | at A-1; A-16
 R-52 | the page writes a `bad_request` to the console of the browser; most parts of the page do not show it to the user | fn client#ProtocolClient.#receive | at A-5
 R-53 | a refused upload, with a status and no reason that the page can read, is told as "bigjson refused the copy (status {status:plain})" | fn backend#upload
 R-54 | the question goes to standard error: what would be lost, such as "{file} has pending changes", then how to end | fn server::program::question_about; server::program::serve | at A-16

@@ -420,10 +420,10 @@ export function mountIndexes(
     };
     const items: (MenuItem | '-')[] = [];
     if (index.state === 'building') {
-      items.push({ label: texts.stop, run: here(() => session.stopIndexes().catch(tell)) });
+      items.push({ label: common.stop, run: here(() => session.stopIndexes().catch(tell)) });
     }
     if (index.state === 'stopped' || index.state === 'failed') {
-      items.push({ label: texts.goOn, run: here(() => create([path])) });
+      items.push({ label: common.goAhead, run: here(() => create([path])) });
     }
     if (items.length > 0) items.push('-');
     items.push({ label: common.doDelete, run: here(() => session.deleteIndex([path]).catch(tell)) });

@@ -42,33 +42,9 @@ kind = "hint"
 where = "tooltip of an example and of a suggestion"
 text = 'Click to use it. Shift click to add it with "and".'
 
-[matches]
-kind = "status"
-text = "{count:match} · {share:percent2}"
-
-[compare]
-kind = "help"
-text = "Compare"
-
-[equals]
-kind = "help"
-text = "equals"
-
 [regular_expression]
 kind = "help"
 text = "regular expression"
-
-[formats]
-kind = "help"
-text = "Formats"
-
-[arrays]
-kind = "help"
-text = "Arrays"
-
-[how_many_elements]
-kind = "help"
-text = "how many items"
 
 [record_number]
 kind = "help"
@@ -98,11 +74,6 @@ text = "The rest of {filter}"
 kind = "status"
 where = "the count of a stage that is not counted yet"
 text = "…"
-
-[editing]
-kind = "status"
-where = "the name of the stage follows"
-text = "Editing "
 
 [not_applied_lost]
 kind = "error"

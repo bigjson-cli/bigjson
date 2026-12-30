@@ -12,6 +12,7 @@ import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as pending from './texts/pending.ts';
+import * as terminal from './texts/terminal.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx @bigjson/cli'; // not a text: a command, the same in every language
@@ -156,7 +157,7 @@ function mountLateBanner(session: Session): void {
 function mountSinceBanner(session: Session): void {
   const close = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': banners.close, title: banners.close, onclick: hide },
+    { type: 'button', 'aria-label': common.close, title: common.close, onclick: hide },
     icon('close'),
   );
   const text = h('span', {}, banners.sinceSession);
@@ -231,7 +232,7 @@ function mountHeldBanner(session: Session): void {
     openDialog({
       title: banners.notOpenedTitle,
       body: h('ul.paths', {}, ...held().map((path) => h('li', {}, data(path)))),
-      actions: [{ label: banners.close, primary: true }],
+      actions: [{ label: common.close, primary: true }],
     });
   }
 
@@ -323,7 +324,7 @@ function mountConnectionBanner(session: Session): void {
     else if (state === 'stopped') {
       const command = startCommand(session);
       banner.replaceChildren(
-        h('strong', {}, banners.stopped),
+        h('strong', {}, terminal.serverStopped),
         command === null
           ? h('span', {}, banners.startWithSession)
           : h('span', {}, banners.startAgain, h('code', {}, data(command))),

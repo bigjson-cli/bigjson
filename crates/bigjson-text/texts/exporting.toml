@@ -60,11 +60,6 @@ kind = "label"
 where = "the name of a download of the pending changes of a file"
 text = "{name}.changes.json"
 
-[at_place]
-kind = "error"
-where = "bigjson export: an option whose text is refused"
-text = "{message} (line {line:plain}, column {column:plain})"
-
 [of_option]
 kind = "error"
 where = "bigjson export: an option whose text is refused"

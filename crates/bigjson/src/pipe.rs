@@ -13,7 +13,7 @@ use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
 use bigjson_core::scan::{JsonFault, validate};
 use bigjson_core::source::{SourceFile, first_record_offset};
-use bigjson_text::{Text, copies};
+use bigjson_text::{Text, copies, exporting};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::browse::{Browser, NamedCopy, remove_copy};
@@ -55,7 +55,7 @@ impl Place {
         // Under the lock, so that a copy that is made at the end is seen there.
         let mut state = lock(&self.0);
         if matches!(*state, State::Ended) {
-            return Err(io::Error::other(copies::STOPPED.as_str()));
+            return Err(io::Error::other(exporting::STOPPED.as_str()));
         }
         let NamedCopy { path, file, lock } =
             browser.begin_named_copy(copies::STDIN_NAME.as_str(), session)?;
@@ -723,7 +723,7 @@ mod tests {
             assert_eq!(found.files, one(kind, size));
             assert_eq!((found.opened, found.left), (Ok(()), vec![true; 3]));
             let message = copies::stdin_read_no_further("the cable is gone");
-            assert_eq!(found.notices, [message.clone()]);
+            assert_eq!(found.notices, std::slice::from_ref(&message));
             let failure = Failure::said(ErrorCode::ReadFailed, message);
             assert_eq!(found.failures, [failure]);
         }

@@ -489,7 +489,7 @@ for (const theme of ['dark', 'light'] as const) {
       await look(title);
       if (title === bulkEdit.setTitle) {
         await box.locator('input').nth(1).fill('fatal');
-        await expect(box.getByRole('alert')).toHaveText(bulkEdit.notJsonValue);
+        await expect(box.getByRole('alert')).toHaveText(exportTexts.notJson);
         await look('a bulk change with a wrong value');
         await box.locator('input').nth(0).fill('level[');
         await box.locator('input').nth(1).fill('1');
@@ -534,10 +534,10 @@ for (const theme of ['dark', 'light'] as const) {
     if (process.platform === 'linux') {
       const held = await hold(path);
       await press('ControlOrMeta+s');
-      await expect(bar(page).getByRole('button', { name: pending.stopSaving })).toBeVisible();
+      await expect(bar(page).getByRole('button', { name: common.stop })).toBeVisible();
       await expect(page.locator('#pending-text')).toHaveText(pending.writing(0));
       await look('a save that runs');
-      await bar(page).getByRole('button', { name: pending.stopSaving }).click();
+      await bar(page).getByRole('button', { name: common.stop }).click();
       await held.release();
       await pendingIs(page, 1);
     }
@@ -1971,7 +1971,7 @@ const EDITING: Action[] = [
       const all = drawer(page).locator('.change');
       await expect(page.locator('#pending-text')).toHaveText(pending.barCount(7));
       await expect(all).toHaveCount(7);
-      const second = all.filter({ hasText: pending.record(2) }).first();
+      const second = all.filter({ hasText: records.numbered(2) }).first();
       await use(second.locator('button.change-title'));
       await expect(current(page)).toContainText('{"n":22}');
       await use(second.getByRole('button', { name: pending.revertChange }));
@@ -2012,8 +2012,8 @@ const EDITING: Action[] = [
       const { page, info, use, press, type } = hands;
       if (process.platform === 'linux') {
         const held = await hold(info.outputPath('files', 'edits.jsonl'));
-        await use(ofBar(page, pending.save));
-        await expect(ofBar(page, pending.stopSaving)).toBeFocused();
+        await use(ofBar(page, common.save));
+        await expect(ofBar(page, common.stop)).toBeFocused();
         await press('Enter');
         await held.release();
         await expect(ofBar(page, pending.discardAll)).toBeEnabled();
@@ -2030,7 +2030,7 @@ const EDITING: Action[] = [
       await type('{"above": 2}');
       await press('ControlOrMeta+Enter');
       await pendingIs(page, 1);
-      await use(ofBar(page, pending.save));
+      await use(ofBar(page, common.save));
       await pendingIs(page, 0);
       await savedRows(page);
       await inRecords(page);
@@ -2074,7 +2074,7 @@ const EDITING: Action[] = [
       await expect(box.getByRole('textbox', { name: pending.path })).toBeFocused();
       await press('ControlOrMeta+a');
       await type(taken);
-      await use(box.getByRole('button', { name: pending.save, exact: true }));
+      await use(box.getByRole('button', { name: common.save, exact: true }));
       await expect(box.getByRole('button', { name: pending.replace, exact: true })).toBeFocused();
       await press('Enter');
       await expect(box).toHaveCount(0);

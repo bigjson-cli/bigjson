@@ -134,7 +134,7 @@ it('without hashes the user confirms', async () => {
   expect(locate).not.toHaveProperty('head');
   expect(locate).not.toHaveProperty('tail');
   expect(openFiles).not.toHaveBeenCalled();
-  button(dropping.openFile, dialog() as Element).click();
+  button(common.open, dialog() as Element).click();
   expect(openFiles).toHaveBeenCalledExactlyOnceWith([ORDERS]);
 });
 
@@ -158,7 +158,7 @@ it('a path that does not open says why', async () => {
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the path field');
   (pathField() as HTMLInputElement).value = '/nowhere.json';
-  button(dropping.openFile, dialog() as Element).click();
+  button(common.open, dialog() as Element).click();
   await until(() => shown().includes(files.notFound('/nowhere.json')), 'the reason');
   expect(pathField()).not.toBeNull();
 });
@@ -337,7 +337,7 @@ it('the focus stays in the dialog while a match is opened and refused', async ()
   no.click();
   expect(document.activeElement).toBe(pathField());
   (pathField() as HTMLInputElement).value = '/nowhere.json';
-  const open = button(dropping.openFile, dialog() as Element);
+  const open = button(common.open, dialog() as Element);
   open.focus();
   open.click();
   // Nothing in the row can have the focus while it opens: the dialog keeps it.

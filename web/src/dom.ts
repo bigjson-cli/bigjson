@@ -43,6 +43,9 @@ type Props = { [name in Seen]?: Text | null | undefined } & { [name in Never]?: 
 type Child = Node | Text | null | undefined;
 type Tag = keyof HTMLElementTagNameMap;
 
+/** Stands for a value until the element is there. No message has this sign. */
+const PLACE = '\0';
+
 /**
  * h('button.btn', { onclick }, 'Text', child) makes an element. A name that is a
  * property of the element is set as one, any other as an attribute. `null` and
@@ -75,6 +78,15 @@ export function say(element: Element, text: Text | ''): void {
 /** The same for an attribute. */
 export function sayAs(element: Element, name: Seen, text: Text): void {
   element.setAttribute(name, text);
+}
+
+/**
+ * A whole sentence with an element in the place of a value, such as a path in `code`. `sentence`
+ * is the message, so its words can stand on both sides of the value.
+ */
+export function around(sentence: (value: string) => Text, element: Node): Child[] {
+  const [before = '', after = ''] = sentence(PLACE).split(PLACE) as Text[];
+  return [before || null, element, after || null];
 }
 
 /** An icon of the sprite that `buildLayout` puts into the page. */

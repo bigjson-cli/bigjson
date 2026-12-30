@@ -85,12 +85,6 @@ export const notSavable: Text = /* @__PURE__ */ made(`The session cannot be save
 /** status: Now */
 export const now: Text = /* @__PURE__ */ made(`Now`);
 
-/** status: Opening {name}… */
-export const opening = (name: string): Text => made(`Opening ${name}…`);
-
-/** question: Piped data is still arriving. Save without it? */
-export const pipeQuestion: Text = /* @__PURE__ */ made(`Piped data is still arriving. Save without it?`);
-
 /** hint: Remembers the open files, their filters and places */
 export const remembers: Text = /* @__PURE__ */ made(`Remembers the open files, their filters and places`);
 
@@ -120,9 +114,6 @@ export const sessionNamed = (name: string): Text => made(`Session: ${name}`);
 
 /** label: Start empty */
 export const startEmpty: Text = /* @__PURE__ */ made(`Start empty`);
-
-/** part: cannot be read */
-export const stateDamaged: Text = /* @__PURE__ */ made(`cannot be read`);
 
 /** part: open elsewhere */
 export const stateElsewhere: Text = /* @__PURE__ */ made(`open elsewhere`);

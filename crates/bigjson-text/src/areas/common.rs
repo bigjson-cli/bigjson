@@ -29,17 +29,23 @@ pub static DOWNLOAD: Text = Text::fixed("Download");
 /// action: Duplicate
 pub static DUPLICATE: Text = Text::fixed("Duplicate");
 
+/// action: Continue
+pub static GO_AHEAD: Text = Text::fixed("Continue");
+
 /// label: More
 pub static MORE: Text = Text::fixed("More");
 
 /// label: Name
 pub static NAME: Text = Text::fixed("Name");
 
+/// action: Open
+pub static OPEN: Text = Text::fixed("Open");
+
+/// status: Opening {name}…
+pub fn opening(name: impl Display) -> Text { Text::made(format!("Opening {name}…")) }
+
 /// action: Rename
 pub static RENAME: Text = Text::fixed("Rename");
-
-/// error: The request was stopped
-pub static REQUEST_STOPPED: Text = Text::fixed("The request was stopped");
 
 /// action: Save
 pub static SAVE: Text = Text::fixed("Save");

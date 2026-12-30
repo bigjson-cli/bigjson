@@ -11,9 +11,6 @@ use crate::{Text, format};
 /// error: {sentence}. Add --overwrite to replace it.
 pub fn add_overwrite(sentence: impl Display) -> Text { Text::made(format!("{sentence}. Add --overwrite to replace it.")) }
 
-/// error: {message} (line {line:plain}, column {column:plain})
-pub fn at_place(column: u64, line: u64, message: impl Display) -> Text { Text::made(format!("{message} (line {line}, column {column})")) }
-
 /// hint: The columns are the fields of a sample. Name them with --query to be sure.
 pub static COLUMNS_SAMPLED: Text = Text::fixed("The columns are the fields of a sample. Name them with --query to be sure.");
 

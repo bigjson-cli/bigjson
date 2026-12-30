@@ -35,6 +35,7 @@ import type {
 } from '../protocol/index.ts';
 import { data, type Text } from '../text.ts';
 import * as filterBar from '../texts/filter_bar.ts';
+import * as filterSyntax from '../texts/filter_syntax.ts';
 import * as filters from '../texts/filters.ts';
 import { COMPLETED_FIELDS, CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
 import { readPattern as regexOf } from './queries/pattern.ts';
@@ -920,7 +921,7 @@ const VALUE_CALLS = new Set<unknown>([
   'json',
 ]);
 const OPERATOR_DETAIL: Record<string, Text> = {
-  '==': filterBar.equals,
+  '==': filterSyntax.wordEqual,
   '!=': filters.opIsNot,
   '>': filters.opGreater,
   '>=': filters.opAtLeast,

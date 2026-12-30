@@ -12,6 +12,9 @@ import { data, type Text } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
+import * as exportDialog from './texts/export_dialog.ts';
+import * as pending from './texts/pending.ts';
+import * as records from './texts/records.ts';
 
 type Kind = BulkAction['op'];
 
@@ -81,7 +84,7 @@ function sampleLines(kind: Kind, action: BulkAction, sample: BulkSample): HTMLEl
 function sampleOf(kind: Kind, action: BulkAction, sample: BulkSample): HTMLElement {
   const { number, id } = sample;
   const name =
-    number !== null ? texts.sampleNumber(number) : id.includes('+') ? texts.sampleNew : ('' as const);
+    number !== null ? records.numbered(number) : id.includes('+') ? pending.newRecord : ('' as const);
   return h(
     'div.bulk-sample',
     {},
@@ -134,7 +137,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     try {
       JSON.parse(second);
     } catch {
-      return { action: null, fault: texts.notJsonValue, at: value };
+      return { action: null, fault: exportDialog.notJson, at: value };
     }
     return { action: { op: kind, path: at, text: second }, fault: null };
   }

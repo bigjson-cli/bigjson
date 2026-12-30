@@ -174,7 +174,7 @@ function showStorage(session: Session, ended: () => void): void {
         ? [remove]
         : [
             {
-              label: storage.openSession,
+              label: common.open,
               disabled: state === 'elsewhere',
               // The words for the states are those of the list of sessions.
               ...(state === 'elsewhere' && { hint: stateElsewhere }),

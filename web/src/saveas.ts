@@ -176,7 +176,7 @@ export function mountSaveAs(
           },
         },
         {
-          label: pending.save,
+          label: common.save,
           primary: true,
           run: () => {
             void write();
@@ -205,8 +205,8 @@ export function mountSaveAs(
       input.disabled = isRunning;
       saveButton.disabled = isRunning;
       cancelButton.disabled = isRunning && isStopped;
-      say(cancelButton, isRunning ? pending.stopSaving : common.cancel);
-      say(saveButton, replacing === null ? pending.save : pending.replace);
+      say(cancelButton, isRunning ? common.stop : common.cancel);
+      say(saveButton, replacing === null ? common.save : pending.replace);
     }
 
     function showPiped(): void {

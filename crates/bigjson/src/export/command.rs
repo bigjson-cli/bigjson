@@ -28,7 +28,7 @@ use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
 use bigjson_core::scan::validate;
-use bigjson_text::{Text, exporting, files, terminal};
+use bigjson_text::{Text, exporting, files, filter_bar, terminal};
 use same_file::Handle;
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{sleep, timeout};
@@ -189,7 +189,7 @@ impl From<Error> for Refused {
 
 /// `message` with where in its text the option is wrong.
 fn placed(message: &Text, (line, column): (usize, usize)) -> Text {
-    exporting::at_place(column as u64, line as u64, message)
+    filter_bar::at_line_column(column as u64, line as u64, message)
 }
 
 /// An export that has come to its end.
@@ -905,7 +905,7 @@ mod tests {
         use bigjson_text::{indexes, sessions};
         for (text, expected) in [
             (
-                exporting::at_place(7, 3, "--filter: Nothing"),
+                filter_bar::at_line_column(7, 3, "--filter: Nothing"),
                 "--filter: Nothing (line 3, column 7)",
             ),
             (
