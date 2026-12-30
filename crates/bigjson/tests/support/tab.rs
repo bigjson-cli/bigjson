@@ -1,8 +1,10 @@
 //! A browser tab: a small WebSocket client that keeps what it did not ask for.
 
 use std::collections::VecDeque;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -17,8 +19,13 @@ const PING: u8 = 9;
 
 pub struct Tab {
     stream: TcpStream,
+    /// What a thread reads, until the connection ends. It waits without a limit: after a read
+    /// that was given up, Windows does not say what state the socket is in, and it can fail.
+    bytes: Receiver<io::Result<Vec<u8>>>,
     received: Vec<u8>,
     last_id: u64,
+    /// How long it waits for one message. Reached only when something is wrong.
+    pub patience: Duration,
     /// Messages that were read and not asked for yet, in their order.
     pub waiting: VecDeque<Value>,
 }
@@ -37,10 +44,17 @@ impl Tab {
         if status != 101 {
             return Err(status);
         }
+        stream.set_read_timeout(None).expect("a limit can be taken");
+        let reader = stream.try_clone().expect("a second handle");
+        // Nothing is read ahead of the test but one piece: some of them are slow tabs.
+        let (tell, bytes) = sync_channel(0);
+        thread::spawn(move || read_all(reader, &tell));
         Ok(Self {
             stream,
+            bytes,
             received: Vec::new(),
             last_id: 0,
+            patience: PATIENCE,
             waiting: VecDeque::new(),
         })
     }
@@ -88,7 +102,7 @@ impl Tab {
 
     /// The next message that `fits`. The others stay in line.
     pub fn next_that(&mut self, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + self.patience;
         let mut seen = 0;
         loop {
             if let Some(at) = (seen..self.waiting.len()).find(|&at| fits(&self.waiting[at])) {
@@ -152,7 +166,7 @@ impl Tab {
         let until = Instant::now() + PATIENCE;
         loop {
             match self.frame(until.saturating_duration_since(Instant::now())) {
-                Ok(Some((CLOSE, _))) | Err(()) => return true,
+                Ok(Some((CLOSE, _))) | Err(_) => return true,
                 Ok(Some(_)) => {}
                 Ok(None) => return false,
             }
@@ -172,13 +186,13 @@ impl Tab {
                 Ok(Some((PING, _))) => {}
                 Ok(Some((kind, _))) => panic!("a frame of the kind {kind}"),
                 Ok(None) => return false,
-                Err(()) => panic!("the server ended the connection"),
+                Err(end) => panic!("{end}"),
             }
         }
     }
 
-    /// `None` when the time is over, an error when the connection has ended.
-    fn frame(&mut self, time: Duration) -> Result<Option<(u8, Vec<u8>)>, ()> {
+    /// `None` when the time is over, and how the connection has ended.
+    fn frame(&mut self, time: Duration) -> Result<Option<(u8, Vec<u8>)>, String> {
         let until = Instant::now() + time;
         loop {
             if let Some((kind, start, end)) = self.whole_frame() {
@@ -190,16 +204,13 @@ impl Tab {
             if left.is_zero() {
                 return Ok(None);
             }
-            self.stream
-                .set_read_timeout(Some(left))
-                .expect("a time limit can be set");
-            let mut buffer = vec![0; 1 << 16];
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return Err(()),
-                Ok(count) => self.received.extend(&buffer[..count]),
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => return Err(()),
+            match self.bytes.recv_timeout(left) {
+                Ok(Ok(bytes)) => self.received.extend(bytes),
+                Ok(Err(error)) => return Err(format!("the connection has failed: {error}")),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("the server ended the connection".to_owned());
+                }
             }
         }
     }
@@ -332,4 +343,31 @@ pub fn with_filter(file: &Value, container: Value, text: &str) -> Value {
         "container": container,
         "spec": { "mode": "filter", "text": text },
     })
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        // The thread that reads has a handle of its own.
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Reads until the connection ends or nobody listens any more.
+fn read_all(mut stream: TcpStream, tell: &SyncSender<io::Result<Vec<u8>>>) {
+    loop {
+        let mut buffer = vec![0; 1 << 16];
+        let read = match stream.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(count) => {
+                buffer.truncate(count);
+                Ok(buffer)
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => Err(error),
+        };
+        let is_last = read.is_err();
+        if tell.send(read).is_err() || is_last {
+            return;
+        }
+    }
 }

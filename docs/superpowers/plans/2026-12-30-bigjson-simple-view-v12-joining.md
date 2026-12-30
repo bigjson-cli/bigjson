@@ -24,7 +24,7 @@
 ## The end
 
 - [x] 11. A fault put into the product for each new test, seen, and taken out
-- [ ] 12. All checks on the merged tree, the report
+- [x] 12. All checks on the merged tree, the report
 
 ## Before editing is turned on with several files (Release 2)
 

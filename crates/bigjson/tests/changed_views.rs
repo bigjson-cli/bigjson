@@ -1654,6 +1654,8 @@ fn with_a_million_lines() -> (Program, Page) {
     let path = place.write("a.jsonl", line.repeat(LINES_OF_MILLION as usize));
     let program = Program::start(place, &[]);
     let (mut tab, _) = program.greeted_tab();
+    // One count of them takes long in a debug build, and longer beside other tests.
+    tab.patience = 5 * support::PATIENCE;
     let file = tab.open(&path);
     tab.indexed(&file);
     (program, Page { tab, file })
