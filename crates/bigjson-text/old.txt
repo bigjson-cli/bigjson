@@ -1,6 +1,4 @@
 copies.stdin_name
-paths.bad_entry
-paths.not_a_list
 session_dialogs.copies_maybe_of_pipe
 session_dialogs.copies_of_pipe
 session_dialogs.indexes_again
