@@ -33,7 +33,7 @@ export class Scope {
   /** Why the newest filter was not applied. */
   refused: Refused | null = null;
   /** One of its lists shows another search or filter: the views of the others are old now. */
-  onApplied: (by: InScope) => void = () => {};
+  onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
 
   /** What a session remembers of it. */
   restore({ search = '', filter = '' }: SessionWanted): void {
@@ -151,6 +151,6 @@ export class InScope {
       scope.filter = ofAll;
     }
     this.own = { of: scope.filter, filter };
-    if (scope.filter !== before) scope.onApplied(this);
+    if (scope.filter !== before) scope.onApplied(this, before);
   }
 }

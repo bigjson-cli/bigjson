@@ -224,6 +224,22 @@ it('what a session wants of the files in view', () => {
   expect(wantedOf({ ...before, wanted }, '/one.json')).toEqual({ wanted, others: [] });
 });
 
+it('the filter of the file comes before its other lists when there is no room for all', () => {
+  const tab = file(1, 'one.json');
+  const large = { text: `a ==${'\v'.repeat(1024 * 1024 - 100)}1`, highlights: [], unindexed: [] };
+  tab.place.filter = large;
+  for (let n = 0; n < 7; n++) {
+    look(tab, [String(n)]);
+    tab.place.filter = large;
+  }
+  // The one that is shown takes the first place, and the whole file, looked at first, the second.
+  const { places } = viewOf([tab], tab);
+  expect(places[0]?.container).toEqual(['6']);
+  const last = places.at(-1);
+  expect([last?.container, last?.filter?.length]).toEqual([[], large.text.length]);
+  expect(places.length).toBeLessThan(7);
+});
+
 it('a tree is not named, and its stage only until it is joined', () => {
   const at = { id: '7', line: 1, px: 2.5 };
   const stages = [

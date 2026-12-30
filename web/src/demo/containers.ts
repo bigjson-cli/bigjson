@@ -160,8 +160,9 @@ function longList(list: SampleList, start: number, form: 'lines' | 'array'): Con
         blanks = Math.floor(spare / takers) + (taken < spare % takers ? 1 : 0);
         taken += 1;
       }
-      const record = listRecord(sample, offset, form === 'lines' ? blanks : 0);
-      offset += (sizes[i] as number) + blanks + FORMS[form].gap;
+      const size = sizes[i] as number;
+      const record = listRecord(sample, size, offset, form === 'lines' ? blanks : 0);
+      offset += size + blanks + FORMS[form].gap;
       return record;
     });
   }
@@ -193,8 +194,9 @@ function longList(list: SampleList, start: number, form: 'lines' | 'array'): Con
   };
 }
 
-function listRecord(sample: SampleRecord, at: number, blanks: number): DemoRecord {
-  const record = smallRecord(sample.text + ' '.repeat(blanks), at, at);
+/** `size`: the bytes of its text. To measure them again would double the time of a large file. */
+function listRecord(sample: SampleRecord, size: number, at: number, blanks: number): DemoRecord {
+  const record = measuredRecord(sample.text + ' '.repeat(blanks), size + blanks, at, at);
   if (sample.valid) return record;
   return { ...record, valid: false, reason: sample.reason, inside: () => null };
 }
@@ -252,11 +254,14 @@ export function recordOf(one: { text: string; at: number; key?: string | undefin
   return smallRecord(text, at, at + utf8Length(memberName(key)), key);
 }
 
-function smallRecord(text: string, at: number, valueAt: number, key?: string): DemoRecord {
+const smallRecord = (text: string, at: number, valueAt: number, key?: string): DemoRecord =>
+  measuredRecord(text, utf8Length(text), at, valueAt, key);
+
+function measuredRecord(text: string, bytes: number, at: number, valueAt: number, key?: string): DemoRecord {
   return {
     id: String(at),
     at,
-    bytes: utf8Length(text),
+    bytes,
     ...(key !== undefined && { key }),
     valid: true,
     text,

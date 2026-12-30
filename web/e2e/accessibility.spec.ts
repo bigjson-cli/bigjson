@@ -916,13 +916,13 @@ const VIEWER: Action[] = [
       const entry = listOf(page).locator('button.use').filter({ hasText: IS_ERROR });
       await use(entry);
       await expect(code(page)).toHaveValue(IS_ERROR);
-      const star = listOf(page).locator('.row').filter({ hasText: IS_ERROR }).locator('.star');
+      const star = listOf(page).locator('.entry').filter({ hasText: IS_ERROR }).locator('.star');
       await tab(star);
       await press('Space');
       await isPressed(star, true);
       await use(listOf(page).getByRole('button', { name: filterBar.clearHistory }));
       // The one that is applied stands there as well.
-      await expect(listOf(page).locator('.row')).toHaveCount(2);
+      await expect(listOf(page).locator('.entry')).toHaveCount(2);
       await use(popup(page).getByRole('button', { name: filterPopup.apply }));
       await settled(page);
       await expect(applied(page)).toHaveText(IS_ERROR);
@@ -1010,16 +1010,14 @@ const VIEWER: Action[] = [
     async ({ page, tab, press }) => {
       await tab(page.locator('#viewport'));
       await toTheTop(page);
-      const number = current(page).locator('.num');
-      // The page draws after the key. Above the first record there is none, so this one is sure.
-      await expect(async () => {
-        await press('ArrowUp');
-        await expect(number).toHaveText('1', { timeout: 500 });
-      }).toPass();
       await press('ArrowDown');
-      await expect(number).toHaveText('2');
+      // Read before the move is drawn, it would be the line of before.
+      await expect(current(page).locator('.num')).toHaveText('2');
+      const before = 2;
+      await press('ArrowDown');
+      await expect(current(page).locator('.num')).toHaveText(String(before + 1));
       await press('ArrowUp');
-      await expect(number).toHaveText('1');
+      await expect(current(page).locator('.num')).toHaveText(String(before));
       const top = async () => Number((await numbers(page))[0]?.replaceAll(',', ''));
       for (const [down, up] of [
         ['Space', 'Shift+Space'],

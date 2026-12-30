@@ -10,7 +10,7 @@ import * as stageTexts from '../src/texts/stages.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
-import { closePages, openLists } from './lists-page.ts';
+import { closePages, openLists, WRONG } from './lists-page.ts';
 import { fileOf } from './view.ts';
 
 afterEach(closePages);
@@ -103,6 +103,20 @@ it('a click puts the way into the draft, and nothing is applied', async () => {
   expect(draft.replace).toHaveBeenCalledTimes(1);
   expect(session.place?.filter).toBeNull();
   expect(backend.count('view.open')).toBe(0);
+});
+
+it('a draft that is wrong takes nothing more, and says why', async () => {
+  const { click, draft, part } = await recent();
+  Object.assign(draft, { state: WRONG });
+  await click(1, true);
+  expect(draft.add).not.toHaveBeenCalled();
+  expect(part.host.querySelector<HTMLElement>('.lists-note')).toMatchObject({
+    hidden: false,
+    textContent: popupTexts.mendFirst,
+  });
+  // To take its place is always possible.
+  await click(1);
+  expect(draft.replace).toHaveBeenCalledTimes(1);
 });
 
 it('a way that is too long says why on a click', async () => {

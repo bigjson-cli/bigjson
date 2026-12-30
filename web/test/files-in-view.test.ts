@@ -997,6 +997,16 @@ describe('what happens in between', () => {
     expect(await applied).toBe(true);
   });
 
+  it('`Show in context` right after a key ends that search, too', async () => {
+    const { session } = await show();
+    await session.setFilter('n >= 5');
+    const typed = session.setSearch('jsonl');
+    await session.showInContext({ id: '6', key: '', path: [], kind: 'compact' } as never);
+    await typed;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(session.place).toMatchObject({ search: '', filter: null });
+  });
+
   it('`Show in context` goes on behind a look into a list', async () => {
     const { session, backend } = await show();
     await session.setSearch('n', { isNow: true });

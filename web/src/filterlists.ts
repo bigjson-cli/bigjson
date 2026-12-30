@@ -249,6 +249,7 @@ export function filterLists(popup: Host): Part {
       });
       return h('section', {}, h('h2', {}, title), ...buttons);
     });
+    if (listed === 0) sections.push(h('p.empty-note', {}, suggested.none));
     const rest = profile.suggestions.length - listed;
     const hadFocus = document.activeElement !== list && list.contains(document.activeElement);
     list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));
@@ -288,7 +289,7 @@ export function filterLists(popup: Host): Part {
       h('code', {}, seen(text, SHOWN)),
     );
     use.dataset.text = text;
-    if (starred === null) return h('div.row', {}, use);
+    if (starred === null) return h('div.entry', {}, use);
     const star = h(
       'button.icon-btn.star',
       {
@@ -302,7 +303,7 @@ export function filterLists(popup: Host): Part {
     star.classList.toggle('on', starred);
     sayAs(star, 'aria-label', starred ? filterBar.removeStar : filterBar.star);
     sayAs(star, 'title', starred ? filterBar.removeStar : filterBar.keepAtTop);
-    return h('div.row', {}, use, star);
+    return h('div.entry', {}, use, star);
   }
 
   const kindOf = (button: Element): string =>

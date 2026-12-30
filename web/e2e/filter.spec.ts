@@ -615,7 +615,9 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
 
   const row = record(page, '205');
   await expect(row).toBeVisible();
-  const before = (await row.boundingBox())?.y ?? 0;
+  // The count can be there before the rows of the new view, which take the place of the old ones once.
+  let before = Number.NaN;
+  await expect.poll(async () => (before = (await row.boundingBox())?.y ?? Number.NaN)).not.toBeNaN();
   await row.hover();
   await group.getByRole('button', { name: common.more }).click();
   await page.getByRole('menuitem', { name: /Show in context/ }).click();
