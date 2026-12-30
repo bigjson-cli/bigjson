@@ -1,5 +1,3 @@
-common.connection_lost
-common.request_stopped
 copies.copy_failed
 copies.no_space_for_rest
 copies.no_space_for_stdin
