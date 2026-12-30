@@ -193,7 +193,8 @@ class Cut {
     const isSigned = to - from === 2 && this.#is(from, 'op', '-') && last?.type === 'number';
     if (isSigned) return { is: 'number', text };
     const is = last && to - from === 1 ? LITERALS[last.type] : undefined;
-    if (is === 'text') return { is, text, plain: String(last?.value) };
+    // Half of a surrogate pair is told as the program reads it.
+    if (is === 'text') return { is, text, plain: String(last?.value).replace(/\p{Surrogate}/gu, '\ufffd') };
     if (is) return { is, text };
     return this.#isField(from, to) ? { is: 'field', text } : null;
   }

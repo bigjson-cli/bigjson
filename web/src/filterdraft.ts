@@ -111,7 +111,8 @@ export class FilterDraft {
   }
 
   /** The applied filter: what the draft is at first, and nothing to undo. */
-  async start(text: string): Promise<void> {
+  async start(given: string): Promise<void> {
+    const text = wellFormed(given);
     this.#back.length = 0;
     this.#set({ text, tree: null });
     this.#forth = [];
@@ -120,7 +121,8 @@ export class FilterDraft {
   }
 
   /** Typed in Code. The same text again is a caret that has moved. */
-  async setText(text: string, cursor = text.length): Promise<void> {
+  async setText(given: string, cursor = given.length): Promise<void> {
+    const text = wellFormed(given);
     if (text !== this.#now.text) this.#take({ text, tree: null }, 'text');
     await this.#ask(cursor);
   }
@@ -148,7 +150,7 @@ export class FilterDraft {
    * the tree before was typed.
    */
   setTree(tree: Level, about: string | null = null): Promise<void> {
-    return this.#edit(withTyped(tree, readCodeOf(this.#now.tree)), about);
+    return this.#edit(withTyped(wellFormedTree(tree), readCodeOf(this.#now.tree)), about);
   }
 
   async #edit(tree: Level, about: string | null): Promise<void> {
@@ -159,7 +161,7 @@ export class FilterDraft {
 
   /** `and` this filter, which a list offers. An `or` or a `not` at the top becomes a level of its own. */
   add(text: string): Promise<void> {
-    this.#adding = this.#adding.then(() => this.#add(text));
+    this.#adding = this.#adding.then(() => this.#add(wellFormed(text)));
     return this.#adding;
   }
 
@@ -355,6 +357,31 @@ function withTyped(level: Level, read: ReadonlySet<string>): Level {
     if ('nodes' in node) return withTyped(node, read);
     if (!('code' in node) || node.isTyped || read.has(node.code)) return node;
     return { ...node, isTyped: true };
+  });
+  return nodes.every((node, at) => node === level.nodes[at]) ? level : { ...level, nodes };
+}
+
+/**
+ * Half of a pair of UTF-16 cannot be sent. It becomes the sign for what is no character, as long as
+ * it was, so what is shown is what the server reads, and each place stays.
+ */
+const wellFormed = (text: string): string => text.replace(/\p{Surrogate}/gu, '\ufffd');
+
+/** The same for the boxes. A value whose half is written as an escape is whole. What stays keeps its nodes. */
+function wellFormedTree(level: Level): Level {
+  const nodes = level.nodes.map((node) => {
+    if ('nodes' in node) return wellFormedTree(node);
+    if ('code' in node) {
+      const code = wellFormed(node.code);
+      return code === node.code ? node : { ...node, code };
+    }
+    const field = wellFormed(node.field);
+    const right = node.right.map((value) => {
+      const text = wellFormed(value.text);
+      return text === value.text ? value : { ...value, text };
+    });
+    const isSame = field === node.field && right.every((value, at) => value === node.right[at]);
+    return isSame ? node : { ...node, field, right };
   });
   return nodes.every((node, at) => node === level.nodes[at]) ? level : { ...level, nodes };
 }

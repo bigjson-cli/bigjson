@@ -1795,7 +1795,8 @@ export type SessionView = {
 active: string | null, 
 /**
  * The containers that were looked at, at most 20 for each file, the newest
- * first. The first one of a file is the one that it shows.
+ * first. The first one of a file is the one that it shows. The file on the screen can
+ * have 21: its list of the whole file stays when 20 lists with stages take all the room.
  */
 places: Array<SessionPlace>, 
 /**

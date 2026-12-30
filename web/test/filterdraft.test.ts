@@ -651,3 +651,41 @@ it('the same filter again is no step, and typing after it is one', async () => {
   await draft.undo();
   expect(draft.text).toBe('n == 1');
 });
+
+it('half of a pair never leaves the draft', async () => {
+  const half = '\ud83d';
+  const { host, draft } = await started(`a == "${half}"`);
+  expect(draft.text).toBe('a == "\ufffd"');
+  await draft.setText(`a == "${half}x\ude00" and b == "😀"`);
+  expect(draft.text).toBe('a == "\ufffdx\ufffd" and b == "😀"');
+  expect(draft.state.is).toBe('right');
+  await draft.add(`c == "${half}"`);
+  expect(draft.text).toContain('c == "\ufffd"');
+
+  // In each box of the tree. A row that is whole stays the same node.
+  const own: Row = {
+    not: false,
+    field: 'n',
+    op: '==',
+    rightIs: 'value',
+    right: [{ is: 'number', text: '1' }],
+  };
+  const nodes: Level['nodes'] = [
+    own,
+    { ...own, field: `."${half}"` },
+    { not: false, join: 'or', nodes: [{ ...own, right: [{ is: 'text', text: `"${half}"` }] }, own] },
+    { not: false, code: `any(l, . == "${half}")` },
+  ];
+  await draft.setTree({ not: false, join: 'and', nodes });
+  expect(draft.text.match(/\ufffd/g)).toHaveLength(3);
+  expect(draft.state.is).toBe('right');
+  expect(draft.tree?.nodes[0]).toBe(own);
+  expect(host.asked.filter((text) => /\p{Surrogate}/u.test(text))).toEqual([]);
+
+  // A value of the data with a lone half is written as an escape, and stays what it is.
+  const right = rightOf({ op: '==', rightIs: 'value' }, half, ['string']);
+  await draft.setTree({ not: false, join: 'and', nodes: [{ ...own, field: 'a', right }] });
+  expect(draft.text).toBe('a == "\\ud83d"');
+  expect(draft.state.is).toBe('right');
+  expect((treeOf(draft).nodes[0] as Row).right).toBe(right);
+});
