@@ -822,6 +822,23 @@ describe('a place in a session', () => {
       expect(session.place?.count?.matched).toBe(0);
     }
   });
+
+  it('a second tab has the search of a session in which another file waits for its stage', async () => {
+    const stages = [{ id: 1, text: 'n > 1', fraction: 0 }];
+    const places = [place('b.jsonl', { stages, stage: 1 })];
+    const view = { active: '/a.jsonl', chosen: ['/a.jsonl'], wanted: { search: 'zzz' }, places };
+    const first = await open(view, ['a.jsonl', 'b.jsonl']);
+    const other = await second(first.backend);
+    const id = first.session.saved?.id ?? '';
+    await first.session.openSession(null);
+    await settle();
+    await first.session.openSession(id);
+    await settle();
+    for (const session of [first.session, other]) {
+      await until(() => session.place?.count?.done === true, 'the count');
+      expect(session.place?.count?.matched).toBe(0);
+    }
+  });
 });
 
 describe('what happens in between', () => {

@@ -26,7 +26,8 @@ const isWhole = ({ path }: Place) => path.length === 0;
 function filterOf(place: Place, witness: string | null): string {
   if (isWhole(place)) {
     if (witness !== null) return witness;
-    if (place.file.info.holds === 'list') return '';
+    // A stage that waits says which filter it is about: that of the files can change without it.
+    if (place.file.info.holds === 'list' && joinsOf(place) === null) return '';
   }
   return place.filter?.text ?? '';
 }
@@ -34,8 +35,9 @@ function filterOf(place: Place, witness: string | null): string {
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = (place: Place, witness: string | null) => {
   const { anchor, query, fraction } = place;
+  const { hadStage } = place as TabPlace;
   const isNarrow = filterOf(place, witness) !== '' || (!isWhole(place) && place.filter !== null);
-  return anchor !== null || isNarrow || query !== null || fraction !== 0 || joinsOf(place) !== null;
+  return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
 };
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };

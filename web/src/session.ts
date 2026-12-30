@@ -705,12 +705,17 @@ export class Session {
     }
   }
 
-  /** What narrows the files in view: applied, and not only typed. */
-  get #narrows(): Wanted {
+  /** The search and the filter that the files in view share: applied, and not only typed. */
+  get #shared(): Wanted {
     const { search = '', text = '' } = this.#scope.filter ?? {};
+    return { ...NOTHING, search, filter: text };
+  }
+
+  /** What narrows the files in view, as far as it is known. */
+  get #narrows(): Wanted {
     // Until the way to the stage of a session is joined with it, the filter is only a part.
     const isPart = this.#roots.some(({ joins }) => joins !== null);
-    return isPart ? NOTHING : { ...NOTHING, search, filter: text };
+    return isPart ? NOTHING : this.#shared;
   }
 
   /** Asks how many records of each file match, where that is not known. */
@@ -1134,22 +1139,26 @@ export class Session {
     // and when that is missing, another one is there.
     const isThere = wanted !== undefined || this.#files.some(({ info }) => info.path === active);
     const shown = (isThere ? active : null) ?? first?.info.path ?? null;
-    // Only the file on the screen goes on in the stage that a session has shown. For the others
-    // their stages are in the tree, as before.
+    const narrowed = saved ? wantedOf(saved.view, shown, isObject).wanted : {};
+    // The stage of a file waits as long as the files have the filter that it is about. An older
+    // bigjson names one for each file: there only the file on the screen goes on in it, and for the
+    // others their stages are in the tree.
+    const filter = (isAll ? narrowed.filter : this.#scope.filter?.text) ?? '';
     for (const file of fresh) {
       const root = file.knownPlace([]);
-      if (root?.scope === this.#scope && (file.info.path !== shown || !isAll)) root.joins = null;
+      const isNamed = wanted ? root?.joinsWith === filter : isAll && file.info.path === shown;
+      if (root?.scope === this.#scope && !isNamed) root.joins = null;
     }
     if (saved && (fresh.size > 0 || isAll)) {
       const { others } = wantedOf(saved.view, shown, isObject);
       if (others.length > 0) void this.#keepFilters(others);
     }
     if (!isAll) return;
-    const before = this.#narrows;
+    const before = this.#shared;
     this.#orphan = null;
-    this.#scope.restore(saved ? wantedOf(saved.view, shown, isObject).wanted : {});
+    this.#scope.restore(narrowed);
     // Another tab hears of the files first, and has shown them with what was applied until then.
-    const now = keyOfWanted(this.#narrows);
+    const now = keyOfWanted(this.#shared);
     for (const { file, windows, opening } of this.#roots) {
       if ((!windows && !opening) || keyOfWanted(opening?.wanted ?? before) === now) continue;
       this.#drop(file.placeAt([], this.#depth));
