@@ -76,10 +76,17 @@
     ]
   },
   {
-    "section": "Not built yet: filter popup",
+    "section": "Not built yet: simple view",
     "screens": [
+      { "name": "SimpleView", "title": "Simple view: the records first" },
+      { "name": "SimpleSearch", "title": "Simple view: a search, with a filter" },
+      { "name": "SimpleSchema", "title": "Simple view: the schema check, with its schema" },
+      { "name": "SimpleMenu", "title": "Simple view: the menu, with the bulk edits" },
+      { "name": "SimpleFiles", "title": "Simple view: some files in view, with a filter" },
+      { "name": "SimpleNone", "title": "Simple view: no match in the file in view" },
       { "name": "FilterTree", "title": "Filter popup: the filter as a tree" },
-      { "name": "FilterCode", "title": "Filter popup: the filter as code" }
+      { "name": "FilterCode", "title": "Filter popup: the filter as code" },
+      { "name": "FilterHelp", "title": "Filter popup: help, with the usage of an operator" }
     ]
   },
   {

@@ -25,7 +25,7 @@ const ROWS: [section: string, columns: number][][] = [
   ],
   [
     ['Files and sessions', 6],
-    ['Not built yet: filter popup', 2],
+    ['Not built yet: simple view', 4],
     ['Not built yet: generate records', 3],
     ['Not built yet: schema check', 3],
   ],

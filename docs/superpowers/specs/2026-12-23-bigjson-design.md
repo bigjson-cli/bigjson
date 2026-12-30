@@ -12,7 +12,7 @@ Companion documents:
 **What bigjson is**
 
 1. A tool that opens JSON and JSONL files of any size in your browser, on your own computer.
-2. You start it with `npx bigjson big.jsonl`, choose files in a dialog, or drop them on the page.
+2. You start it with `npx @bigjson/cli big.jsonl`, choose files in a dialog, or drop them on the page.
 3. Scrolling stays smooth anywhere in a file. You can filter records, check them against a JSON Schema, and edit them one at a time or in bulk.
 4. Nothing in a file changes until you press Save.
 5. Nothing leaves your computer: no accounts, no telemetry, no update check.
@@ -103,14 +103,14 @@ KiB, MiB and GiB are powers of 1,024. "Broken" means: not one valid JSON value, 
 
 ## 1. Purpose
 
-bigjson opens JSON and JSONL files of any size in a web UI on the user's own computer. Several files can be open at once. They are given on the command line, piped in, chosen in a file dialog, or dropped on the page. Records can be filtered by conditions, checked against a JSON Schema, and edited one at a time or in bulk. It is one Rust program, started with `npx bigjson` or installed with `npm install -g bigjson`.
+bigjson opens JSON and JSONL files of any size in a web UI on the user's own computer. Several files can be open at once. They are given on the command line, piped in, chosen in a file dialog, or dropped on the page. Records can be filtered by conditions, checked against a JSON Schema, and edited one at a time or in bulk. It is one Rust program, started with `npx @bigjson/cli` or installed with `npm install -g @bigjson/cli`.
 
 Not in version 1: use by several people or over the internet; compressed files; encodings other than UTF-8; a jq-compatible query language; a table view; plugins; languages other than English.
 
 ## 2. Settled by the owner
 
 1. **Editing.** Single records: a value, a key, the whole record as JSON, insert, duplicate, delete, undo and redo. Bulk, on all records that match the current filter: set, remove or rename a field, delete the records. Export of the matching records. Changes are pending until Save.
-2. **Architecture.** A local Rust server. `npx bigjson` starts it and opens the browser. Files are read in place.
+2. **Architecture.** A local Rust server. `npx @bigjson/cli` starts it and opens the browser. Files are read in place.
 3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
 4. **Languages.** The UI is TypeScript; everything else is Rust.
 5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)), which is in [`design/`](../../../design/README.md) with every screen.
@@ -150,7 +150,7 @@ The open questions, a to d, and their defaults are in the table on the first pag
 | `crates/bigjson-core` | Everything about files and records. No network, no async. | Rust functions, from `crates/bigjson` | no other part |
 | `crates/bigjson` | Command line, HTTP and WebSocket server, file browsing, preferences, embedded UI | The `bigjson` program; a library entry point for tests | `bigjson-core`, the built files of `web/` |
 | `web/` | The UI | A browser; talks only the protocol of section 12 | the generated protocol types |
-| `npm/` | Launcher and platform packages | `npx bigjson`, `npm install -g bigjson` | the built binaries |
+| `npm/` | Launcher and platform packages | `npx @bigjson/cli`, `npm install -g @bigjson/cli` | the built binaries |
 | `xtask/` | Developer commands: `gen` writes test files, `npm` assembles the npm packages | `cargo xtask <command>` | `bigjson-core` for `gen` only |
 
 The core runs on blocking threads. Passes run on (cores − 1) threads of their own, at least 1, so one core stays free for answers to the UI.
@@ -910,7 +910,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `container.find` | `file`, `container`, `record`, `path` (as the record looks now), `rev?` | `container` (the path in the file) | 3 |
 | `change.list` | `file` | `changes`, `undoable`, `redoable` | 3 |
 | `changes.export` | `file` | `download` | 3 |
-| `bulk.preview` | `view`, `action` | `count`, `complete`, `samples` (`id`, `number`, `before`, `after`) | 3 |
+| `bulk.preview` | `view`, `action` | `count`, `complete`, `tooLarge?` (records above 64 MiB, which stay as they are), `samples` (`id`, `number`, `before`, `after`) | 3 |
 | `save` | `file` | `file`, `identity`, `anchors` | 3 |
 | `save.as` | `file`, `path`, `overwrite?` | `file` | 3 |
 | `schema.infer` | `file`, `container` | `schema` (text) | 4 |
@@ -1268,7 +1268,7 @@ A file that is opened while a session is open belongs to it. Closing a file take
 A session can be opened, made and left in the page without a new start of bigjson. All browser tabs follow, because they share the open files.
 
 1. The other session is locked and read first. If that fails, nothing changes.
-2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed. The answer is also `busy` when the state of the open session cannot be written: then what has changed in it would be lost. Nothing has changed, and `force` goes on without it. When there is another reason, too, one message names both: the first other reason, and that the session cannot be saved.
+2. Without `force`, the answer is `busy` when something would be lost or cut off: a running export, standard input that is still arriving, and its copy when no session has it. From phase 3 on, pending changes too. With `force` the export is stopped and the reading ends. A copy that belongs to the session stays in it with what has arrived; one that belongs to none is deleted, as when its file is closed. The answer is also `busy` when the state of the open session cannot be written: then what has changed in it would be lost. Nothing has changed, and `force` goes on without it. When there are several reasons, one message names them all.
 3. The state of the old session is written. Its passes and the building of its indexes stop. What was built is used the next time.
 4. All files are closed, and the views in every browser tab with them. The files of the other session are opened. The list of open files changes in one step, so no page is told a list that mixes the two sessions. `session.updated` follows the new list.
 
@@ -1395,8 +1395,8 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 
 ## 16. Distribution
 
-- **Packages.** `bigjson` holds a small Node launcher (`bin/bigjson.js`, Node 18 or later) and lists one package per platform in `optionalDependencies`: `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64`, `@bigjson/win32-x64`. Each platform package declares `os` and `cpu` and holds only the binary. npm installs the one that fits.
-- **Name.** If the plain name `bigjson` cannot be had, the package is published under a scope and still installs the command `bigjson`. It is then started with `npx <scope>/bigjson`.
+- **Packages.** `@bigjson/cli` holds a small Node launcher (`bin/bigjson.js`, Node 18 or later) and lists one package per platform in `optionalDependencies`: `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64`, `@bigjson/win32-x64`. Each platform package declares `os` and `cpu` and holds only the binary. npm installs the one that fits.
+- **Name.** The package is `@bigjson/cli` and gives the command `bigjson`. It is started with `npx @bigjson/cli`. The plain name differs from an older package by punctuation alone, which npm most likely refuses.
 - **Linux** binaries are static (musl), so they run on glibc and musl systems.
 - **Launcher.** It finds the platform package, runs the binary with the same arguments, input and output, passes signals on, and returns its exit code. If no platform package is there, it names the supported platforms and says how to report the gap.
 - **No install scripts** and no download at install time. It works offline from the npm cache and with scripts disabled.
@@ -1409,7 +1409,7 @@ Release workflow (GitHub Actions, on a version tag):
 2. Build the binary per target: macOS on macOS runners, so the linker signs the binaries ad hoc; Linux musl; Windows MSVC.
 3. Run the tests.
 4. Assemble the npm packages with `cargo xtask npm`.
-5. Publish the platform packages first, `bigjson` last. With npm provenance if the repository is public, otherwise without (question d on the first page).
+5. Publish the platform packages first, `@bigjson/cli` last. With npm provenance if the repository is public, otherwise without (question d on the first page).
 
 Publishing needs a secret that the owner sets up. Publishing is always the owner's decision: step 5 waits for approval in GitHub.
 
@@ -1819,6 +1819,7 @@ Acceptance:
 
 Not in version 1:
 
+- **extensions** that open data from other places, such as AWS or MongoDB, and **import** of CSV and other structured files as JSON, in stages such as flatten: next on the roadmap, built only when the owner asks ([research](2026-12-30-bigjson-sources-research.md))
 - a jq mode; a table view; compressed files
 - for stages: kept results, so that a stage tests only its parent's records; a chain used on another file
 - in queries: sorting, grouping and totals over all records; helpers for dates; a `filter` step that uses field indexes; an export written from field indexes alone

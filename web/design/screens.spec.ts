@@ -24,7 +24,7 @@ for (const { section, screens } of sections) {
         await show(page, name);
         const body = await page.evaluate(serialize);
         const pageClass = await page.evaluate(() => document.body.className);
-        const style = section.endsWith('filter popup') ? 'FilterPopup.css' : 'screens.css';
+        const style = section.endsWith('simple view') ? 'SimpleView.css' : 'screens.css';
         expect(errors).toEqual([]);
         expect(documentOf({ title, style, width, height, pageClass, body })).toMatchSnapshot(`${name}.html`);
       });

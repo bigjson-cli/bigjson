@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bigjson, simple view preview</title>
+<style>
+@font-face{font-family:Poppins;font-weight:400;font-display:swap;src:url(../../web/src/fonts/poppins-400.woff2) format("woff2")}
+@font-face{font-family:Poppins;font-weight:600;font-display:swap;src:url(../../web/src/fonts/poppins-600.woff2) format("woff2")}
+:root{color-scheme:light dark;
+--bg:light-dark(#faf9f5,#141413);--raised:light-dark(#f3f1ea,#1c1b19);--float:light-dark(#fff,#22201d);--hover:light-dark(#efede4,#282622);--active:light-dark(#e8e6dc,#2d2b27);--input:light-dark(#fff,#0f0f0e);
+--border:light-dark(#e8e6dc,#302e2a);--strong:light-dark(#cbc8bb,#4a4842);--edge:light-dark(#85837a,#74726a);
+--text:light-dark(#141413,#e9e5da);--muted:light-dark(#5a5850,#b0aea5);--faint:light-dark(#605e56,#9c9a90);--quiet:light-dark(#6e6c63,#8a887f);
+--accent:light-dark(#a84a2c,#d97757);--accent2:light-dark(#903e24,#e08b6e);--accent-fg:light-dark(#fff,#141413);--soft:light-dark(rgba(217,119,87,.16),rgba(217,119,87,.14));
+--key:light-dark(#2b5f93,#cb9783);--str:light-dark(#506437,#cfc1a5);--num:light-dark(#7d5600,#d0a865);--bool:light-dark(#82458c,#bd99c3);--danger:light-dark(#b3123f,#e4777e);--warn:light-dark(#805800,#d0a850);
+--on-tick:light-dark(#fff,#1c1b19);--mark-bg:light-dark(#fdeebb,rgba(240,200,110,.22));--mark-line:light-dark(#dcb43c,rgba(240,200,110,.5));
+--shadow:0 8px 28px light-dark(rgba(20,20,19,.14),rgba(0,0,0,.55));
+--ui:Poppins,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Menlo,Consolas,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template-rows:40px minmax(0,1fr) auto;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.4 var(--ui);-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+button{margin:0;padding:0;border:0;background:none;cursor:default}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+code,.mono{font:12px/18px var(--mono);font-variant-ligatures:none}
+svg{display:block;flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.grow{flex:1}
+.ib{display:inline-grid;place-items:center;flex:none;width:26px;height:26px;border-radius:5px;color:var(--muted)}
+.ib:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;height:28px;padding:0 9px;border:1px solid var(--border);border-radius:5px;white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--hover);border-color:var(--strong)}
+.btn svg{width:12px;height:12px}
+.btn.go{border-color:var(--accent);background:var(--accent);color:var(--accent-fg)}
+.btn.go:hover:not(:disabled){background:var(--accent2);border-color:var(--accent2)}
+kbd{font:inherit;font-size:12px;opacity:.85}
+.seg{display:inline-flex;flex:none;height:28px;padding:2px;border:1px solid var(--border);border-radius:5px;background:var(--bg)}
+.seg button{padding:0 10px;border-radius:3px;color:var(--muted)}
+.seg button:hover{color:var(--text)}
+.seg [aria-pressed=true],.seg [aria-selected=true]{background:var(--active);color:var(--text)}
+
+header{display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--border);background:var(--raised);white-space:nowrap}
+header b{flex:none;font:600 14px/1 var(--mono)}header b i{color:var(--accent);font-style:normal}
+header strong{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.badge{flex:none;padding:0 5px;border:1px solid var(--border);border-radius:3px;color:var(--muted);font-size:11px;line-height:16px}
+.main{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:0}
+aside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);background:var(--raised)}
+aside h2{margin:0;padding:10px 12px 6px;color:var(--muted);font-size:12px;font-weight:600}
+#files{flex:none;max-height:55%;margin:0;padding:0 0 6px;overflow:auto;list-style:none}
+#files li{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr)}
+#files li:hover{background:var(--hover)}#files li.on:not(.allrow){background:var(--active);box-shadow:inset 2px 0 var(--accent)}
+#files .tickbox{display:grid;place-items:center end;padding-right:6px}
+#files .name{min-height:42px;padding:4px 10px 4px 4px;overflow:hidden;text-align:left;text-overflow:ellipsis;white-space:nowrap}
+#files .name small{display:block;color:var(--quiet);font-size:12px}#files .name .hit{color:var(--text)}#files small{line-height:16px}
+#files li:not(.on) .name{color:var(--muted)}#files .allrow .name{color:var(--text);font-weight:600}#files small{font-weight:400}
+#files li .name:has(.nil){color:var(--muted)}#files li:not(.x) .name:has(.hit){color:var(--text)}
+#files .allrow{position:sticky;top:0;z-index:1;background:var(--raised);border-bottom:1px solid var(--border)}#files .allrow button{padding-top:9px;padding-bottom:9px}#files .allrow:hover{background:var(--hover)}
+#files button:focus-visible{outline-offset:-2px}
+.box{display:grid;place-items:center;width:15px;height:15px;border:1px solid var(--edge);border-radius:4px;background:var(--input)}
+.tickbox:hover .box{border-color:var(--text)}
+.box.on,.box.mixed{border-color:var(--accent);background:var(--accent)}.box svg{width:11px;height:11px;color:var(--on-tick);stroke-width:2.2}
+.box.mixed::after{content:"";width:7px;height:2px;border-radius:1px;background:var(--on-tick)}
+#fields .part{color:var(--quiet)}
+#rows .next{border-top:1px solid var(--strong)}
+#pbody .which{display:flex;align-items:center;gap:8px;padding-bottom:8px;color:var(--muted);font-size:12px}#pbody .fpick{position:relative;flex:1;color:var(--text)}
+#pbody select{width:100%;height:28px;padding:0 28px 0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);color:inherit;font:inherit;appearance:none}#pbody .fpick svg{position:absolute;right:8px;top:8px;width:12px;height:12px;pointer-events:none}
+#fields{flex:1;margin:0;padding:0 0 8px;overflow:auto;list-style:none}
+#fields li{display:flex;gap:8px;height:24px;align-items:center;padding:0 12px;font-size:12px}
+#fields .mono{flex:1}#fields span{color:var(--faint);font:11px var(--mono)}
+.content{position:relative;display:flex;flex-direction:column;min-height:0}
+.bar{display:flex;gap:8px;padding:7px 8px;border-bottom:1px solid var(--border);background:var(--raised)}
+#sbox{display:flex;align-items:center;flex:1;height:30px;padding:0 2px 0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);color:var(--faint)}
+#sbox:hover{border-color:var(--muted)}
+#sbox:focus-within{border-color:var(--accent);outline:1px solid var(--accent)}
+#search{flex:1;height:100%;padding:0 8px;border:0;background:none;outline:0;color:var(--text)}
+#search::placeholder{color:var(--faint)}#search::-webkit-search-cancel-button{display:none}
+#sum{flex:none;padding:0 6px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar .btn{height:30px;padding:0 11px}.bar .btn svg{width:14px;height:14px}.bar .ib{width:30px;height:30px}
+.bar .btn[aria-pressed=true],.bar .btn.on{border-color:var(--accent);background:var(--soft);color:var(--accent)}
+.bar .btn[aria-expanded=true]:not(.on),#dots[aria-expanded=true]{background:var(--active);color:var(--text)}
+#on{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:5px 10px;border-bottom:1px solid var(--border);font-size:12px}
+#on .one{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+#on .one>span{color:var(--muted)}
+#on .text{min-width:0;height:24px;padding:0 8px;overflow:hidden;border:1px solid var(--border);border-radius:5px;font:12px/22px var(--mono);font-variant-ligatures:none;text-overflow:ellipsis;white-space:pre}
+#on .text:hover{border-color:var(--strong)}
+#on .ib{width:24px;height:24px}#on .seg{height:24px;padding:1px}#on .seg button{padding:0 8px;font-size:12px}
+#on .btn{height:24px;padding:0 8px;font-size:12px}
+#rows{flex:1;margin:0;padding:0;overflow:auto;outline-offset:-2px;list-style:none;font:13px/22px var(--mono);font-variant-ligatures:none}
+#rows li{position:relative;display:flex;min-height:22px;white-space:pre}
+#rows li:hover{background:var(--hover)}
+#rows .no{flex:none;width:58px;color:var(--faint);text-align:right;user-select:none}
+#rows .bad-dot::before{content:"";position:absolute;left:8px;top:8px;width:6px;height:6px;border-radius:50%;background:var(--danger)}
+#rows .fold{flex:none;display:grid;place-items:center;width:26px;height:22px;color:var(--muted)}
+#rows .fold svg{width:12px;height:12px}#rows .fold[aria-expanded=true] svg{transform:rotate(90deg)}
+#rows .js{flex:1;overflow:hidden;text-overflow:ellipsis}
+#rows .js.cut{mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+#rows.wrap li{height:auto}#rows.wrap .js{white-space:pre-wrap;overflow-wrap:anywhere;mask-image:none}
+#rows .why{flex:none;max-width:45%;padding:0 14px 0 12px;overflow:hidden;color:var(--muted);font:12px/22px var(--ui);text-overflow:ellipsis}
+#rows .why.red{color:var(--danger)}
+#rows mark{color:inherit;background:var(--mark-bg);box-shadow:inset 0 -1px var(--mark-line);border-radius:1px}
+#rows.plain .js :is(.k,.s,.n,.b,.u,.p){color:var(--text);font-style:normal}
+#rows .none{display:block;padding:32px 24px;color:var(--muted);font:13px/1.6 var(--ui);white-space:normal}#rows .none:hover{background:none}
+#rows .none .btn{margin-top:10px}
+#fields li{cursor:default}#fields li:hover{background:var(--hover)}
+#menu{position:absolute;z-index:6;top:42px;right:8px;width:252px;padding:5px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow)}
+#menu>button,#menu .sub button{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:0 8px;border-radius:5px;text-align:left}
+#menu>button:hover:not(:disabled),#menu .sub button:hover,#menu>button:focus-visible,#menu .sub button:focus-visible{background:var(--active)}
+#menu button:focus-visible{outline-offset:-2px}
+#menu button span{flex:1}#menu button svg{width:12px;height:12px}#menu [aria-expanded=true] svg{transform:rotate(90deg)}
+#menu small{color:var(--muted);font-size:12px}#menu button:disabled,#menu button[aria-disabled]{opacity:1;color:var(--faint)}#menu>button[aria-disabled]:hover{background:none}
+#menu .sub{padding-left:14px}
+#menu hr{height:1px;margin:5px 0;border:0;background:var(--border)}
+#menu .levels{display:flex;align-items:center;justify-content:space-between;min-height:32px;padding:0 4px 0 8px}#menu .levels .seg{height:26px}
+#panel{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);background:var(--raised)}
+.main.p{grid-template-columns:236px minmax(0,1fr) 340px}.main.noaside{grid-template-columns:minmax(0,1fr)}.main.noaside.p{grid-template-columns:minmax(0,1fr) 340px}.main.noaside aside{display:none}
+#pbody{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px}
+#pbody textarea{flex:1;padding:8px 10px;border:1px solid var(--edge);border-radius:5px;background:var(--input);font:12px/18px var(--mono);font-variant-ligatures:none;resize:none;white-space:pre;outline:0}
+#pbody textarea:focus{border-color:var(--accent);outline:1px solid var(--accent)}
+#pbody .low{display:flex;align-items:center;gap:8px;padding-top:8px;color:var(--muted);font-size:12px}#pbody .low span{flex:1}#pbody .err{color:var(--danger)}
+#pbody .kind{display:flex;gap:10px;align-items:center;min-height:28px;padding:0 8px;border-radius:5px;font:12px var(--mono);text-align:left}
+#pbody .kind span{flex:1}#pbody .kind small{color:var(--muted);font:12px var(--ui)}#pbody .kind:hover,#pbody .kind[aria-pressed=true]{background:var(--active)}
+footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px;border-top:1px solid var(--border);background:var(--raised);color:var(--muted);font-size:12px}
+
+.k{color:var(--key)}.s{color:var(--str)}.n{color:var(--num)}.b{color:var(--bool)}.u{color:var(--faint);font-style:italic}.p{color:var(--muted)}
+.bad{text-decoration:underline wavy var(--danger) 1px;text-underline-offset:3px}
+
+/* the popup */
+#pop{position:absolute;z-index:5;top:46px;right:8px;width:min(920px,calc(100% - 16px));max-height:calc(100% - 56px);display:flex;flex-direction:column;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow)}
+.head,.foot{display:flex;align-items:center;gap:8px;flex:none;padding:8px 10px}
+.head{border-bottom:1px solid var(--border)}
+.foot{border-top:1px solid var(--border)}
+#state{flex:1;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+#state.err{color:var(--danger)}#state.warn{color:var(--warn)}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0;flex:1 1 auto}
+.edit{min-height:250px;overflow:auto;padding:10px}
+.side{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);background:var(--raised);border-radius:0}
+.tabs{display:flex;gap:2px;padding:8px 8px 4px}
+.tabs button{height:26px;padding:0 8px;border-radius:5px;color:var(--muted);font-size:12px}
+.tabs button:hover{color:var(--text)}
+.tabs [aria-selected=true]{background:var(--active);color:var(--text)}
+#list,#help{height:min(440px,calc(100vh - 262px))}
+#list{flex:0 1 auto;overflow:auto;padding:0 6px 8px}
+#list h3{margin:8px 6px 2px;color:var(--muted);font-size:12px;font-weight:600}
+#list button{display:flex;gap:10px;align-items:baseline;width:100%;min-height:26px;padding:3px 6px;border-radius:5px;text-align:left}
+#list button:hover:not(:disabled){background:var(--active)}
+#list code{flex:1;overflow-wrap:anywhere}
+#list span{flex:none;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+
+/* help: operators, and their usage on hover */
+.find{position:relative;margin:2px 8px 6px}
+.find input{width:100%;height:28px;padding:0 28px 0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);outline:0}
+.find input:focus{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
+.find input::placeholder{color:var(--faint)}.find input::-webkit-search-cancel-button{display:none}
+.find .ib{position:absolute;top:1px;right:1px}
+.jump{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 8px;border-bottom:1px solid var(--border)}
+.jump button{height:24px;padding:0 7px;border:1px solid var(--border);border-radius:5px;color:var(--muted);font-size:12px}
+.jump button:hover:not(:disabled){border-color:var(--strong);color:var(--text)}
+.jump [aria-current]{border-color:var(--strong);background:var(--active);color:var(--text)}
+#help{display:flex;flex-direction:column;min-height:0;flex:0 1 auto}
+#items{position:relative;flex:1;min-height:0;overflow:auto;padding:0 6px 8px;scrollbar-gutter:stable;overscroll-behavior:contain}
+#items h3{position:sticky;top:0;z-index:1;margin:0 -6px;padding:8px 12px 4px;background:var(--raised);color:var(--muted);font-size:12px;font-weight:600}
+.oper{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;align-items:baseline;width:100%;min-height:26px;padding:4px 6px;border-radius:5px;text-align:left}
+.oper:hover,.oper.on{background:var(--active)}
+.oper:focus-visible{outline-offset:-2px}
+.oper code{color:var(--text);white-space:pre}.oper.wide{grid-template-columns:auto minmax(0,1fr)}
+.oper span{color:var(--quiet);font-size:12px}.oper:is(:hover,:focus-visible,.on) span{color:var(--muted)}
+.empty{padding:16px 6px;color:var(--muted);font-size:12px}
+#usage{position:fixed;z-index:9;width:360px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow);font-size:12px}
+#usage .use{display:block;margin:0 0 8px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+#usage p{margin:0 0 8px;color:var(--faint)}
+#usage p code{color:var(--text)}
+#usage dl{display:grid;gap:2px;margin:0}
+#usage dt{margin-top:4px;color:var(--muted)}#usage dt:first-child{margin-top:0}
+#usage dd{margin:0;padding:3px 6px;border-radius:3px;background:var(--bg);overflow-wrap:anywhere}
+#usage dd code{font-size:12px;line-height:17px}
+#usage .tip{margin:8px 0 0;color:var(--faint)}
+#usage .btn{display:none;width:100%;margin-top:10px}
+@media(pointer:coarse){.find input{height:40px;font-size:16px}.jump button{min-height:36px}.oper{min-height:40px;align-content:center}#usage .btn{display:flex}#usage .tip{display:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* code */
+.pad{position:relative;min-height:100%;display:grid;border:1px solid var(--edge);border-radius:5px;background:var(--input)}
+.pad:focus-within{border-color:var(--accent);outline:1px solid var(--accent)}
+.pad pre,.pad textarea{margin:0;padding:8px 10px;border:0;font:13px/21px var(--mono);font-variant-ligatures:none;letter-spacing:0;tab-size:2;white-space:pre-wrap;overflow-wrap:break-word;width:100%}
+.pad pre{pointer-events:none}
+.pad textarea{position:absolute;inset:0;height:100%;resize:none;overflow:hidden;background:none;color:transparent;caret-color:var(--text);outline:0}
+.pad textarea::selection{background:var(--soft);color:transparent}
+.pad textarea::placeholder{color:var(--faint)}
+
+/* tree */
+.group>.top{display:flex;align-items:center;gap:8px;min-height:30px}
+.group .seg{height:26px}.group .seg button{padding:0 9px;font:12px var(--mono)}
+.group .seg [aria-pressed=true]{background:var(--soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.group>.top small{margin-left:2px;color:var(--quiet);font-size:11px}
+.not{height:26px;padding:0 8px;border:1px solid transparent;border-radius:5px;color:var(--faint);font:12px var(--mono)}
+.not:hover{border-color:var(--border);color:var(--text)}
+.not[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.kids{margin:0 0 0 14px;padding:0;list-style:none}
+.kids>li{position:relative;padding:5px 0 0 20px}
+.kids>li::before{content:"";position:absolute;left:0;top:0;bottom:0;border-left:1px solid var(--strong)}
+.kids>li::after{content:"";position:absolute;left:0;top:20px;width:15px;border-top:1px solid var(--strong)}
+.kids>li:last-child::before{bottom:auto;height:20px}
+.row{display:grid;grid-template-columns:minmax(0,1.15fr) 128px minmax(0,1fr) auto;gap:6px;align-items:center}
+.row.code{grid-template-columns:auto minmax(0,1fr) auto}
+.fld{position:relative;display:block}
+.fld input,.pick{width:100%;height:30px;padding:0 24px 0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);font:12.5px var(--mono);text-align:left;text-overflow:ellipsis}
+.pick{display:flex;align-items:center;color:var(--muted);white-space:nowrap;overflow:hidden}
+.fld input:focus,.pick:focus{border-color:var(--accent);outline:1px solid var(--accent)}
+.fld input::placeholder{color:var(--faint);font-family:var(--ui)}
+.fld svg{position:absolute;right:7px;top:9px;width:12px;height:12px;color:var(--muted);pointer-events:none}
+.key input{color:var(--key)}.val.s input{color:var(--str)}.val.n input{color:var(--num)}.val.b input{color:var(--bool)}.val.k input{color:var(--key)}
+.val.two input{padding-left:52px}.as{position:absolute;z-index:1;left:4px;top:4px;height:22px;width:42px;border-radius:3px;background:var(--active);color:var(--muted);font-size:11px}.as i{font-style:normal}.as:hover{color:var(--text)}.val.k .as{color:var(--key)}
+.row.code input{padding-right:8px}
+.fld.miss input{border-color:var(--warn)}
+.act{display:flex;opacity:.55}.row:hover .act,.act:focus-within,.top:hover .act{opacity:1}
+.add{display:flex;gap:4px;height:30px;align-items:center}
+.add button{height:26px;padding:0 8px;border-radius:5px;color:var(--muted);font-size:12px}
+.add button:hover{background:var(--hover);color:var(--text)}
+.stuck{display:grid;gap:10px;justify-items:start;padding:12px 4px;color:var(--muted)}
+
+/* list under a field */
+#drop{position:fixed;z-index:20;max-height:236px;padding:5px;overflow:auto;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow)}
+#drop div{display:flex;gap:10px;align-items:center;min-height:26px;padding:2px 8px;border-radius:5px}
+#drop div:hover,#drop .on{background:var(--active)}
+#drop em{flex:none;width:32px;color:var(--faint);font:normal 11px var(--ui)}
+#drop code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#drop span{flex:none;color:var(--muted);font-size:12px}
+
+@media(pointer:coarse){.fld input,.pick{height:40px;font-size:16px}.fld svg{top:14px}.as{height:32px}.kids>li::after{top:25px}.kids>li:last-child::before{height:25px}.ib,.btn,.seg,.group .seg,.not,.tabs button,.add button{min-height:40px;min-width:36px}.add{height:42px}.pad pre,.pad textarea{font-size:16px;line-height:24px}#drop div,#list button,#menu button{min-height:40px}#files li{grid-template-columns:44px minmax(0,1fr)}#files .tickbox{place-items:center}.bar .btn,#sbox{height:40px}.bar .ib{height:40px;width:40px}#search{font-size:16px}#on .text,#on .ib,#on .btn,#on .seg{height:36px;line-height:34px}#rows .fold{width:36px}}
+@media(max-width:900px){.main,.main.p,.main.noaside.p{grid-template-columns:minmax(0,1fr)}aside{display:none}footer{white-space:nowrap}#say{overflow:hidden;text-overflow:ellipsis}.main.side aside{display:flex;position:fixed;z-index:7;inset:40px auto 28px 0;width:min(300px,86vw);box-shadow:var(--shadow)}#panel{position:fixed;z-index:6;inset:40px 0 0 auto;width:min(340px,100vw)}}
+@media(max-width:720px){.body{display:block;overflow:auto}.edit{overflow:visible;min-height:0}.side{border-left:0;border-top:1px solid var(--border)}#list{height:auto;overflow:visible}#help{height:min(440px,70vh)}.pad{min-height:190px}}
+@media(max-width:520px){.kids{margin-left:4px}.kids>li{padding-left:14px}.kids>li::after{width:10px}.head .long{display:none}header .btn,.bar .btn span{display:none}}
+/* narrow: still one line. The two boxes share the room by the length of their text. */
+@media(max-width:640px) and (pointer:fine){.row:not(.code){grid-template-columns:minmax(56px,var(--f)) auto minmax(56px,var(--v)) auto;gap:4px}.row .fld svg{display:none}.row .fld input,.pick{padding:0 6px}.pick{width:auto;min-width:34px;justify-content:center}.val.two input{padding-left:26px}.as{width:18px}.as i{display:none}.row .ib{width:22px}}
+@media(max-width:640px) and (pointer:coarse){.row:not(.code){grid-template-columns:104px minmax(0,1fr) auto}.row .key{grid-column:1/3}.row .op{grid-column:1;grid-row:2}.row .val{grid-column:2/-1;grid-row:2}.row .act{grid-column:3;grid-row:1}.kids>li{padding-bottom:4px}}
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+<symbol id="search-i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.250"/><path d="M10.200 10.200l3.300 3.300"/></symbol>
+<symbol id="filter-i" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"/></symbol>
+<symbol id="schema-i" viewBox="0 0 16 16"><path d="M2.500 4.500l1.500 1.500 2.500-3M2.500 11l1.500 1.500 2.500-3M9 5h4.500M9 11.500h4.500"/></symbol>
+<symbol id="dots-i" viewBox="0 0 16 16"><path d="M8 3.500v.01M8 8v.01M8 12.500v.01" stroke-width="2"/></symbol>
+<symbol id="sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.500"/><path d="M6 3v10"/></symbol>
+<symbol id="help-i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.200 6.300a1.800 1.800 0 1 1 2.600 1.600c-.5.3-.8.6-.8 1.200M8 11.300v.01"/></symbol>
+<symbol id="right" viewBox="0 0 16 16"><path d="M6 3.500L10.500 8 6 12.500"/></symbol>
+<symbol id="tick" viewBox="0 0 16 16"><path d="M3.500 8.500l3 3 6-7"/></symbol>
+<symbol id="down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="x" viewBox="0 0 16 16"><path d="M4.500 4.500l7 7M11.500 4.500l-7 7"/></symbol>
+<symbol id="wrap" viewBox="0 0 16 16"><path d="M5 2.500H3v11h2M11 2.500h2v11h-2M6 8h4M8 6v4"/></symbol>
+<symbol id="sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.750"/><path d="M8 1.750v1M8 13.250v1M1.750 8h1M13.250 8h1M3.600 3.600l.7.7M11.700 11.700l.7.7M3.600 12.400l.7-.7M11.700 4.300l.7-.7"/></symbol>
+</svg>
+<header><button class="ib" id="aside" aria-label="Show or hide the files and fields" title="Show or hide the files and fields" aria-pressed="true"><svg><use href="#sidebar"/></svg></button><b><i>b</i>igjson</b><strong id="title"></strong><span class="badge" id="kind"></span><span class="grow"></span><button class="btn na">Open…</button><button class="ib na" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><svg><use href="#help-i"/></svg></button><button class="ib" id="theme" aria-label="Switch theme" title="Switch theme"><svg><use href="#sun"/></svg></button></header>
+<div class="main">
+<aside><ul id="files" aria-label="Files"></ul><h2 id="fieldsHead">Fields</h2><ul id="fields"></ul></aside>
+<div class="content">
+<div class="bar" role="toolbar" aria-label="Find records">
+<div id="sbox"><svg aria-hidden="true"><use href="#search-i"/></svg><input id="search" type="search" placeholder="Search the records" aria-label="Search the records" autocomplete="off" spellcheck="false"><span id="sum" role="status"></span><button class="ib" id="sx" aria-label="Clear the search" title="Clear" hidden><svg><use href="#x"/></svg></button></div>
+<button class="btn" id="open" aria-haspopup="dialog" aria-expanded="false" title="Filter (F)"><svg aria-hidden="true"><use href="#filter-i"/></svg><span>Filter</span></button>
+<button class="btn" id="schema" aria-pressed="false" title="Check the records against a schema"><svg aria-hidden="true"><use href="#schema-i"/></svg><span>Schema</span></button>
+<button class="ib" id="dots" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More"><svg aria-hidden="true"><use href="#dots-i"/></svg></button>
+</div>
+<div id="on" hidden></div>
+<ul id="rows" tabindex="0" aria-label="Records"></ul>
+<section id="pop" role="dialog" aria-label="Filter" hidden>
+<div class="head"><div class="seg" role="tablist" aria-label="View"><button role="tab" id="t-code">Code</button><button role="tab" id="t-tree">Tree</button></div><span class="grow"></span><button class="btn" id="tidy" title="Lay the text out again">Tidy up</button><button class="ib" id="close" aria-label="Close" title="Close (Esc)"><svg><use href="#x"/></svg></button></div>
+<div class="body"><div class="edit" id="edit"></div>
+<div class="side"><div class="tabs" role="tablist" aria-label="Add to the filter"><button role="tab" data-tab="sug">Suggested</button><button role="tab" data-tab="rec">Recent</button><button role="tab" data-tab="syn">Syntax</button></div><div id="list"></div>
+<div id="help" hidden><div class="find"><input type="search" id="find" placeholder="Search, e.g. date, list, missing" aria-label="Search the syntax" autocomplete="off" spellcheck="false"><button class="ib" id="unfind" aria-label="Clear the search" title="Clear" hidden><svg><use href="#x"/></svg></button></div>
+<div class="jump" role="group" aria-label="Go to"></div><div id="items"></div><span class="sr" id="found" role="status"></span></div></div></div>
+<div class="foot"><span id="state" role="status"></span><button class="btn" id="empty">Clear</button><button class="btn go" id="apply">Apply <kbd id="key"></kbd></button></div>
+</section>
+<div id="menu" role="menu" aria-label="More" hidden></div>
+</div>
+<section id="panel" aria-label="Schema" hidden><div class="head"><div class="seg" role="tablist" aria-label="Schema"><button role="tab" data-p="schema">Schema</button><button role="tab" data-p="kinds">Does not fit</button></div><span class="grow"></span><button class="ib" id="pclose" aria-label="Close" title="Close"><svg><use href="#x"/></svg></button></div><div id="pbody"></div></section>
+</div>
+<footer><span id="count"></span><span class="grow"></span><span id="say">Preview with made-up records</span></footer>
+<div id="drop" role="listbox" hidden></div>
+<div id="usage" role="tooltip" hidden></div>
+<script>
+{
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ico=n=>`<svg aria-hidden="true"><use href="#${n}"/></svg>`;
+
+/* ---- made-up records ---- */
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=(a)=>a[Math.floor(rnd()*a.length)],odds=(...p)=>{let x=rnd();for(let i=0;i<p.length;i+=2){if((x-=p[i+1])<0)return p[i]}return p[0]};
+let N=0,DATA=[],clock;const FILES=[];const file=(name,n,start,make)=>{const f={name,all:[],kind:name.endsWith('l')?'JSONL':'JSON'},x=FILES.push(f)-1;clock=start;for(let i=1;i<=n;i++){const v=make(i);f.all.push({v,line:i,id:x*1e6+i,file:x,raw:JSON.stringify(v)})}f.size=f.all.reduce((a,r)=>a+r.raw.length+1,0)};
+const event=()=>{clock+=rnd()*5e5;const level=odds('info',.82,'warn',.1,'error',.06,'debug',.02),service=pick(['api','api','search','billing','auth','worker']);
+const status=level==='error'?pick([500,502,503,504]):odds(200,.84,201,.06,304,.04,404,.05,429,.01),slow=level==='error'||rnd()<.04;
+const v={ts:new Date(clock).toISOString(),level,service,method:odds('GET',.7,'POST',.2,'PUT',.06,'DELETE',.04),path:pick(['/v1/orders/','/v1/users/','/v1/invoices/','/v1/products/'])+Math.floor(rnd()*9e4),status,latency_ms:rnd()<.004?'timeout':Math.round((slow?600:12)+rnd()*(slow?6000:380)),timeout_ms:pick([1000,3000,5000]),user:{id:'u_'+Math.floor(rnd()*9e5).toString(36),email:rnd()<.004?'unknown':'user'+Math.floor(rnd()*900)+'@example.com',plan:odds('free',.62,'pro',.26,'team',.09,null,.03)},tags:rnd()<.05?[]:[pick(['web','mobile','batch']),...(rnd()<.18?['beta']:[])],msg:level==='error'?pick(['upstream timed out','connection reset','deadlock found, retry']):pick(['ok','served from cache','done'])};
+if(rnd()<.83)v.trace_id=Math.floor(rnd()*2**32).toString(16).padStart(8,'0');return v};
+file('events-2026-12.jsonl',5000,Date.UTC(2026,11,1),event);
+file('events-2026-11.jsonl',3000,Date.UTC(2026,10,1),event);
+file('events-2026-10.jsonl',4000,Date.UTC(2026,9,1),event);
+file('orders.json',1200,Date.UTC(2026,9,1),i=>{clock+=rnd()*12e6;const status=odds('paid',.8,'open',.13,'failed',.07);const v={id:'o_'+(41000+i),ts:new Date(clock).toISOString(),status,total:+(5+rnd()*400).toFixed(2),currency:odds('EUR',.6,'USD',.4),user:{id:'u_'+Math.floor(rnd()*9e5).toString(36),email:'user'+Math.floor(rnd()*900)+'@example.com'},items:Array.from({length:1+Math.floor(rnd()*3)},()=>({sku:pick(['LAMP-01','CAP-07','USB-C-2M','MUG-12']),qty:1+Math.floor(rnd()*4)}))};if(status==='failed')v.reason=pick(['card declined','payment timed out']);return v});
+file('users.jsonl',900,Date.UTC(2025,0,1),i=>({email:'user'+(i-1)+'@example.com',plan:odds('free',.65,'pro',.25,'team',.1),country:pick(['DE','FR','US','JP','BR']),active:rnd()<.8}));
+
+/* ---- the language: tokens, reader, writer ---- */
+const NAME='[\\p{L}_][\\p{L}\\p{N}_]*',SEG=`(?:\\.(?:${NAME}|"(?:[^"\\\\]|\\\\.)*")|\\[\\s*(?:-?\\d+|\\*)?\\s*\\])*`;
+const LEX=new RegExp(`(\\s+)|("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')|(/(?:[^/\\\\\\n]|\\\\.)+/[a-z]*)|(\\d{4}-\\d\\d-\\d\\d(?:T[\\d:.]+(?:Z|[+-]\\d\\d:?\\d\\d)?)?)|(-?\\d+(?:\\.\\d+)?)|(date-time|\\$?${NAME}${SEG}|\\.(?:${NAME}|"(?:[^"\\\\]|\\\\.)*")${SEG}|\\.(?![\\p{L}"]))|(&&|\\|\\||==|!=|>=|<=|[=<>!()\\[\\],])`,'uy');
+const WORDS=new Set('and or not in is contains icontains startswith endswith matches'.split(' ')),KINDS='string number integer boolean null array object email uuid date-time date ipv4 url json int numeric empty'.split(' ');
+const TEXTOPS=['contains','icontains','startswith','endswith'],CMP=['==','!=','>','>=','<','<='];
+function lex(src){const out=[];LEX.lastIndex=0;let at=0;while(at<src.length){LEX.lastIndex=at;const m=LEX.exec(src);if(!m){out.push({t:'bad',x:src[at],a:at,b:src[at]==='"'?src.length:at+1});break}const a=at;at=LEX.lastIndex;if(m[1])continue;
+let x=m[0],t=m[2]?'str':m[3]?'re':m[4]?'date':m[5]?'num':m[6]?'path':'op';const low=x.toLowerCase(),prev=out.at(-1);
+if(t==='path'){if(prev&&(prev.x==='is'||prev.x==='not'&&out.at(-2)?.x==='is')&&low!=='not')t='kind',x=low;else if(WORDS.has(low))t='word',x=low;else if(/^\s*\(/.test(src.slice(at))&&/^[\p{L}_]+$/u.test(x))t='fn',x=low;else if(low==='true'||low==='false')t='bool',x=low;else if(low==='null')t='null',x=low}
+if(x==='&&')t='word',x='and';if(x==='||')t='word',x='or';if(x==='!')t='word',x='not';if(x==='=')x='==';out.push({t,x,a,b:at})}return out}
+const CLS={str:'s',re:'s',date:'n',num:'n',path:'k',fn:'k',kind:'n',word:'b',bool:'b',null:'u',op:'p',bad:'bad'};
+const paint=(src,wrong)=>{let h='',at=0;for(const t of lex(src)){h+=esc(src.slice(at,t.a));const w=wrong&&t.a<=wrong.at&&wrong.at<t.b;h+=`<span class="${CLS[t.t]}${w?' bad':''}">${esc(src.slice(t.a,t.b))}</span>`;at=t.b}return h+esc(src.slice(at))};
+const flat=src=>{let o='',p;for(const t of lex(src)){const s=src.slice(t.a,t.b);if(p&&p.b<t.a&&p.x!=='('&&t.x!==')'&&p.x!=='[')o+=' ';o+=s;p=t}return o};
+const META={$line:r=>r.line,$bytes:r=>r.raw.length,$valid:()=>true,$raw:r=>r.raw};
+function reach(p){const steps=[];const re=new RegExp(`\\.?(${NAME})|\\."((?:[^"\\\\]|\\\\.)*)"|\\[\\s*(-?\\d+|\\*)?\\s*\\]`,'uy');if(p!=='.'){let m;re.lastIndex=0;while(re.lastIndex<p.length&&(m=re.exec(p)))steps.push(m[1]??m[2]??(m[3]===undefined||m[3]==='*'?null:+m[3]))}
+return it=>{let vs=[it];for(const s of steps)vs=vs.flatMap(v=>s===null?(Array.isArray(v)?v:[]):typeof s==='number'?(Array.isArray(v)?[v.at(s)]:[]):v&&typeof v==='object'&&!Array.isArray(v)&&s in v?[v[s]]:[]).filter(v=>v!==undefined);return vs}}
+const same=(a,b)=>b instanceof Date?typeof a==='string'&&Date.parse(a)===+b:a===b||!!a&&!!b&&typeof a==='object'&&JSON.stringify(a)===JSON.stringify(b);
+const order=(a,b,f)=>b instanceof Date?typeof a==='string'&&!isNaN(Date.parse(a))&&f(Date.parse(a),+b):typeof a===typeof b&&(typeof a==='number'||typeof a==='string')&&f(a,b);
+const TEST={'==':same,'>':(a,b)=>order(a,b,(x,y)=>x>y),'>=':(a,b)=>order(a,b,(x,y)=>x>=y),'<':(a,b)=>order(a,b,(x,y)=>x<y),'<=':(a,b)=>order(a,b,(x,y)=>x<=y),contains:(a,b)=>Array.isArray(a)?a.some(x=>same(x,b)):typeof a==='string'&&typeof b==='string'&&a.includes(b),icontains:(a,b)=>typeof a==='string'&&a.toLowerCase().includes(String(b).toLowerCase()),startswith:(a,b)=>typeof a==='string'&&a.startsWith(b),endswith:(a,b)=>typeof a==='string'&&a.endsWith(b)};
+const typeOf=v=>v===null?'null':Array.isArray(v)?'array':typeof v;
+const isKind=(v,k)=>k==='integer'||k==='int'?Number.isInteger(+v)&&v!==''&&v!==null&&(k==='int'||typeof v==='number'):k==='email'?/^[^@\s]+@[^@\s]+\.\w+$/.test(v):k==='date-time'||k==='date'?typeof v==='string'&&!isNaN(Date.parse(v)):k==='empty'?v===''||Array.isArray(v)&&!v.length:k==='numeric'?typeof v==='string'&&v!==''&&!isNaN(v):k==='url'?/^https?:/.test(v):k==='uuid'?/^[\da-f]{8}-/.test(v):typeOf(v)===k;
+let BEYOND=[],ids=0;const node=o=>({id:++ids,...o}),group=(join,kids)=>node({join,not:false,kids}),blank=()=>node({key:'',op:'==',value:''});
+const NEG={in:'not in','not in':'in',is:'is not','is not':'is',exists:'missing',missing:'exists'};
+function read(src){
+const T=lex(src);let i=0;const end=src.trimEnd().length;
+const stop=(t,m)=>{throw{m,at:t?t.a:Math.max(0,end-1),atEnd:!t}};
+const now=()=>T[i],eat=x=>now()?.x===x&&now().t!=='str'&&T[i++],need=x=>eat(x)||stop(now(),`Expected "${x}"`);
+const many=(next,w)=>{const f=next();if(now()?.x!==w||now().t!=='word')return f;const ks=[f];while(eat(w))ks.push(next());return{node:group(w,ks.map(k=>k.node)),ev:w==='and'?(r,t)=>ks.every(k=>k.ev(r,t)):(r,t)=>ks.some(k=>k.ev(r,t))}};
+const whole=()=>{const t=now();if(t)for(const c of BEYOND)if(src.startsWith(c,t.a)){const to=t.a+c.length;while(now()&&now().a<to)i++;return{node:node({code:c}),ev:()=>false}}};
+const or=()=>many(and,'or'),and=()=>many(not,'and');
+const not=()=>{if(now()?.t==='word'&&eat('not')){const x=not(),n=x.node;if(n.kids)n.not=!n.not;else if(n.code!=null)n.code=n.code.startsWith('not ')?n.code.slice(4):`not (${n.code})`;else n.op=NEG[n.op]??(n.op.startsWith('not ')?n.op.slice(4):'not '+n.op);return{node:n,ev:(r,t)=>!x.ev(r,t)}}return whole()??test()};
+const literal=t=>{i++;return t.t==='str'?t.x[0]==='"'?JSON.parse(t.x.replace(/\n/g,'\\n')):t.x.slice(1,-1).replace(/\\(.)/g,'$1'):t.t==='num'?+t.x:t.t==='date'?new Date(t.x.length===10?t.x:/Z|[+-]\d\d:?\d\d$/.test(t.x)?t.x:t.x+'Z'):t.t==='bool'?t.x==='true':null};
+const isLit=t=>t&&['str','num','date','bool','null'].includes(t.t);
+function operand(){const t=now();if(!t)stop(null,T.length?'Something is missing here':'Empty');
+if(t.t==='bad')stop(t,t.x==='"'||t.x==="'"?'Missing closing quote':`Unexpected "${t.x}"`);
+if(t.t==='fn'){i++;need('(');const n=t.x;
+if(!['exists','missing','len','lower','upper','type','any','all','count'].includes(n))stop(t,`Unknown function "${n}"`);
+const arg=now();if(arg?.t!=='path')stop(arg,'Expected a field');i++;const get=val(arg.x);let cond=null;if(['any','all','count'].includes(n)&&eat(','))cond=or();need(')');
+if(n==='exists'||n==='missing')return{test:n,key:arg.x,ev:(r,t)=>get(r,t).length>0===(n==='exists')};
+if(n==='any'||n==='all'||n==='count'){const items=(r,t)=>get(r,t).flatMap(v=>Array.isArray(v)?v:[]),ok=(r,x)=>cond?cond.ev(r,x):true;return n==='count'?{code:true,get:(r,t)=>[items(r,t).filter(x=>ok(r,x)).length]}:{code:true,ev:(r,t)=>items(r,t)[n==='any'?'some':'every'](x=>ok(r,x))}}
+return{get:(r,t)=>get(r,t).map(v=>n==='type'?typeOf(v):n==='len'?(typeof v==='string'||Array.isArray(v)?v.length:v&&typeof v==='object'?Object.keys(v).length:undefined):typeof v==='string'?n==='lower'?v.toLowerCase():v.toUpperCase():undefined).filter(v=>v!==undefined)}}
+if(t.t==='path'){i++;return{get:val(t.x),bare:true}}
+if(isLit(t)){const v=literal(t);return{get:()=>[v],lit:t,v}}
+stop(t,`Unexpected "${t.x}"`)}
+const val=p=>META[p]?r=>[META[p](r)]:(g=>(r,t)=>g(t))(reach(p));
+function test(){
+if(eat('(')){const x=or();need(')');return x}
+const s=i,L=operand(),key=src.slice(T[s].a,T[i-1].b),t=now(),whole=()=>node({code:src.slice(T[s].a,T[i-1].b)});
+if(L.test)return{node:node({key:L.key,op:L.test,value:''}),ev:L.ev};
+const op=t&&(t.t==='op'||t.t==='word')?t.x:'',cond=(o,v)=>L.code||L.lit?whole():node({key,op:o,value:v});
+if(CMP.includes(op)||TEXTOPS.includes(op)){i++;const v=now();if(!v)stop(null,`Expected a value after "${op}"`);
+if(isLit(v)){const x=literal(v),f=op==='!='?null:TEST[op],shown=v.t==='str'?plain(x,key):v.x;return{node:cond(op,shown),ev:f?(r,t)=>L.get(r,t).some(a=>f(a,x)):(r,t)=>{const a=L.get(r,t);return!a.length||a.some(y=>!same(y,x))}}}
+if(v.t==='path'||v.t==='fn'){const R=operand();if(!R.get)stop(v,'Expected a value');const f=TEST[op==='!='?'==':op];return{node:v.t==='path'&&!L.code&&!L.lit?node({key,op,value:v.x,ref:true}):whole(),ev:(r,t)=>{const h=L.get(r,t).some(a=>R.get(r,t).some(b=>f(a,b)));return op==='!='?!h:h}}}
+stop(v,v.t==='bad'&&/["']/.test(v.x)?'Missing closing quote':`Expected a value after "${op}"`)}
+if(op==='matches'){i++;const v=now();if(v?.t!=='re')stop(v,'Expected a regular expression, such as /time(d)? ?out/i');i++;const m=/^\/(.*)\/([a-z]*)$/s.exec(v.x);let re;try{re=new RegExp(m[1],m[2].replace(/[gy]/g,''))}catch{stop(v,'This regular expression is not valid')}return{node:cond('matches',v.x),ev:(r,t)=>L.get(r,t).some(a=>typeof a==='string'&&re.test(a))}}
+if(op==='in'||op==='not'&&T[i+1]?.x==='in'){const no=!!eat('not');need('in');need('[');const vs=[],sh=[];while(!eat(']')){if(vs.length)need(',');const v=now();if(!isLit(v))stop(v,'Expected a value in the list');const x=literal(v);vs.push(x);sh.push(v.t==='str'?plain(x,key,true):v.x)}
+return{node:cond(no?'not in':'in',sh.join(', ')),ev:(r,t)=>L.get(r,t).some(a=>vs.some(b=>same(a,b)))!==no}}
+if(op==='is'){i++;const no=!!eat('not'),k=now();if(!k||!KINDS.includes(k.x))stop(k,'Expected a type or a format, such as string or email');i++;return{node:cond(no?'is not':'is',k.x),ev:(r,t)=>L.get(r,t).some(a=>isKind(a,k.x))!==no}}
+if(L.lit?.t==='str')return{node:node({key:'$raw',op:'contains',value:plain(L.v,'$raw')}),ev:r=>r.raw.includes(L.v)};
+return{node:whole(),ev:L.ev??((r,t)=>L.get(r,t).some(a=>a!==null&&a!==false))}}
+try{if(!T.length)return{node:group('and',[]),ev:()=>true,none:true};const x=or();if(now())stop(now(),now().t==='bad'&&/["']/.test(now().x)?'Missing closing quote':`Expected "and" or "or" before "${now().x}"`);if(!x.node.kids)x.node=group('and',[x.node]);return x}
+catch(e){if(!e.m)throw e;return{err:e}}}
+
+const DATE=/^\d{4}-\d\d-\d\d(T[\d:.]+(Z|[+-]\d\d:?\d\d)?)?$/;
+const onlyText=k=>{const f=FIELDS.get(k);return k==='$raw'||!!f&&f.types.size===1&&f.types.has('string')};
+const lit=(v,k)=>/^(["'])[^]*\1$/.test(v)&&v.length>1||v==='null'||!onlyText(k)&&/^(true|false|-?\d+(\.\d+)?)$/.test(v)||DATE.test(v)?v:JSON.stringify(v);
+const plain=(s,k,list)=>s===''||s!==s.trim()||list&&s.includes(',')||lit(s,k)!==JSON.stringify(s)?JSON.stringify(s):s;
+const NOVALUE=new Set(['exists','missing']),canRef=op=>[...CMP,...TEXTOPS].includes(op.replace(/^not /,''));
+function say(c){ // one condition as text; null: not finished
+if(c.code!=null){const t=c.code.trim();if(!t)return'';const p=read(t);return p.node?.kids?.length>1?`(${t})`:t}
+if(!c.key.trim())return c.value===''?'':null;const k=c.key.trim(),v=c.value.trim();if(NOVALUE.has(c.op))return`${c.op}(${k})`;if(v==='')return null;
+const no=c.op.startsWith('not ')&&c.op!=='not in',op=no?c.op.slice(4):c.op;
+const r=c.ref&&canRef(c.op)?v:op==='in'||op==='not in'?'['+(v.match(/\s*"(?:[^"\\]|\\.)*"\s*|[^,]+/g)??[]).map(x=>x.trim()).filter(Boolean).map(x=>lit(x,k)).join(', ')+']':op==='is'||op==='is not'?v:op==='matches'?/^\/.+\/[a-z]*$/s.test(v)?v:`/${v.replace(/\//g,'\\/')}/`:lit(v,k);
+const t=`${k} ${op} ${r}`;return no?`not (${t})`:t}
+function write(g,d=0){const pad='  '.repeat(d),ks=g.kids.map(k=>{if(!k.kids)return say(k);const inner=write(k,d+1);return inner&&(k.kids.filter(x=>x.kids||say(x)).length>1||k.not?`${k.not?'not ':''}(\n${pad}  ${inner}\n${pad})`:inner)}).filter(Boolean);return ks.join(`\n${pad}${g.join} `)}
+const writeAll=g=>{if(!g.not)return write(g);const s=write(g,1);return s&&`not (\n  ${s}\n)`};
+const unfinished=g=>{for(const k of g.kids){const u=k.kids?unfinished(k):say(k)===null?k:null;if(u)return u}return null};
+
+/* ---- fields, their values and the suggestions ---- */
+const FIELDS=new Map();
+const tally=()=>{FIELDS.clear();const add=(p,v)=>{let f=FIELDS.get(p);if(!f)FIELDS.set(p,f={n:0,types:new Map(),vals:new Map()});f.n++;const t=typeOf(v);f.types.set(t,(f.types.get(t)??0)+1);if(t!=='object'&&t!=='array')f.vals.set(v,(f.vals.get(v)??0)+1);if(t==='object')for(const k in v)add(p+'.'+k,v[k]);if(t==='array')for(const x of v)add(p+'[*]',x)};
+for(const{v}of DATA)for(const k in v)add(k,v[k])};
+const pct=x=>x===0?'0%':x<.001?'<0.1%':x>.999&&x<1?'>99.9%':`${+(x*100).toFixed(1)}%`;
+const SHORT={string:'str',number:'num',boolean:'bool',array:'arr',object:'obj',null:'null'};
+const kindOf=f=>{const t=[...f.types.keys()].filter(t=>t!=='null');return t.length>1?'mix':SHORT[t[0]]??'null'};
+const share=src=>{const p=read(src);let n=0;for(const r of DATA)if(p.ev(r,r.v))n++;return n/N};
+const nums=p=>[...FIELDS.get(p).vals].flatMap(([v,n])=>typeof v==='number'?Array(n).fill(v):[]).sort((a,b)=>a-b);
+let SUGGEST=[],suggested='';
+const suggest=()=>{const key=[...seen].join();if(key===suggested)return;suggested=key;const F=[...FIELDS].filter(([p])=>!p.includes('[*]')),q=s=>JSON.stringify(s),top=l=>l.map(c=>[c,share(c)]).filter(x=>x[1]>0&&x[1]<1);
+const few=F.filter(([,f])=>f.types.has('string')&&f.vals.size>1&&f.vals.size<9).flatMap(([p,f])=>[...f.vals].filter(([v])=>typeof v==='string').sort((a,b)=>a[1]-b[1]).slice(0,p==='level'?2:1).map(([v])=>`${p} == ${q(v)}`)).slice(0,6);
+const wide=F.filter(([p,f])=>f.types.has('number')&&f.vals.size>60).map(([p])=>{const l=nums(p);return`${p} > ${l[Math.floor(.95*l.length)]}`}).slice(0,2);
+SUGGEST=[['Values',top(few)],['Missing fields',top(F.filter(([p,f])=>!p.includes('.')&&f.n<N&&[...seen].some(i=>{const l=FILES[i].all,c=l.filter(r=>p in r.v).length;return c>0&&c<l.length})).sort((a,b)=>b[1].n-a[1].n).slice(0,3).map(([p])=>`missing(${p})`))],['Type outliers',top(F.filter(([,f])=>f.types.has('number')&&f.types.has('string')&&f.types.get('string')<f.types.get('number')*.05).map(([p])=>`${p} is string`))],['Format outliers',top(F.filter(([p,f])=>/email$/.test(p)).map(([p,f])=>f.n===N?`not (${p} is email)`:`exists(${p}) and not (${p} is email)`))],['Numbers',top(wide)],['Nulls and empties',top([...F.filter(([,f])=>f.types.has('null')).map(([p])=>`${p} == null`),...F.filter(([,f])=>f.types.has('array')).map(([p])=>`len(${p}) == 0`)])]].filter(x=>x[1].length)};
+const RECENT=['level == "error" and latency_ms > timeout_ms and (service == "api" or path startswith "/v1/orders")','level == "error" and latency_ms > 500','status in [500, 502, 503] and not (msg contains "retry")','(user.plan == "team" or user.plan == "pro") and tags contains "beta"','ts >= 2026-12-15 and level != "info"'];
+const SYNTAX=[["Compare","Compare",[["==","equals","level == \"error\"",["{\"level\": \"error\"}"],["{\"level\": \"Error\"}"],"Upper and lower case count.","equal same = is"],["!=","is not equal, or missing","status != 200",["{\"status\": 404}","{\"level\": \"info\"}"],["{\"status\": 200}"],"","unequal different not"],[">","is larger","latency_ms > 500",["{\"latency_ms\": 812}"],["{\"latency_ms\": 500}","{\"latency_ms\": \"812\"}"],"Compares two numbers, two texts, or dates.","greater more above"],[">=","is larger or equal","status >= 500",["{\"status\": 500}"],["{\"status\": 499}"],"","greater more least"],["<","is smaller","latency_ms < 100",["{\"latency_ms\": 12}"],["{\"latency_ms\": 100}"],"","less below under"],["<=","is smaller or equal","qty <= 3",["{\"qty\": 3}"],["{\"qty\": 4}"],"","less most"],["in","is one of these","status in [500, 502, 503]",["{\"status\": 502}"],["{\"status\": 404}"],"","list set any of"],["not in","is none of these, or missing","service not in [\"auth\", \"search\"]",["{\"service\": \"billing\"}","{\"level\": \"info\"}"],["{\"service\": \"auth\"}"],"","list set exclude"]]],["Text","Text",[["contains","has this text in it","msg contains \"timed out\"",["{\"msg\": \"request timed out\"}"],["{\"msg\": \"request Timed Out\"}"],"Upper and lower case count.","includes substring search part"],["icontains","the same, in any case","msg icontains \"timed out\"",["{\"msg\": \"request Timed Out\"}"],["{\"msg\": \"request completed\"}"],"","ignore case insensitive contains"],["startswith","begins with","path startswith \"/v1/orders\"",["{\"path\": \"/v1/orders/10592\"}"],["{\"path\": \"/v2/orders\"}"],"","prefix start"],["endswith","ends with","file endswith \".json\"",["{\"file\": \"orders.json\"}"],["{\"file\": \"orders.csv\"}"],"","suffix end"],["matches","fits a pattern","msg matches /time(d)? ?out/i",["{\"msg\": \"Timeout after 30 s\"}"],["{\"msg\": \"out of time\"}"],"A regular expression. The i at the end means any case.","regex regular expression"],["\"…\"","is anywhere in the record","\"connection reset\"",["{\"error\": {\"message\": \"connection reset\"}}"],["{\"error\": {\"message\": \"refused\"}}"],"","full text search everywhere quotes"],["lower()","the text in lower case","lower(name) == \"ann\"",["{\"name\": \"Ann\"}","{\"name\": \"ANN\"}"],["{\"name\": \"Anna\"}"],"","case"],["upper()","the text in upper case","upper(code) == \"EU\"",["{\"code\": \"eu\"}"],["{\"code\": \"us\"}"],"","case"]]],["Dates","Dates",[["2026-12-15","a day, without quotes","ts >= 2026-12-15 and ts < 2026-12-16",["{\"ts\": \"2026-12-15T21:10:00Z\"}"],["{\"ts\": \"2026-12-16T00:00:00Z\"}"],"This finds everything on that day.","date time today between range since after before"],["2026-12-15T09:00Z","a time on a day","ts < 2026-12-15T09:00Z",["{\"ts\": \"2026-12-15T08:59:59Z\"}"],["{\"ts\": \"2026-12-15T09:00:00Z\"}"],"Without a zone at the end it is UTC.","date hour minute until before after zone"]]],["Missing and types","Missing, types",[["missing()","the field is not there","missing(trace_id)",["{\"level\": \"info\"}"],["{\"trace_id\": \"a229\"}","{\"trace_id\": null}"],"","absent undefined without empty"],["exists()","the field is there","exists(trace_id)",["{\"trace_id\": \"a229\"}","{\"trace_id\": null}"],["{\"level\": \"info\"}"],"","present has"],["null","the value is null","user.plan == null",["{\"user\": {\"plan\": null}}"],["{\"user\": {}}"],"","empty nothing none"],["is","has this type or format","user.email is email",["{\"user\": {\"email\": \"mai@example.com\"}}"],["{\"user\": {\"email\": \"mai\"}}"],"KINDS","type kind format valid string number uuid url"],["is not","has another one, or is missing","latency_ms is not number",["{\"latency_ms\": \"812\"}","{\"level\": \"info\"}"],["{\"latency_ms\": 812}"],"KINDS","type kind format invalid wrong"],["type()","the type as text","type(tags) == \"array\"",["{\"tags\": [\"eu\"]}"],["{\"tags\": \"eu\"}"],"","kind"]]],["Lists","Lists",[["contains","has this value","tags contains \"beta\"",["{\"tags\": [\"beta\", \"eu\"]}"],["{\"tags\": [\"eu\"]}"],"","array includes item element"],["[*]","at least one item","items[*].price > 100",["{\"items\": [{\"price\": 20}, {\"price\": 349}]}"],["{\"items\": [{\"price\": 20}]}"],"","array any some every element each"],["[0]","the item at this place","tags[0] == \"beta\"",["{\"tags\": [\"beta\", \"eu\"]}"],["{\"tags\": [\"eu\", \"beta\"]}"],"[0] is the first, [1] the second, [-1] the last.","array first last index position element"],["any()","one item passes all of this","any(items, price > 100 and qty >= 2)",["{\"items\": [{\"price\": 349, \"qty\": 2}]}"],["{\"items\": [{\"price\": 349, \"qty\": 1}, {\"price\": 5, \"qty\": 2}]}"],"","array some element both"],["all()","every item passes","all(items, price > 0)",["{\"items\": [{\"price\": 5}, {\"price\": 9}]}"],["{\"items\": [{\"price\": 5}, {\"price\": 0}]}"],"An empty list passes, too.","array each element"],["count()","how many items pass","count(items, qty > 1) >= 2",["{\"items\": [{\"qty\": 2}, {\"qty\": 3}]}"],["{\"items\": [{\"qty\": 2}, {\"qty\": 1}]}"],"","array number element"],["len()","how long the list is","len(tags) == 0",["{\"tags\": []}"],["{\"tags\": [\"eu\"]}"],"For a text it is the number of characters, for an object the number of fields.","array length size empty characters"]]],["Combine","Combine",[["and","both must pass","level == \"error\" and status >= 500",["{\"level\": \"error\", \"status\": 502}"],["{\"level\": \"error\", \"status\": 404}"],"","&&"],["or","one is enough","level == \"warn\" or level == \"error\"",["{\"level\": \"warn\"}"],["{\"level\": \"info\"}"],"and goes before or.","|| either"],["not","the opposite","not (level == \"info\")",["{\"level\": \"warn\"}"],["{\"level\": \"info\"}"],"","! negate"],["( )","this goes first","(status >= 500 or latency_ms > 5000) and service == \"api\"",["{\"status\": 200, \"latency_ms\": 6120, \"service\": \"api\"}"],["{\"status\": 502, \"service\": \"auth\"}"],"","parentheses brackets group"]]],["Calculate","Calculate",[["+ - * / %","calculate with numbers","end_ms - start_ms > 1000",["{\"start_ms\": 100, \"end_ms\": 1900}"],["{\"start_ms\": 100, \"end_ms\": 400}"],"Put a space before and after the minus. % gives the rest.","math plus minus times divide modulo difference"],["sum()","adds up all items","sum(items, price * qty) > 200",["{\"items\": [{\"price\": 89, \"qty\": 3}]}"],["{\"items\": [{\"price\": 89, \"qty\": 1}]}"],"","total array"],["number()","a text as a number","number(amount) > 100",["{\"amount\": \"250\"}"],["{\"amount\": \"12\"}"],"","convert parse"],["text()","a value as text","text(id) startswith \"10\"",["{\"id\": 1059}"],["{\"id\": 2059}"],"","convert string"],["json()","the JSON inside a text","json(payload).status == 500",["{\"payload\": \"{\\\"status\\\": 500}\"}"],["{\"payload\": \"{\\\"status\\\": 200}\"}"],"","parse nested escaped"]]],["The record","Record",[["$line","its number in the file","$line > 1000",[],[],"Shows every record after number 1,000.","position row index"],["$bytes","its size in bytes","$bytes > 900",[],[],"Shows the records that take more than 900 bytes in the file.","large big length"],["$valid","whether it is valid JSON","$valid == false",["{\"level\": \"info\", "],["{\"level\": \"info\"}"],"","broken invalid error syntax"],["$raw","its text as it is in the file","$raw contains \"retry\"",["{\"msg\": \"retry 2\"}"],["{\"msg\": \"done\"}"],"","source"],["$record","the whole record, inside any() and so on","any(items, owner == $record.user)",["{\"user\": \"ann\", \"items\": [{\"owner\": \"ann\"}]}"],["{\"user\": \"ann\", \"items\": [{\"owner\": \"ben\"}]}"],"","outer parent root"]]]];
+const HELP=SYNTAX.flatMap(g=>g[2]);let helpFind="",jumped,card=null,cardTimer;
+const OPS=[['==','equals'],['!=','is not'],['>','greater than'],['>=','at least'],['<','less than'],['<=','at most'],['contains','holds'],['not contains','does not hold'],['icontains','holds, ignores case'],['startswith','begins with'],['endswith','ends with'],['matches','regular expression'],['in','is one of'],['not in','is none of'],['is','type or format'],['is not','another type or format'],['exists','the field is present'],['missing','the field is absent']];
+const opsFor=k=>{const f=FIELDS.get(k);if(!f)return OPS;const t=f.types,num=t.has('number'),str=t.has('string'),arr=t.has('array');return OPS.filter(([o])=>['>','>=','<','<='].includes(o)?num||k==='ts':['contains','not contains'].includes(o)?str||arr:['icontains','startswith','endswith','matches'].includes(o)?str:['==','!=','in','not in'].includes(o)?!arr:true)};
+const fieldItems=q=>{const s=q.toLowerCase(),all=[...FIELDS].map(([p,f])=>({kind:'field',label:p,detail:`${kindOf(f)} · ${pct(f.n/N>1?1:f.n/N)}`}));const hit=all.filter(x=>x.label.toLowerCase().startsWith(s)||x.label.toLowerCase().split('.').some(y=>y.startsWith(s)));return hit.sort((a,b)=>b.label.toLowerCase().startsWith(s)-a.label.toLowerCase().startsWith(s))};
+const valueItems=(k,op)=>{if(op==='is'||op==='is not')return KINDS.map(x=>({kind:'type',label:x,detail:''}));if(op==='matches')return[];const f=FIELDS.get(k)??(FIELDS.get(k+'[*]'));const g=f?.types.has('array')?FIELDS.get(k+'[*]'):f;if(!g)return[];
+if(g.vals.size>40){const n=nums2(g);return n.length?[['minimum',n[0]],['median',n[n.length>>1]],['p95',n[Math.floor(n.length*.95)]],['maximum',n.at(-1)]].map(([d,v])=>({kind:'val',label:String(v),detail:d})):[]}
+return[...g.vals].sort((a,b)=>b[1]-a[1]).slice(0,12).map(([v,n])=>({kind:'val',label:typeof v==='string'?plain(v,k):String(v),raw:typeof v==='string'?JSON.stringify(v):String(v),detail:pct(n/g.n)}))};
+const mainType=p=>{const f=FIELDS.get(p);return f&&[...f.types].filter(([t])=>t!=='null').sort((a,b)=>b[1]-a[1])[0]?.[0]};
+const keyItems=(k,q,only)=>{const t=mainType(k),l=fieldItems(q).filter(x=>x.label!==k&&mainType(x.label)!=='object');return t?[...l.filter(x=>mainType(x.label)===t),...(only?[]:l.filter(x=>mainType(x.label)!==t))]:l};
+const nums2=g=>[...g.vals].flatMap(([v,n])=>typeof v==='number'?Array(n).fill(v):[]).sort((a,b)=>a-b);
+
+/* ---- state ---- */
+const START=RECENT[0];
+let text='',tree=read('').node,result=null,applied='',view='tree',tab='sug',isOpen=false,recent=[...RECENT];
+text=writeAll(tree);result=read(text);
+const okText=()=>!result.err&&!unfinished(tree);
+
+/* ---- list under a field ---- */
+const drop=$('drop');let D=null;
+function showList(items,rect,on,first=-1,width=0){if(!items.length)return hideList();D={items:items.slice(0,60),i:first,on};drop.innerHTML=D.items.map((x,i)=>`<div role="option" data-i="${i}" class="${i===first?'on':''}">${x.kind?`<em>${x.kind}</em>`:''}<code>${esc(x.label)}</code><span>${esc(x.detail??'')}</span></div>`).join('');drop.hidden=false;const w=Math.min(innerWidth-16,Math.max(rect.width,width||270));drop.style.width=w+'px';drop.style.left=Math.max(8,Math.min(rect.left,innerWidth-w-8))+'px';const h=drop.offsetHeight,below=rect.bottom+3;drop.style.top=(below+h>innerHeight-6&&rect.top-h-3>6?rect.top-h-3:below)+'px'}
+function hideList(){D=null;drop.hidden=true}
+function listKey(e){if(!D||e.shiftKey||e.ctrlKey||e.metaKey)return false;const n=D.items.length;if(e.key==='ArrowDown'||e.key==='ArrowUp'){D.i=e.key==='ArrowDown'?(D.i+1)%n:(D.i<=0?n:D.i)-1;[...drop.children].forEach((c,i)=>c.classList.toggle('on',i===D.i));drop.children[D.i].scrollIntoView({block:'nearest'});return e.preventDefault(),true}
+if((e.key==='Enter'||e.key==='Tab')&&D.i>=0){const{on,items,i}=D;hideList();on(items[i]);return e.preventDefault(),true}
+if(e.key==='Escape'){hideList();e.stopPropagation();return e.preventDefault(),true}return false}
+drop.onmousedown=e=>{e.preventDefault();const o=e.target.closest('[data-i]');if(o&&D){const{on,items}=D;hideList();on(items[+o.dataset.i])}};
+
+/* ---- the tree ---- */
+const find=(id,g=tree,up=null)=>{if(g.id===id)return{n:g,up};for(const k of g.kids??[]){if(k.id===id)return{n:k,up:g};const f=k.kids&&find(id,k,g);if(f)return f}return null};
+const tone=(c)=>{if(c.ref)return'k';const v=c.value.trim();if(c.op==='is'||c.op==='is not')return'n';const l=c.op.includes('in')&&!c.op.includes('contains')&&!c.op.includes('startswith')?lit(v.split(',')[0].trim()||'x',c.key):lit(v||'x',c.key);return/^["']/.test(l)||c.op==='matches'?'s':/^(true|false|null)$/.test(l)?'b':'n'};
+const rowHtml=c=>c.code!=null?`<div class="row code" data-id="${c.id}"><span class="badge" title="This filter has no single field and value, so it stays text">code</span><span class="fld"><input data-p="code" aria-label="Filter as text" value="${esc(c.code)}" spellcheck="false" autocapitalize="off" autocomplete="off"></span><span class="act">${acts()}</span></div>`
+:`<div class="row" data-id="${c.id}" style="--f:${Math.max(6,c.key.length)}fr;--v:${Math.max(6,c.value.length+3)}fr"><span class="fld key"><input data-p="key" aria-label="Field" placeholder="Field" value="${esc(c.key)}" spellcheck="false" autocapitalize="off" autocomplete="off">${ico('down')}</span><span class="fld op"><button class="pick" data-p="op" aria-haspopup="listbox" aria-label="Comparison">${esc(c.op)}</button>${ico('down')}</span>${NOVALUE.has(c.op)?'<span class="val"></span>':`<span class="fld val ${tone(c)}${canRef(c.op)?' two':''}">${canRef(c.op)?`<button class="as" data-do="as" aria-label="Compare with ${c.ref?'a field. Change to a value':'a value. Change to a field'}" title="${c.ref?'Compares with another field. Click for a value':'Compares with a value. Click for another field'}">${c.ref?'f<i>ield</i>':'v<i>alue</i>'}</button>`:''}<input data-p="value" aria-label="${c.ref?'Field to compare with':'Value'}" placeholder="${/^(not )?in$/.test(c.op)?'Values, with commas':c.ref?'Field':'Value'}" value="${esc(c.value)}" spellcheck="false" autocapitalize="off" autocomplete="off">${ico('down')}</span>`}<span class="act">${acts()}</span></div>`;
+const acts=()=>`<button class="ib" data-do="wrap" aria-label="Put into a new level" title="Put into a new level">${ico('wrap')}</button><button class="ib" data-do="del" aria-label="Remove" title="Remove">${ico('x')}</button>`;
+const groupHtml=(g,top)=>`<div class="group" data-id="${g.id}"><div class="top"><span class="seg" role="group" aria-label="How these filters join"><button data-do="and" aria-pressed="${g.join==='and'}">and</button><button data-do="or" aria-pressed="${g.join==='or'}">or</button></span><button class="not" data-do="not" aria-pressed="${g.not}" title="Turn the result of this level around">not</button><small>${(g.not?'not: ':'')+(g.join==='and'?'all must pass':'one is enough')}</small>${top?'':`<span class="grow"></span><span class="act"><button class="ib" data-do="del" aria-label="Remove this level" title="Remove this level">${ico('x')}</button></span>`}</div><ul class="kids">${g.kids.map(k=>`<li>${k.kids?groupHtml(k):rowHtml(k)}</li>`).join('')}<li class="add"><button data-do="add">+ Filter</button><button data-do="nest">+ and/or level</button></li></ul></div>`;
+function drawTree(focus,part){hideList();const top=$('edit').scrollTop;if(result.err&&!treeEdited){$('edit').innerHTML=`<div class="stuck"><span>The tree can show the filter once its text has no error.</span><button class="btn" id="back">Go to the code</button></div>`;$('back').onclick=()=>show('code');return}
+if(!tree.kids.length)tree.kids.push(blank());$('edit').innerHTML=groupHtml(tree,true);$('edit').scrollTop=top;if(focus)$('edit').querySelector(`[data-id="${focus}"] [data-p="${part??'key'}"]`)?.focus()}
+let treeEdited=false;
+function fromTree(redraw,focus,part){treeEdited=true;text=writeAll(tree);result=read(text);if(redraw)drawTree(focus,part);status()}
+function combo(input,c,p,all){const items=p==='key'?fieldItems(all?'':input.value):c.ref?keyItems(c.key.trim(),all?'':input.value):[...valueItems(c.key.trim(),c.op).filter(x=>all||/^(not )?in$/.test(c.op)||x.label.toLowerCase().includes(input.value.toLowerCase())),...(canRef(c.op)?keyItems(c.key.trim(),all?'':input.value,true):[])];
+if(!all&&items.length===1&&items[0].label===input.value)return hideList();
+showList(items,input.getBoundingClientRect(),it=>{if(p==='value'&&/^(not )?in$/.test(c.op)){const had=c.value.split(',').map(x=>x.trim()).filter(Boolean);if(!had.includes(it.label))had.push(it.label);c.value=had.join(', ')}else c[p]=it.label;if(p==='value')c.ref=it.kind==='field';if(p==='key'&&!opsFor(c.key).some(([o])=>o===c.op)){c.op=opsFor(c.key)[0][0]}fromTree(true,c.id,p==='key'?NOVALUE.has(c.op)?'op':'value':'value')})}
+$('edit').addEventListener('click',e=>{const b=e.target.closest('button,input');if(!b)return;const host=b.closest('[data-id]');if(!host)return;const{n,up}=find(+host.dataset.id),d=b.dataset.do,p=b.dataset.p;
+if(p==='op')return D?hideList():showList(opsFor(n.key.trim()).map(([o,t])=>({kind:'',label:o,detail:t})),b.getBoundingClientRect(),it=>{const v=/^(not )?in$/,sw=/^is/;if(sw.test(it.label)!==sw.test(n.op)&&!NOVALUE.has(it.label)&&(sw.test(it.label)||sw.test(n.op)))n.value='';n.op=it.label;if(n.ref&&!canRef(n.op)){n.ref=false;n.value=''}fromTree(true,n.id,NOVALUE.has(n.op)?'op':'value')},opsFor(n.key.trim()).findIndex(([o])=>o===n.op),290);
+if(p==='key'||p==='value')return D||combo(b,n,p,true);
+if(d==='and'||d==='or'){n.join=d;return fromTree(true)}if(d==='not'){n.not=!n.not;return fromTree(true)}
+if(d==='as'){n.ref=!n.ref;n.value='';fromTree(true,n.id,'value');const f=$('edit').querySelector(`[data-id="${n.id}"] [data-p="value"]`);return combo(f,n,'value',true)}
+if(d==='add'){const c=blank();n.kids.push(c);return fromTree(true,c.id)}
+if(d==='nest'){const c=blank();n.kids.push(group(n.join==='and'?'or':'and',[c,blank()]));return fromTree(true,c.id)}
+if(d==='wrap'){const c=blank();up.kids[up.kids.indexOf(n)]=group(up.join==='and'?'or':'and',[n,c]);return fromTree(true,c.id)}
+if(d==='del'){const at=up.kids.indexOf(n);up.kids.splice(at,1);const o=find(up.id)?.up;if(!up.kids.length&&o)o.kids.splice(o.kids.indexOf(up),1);return fromTree(true)}});
+$('edit').addEventListener('input',e=>{const p=e.target.dataset.p;if(!p)return;const{n}=find(+e.target.closest('[data-id]').dataset.id);n[p]=e.target.value;if(p==='value')e.target.parentNode.className='fld val '+tone(n)+(canRef(n.op)?' two':'');fromTree(false);if(p!=='code')combo(e.target,n,p,false)});
+$('edit').addEventListener('keydown',e=>{if(!e.target.dataset.p)return;if(listKey(e))return;if(e.target.dataset.p==='op'){if(e.key==='ArrowDown'){e.preventDefault();e.target.click()}return}if(e.key==='ArrowDown'&&e.target.dataset.p!=='code'){e.preventDefault();const{n}=find(+e.target.closest('[data-id]').dataset.id);combo(e.target,n,e.target.dataset.p,true)}else if(e.key==='Enter'){e.preventDefault();apply()}});
+$('edit').addEventListener('focusout',()=>hideList());$('edit').addEventListener('scroll',hideList);
+
+/* ---- the code ---- */
+let area=null,mirror=null;
+function drawCode(){hideList();$('edit').innerHTML=`<div class="pad"><pre id="mirror" aria-hidden="true"></pre><textarea id="area" aria-label="Filter as code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder='level == "error" and latency_ms > 500'></textarea></div>`;area=$('area');mirror=$('mirror');area.value=text;paintCode();
+area.oninput=()=>{fromCode();complete()};area.onclick=()=>D?hideList():0;area.onblur=hideList;
+area.onkeydown=e=>{if(listKey(e))return;if(e.key==='Enter'&&!e.ctrlKey&&!e.metaKey){e.preventDefault();const at=area.selectionStart,line=text.slice(text.lastIndexOf('\n',at-1)+1,at),pad=/^ */.exec(line)[0]+(/\($/.test(line.trimEnd())?'  ':'');area.setRangeText('\n'+pad,at,area.selectionEnd,'end');fromCode()}else if(e.key===' '&&e.ctrlKey){e.preventDefault();complete(true)}}}
+const paintCode=()=>{mirror.innerHTML=paint(text,result.err&&!result.err.atEnd?result.err:null)+'\n '};
+function fromCode(){text=area.value;result=read(text);treeEdited=false;if(!result.err)tree=result.node;paintCode();status()}
+function complete(force){const at=area.selectionStart,before=text.slice(0,at),typed=/[\p{L}\p{N}_$.[\]*]*$/u.exec(before)[0],T=lex(before.slice(0,at-typed.length)),l=T.at(-1);let items=[];
+if(l?.t==='bad')return hideList();const s=typed.toLowerCase(),starts=x=>x.label.toLowerCase().startsWith(s),kw=(k,d)=>({kind:'op',label:k,detail:d});
+if(!l||l.x==='('||l.x===','||['and','or','not'].includes(l.x)&&l.t==='word'){if(typed||force||l)items=[...fieldItems(typed),...['exists','missing','len','any','count'].map(f=>({kind:'fn',label:f+'(',tight:true,detail:''})).filter(starts)]}
+else if(l.x==='is'||l.x==='not'&&T.at(-2)?.x==='is')items=KINDS.map(k=>({kind:'type',label:k,detail:''})).filter(starts);
+else if(l.t==='op'&&CMP.includes(l.x)||TEXTOPS.includes(l.x))items=[...valueItems(T.at(-2)?.x,l.x).map(v=>({...v,label:v.raw??v.label})).filter(v=>v.label.replace(/"/g,'').toLowerCase().startsWith(s)),...keyItems(T.at(-2)?.x,typed,true)];
+else if(l.t==='path')items=opsFor(l.x).filter(([o])=>!NOVALUE.has(o)&&!/^not contains/.test(o)).map(([o,d])=>kw(o,d)).filter(starts);
+else if(typed)items=[kw('and','both must pass'),kw('or','either may pass')].filter(starts);
+items=items.filter(x=>x.label!==typed);if(!items.length)return hideList();
+const probe=document.createRange(),mark=document.createElement('span');mirror.innerHTML=esc(before.slice(0,at-typed.length));mirror.append(mark);mark.textContent='\u200b';const r=mark.getBoundingClientRect();paintCode();
+showList(items,{left:r.left,top:r.top,bottom:r.bottom,width:0},it=>{const a=at-typed.length,ins=it.label+(it.tight?'':' ');area.setRangeText(ins,a,at,'end');fromCode();complete()},0,400)}
+
+/* ---- frame ---- */
+function show(v){view=v;$('t-tree').setAttribute('aria-selected',v==='tree');$('t-code').setAttribute('aria-selected',v==='code');$('tidy').hidden=v!=='code';$('key').textContent=v==='tree'?'Enter':/Mac|iP/.test(navigator.platform)?'⌘ Enter':'Ctrl Enter';if(v==='code'){if(treeEdited&&unfinished(tree))text=writeAll(tree);drawCode();area.focus();area.setSelectionRange(text.length,text.length)}else drawTree();status()}
+function status(){const s=$('state'),u=treeEdited&&view==='tree'?unfinished(tree):null;let m,c='';if(result.err){const b=text.slice(0,result.err.at),l=b.split('\n').length,col=b.length-b.lastIndexOf('\n');m=`${result.err.m} (line ${l}, column ${col})`;c='err'}else if(u){m=u.key?`Choose a ${u.ref?'field to compare with':'value for'} ${u.key}`:'Choose a field for this value';c='warn'}else m=flat(text)===flat(applied)?(applied?'Applied':'No filter'):'Not applied yet';
+s.textContent=m;s.className=c;$('apply').disabled=!!result.err||!!u;$('empty').disabled=!text&&!u;$('tidy').disabled=!!result.err;for(const b of $('list').querySelectorAll('button'))b.disabled=!!result.err&&tab!=='rec';bar()}
+/* ---- what is listed: search, filter and schema, each narrows the list ---- */
+let term='',check=false,fits=false,kind=null,opened=new Set,level=2,colours=true,wrap=false,edited=false,listed=[];
+const compact=x=>JSON.stringify(x,null,1).replace(/\n\s*/g,' ').replace(/([{[]) /g,'$1').replace(/ ([}\]])/g,'$1');
+function infer(vals){const n=vals.length,c=new Map;for(const v of vals){let k=typeOf(v);if(k==='number'&&Number.isInteger(v))k='integer';c.set(k,(c.get(k)??0)+1)}if(c.has('number')&&c.has('integer')){c.set('number',c.get('number')+c.get('integer'));c.delete('integer')}
+const all=[...c].sort((a,b)=>b[1]-a[1]).map(x=>x[0]),main=c.get(all[0])>=n*.99?all[0]:all,s={type:main},texts=vals.filter(v=>typeof v==='string'),kinds=new Set(vals);
+if(texts.length>=n*.9&&kinds.size<9&&n>50)return{enum:[...kinds]};if(texts.length>=n*.99)for(const f of['date-time','email'])if(texts.filter(x=>isKind(x,f)).length>=n*.99)s.format=f;
+if(main==='object'){const keys=new Map;for(const v of vals)for(const k in v){if(!keys.has(k))keys.set(k,[]);keys.get(k).push(v[k])}s.required=[...keys].filter(([,l])=>l.length>=n*.99).map(([k])=>k);s.properties=Object.fromEntries([...keys].map(([k,l])=>[k,infer(l)]))}
+if(main==='array')s.items=infer(vals.flat());return s}
+for(const f of FILES){f.text=f.made=JSON.stringify({$schema:'https://json-schema.org/draft/2020-12/schema',...infer(f.all.map(r=>r.v))},null,2);f.rules=JSON.parse(f.text);f.err=''}
+let pf=0;
+const isType=(v,t)=>t==='integer'?Number.isInteger(v):typeOf(v)===t;
+function faults(v,s,path=''){if(!s||typeof s!=='object')return[];const at=(m,k)=>[{path,m,k}],ts=s.type&&[].concat(s.type);
+if(ts&&!ts.some(t=>isType(v,t)))return at(`expected ${ts.join(' or ')}, got ${typeOf(v)}`,'type');const out=[];
+if(s.enum&&!s.enum.some(x=>same(v,x)))out.push(...at(`not one of ${s.enum.slice(0,5).join(', ')}`,'enum'));
+if(s.format&&typeof v==='string'&&!isKind(v,s.format))out.push(...at(`not a valid ${s.format}`,'format'));
+if(typeof v==='number'){if(v<s.minimum)out.push(...at(`less than ${s.minimum}`,'minimum'));if(v>s.maximum)out.push(...at(`more than ${s.maximum}`,'maximum'))}
+if(typeOf(v)==='object'){for(const k of s.required??[])if(!(k in v))out.push(...at(`missing "${k}"`,'required'));for(const k in s.properties??{})if(k in v)out.push(...faults(v[k],s.properties[k],path?`${path}.${k}`:k))}
+if(Array.isArray(v)&&s.items)for(const x of v)out.push(...faults(x,s.items,path+'[]'));return out}
+const judge=()=>{for(const f of FILES)for(const r of f.all)r.bad=faults(r.v,f.rules)};
+const kindName=f=>(f.path?f.path+' · ':'')+f.k;
+function where(v,q,path=''){if(v&&typeof v==='object'){for(const k in v){const p=Array.isArray(v)?`${path}[${k}]`:path?`${path}.${k}`:k;if(!Array.isArray(v)&&k.toLowerCase().includes(q))return{p,s:null};const w=where(v[k],q,p);if(w)return w}return null}const s=String(v);return s.toLowerCase().includes(q)?{p:path,s}:null}
+const glow=s=>{if(!term)return esc(s);const l=s.toLowerCase(),q=term.toLowerCase();let o='',at=0,i;while((i=l.indexOf(q,at))>=0){o+=esc(s.slice(at,i))+`<mark>${esc(s.slice(i,i+q.length))}</mark>`;at=i+q.length}return o+esc(s.slice(at))};
+const tint=(s)=>{let o='',at=0;for(const m of s.matchAll(/("(?:[^"\\]|\\.)*")(:)?|(-?\d+(?:\.\d+)?)|(null)|(true|false)|([{}[\],])/g)){o+=glow(s.slice(at,m.index));o+=m[1]?`<span class="${m[2]?'k':'s'}">${glow(m[1])}</span>${m[2]?'<span class="p">:</span>':''}`:`<span class="${m[3]?'n':m[4]?'u':m[5]?'b':'p'}">${glow(m[0])}</span>`;at=m.index+m[0].length}return o+glow(s.slice(at))};
+function pretty(v,depth,pad=1,key='',tail=''){const box=v&&typeof v==='object',a=Array.isArray(v),ks=box?Object.keys(v):[];const sp='  '.repeat(pad),k=key?JSON.stringify(key)+': ':'';if(!box||!ks.length||pad>=depth)return[sp+k+compact(v)+tail];
+return[sp+k+(a?'[':'{'),...ks.flatMap((x,i)=>pretty(v[x],depth,pad+1,a?'':x,i<ks.length-1?',':'')),sp+(a?']':'}')+tail]}
+const narrowed=()=>!!(applied||term||check);
+/* ---- which files are in view: one, several or all; search, filter and schema stay as they are ---- */
+const mb=n=>n<1e3?`${n} B`:n<1e5?`${Math.round(n/1e3)} KB`:`${(n/1e6).toFixed(1)} MB`,plural=(n,a,b)=>`${n.toLocaleString('en')} ${n===1?a:b}`;
+let seen=new Set([0]),before=null,anchor=0;
+const verb=n=>check&&!kind?fits?n===1?'fits':'fit':n===1?'does not fit':'do not fit':'match',hits=f=>`${f.hits.toLocaleString('en')} ${verb(f.hits)}`,lines=f=>`${narrowed()?`<small class="${f.hits?'hit':'nil'}">${hits(f)}${f.hits?` · ${mb(f.hitSize)}`:''}</small>`:''}<small>${plural(f.all.length,'record','records')} · ${mb(f.size)}</small>`;
+const whole=()=>({hitSize:FILES.reduce((a,f)=>a+f.hitSize,0),hits:FILES.reduce((a,f)=>a+f.hits,0),size:FILES.reduce((a,f)=>a+f.size,0),all:{length:FILES.reduce((a,f)=>a+f.all.length,0)}});
+function look(next,keep){const s=new Set([...next].sort((a,b)=>a-b));if(!s.size||[...s].join()===[...seen].join())return files();before=keep?new Set(seen):null;seen=s;DATA=[...seen].flatMap(i=>FILES[i].all);N=DATA.length;tally();
+if(!$('panel').hidden)$('pbody').innerHTML='';$('fields').innerHTML=[...FIELDS].map(([p,f])=>`<li data-f="${esc(p)}" title="Filter by this field"><span class="mono" style="color:var(--text)">${esc(p)}</span>${f.n<N&&!p.includes('[')?`<span class="part">${pct(f.n/N)}</span>`:''}<span>${kindOf(f)}</span></li>`).join('');
+$('fieldsHead').textContent=seen.size>1?`Fields of ${seen.size} files`:'Fields';records();if(isOpen)side()}
+const pickOnly=i=>{anchor=i;if(seen.size===1&&seen.has(i)){if(before)look(before)}else look([i],seen.size>1)};
+const toggle=i=>{anchor=i;const s=new Set(seen);if(s.has(i)){if(s.size===1){note('One file always stays in view');return files()}s.delete(i)}else s.add(i);look(s)};
+const pickAll=()=>{if(seen.size===FILES.length)look(before??[anchor]);else look(FILES.keys(),true)};
+const range=i=>{const[a,b]=[anchor,i].sort((x,y)=>x-y),s=new Set(seen);for(let k=a;k<=b;k++)s.add(k);look(s)};
+const box=(on,mixed)=>`<i class="box${on?' on':mixed?' mixed':''}" aria-hidden="true">${on?ico('tick'):''}</i>`;
+function files(){const all=seen.size===FILES.length,had=document.activeElement?.closest?.('#files button')?.dataset,f1=FILES[[...seen][0]];
+const li=(i)=>{const f=FILES[i],on=seen.has(i),only=on&&seen.size===1;return`<li class="${on?'on':''}"><button class="tickbox" role="checkbox" data-t="${i}" aria-checked="${on}" aria-label="${esc(f.name)} in view" title="${on?only?'One file always stays in view':'Take out of the view':'Add to the view'}">${box(on)}</button><button class="name" data-o="${i}" ${only?'aria-current="true"':''} title="${only?before?`Back to the ${before.size} files before`:'In view':'View only this file'}">${esc(f.name)}${lines(f)}</button></li>`};
+$('files').innerHTML=`<li class="allrow${all?' on':''}"><button class="tickbox" role="checkbox" data-t="all" aria-checked="${all?'true':seen.size>1?'mixed':'false'}" aria-label="All files in view" title="${all?'Back to the files before':'View all files'}">${box(all,seen.size>1)}</button><button class="name" data-o="all" title="${all?'Back to the files before':'View all files'}">All files${lines(whole())}</button></li>`+FILES.map((f,i)=>li(i)).join('');
+if(had)$('files').querySelector(had.t!==undefined?`[data-t="${had.t}"]`:`[data-o="${had.o}"]`)?.focus({preventScroll:true});
+$('title').textContent=seen.size===1?f1.name:all?`All ${FILES.length} files`:`${seen.size} files`;$('title').title=[...seen].map(i=>FILES[i].name).join('\n');$('kind').hidden=seen.size>1;$('kind').textContent=f1.kind}
+let noteTimer;const note=m=>{$('say').textContent=m;clearTimeout(noteTimer);noteTimer=setTimeout(()=>{noteTimer=0;place()},3000)};
+let under=null;const place=()=>{if(noteTimer)return;const l=seen.size>1&&listed.length?under??[...$('rows').querySelectorAll('[data-r]')].find(b=>b.getBoundingClientRect().bottom>$('rows').getBoundingClientRect().top+4)?.dataset.r:null;$('say').textContent=l?`${FILES[Math.floor(l/1e6)].name} · record ${(l%1e6).toLocaleString('en')}`:'Preview with made-up records'};
+const none=base=>{const rest=seen.size<FILES.length;return`<li class="none">${check&&!fits&&!kind&&base.length?(term||applied?'Every match fits the schema.':'Every record fits the schema.'):seen.size>1?`No record matches in these ${seen.size} files.`:`No record matches in ${esc(FILES[[...seen][0]].name)}.`}<br>${rest&&whole().hits?`<button class="btn" id="else">Look in all files, ${hits(whole())}</button> `:''}<button class="btn" id="all">Show all records</button></li>`};
+function records(){const p=read(applied),q=term.toLowerCase();const base=DATA.filter(r=>(!applied||p.ev(r,r.v))&&(!q||r.raw.toLowerCase().includes(q)));
+listed=check?base.filter(r=>fits?!r.bad.length:kind?r.bad.some(f=>kindName(f)===kind):r.bad.length):base;
+const kinds=new Map;if(check)for(const r of base)for(const k of new Set(r.bad.map(kindName)))kinds.set(k,(kinds.get(k)??0)+1);records.kinds=[...kinds].sort((a,b)=>b[1]-a[1]);
+const row=r=>{const on=opened.has(r.id),w=q&&!on?where(r.v,q):null,bad=check&&r.bad[0];const why=bad?`<span class="why red">${esc(bad.path?bad.path+': ':'')}${esc(bad.m)}${r.bad.length>1?` +${r.bad.length-1}`:''}</span>`:w?`<span class="why">${glow(w.p)}${w.s===null?'':': '+glow(w.s)}</span>`:'';
+const head=`<li><span class="no${bad?' bad-dot':''}">${r.line.toLocaleString('en')}</span><button class="fold" data-r="${r.id}" aria-expanded="${on}" aria-label="Record ${r.line}"><svg aria-hidden="true"><use href="#right"/></svg></button><span class="js${on?'':' cut'}">${on?'<span class="p">{</span>':tint(compact(r.v))}</span>${why}</li>`;
+if(!on)return head;const ks=Object.keys(r.v);const depth=level==='All'?99:Math.max(2,level+1);return head+ks.flatMap((k,i)=>pretty(r.v[k],depth,1,k,i<ks.length-1?',':'')).map(l=>`<li><span class="no"></span><span class="fold"></span><span class="js">${tint(l)}</span></li>`).join('')+'<li><span class="no"></span><span class="fold"></span><span class="js"><span class="p">}</span></span></li>'};
+$('rows').className=(colours?'':'plain ')+(wrap?'wrap':'');
+const hit=r=>{const f=FILES[r.file];f.hits++;f.hitSize+=r.raw.length+1};for(const f of FILES)f.hits=f.hitSize=0;for(const r of listed)hit(r);if(narrowed())FILES.forEach((f,i)=>{if(!seen.has(i))for(const r of f.all)if((!applied||p.ev(r,r.v))&&(!q||r.raw.toLowerCase().includes(q))&&(!check||(fits?!r.bad.length:kind?r.bad.some(b=>kindName(b)===kind):r.bad.length)))hit(r)});
+const L=listed;
+const put=(from)=>{const part=L.slice(from,from+200);$('rows').insertAdjacentHTML('beforeend',part.map((r,i)=>{const b=L[from+i-1];return b&&b.file!==r.file?row(r).replace('<li>','<li class="next">'):row(r)}).join(''));records.at=from+part.length};
+$('rows').innerHTML='';if(listed.length)put(0);else $('rows').innerHTML=none(base);$('rows').onscroll=()=>{if(records.at<L.length&&$('rows').scrollTop+$('rows').clientHeight>$('rows').scrollHeight-1200)put(records.at);place()};under=null;setTimeout(place);
+$('all')?.addEventListener('click',reset);$('else')?.addEventListener('click',()=>pickAll());$('count').textContent=`${seen.size>1?`${seen.size} files · `:''}${N.toLocaleString('en')} ${N===1?'record':'records'} · ${mb([...seen].reduce((a,i)=>a+FILES[i].size,0))}`;files();$('rows').scrollTop=0;bar();panel()}
+function bar(){const n=listed.length;$('sum').textContent=narrowed()?`${n.toLocaleString('en')} ${verb(n)} · ${pct(n/N)}`:'';$('sx').hidden=!term;
+$('open').classList.toggle('on',!!applied);$('open').setAttribute('aria-expanded',isOpen);$('schema').setAttribute('aria-pressed',check);
+const differs=!isOpen&&flat(text)!==flat(applied);$('on').hidden=!applied&&!check&&!differs;
+$('on').innerHTML=(applied||differs?`<div class="one"><span>Filter</span>${applied?`<button class="text" data-do="edit" title="Edit the filter">${paint(flat(applied))}</button>`:''}${differs?'<button class="btn" data-do="edit">Changes not applied</button>':''}<button class="ib" data-do="nofilter" aria-label="Remove the filter" title="Remove the filter">${ico('x')}</button></div>`:'')+(check?`<div class="one"><span>Schema</span><div class="seg" role="group" aria-label="Which records"><button data-do="bad" aria-pressed="${!fits&&!kind}">Does not fit</button><button data-do="fits" aria-pressed="${fits}">Fits</button></div>${kind?`<button class="btn" data-do="nokind" title="Show every kind">${esc(kind)} ${ico('x')}</button>`:''}<button class="btn" data-do="rules" aria-expanded="${!$('panel').hidden}">Edit schema</button><button class="ib" data-do="noschema" aria-label="End the schema check" title="End the schema check">${ico('x')}</button></div>`:'')}
+function reset(){term='';$('search').value='';applied='';text='';result=read('');tree=result.node;treeEdited=false;check=false;kind=null;fits=false;$('panel').hidden=true;layout();records()}
+let ptab='schema';const layout=()=>document.querySelector('.main').classList.toggle('p',!$('panel').hidden);
+function panel(typing){if($('panel').hidden)return;for(const b of document.querySelectorAll('[data-p]'))b.setAttribute('aria-selected',b.dataset.p===ptab);
+if(ptab==='kinds'){$('pbody').innerHTML=records.kinds?.length?records.kinds.map(([k,n])=>`<button class="kind" data-k="${esc(k)}" aria-pressed="${k===kind}"><span>${esc(k)}</span><small>${n}</small></button>`).join(''):'<small>Every record fits the schema</small>';return}
+if(!$('rules')){if(!seen.has(pf))pf=[...seen][0];$('pbody').innerHTML=(seen.size>1?`<label class="which"><span>File</span><span class="fpick"><select id="pf">${[...seen].map(i=>`<option value="${i}"${i===pf?' selected':''}>${esc(FILES[i].name)}</option>`).join('')}</select>${ico('down')}</span></label>`:'')+'<textarea id="rules" spellcheck="false" aria-label="Schema"></textarea><div class="low"><span id="rstate" role="status"></span><button class="btn" id="infer">Reset to inferred</button></div>';$('rules').value=FILES[pf].text;$('pf')?.addEventListener('change',()=>{pf=+$('pf').value;$('pbody').innerHTML='';panel()});let wait;$('rules').oninput=()=>{clearTimeout(wait);const f=FILES[pf];wait=setTimeout(()=>{f.text=$('rules')?.value??f.text;try{const x=JSON.parse(f.text);if(typeOf(x)!=='object')throw{message:'A schema is a JSON object'};f.rules=x;f.err='';kind=null;judge();records()}catch(e){f.err=e.message.slice(0,80);panel()}},300)};$('infer').onclick=()=>{const f=FILES[pf];f.text=f.made;f.rules=JSON.parse(f.text);f.err='';$('rules').value=f.text;judge();records()}}
+const f=FILES[pf];$('rstate').textContent=f.err?'Not valid: '+f.err:f.text===f.made?'Inferred from the file':'Valid schema';$('rstate').className=f.err?'err':''}
+/* ---- the menu with the three dots ---- */
+let bulk=false;
+function menu(on,focus){const m=$('menu'),n=listed.length.toLocaleString('en'),some=(applied||term)&&!check&&listed.length;m.hidden=!on;$('dots').setAttribute('aria-expanded',on);if(!on)return;const tick=b=>b?ico('tick'):'';
+m.innerHTML=`<button role="menuitem" class="na" ${listed.length?'':'disabled'}><span>${narrowed()&&listed.length?`Export ${n} ${listed.length===1?'record':'records'}…`:'Export…'}</span></button>
+<button role="menuitem" data-m="bulk" aria-expanded="${bulk&&!!some}" ${some?'':'disabled'}><span>Bulk edit${some?` ${n} ${listed.length===1?'record':'records'}${FILES.filter((f,i)=>seen.has(i)&&f.hits).length>1?` in ${FILES.filter((f,i)=>seen.has(i)&&f.hits).length} files`:''}`:''}</span>${some?ico('right'):`<small>${check?'not in a schema check':listed.length?'search or filter first':''}</small>`}</button>${bulk&&some?`<div class="sub">${['Set a field…','Remove a field…','Rename a field…','Delete these records…'].map(x=>`<button role="menuitem" class="na">${x}</button>`).join('')}</div>`:''}
+<hr><div class="levels"><span>Expand levels</span><div class="seg" role="group" aria-label="Expand levels">${[1,2,3,'All'].map(l=>`<button data-m="l${l}" aria-pressed="${opened.size>0&&level===l}">${l}</button>`).join('')}</div></div>
+<button role="menuitem" data-m="close" ${opened.size?'':'aria-disabled="true"'}><span>Collapse all</span></button>
+<hr><button role="menuitemcheckbox" data-m="colours" aria-checked="${colours}"><span>Colours</span>${tick(colours)}</button><button role="menuitemcheckbox" data-m="wrap" aria-checked="${wrap}"><span>Wrap long lines</span>${tick(wrap)}</button>`;(focus?m.querySelector(focus):m.querySelector('button:not(:disabled)'))?.focus({preventScroll:true})}
+const keepMenu=(s)=>{records();menu(true,s)};
+function open(){if(isOpen)return;isOpen=true;$('pop').hidden=false;side();show(view);if(view==='tree')$('edit').querySelector('input')?.focus({preventScroll:true}),hideList()}
+function shut(focus=true){if(!isOpen)return;isOpen=false;hideCard();hideList();$('pop').hidden=true;bar();if(focus)$('open').focus()}
+function apply(){if($('apply').disabled)return;text=result.none?'':writeAll(tree);result=read(text);applied=flat(text);if(applied)recent=[applied,...recent.filter(x=>x!==applied)];treeEdited=false;if(!result.err)tree=result.node;records();shut()}
+const json=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])).replace(/("(?:[^"\\]|\\.)*")(:)?|(-?\d+(?:\.\d+)?)|(null)|(true|false)|([{}[\],])/g,(m,s,c,n,u,b,q)=>s?`<span class="${c?'k':'s'}">${s}</span>${c?'<span class="p">:</span>':''}`:n?`<span class="n">${n}</span>`:u?`<span class="u">null</span>`:b?`<span class="b">${b}</span>`:`<span class="p">${q}</span>`);
+const words=l=>l.split(' ').map(w=>`<code>${w}</code>`).join(' ');
+const NOTE={KINDS:`Types: ${words('string number integer boolean null array object')}<br>Formats: ${words('email uuid date-time date ipv4 url json int numeric')}<br>Also: ${words('empty unique')}`};
+const usage=([,,use,yes,no,note])=>{const say=(l,rs)=>rs.length?`<dt>${l}</dt>`+rs.map(r=>`<dd><code>${json(r)}</code></dd>`).join(''):'';return`<code class="use">${paint(use)}</code>${note?`<p>${NOTE[note]??esc(note)}</p>`:''}<dl>${say(yes.length>1?'These records match':'This record matches',yes)}${say(no.length>1?'These do not':'This one does not',no)}</dl><p class="tip">${result.err?'Correct the filter first, then a click adds this':'Click to add it to your filter'}</p><button class="btn go" ${result.err?'disabled':''}>Add to the filter</button>`};
+function showCard(b){clearTimeout(cardTimer);const u=$('usage');if(card===b&&!u.hidden)return;hideCard();card=b;b.classList.add('on');b.setAttribute('aria-describedby','usage');u.innerHTML=usage(HELP[b.dataset.o]);u.hidden=false;
+const r=b.getBoundingClientRect(),w=u.offsetWidth,h=u.offsetHeight,room=$('items').getBoundingClientRect(),left=room.left-w-8>=8&&innerWidth>720,right=!left&&room.width>=w+260,beside=left||right;
+u.style.left=(left?room.left-w-8:right?room.right-w-24:Math.max(8,Math.min(r.left,innerWidth-w-8)))+'px';
+u.style.top=(beside?Math.max(8,Math.min(r.top-8,innerHeight-h-8)):r.bottom+4+h<=innerHeight-8?r.bottom+4:Math.max(8,r.top-h-4))+'px'}
+function hideCard(stop=true){if(stop)clearTimeout(cardTimer);if(card){card.classList.remove('on');card.removeAttribute('aria-describedby')}card=null;$('usage').hidden=true}
+function help(){hideCard();const typed=helpFind.toLowerCase().split(/\s+/).filter(Boolean),hit=SYNTAX.map(([g,s,l])=>[g,s,l.filter(e=>typed.every(w=>`${g} ${e[0]} ${e[1]} ${e[2]} ${e[6]}`.toLowerCase().includes(w)))]),n=hit.reduce((a,g)=>a+g[2].length,0);
+$('unfind').hidden=!helpFind;$('found').textContent=helpFind?`${n} found`:'';
+document.querySelector('.jump').innerHTML=hit.map(([g,s,l],i)=>`<button data-g="${i}" ${l.length?'':'disabled'}>${s}</button>`).join('');
+$('items').innerHTML=n?hit.map(([g,,l],i)=>l.length?`<h3 id="g${i}">${g}</h3>`+l.map(e=>`<button class="oper${e[0].length>12?' wide':''}" data-o="${HELP.indexOf(e)}"><code>${esc(e[0])}</code><span>${esc(e[1])}</span></button>`).join(''):'').join(''):`<div class="empty">Nothing found for “${esc(helpFind)}”.</div>`;here()}
+function here(){const box=$('items');let cur;for(const h of box.querySelectorAll('h3')){const first=h.nextElementSibling;if(!cur||first&&first.offsetTop-h.offsetHeight<=box.scrollTop+4)cur=h}if(jumped?.at===box.scrollTop)cur=jumped.h.isConnected?jumped.h:cur;for(const b of document.querySelectorAll('.jump button'))b.toggleAttribute('aria-current',cur?.id==='g'+b.dataset.g)}
+function side(){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-selected',b.dataset.tab===tab);$('help').hidden=tab!=='syn';$('list').hidden=tab==='syn';hideCard();if(tab==='syn')return help();const one=(c,d)=>`<button data-c="${esc(c)}"><code>${paint(c)}</code><span>${esc(d)}</span></button>`;if(tab==='sug')suggest();$('list').innerHTML=tab==='sug'?SUGGEST.map(([h,l])=>`<h3>${h}</h3>`+l.map(([c,s])=>one(c,pct(s))).join('')).join(''):tab==='rec'?recent.map(c=>one(c,'')).join(''):'';$('list').scrollTop=0}
+$('find').oninput=()=>{helpFind=$('find').value.trim();help();$('items').scrollTop=0;here()};
+$('unfind').onclick=()=>{$('find').value='';$('find').oninput();$('find').focus()};
+$('find').onkeydown=e=>{if(e.key==='Escape'&&helpFind){e.stopPropagation();$('unfind').click()}else if(e.key==='ArrowDown'){e.preventDefault();$('items').querySelector('.oper')?.focus()}else if(e.key==='Enter')e.preventDefault()};
+document.querySelector('.jump').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;const h=$('g'+b.dataset.g);$('items').scrollTop=h.nextElementSibling.offsetTop-h.offsetHeight;jumped={h,at:$('items').scrollTop};here()};
+$('items').onscroll=()=>{here();if(card&&!card.matches(':focus-visible'))hideCard(false);else if(card){const b=card;card=null;showCard(b)}};
+$('items').onkeydown=e=>{const d=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;if(!d)return;const l=[...$('items').querySelectorAll('.oper')],i=l.indexOf(document.activeElement);e.preventDefault();(l[i+d]??(d<0?$('find'):l[i]))?.focus()};
+$('items').addEventListener('focusin',e=>{if(e.target.matches?.('.oper:focus-visible'))showCard(e.target)});
+$('items').addEventListener('focusout',e=>{if(!e.relatedTarget?.closest('#usage'))hideCard()});
+$('items').onpointerover=e=>{if(e.pointerType==='touch')return;const b=e.target.closest('.oper');clearTimeout(cardTimer);if(b)cardTimer=setTimeout(()=>showCard(b),$('usage').hidden?120:40)};
+$('items').onpointerleave=e=>{if(e.pointerType!=='touch')later()};
+const later=()=>{clearTimeout(cardTimer);cardTimer=setTimeout(hideCard,180)};
+$('usage').onpointerenter=()=>clearTimeout(cardTimer);$('usage').onpointerleave=e=>{if(e.pointerType!=='touch')later()};
+$('usage').onclick=e=>{if(e.target.closest('.btn')){const c=HELP[card.dataset.o][2];hideCard();add(c)}};
+$('items').onclick=e=>{const b=e.target.closest('.oper');if(!b)return;if(e.pointerType==='touch')return card===b?hideCard():showCard(b);if(result.err)return;const c=HELP[b.dataset.o][2];hideCard();add(c)};
+addEventListener('pointerdown',e=>{if(card&&!e.target.closest('#usage,.oper'))hideCard()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&card){e.stopImmediatePropagation();hideCard()}},true);
+$('list').onclick=e=>{const b=e.target.closest('[data-c]');if(b)add(b.dataset.c)};
+function add(c){if(tab==='rec')tree=read(c).node;else{const add=read(c).node.kids[0];tree.kids=tree.kids.filter(k=>k.kids||k.code!=null||k.key||k.value);if(tree.join==='or'&&tree.kids.length>1||tree.not)tree=group('and',[tree]);tree.join='and';tree.kids.push(add)}text=writeAll(tree);result=read(text);treeEdited=true;if(view==='tree')drawTree();else drawCode();status();const s=$('edit');s.scrollTop=s.scrollHeight}
+document.querySelector('.tabs').onclick=e=>{const t=e.target.dataset.tab;if(t){tab=t;side();status()}};
+$('open').onclick=()=>isOpen?shut():(menu(false),open());
+$('dots').onclick=()=>{if($('menu').hidden){shut(false);menu(true)}else{menu(false);$('dots').focus()}};
+$('menu').onclick=e=>{const b=e.target.closest('[data-m]');if(!b)return;const m=b.dataset.m,at=`[data-m="${m}"]`;if(m==='bulk'){bulk=!bulk;menu(true,at)}else if(m==='colours'){colours=!colours;keepMenu(at)}else if(m==='wrap'){wrap=!wrap;keepMenu(at)}else if(m==='close'){if(opened.size){opened.clear();keepMenu(at)}}else{level=m==='lAll'?'All':+m[1];opened=new Set(listed.slice(0,150).map(r=>r.id));keepMenu(at)}};
+$('menu').onkeydown=e=>{const l=[...$('menu').querySelectorAll('button:not(:disabled)')],i=l.indexOf(document.activeElement),d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();l[(i+d+l.length)%l.length].focus()}else if(e.key==='Escape'){e.stopPropagation();menu(false);$('dots').focus()}};
+let wait;$('search').oninput=()=>{clearTimeout(wait);wait=setTimeout(()=>{term=$('search').value.trim();records()},180)};
+$('search').onkeydown=e=>{if(e.key==='Escape'&&$('search').value){e.stopPropagation();$('sx').click()}else if(e.key==='Escape'||e.key==='Enter')$('rows').focus()};
+$('sx').onclick=()=>{$('search').value='';term='';records();$('search').focus()};
+$('schema').onclick=()=>{check=!check;kind=null;fits=false;if(!check)$('panel').hidden=true;shut(false);menu(false);layout();records()};
+const DO={edit:()=>open(),nofilter:()=>{applied='';text='';result=read('');tree=result.node;treeEdited=false;shut(false);records()},bad:()=>{fits=false;kind=null;records()},fits:()=>{fits=true;kind=null;records()},nokind:()=>{kind=null;records()},rules:()=>{$('panel').hidden=!$('panel').hidden;layout();panel();bar()},noschema:()=>$('schema').click()};
+$('on').onclick=e=>{const b=e.target.closest('[data-do]');if(b)DO[b.dataset.do]()};
+$('panel').onclick=e=>{const p=e.target.closest('[data-p]'),k=e.target.closest('[data-k]');if(p){ptab=p.dataset.p;$('pbody').innerHTML='';panel()}else if(k){kind=kind===k.dataset.k?null:k.dataset.k;fits=false;records()}else if(e.target.closest('#pclose'))DO.rules()};
+$('rows').onclick=e=>{const b=e.target.closest('[data-r]');if(!b)return;const r=+b.dataset.r,top=$('rows').scrollTop;opened.has(r)?opened.delete(r):opened.add(r);records();$('rows').scrollTop=top;$('rows').querySelector(`[data-r="${r}"]`)?.focus({preventScroll:true})};
+$('fields').onclick=e=>{const li=e.target.closest('[data-f]');if(!li)return;menu(false);if(!isOpen){view='tree';open()}else if(view!=='tree')show('tree');if(result.err)return;tree.kids=tree.kids.filter(k=>k.kids||k.code!=null||k.key||k.value);if(tree.join==='or'&&tree.kids.length>1||tree.not)tree=group('and',[tree]);tree.kids.push(node({key:li.dataset.f,op:'==',value:''}));treeEdited=true;drawTree();status();[...$('edit').querySelectorAll('.val input')].at(-1)?.focus({preventScroll:true});hideList()};
+$('files').onclick=e=>{const b=e.target.closest('button');if(!b||e.detail>1&&b.dataset.o!==undefined)return;const x=b.dataset.t??b.dataset.o;if(x==='all')return pickAll();if(e.shiftKey)return range(+x);if(b.dataset.t!==undefined||e.ctrlKey||e.metaKey)toggle(+x);else{pickOnly(+x);if(innerWidth<=900)$('aside').click()}};
+$('rows').onpointerover=e=>{let li=e.target.closest('li');while(li&&!li.querySelector('[data-r]'))li=li.previousElementSibling;under=li?.querySelector('[data-r]').dataset.r??null;place()};$('rows').onpointerleave=()=>{under=null;place()};
+$('files').onmousedown=e=>{if(e.shiftKey)e.preventDefault()};
+$('files').onkeydown=e=>{const b=e.target.closest('button');if(!b)return;const l=[...$('files').querySelectorAll('.'+b.className)],d={ArrowDown:1,ArrowUp:-1}[e.key];if(d){e.preventDefault();l[(l.indexOf(b)+d+l.length)%l.length].focus()}else if(e.key==='a'&&(e.ctrlKey||e.metaKey)){e.preventDefault();if(seen.size<FILES.length)pickAll()}else if(e.key===' '&&b.dataset.o!==undefined&&b.dataset.o!=='all'){e.preventDefault();toggle(+b.dataset.o)}};
+$('aside').onclick=()=>{if(innerWidth<=900){const on=document.querySelector('.main').classList.toggle('side');$('aside').setAttribute('aria-pressed',on);return}const on=document.querySelector('.main').classList.toggle('noaside');$('aside').setAttribute('aria-pressed',!on)};
+addEventListener('click',e=>{if(e.target.closest('.na')){menu(false);note('That is not part of this preview')}if(innerWidth<=900&&document.querySelector('.main.side')&&!e.composedPath().some(x=>x.id==='aside'||x.localName==='aside'))$('aside').click()});
+addEventListener('mousedown',e=>{if(!$('menu').hidden&&!e.target.closest('#menu,#dots'))menu(false)});
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,textarea,select'))return;if(e.key==='/'){e.preventDefault();shut(false);$('search').focus();$('search').select()}else if(e.key==='f'||e.key==='F'){e.preventDefault();menu(false);open()}});
+$('empty').onclick=()=>{text='';result=read('');tree=result.node;treeEdited=false;show(view);if(view==='tree')$('edit').querySelector('input').focus()};
+$('t-tree').onclick=()=>show('tree');$('t-code').onclick=()=>show('code');$('close').onclick=()=>shut();$('apply').onclick=apply;
+$('tidy').onclick=()=>{text=writeAll(tree);result=read(text);drawCode();area.focus();status()};
+$('theme').onclick=()=>{const r=document.documentElement,d=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;r.dataset.theme=d?'light':'dark'};
+addEventListener('keydown',e=>{if(e.key==='Escape'&&isOpen)shut();else if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&isOpen){e.preventDefault();apply()}});
+addEventListener('mousedown',e=>{if(isOpen&&!e.target.closest('#pop,#open,#on [data-do=edit],#fields,#files,#drop,#usage'))shut(false)});
+addEventListener('resize',()=>{hideList();hideCard()});
+BEYOND=HELP.map(e=>e[2]).filter(c=>read(c).err);
+judge();result=read('');tree=result.node;seen=new Set;look([0]);before=null;
+}
+</script>
+</body>
+</html>
