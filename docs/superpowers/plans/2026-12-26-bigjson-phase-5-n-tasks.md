@@ -19,7 +19,7 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 ## Decisions
 
 - **The model plays the list from its start** whenever a change is taken back. A change names its value by where it was born: in the file, or in the text of a change. A value that takes the place of another one stays that one.
-- **Which value an edit belongs to** when an earlier change is taken back: the one that it was made in (section 10: "A change belongs to the bytes it touches"). The known fault of `docs/HANDOFF.md` is one where the program gives it to another.
+- **Which value an edit belongs to** when an earlier change is taken back: the one with its newest name, since the text of a bulk change goes on being the value that was edited, and never one that is another value (section 10, "A change whose target is gone"). Until package `3-fix` was merged, a second model knew the fault of the program.
 - **The steps** take their names from four names and their values from a few values, and most reverts are of old steps. At most 40 steps.
 - **White space** is compared wherever the spec fixes it: around values that no change of their object or list has moved. The spacing of new texts is the business of `raw_edit`.
 
@@ -35,3 +35,4 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 - [x] 8. See each find a fault that is put in by hand
 - [x] 9. The hours, and `docs/measurements/fuzzing.md`
 - [x] 10. Each guard out once; merge `origin/main`; all checks; one push; the report
+- [x] 11. After the mend of `3-fix`: the strict model alone, its inputs in the regressions, and an hour each for `changes` and `save`

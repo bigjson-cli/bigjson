@@ -1,6 +1,20 @@
 # Fuzzing
 
 - Day: 2026-12-30
+- Commit: 38dfa83cda12
+- Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 10 s and 2048 MB for each (query_run: 30 s, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one)
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| changes | 60.0 | 503974 | 139 | 12141 | 12234 | 6 s | 139 MB | no find |
+| save | 60.0 | 944452 | 262 | 11472 | 11557 | under 1 s | 400 MB | no find |
+
+`changes` and `save` for an hour each, after the mend of the edit that moved to another member, and without the second model that forgave it. No find. Of the 33,668 inputs that were kept before this run, 124 fail in the program without the mend, and none in the mended one.
+
+## An hour for each of the nine targets
+
+- Day: 2026-12-30
 - Commit: c34702877f10
 - Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
 - Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 10 s and 2048 MB for each (query_run: 30 s, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one)
@@ -20,7 +34,7 @@
 An hour for each of the nine targets, no find. Four of them are new: `changes`, `save`, `raw_edit` and `schema`. They ran in three rounds of three side by side, one core left free, all on the commit above.
 
 - `changes` and `save` play up to 40 steps for each input and compare the whole file with a model, so they do few runs a second.
-- **The known fault stands in the program while this is written:** `docs/HANDOFF.md`, "Held faults", first point. The two targets find it. They tell it apart by a second model that has the same fault, and go on; every other difference is a find.
+- An edit could still move to another member in the program of this run. The two targets knew that fault by a second model and went on; every other difference was a find.
 
 ## Twelve minutes for each of the first five targets
 
