@@ -9,7 +9,7 @@
 - **Which tests of other packages are not repeated in the real page:** each step at which a save can fail, the places after a save against a model, many kills at random moments, what the server does with a switch, a close and an end during a save. `saving.rs`, `save_as.rs`, `save_seams.rs`, `switching.rs`, `quitting.rs` and `replace_kill.rs` hold them. The page gets one walk through each way.
 - **How a test holds a save:** another process has a lease on the file, so the save waits when it opens the file for writing. That decides by state and not by time. Only Linux has leases, so these tests are left out elsewhere.
 - **A dialog whose records are gone after a save closes,** as packages e and k have built it. New: it says why. An export that runs is no such dialog: it goes on.
-- **The banner about late lines stays when its file is closed,** until somebody closes it: it is often told in the moment in which the file goes.
+- **The banner about late lines stays until the user closes it,** also over the next save and when its file is closed: it is often told in the moment in which the file goes.
 
 ## Tasks
 
@@ -55,3 +55,15 @@
 | Save with it | 15.5 s | 113 MiB |
 
 While the last one ran, the page went to another place in 0.5 s. Python read the last file: 29,533,087 lines, 14,823 of them broken, and all others have the new value. The files are deleted.
+
+## After the review
+
+- [x] "The file was saved or read again" comes only after that. When the records were opened again for another reason, the dialog says so: `the dialog goes with its filter`, `a lost connection is no save`
+- [x] An export that runs never goes with its dialog. When its file is closed or read again, or the connection is lost, it is named as stopped: `an export that something else stops is named`, and in the browser `what ends an export is said`
+- [x] "The file on disk stays as it is" is not said of a file that was deleted: `a file that was deleted on the disk is not said to stay`
+- [x] `bigjson export` does not write into a folder of bigjson's own either: `a_file_of_bigjson_is_never_the_target`
+- [x] The banner about late lines stays over the next save
+- [x] `a_file_that_is_closed_right_after` was right and the program wrong: a file that was opened again right after Save as went out of the session when bigjson ended at that moment. The last look of the save took the emptied list of open files for the truth: `a_file_that_was_open_at_the_end_was_not_replaced`
+- [x] `a session comes back after a save as` was a fault of the test: it read the place of before the save from the session, and ended bigjson before the page had told the new one. That takes up to 5 seconds, and a place that is lost so is off by a record at most
+- [x] After Save as, the page says that a text in the JSON editor is not in the new file
+- [x] A full disk is a test of its own, which is reported as skipped where no small disk can be mounted

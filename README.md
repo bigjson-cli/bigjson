@@ -295,7 +295,7 @@ and gives it the name of your file in one step.
   have changed its last record and that had no line end yet.
 
 **When another program continues to write** to the file, such as a server to its log, bigjson
-asks first. What was written until the save ends is in the new file. Most programs keep the old
+asks first if the file has grown since you opened it. What was written until the save ends is in the new file. Most programs keep the old
 file open, so everything that they write after that goes into a file that nobody can open any
 more, and is lost. bigjson looks for this right after the save and once more 10 seconds
 later, and shows a warning. What comes later than that is not noticed.
@@ -305,11 +305,11 @@ as it is. The dialog opens by itself, with the reason, when Save cannot do it: t
 second name (a hard link), is write-protected or in a folder that takes no new file, the disk
 is full, or it is a copy that bigjson deletes, such as a dropped file or piped data. After
 `Replace` to the question `Replace it?` the file that was there is gone. For piped data, bigjson
-stops reading when you save it under a name, and deletes its copy: what is added after that
-is lost.
+stops reading when you save it under a name, and deletes its copy: what is added after the
+save has begun is lost.
 
 **Exports** from the page have the pending changes in them, as they were when the export
-began, also when you save meanwhile. `bigjson export` on the command line reads the file on
+began, also when you save meanwhile. An export stops when its file is closed or read again. `bigjson export` on the command line reads the file on
 the disk and knows of no pending changes.
 
 **Windows and macOS.** Nothing of this was run there yet, only compiled. Save is off on
