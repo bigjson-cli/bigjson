@@ -881,6 +881,19 @@ mod tests {
             self.reader.app.files.get(id).expect("it is open")
         }
 
+        /// The same, with its index done: only then a list in it has a name.
+        fn open_known(&mut self, path: &Path) -> Arc<File> {
+            let file = self.open(path);
+            let itself = file.track(&ContainerPath(Vec::new()), &Cancel::new());
+            let itself = itself.expect("it is open");
+            let until = Instant::now() + PATIENCE;
+            while !itself.progress().done {
+                assert!(Instant::now() < until, "the index is not done");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            file
+        }
+
         fn view(&mut self, file: &File) -> ViewId {
             let fields = json!({ "file": file.id(), "container": [], "spec": null });
             let view = self.ask("view.open", fields);
@@ -909,7 +922,7 @@ mod tests {
         let (old, new) = (r#"{"orders":[1]}"#, r#"{"before":0,"orders":[1]}"#);
         std::fs::write(&path, old).expect("it is written");
         let mut page = place.page();
-        let file = page.open(&path);
+        let file = page.open_known(&path);
         let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
         let view = json!({
             "active": shown_path(&path),
@@ -959,14 +972,15 @@ mod tests {
         let mut page = place.page();
         let file = page.open(&place.write("a.jsonl"));
         page.view(&file);
-        // Each expression reads all of each text, slowly: that is more than `PATIENCE` of work.
+        // Each expression reads all of each text, slowly. Even a preview, which tests only some
+        // of the records at first, has seconds of work.
         let text = format!("\"{}\"", "ab".repeat(500_000));
         let insert = json!({ "kind": "insert", "container": [], "after": null, "text": text });
         for _ in 0..64 {
             page.ask("change.add", json!({ "file": file.id(), "change": insert }));
         }
         let one = |n| format!("$raw matches /([ab]a|[ab]b|a[ab]|b[ab]){{{n}}}[ab]{{0,300}}[cd]/");
-        let filter = (300..312).map(one).collect::<Vec<_>>().join(" or ");
+        let filter = (300..348).map(one).collect::<Vec<_>>().join(" or ");
         let spec = json!({ "mode": "filter", "text": filter });
         let open = json!({ "file": file.id(), "container": [], "spec": spec });
         let view = page.ask("view.open", open)["view"]["id"].clone();
@@ -995,6 +1009,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
             page.send("cancel", json!({ "target": id }));
+            let until = Instant::now() + PATIENCE / 10;
             while places.available_permits() < all {
                 assert!(Instant::now() < until, "{op} goes on");
                 std::thread::sleep(Duration::from_millis(1));
@@ -1015,7 +1030,7 @@ mod tests {
         ];
         std::fs::write(&path, texts[0]).expect("it is written");
         let mut page = place.page();
-        let file = page.open(&path);
+        let file = page.open_known(&path);
         let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
         let view = json!({
             "active": shown_path(&path),
