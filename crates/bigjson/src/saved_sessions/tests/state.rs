@@ -2637,3 +2637,34 @@ fn a_full_state_keeps_the_choice() {
     assert_eq!(read.expect("it can be read").state.view, view);
     assert_eq!(view.wanted, wanted("s", "a == 1"));
 }
+
+/// A state of somebody else has the place that the files in view need more than once. Only one
+/// of them comes beside the twenty.
+#[test]
+fn the_place_that_the_choice_needs_is_there_once() {
+    let place = Place::new();
+    let file = "./a.jsonl";
+    let whole = json!({"file": file, "container": [], "filter": "a == 1", "fraction": 0.5});
+    let lists = (0..20).map(|at| {
+        json!({"file": file, "container": [at.to_string()], "fraction": 0.5,
+               "stages": [{"id": 1, "text": "b == 1", "fraction": 0.5}]})
+    });
+    let lists: Vec<_> = lists.collect();
+    let twice = vec![whole; 2];
+    // Behind the lists it is one more. Before them it is one of the twenty.
+    for (places, count) in [
+        ([&lists[..], &twice[..]].concat(), 21),
+        ([&twice[..1], &lists[..], &twice[..1]].concat(), 20),
+    ] {
+        let mut state = one_file(json!({
+            "key": key(1).0, "path": file, "origin": {"from": "named"}
+        }));
+        state["view"] = json!({"active": file, "chosen": [file],
+            "wanted": {"filter": "a == 1"}, "places": places});
+        let view = opened(&place, format!("{state}\n")).expect("a state").view;
+        assert_eq!(view.places.len(), count);
+        let whole = view.places.iter().filter(|it| it.container.0.is_empty());
+        assert_eq!(whole.count(), 1);
+        assert_eq!(view.wanted, wanted("", "a == 1"));
+    }
+}
