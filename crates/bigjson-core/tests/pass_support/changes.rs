@@ -10,7 +10,7 @@ use super::base::cancel::Cancel;
 use super::base::container::{Chunk, Container, Direction, End, Place, Query, Record};
 use super::base::error::Error;
 use super::base::overlay::{Current, Differs, Inserted, Laid, Look, Mark, Marks, Now, Splice};
-use super::base::pass::{Candidate, Count, Filtered, News, RecordTest};
+use super::base::pass::{Candidate, Count, Filtered, News, Notes, RecordTest, Verdict};
 use super::base::record::RecordId;
 use super::base::scan::{decode_string, validate};
 use super::base::span::Span;
@@ -315,52 +315,30 @@ impl World {
     /// Tests every record as it looks now, one after the other. `once` is what has matched
     /// before; what matches now is added to it.
     pub fn shown(&self, test: &dyn RecordTest, once: &mut Once) -> Shown {
-        let bytes = self.container.bytes();
         let mut shown = Shown::default();
         let ask = |candidate: &Candidate<'_>| {
             let verdict = test.test(candidate, &Cancel::new()).expect("it ends");
             verdict.truth.is_true()
         };
-        for (record, number) in all_records(&*self.container).iter().zip(1..) {
-            let edit = self.state.edits.get(&record.start).cloned();
-            let edit = edit.unwrap_or_default();
-            let text = match &edit.text {
-                Some(text) => text.to_vec(),
-                None => bytes
-                    .read_span(record.text().expect("it has an end"))
-                    .expect("it reads"),
-            };
-            let key = record.key.map(|key| {
-                let key = bytes.read_span(key).expect("it reads");
-                decode_string(&key).into_owned()
-            });
-            let is_match = ask(&Candidate {
-                text: Some(&text),
-                bytes: text.len() as u64,
-                number: Some(number),
-                key: edit.name.as_deref().or(key.as_deref()),
-            });
+        self.in_file(&mut |start, candidate, is_deleted| {
+            let is_match = ask(candidate);
             if is_match {
-                once.file.insert(record.start);
+                once.file.insert(start);
             }
-            shown.total += u64::from(!edit.is_deleted);
-            if is_match && !edit.is_deleted {
+            shown.total += u64::from(!is_deleted);
+            if is_match && !is_deleted {
                 shown.matched += 1;
-                shown.broken += u64::from(validate(&text).is_err());
-                shown.places.push(record.start);
-                shown.counted.push(record.start);
+                let text = candidate.text.expect("it is small");
+                shown.broken += u64::from(validate(text).is_err());
+                shown.places.push(start);
+                shown.counted.push(start);
             }
-            if is_match || (once.file.contains(&record.start) && !edit.is_deleted) {
-                shown.listed.push((record.start, !is_match));
+            if is_match || (once.file.contains(&start) && !is_deleted) {
+                shown.listed.push((start, !is_match));
             }
-        }
+        });
         for new in &self.state.new {
-            let is_match = ask(&Candidate {
-                text: Some(&new.text),
-                bytes: new.text.len() as u64,
-                number: None,
-                key: None,
-            });
+            let is_match = ask(&candidate_of(new));
             if is_match {
                 once.new.insert(new.id.to_string());
                 shown.matched += 1;
@@ -374,6 +352,137 @@ impl World {
         }
         shown.places.sort_unstable();
         shown
+    }
+
+    /// The records of the file as they look now: where each starts, and whether it is marked
+    /// deleted.
+    fn in_file(&self, each: &mut dyn FnMut(u64, &Candidate<'_>, bool)) {
+        let bytes = self.container.bytes();
+        for (record, number) in all_records(&*self.container).iter().zip(1..) {
+            let edit = self.state.edits.get(&record.start).cloned();
+            let edit = edit.unwrap_or_default();
+            let text = match &edit.text {
+                Some(text) => text.to_vec(),
+                None => bytes
+                    .read_span(record.text().expect("it has an end"))
+                    .expect("it reads"),
+            };
+            let key = record.key.map(|key| {
+                let key = bytes.read_span(key).expect("it reads");
+                decode_string(&key).into_owned()
+            });
+            let candidate = Candidate {
+                text: Some(&text),
+                bytes: text.len() as u64,
+                number: Some(number),
+                key: edit.name.as_deref().or(key.as_deref()),
+            };
+            each(record.start, &candidate, edit.is_deleted);
+        }
+    }
+
+    /// How many records have each kind, asked one after the other: those that are not marked
+    /// deleted, and the new ones. `of` gives the kinds of one record.
+    pub fn kinds(&self, of: impl Fn(&Candidate<'_>) -> Vec<u32>) -> Vec<(u32, u64)> {
+        let mut all: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut add = |kinds: Vec<u32>| {
+            for kind in kinds {
+                *all.entry(kind).or_default() += 1;
+            }
+        };
+        self.in_file(&mut |_, candidate, is_deleted| {
+            if !is_deleted {
+                add(of(candidate));
+            }
+        });
+        let new = self.state.new.iter();
+        new.for_each(|new| add(of(&candidate_of(new))));
+        all.into_iter().collect()
+    }
+}
+
+fn candidate_of(new: &Inserted) -> Candidate<'_> {
+    Candidate {
+        text: Some(&new.text),
+        bytes: new.text.len() as u64,
+        number: None,
+        key: None,
+    }
+}
+
+/// A test that notes kinds, without any meaning: they hang on the text and the name.
+pub struct Odd;
+
+/// What [`Odd`] says of a record.
+#[derive(Debug, Default)]
+pub struct OfOdd {
+    is_match: bool,
+    pub kinds: Vec<u32>,
+    pub is_untested: bool,
+}
+
+impl Odd {
+    pub fn of(record: &Candidate<'_>) -> OfOdd {
+        let text = record.text.expect("it is small");
+        if Self.cannot_match(text) {
+            return OfOdd::default();
+        }
+        let name = record.key.map_or(0, |key| 3 * key.len() + 1);
+        let sum = text.iter().map(|&byte| usize::from(byte)).sum::<usize>() + name;
+        let kinds = [40, 3, 17, 5, 29].into_iter().zip(0..);
+        let kinds = kinds.filter(|(_, bit)| sum >> bit & 1 == 1);
+        OfOdd {
+            is_match: !sum.is_multiple_of(3),
+            kinds: kinds.map(|(kind, _)| kind).collect(),
+            is_untested: sum.is_multiple_of(7),
+        }
+    }
+
+    /// The kinds that count.
+    pub fn counted(record: &Candidate<'_>) -> Vec<u32> {
+        let said = Self::of(record);
+        if said.is_untested {
+            Vec::new()
+        } else {
+            said.kinds
+        }
+    }
+}
+
+impl RecordTest for Odd {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test_noting(record, cancel, &mut Notes::default())
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        let said = Self::of(record);
+        for (kind, at) in said.kinds.into_iter().zip(0..) {
+            // A signal can come when half of them are noted.
+            if at == 2 && cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            notes.add_kind(kind);
+        }
+        if said.is_untested {
+            notes.is_not_tested();
+        }
+        Ok(Verdict {
+            truth: said.is_match.into(),
+            valid: Some(true),
+        })
+    }
+
+    fn cannot_match(&self, text: &[u8]) -> bool {
+        text.len().is_multiple_of(5)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
     }
 }
 
