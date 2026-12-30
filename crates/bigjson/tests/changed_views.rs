@@ -743,7 +743,7 @@ fn a_row_that_is_gone_leads_to_its_neighbour() {
 fn a_list_in_a_value_that_is_gone_closes() {
     let server = server(Hooks::default());
     let content = "{\"a\":[1,2]}\n{\"a\":[3]}\n";
-    let mut page = Page::new(&server, "a.jsonl", content.into());
+    let mut page = Page::new(&server, "a.jsonl", content);
     let (list, root) = (json!(["0", "a"]), page.view(json!([])));
     let file = page.file["id"].clone();
     let spec = json!({ "mode": "filter", "text": "$line > 0" });
