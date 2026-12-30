@@ -31,7 +31,7 @@ const START = queries.startFromFields;
 
 const dialog = (page: Page): Locator =>
   page.getByRole('dialog', { name: new RegExp(`^(${exportTexts.title}|${exportTexts.titleMatching})$`) });
-const field = (page: Page): Locator => dialog(page).getByRole('combobox', { name: 'Query' });
+const field = (page: Page): Locator => dialog(page).getByRole('textbox', { name: 'Query' });
 const error = (page: Page): Locator => dialog(page).locator('.query-error');
 const preview = (page: Page): Locator => dialog(page).getByRole('region', { name: exportTexts.preview });
 const below = (page: Page): Locator => dialog(page).locator('.preview-status');

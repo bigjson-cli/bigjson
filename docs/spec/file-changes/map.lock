@@ -11,7 +11,7 @@ core::source::SourceFile::open c44eabae27659057
 core::source::compare efe902ea872a435b
 core::source::first_record_offset eedb03bfae768f0c
 core::source::has_grown 43d5bb048d76910c
-export::Taken::write f81e62ae571520e9
+export::Taken::write 83a4f888f4062d2b
 export::command::is_unchanged c6c3b62d6663ff50
 files#TabFile.take 6738b0af082347a6
 files::Files::put_back bbda6c2362107606
@@ -52,9 +52,10 @@ session#Session.#changedOnDisk f569683040322866
 session#Session.#focused 633ad85f1b02cfcc
 session#Session.#hint 07717b21c7d5669e
 session#Session.#holdBack 0fa7dc936c84eb6e
-session#Session.#open c2f581768b403843
+session#Session.#join 6f2e950a0c54e9c2
+session#Session.#open 0eec09cfbd146f72
 session#Session.#reloaded e77660f43b8c9269
-session#Session.#show 26146239f4222d16
+session#Session.#show dbdfc7779d9b8b63
 session#Session.#viewGone c2a929a0e404e1de
 session#Session.#windowFailed db9613f3b8a420c2
 session#Session.reload d105fcb5a6fe798b
@@ -75,5 +76,6 @@ session::windows::or_changed 9ffb657e4d9fd00c
 sidebar#fieldCard e283365e982ccbcf
 sidebar#mountFields 322f81fada1d1010
 stages#Stages.#forgetOldCounts 14ec46fd3278488f
+stages#Stages.#tellGone bac00ccf7ef256e6
 stages#Stages.constructor d5b42b98d75edb87
-stages#Stages.takeFirst 2c2a21ac86f41e20
+stages#Stages.takeFirst 1d89c1c5deefb3bb

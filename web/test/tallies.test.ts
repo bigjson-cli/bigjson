@@ -1,15 +1,8 @@
 // What the page asks of `tally.open`, and what it says of the counts that come.
 import { readFile } from 'node:fs/promises';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { FileId } from '../src/protocol/index.ts';
-import {
-  type Countable,
-  type FileCount,
-  KEPT_FILTERS,
-  TALLY_FILES_MAX,
-  Tallies,
-  type TallyHost,
-} from '../src/tallies.ts';
+import type { FileCount, FileId } from '../src/protocol/index.ts';
+import { type Countable, KEPT_FILTERS, TALLY_FILES_MAX, Tallies, type TallyHost } from '../src/tallies.ts';
 
 const file = (id: FileId, more: Partial<Countable> = {}): Countable => ({
   ...{ id, isList: true, rev: 0, reading: '' },

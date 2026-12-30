@@ -1,0 +1,874 @@
+// The joined list on models of files: see `joined.ts` beside this file.
+import { describe, expect, it } from 'vitest';
+import { Joined } from '../src/joined.ts';
+import { UI_FILES_AHEAD, UI_VIEWS_KEPT } from '../src/limits.ts';
+import { placeBehind, splitKey } from '../src/rowkey.ts';
+import { data } from '../src/text.ts';
+import * as records from '../src/texts/records.ts';
+import { type FakeFile, type FakeSource, keysOf, type List, listOf, randomFrom } from './joined.ts';
+
+/** More of them than in every run of the tests: `BIGJSON_RUNS=20000 npx vitest run test/joined.test.ts`. */
+const RUNS = Number(process.env.BIGJSON_RUNS ?? 3_000);
+const FIRST = Number(process.env.BIGJSON_SEED ?? 1);
+
+const TOP = { fraction: 0 };
+const END = { fraction: 1 };
+const file = ({ files }: List, at: number) => files[at] as FakeFile;
+const source = (list: List, at: number) => file(list, at).source as FakeSource;
+const opened = ({ files }: List) => files.flatMap(({ opened }, at) => (opened > 0 ? [at] : []));
+
+describe('every record once and in order', () => {
+  it('down and up', () => {
+    const list = listOf([4, 1, 12, 7]);
+    const all = keysOf(list.files);
+    expect(all).toHaveLength(24);
+    expect(list.find(TOP)).toBe(all[0]);
+    expect(list.walk('f0/0', 1)).toEqual(all);
+    expect(list.walk('f3/6', -1)).toEqual(all.toReversed());
+  });
+
+  it('200 files, random matches', () => {
+    const random = randomFrom(7);
+    const list = listOf(Array.from({ length: 200 }, () => Math.max(0, random(12) - 6)));
+    const all = keysOf(list.files);
+    expect(list.find(TOP)).toBe(all[0]);
+    expect(list.walk(all[0] as string, 1)).toEqual(all);
+    expect(list.find(END, -1)).toBe(all.at(-1));
+    expect(list.walk(all.at(-1) as string, -1)).toEqual(all.toReversed());
+  });
+
+  it('every answer comes in any order, files fail, are counted, closed, and jumps cross the looks ahead', () => {
+    for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
+      try {
+        tryOne(seed);
+      } catch (error) {
+        throw new Error(`BIGJSON_SEED=${seed} BIGJSON_RUNS=1`, { cause: error });
+      }
+    }
+  });
+
+  function tryOne(seed: number): void {
+    const random = randomFrom(seed);
+    const list = listOf(
+      Array.from({ length: 1 + random(12) }, () => Math.max(0, random(12) - 4)),
+      (files) => {
+        for (const one of files) {
+          const kind = random(12);
+          one.isUnreadable = kind === 0;
+          one.isRefused = kind === 1;
+          one.isCounting = random(3) === 0;
+          one.isKnownEmpty = one.ids.length === 0 && random(2) === 0;
+        }
+      },
+    );
+    const { world, files, joined } = list;
+    world.pick = random;
+    for (const one of files) {
+      if (!one.isCounting) continue;
+      world.later(() => {
+        one.isCounting = false;
+        one.isEmpty = one.ids.length === 0 && !one.isRefused && !one.isUnreadable;
+        one.tell();
+      });
+    }
+    const all = keysOf(files);
+    let at: string | null | undefined;
+    const jump = () => {
+      const isDown = random(2) === 0;
+      joined.seek({ fraction: random(11) / 10 }, isDown ? 1 : -1, (key) => {
+        at = key;
+      });
+    };
+    jump();
+    for (let step = 0; step < 40; step++) {
+      const kind = random(10);
+      if (kind === 0) jump();
+      else if (kind === 1) joined.moved();
+      else if (kind === 2) joined.stopSeek();
+      else if (kind === 3) files[random(files.length)]?.close();
+      else if (kind < 7 || !at || !joined.has(at)) world.step();
+      else {
+        const dir = random(2) === 0 ? 1 : -1;
+        const next = joined.next(at, dir);
+        if (next !== 'pending' && next !== 'end') {
+          // Nothing between the two is left out without a reason: it can only be a file that fails.
+          expect(all.indexOf(next) - all.indexOf(at)).toBe(dir);
+          at = next;
+        }
+        if (joined.has(at)) joined.look(at, at, dir);
+      }
+    }
+    const first = list.find(TOP);
+    if (all.length === 0) {
+      // Nobody is called when something has failed.
+      expect(first).toBe(files.some(({ isUnreadable }) => isUnreadable) ? undefined : null);
+      expect(joined.seeking).toBe(false);
+      return;
+    }
+    expect(first).toBe(all[0]);
+    expect(list.walk(all[0] as string, 1)).toEqual(all);
+    expect(list.find(END, -1)).toBe(all.at(-1));
+    expect(list.walk(all.at(-1) as string, -1)).toEqual(all.toReversed());
+  }
+});
+
+describe('borders', () => {
+  it('empty files at the start, in the middle and at the end are passed over', () => {
+    const list = listOf([0, 0, 2, 0, 0, 3, 0]);
+    expect(list.find(TOP)).toBe('f2/0');
+    expect(list.walk('f2/0', 1)).toEqual(keysOf(list.files));
+    expect(list.find(END, -1)).toBe('f5/2');
+    expect(list.walk('f5/2', -1)).toEqual(keysOf(list.files).toReversed());
+  });
+
+  it('no view is opened for a file that is known to have nothing', () => {
+    const list = listOf([2, 0, 0, 2], (files) => {
+      for (const one of files.slice(1, 3)) one.isEmpty = true;
+    });
+    list.find(TOP);
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+    expect(opened(list)).toEqual([0, 3]);
+  });
+
+  it('all are empty', () => {
+    const list = listOf([0, 0, 0]);
+    expect(list.find({ fraction: 0.5 })).toBeNull();
+    expect(list.joined.seeking).toBe(false);
+    // Each was asked once: a source looks both ways by itself.
+    expect(list.files.map(({ seeks }) => seeks)).toEqual([1, 1, 1]);
+    for (const one of list.files) one.isKnownEmpty = true;
+    expect(list.joined.isEmpty).toBe(true);
+  });
+
+  it('a list without files', () => {
+    const list = listOf([]);
+    expect(list.find(TOP)).toBeNull();
+    expect(list.joined.isEmpty).toBe(true);
+  });
+
+  it('turning at a border needs nothing', () => {
+    const list = listOf([4, 4]);
+    list.find(END, -1);
+    expect(list.walk('f1/3', -1)).toHaveLength(8);
+    list.world.run();
+    const { seeks } = file(list, 1);
+    // Coming from below, nobody has looked for the first record of the second file.
+    expect(list.joined.next('f0/3', 1)).toBe('f1/0');
+    expect(file(list, 1).seeks).toBe(seeks);
+  });
+
+  it('the first record is that of the first file which has something', () => {
+    const list = listOf([0, 2, 2]);
+    list.find(TOP);
+    list.walk('f1/0', 1);
+    expect(list.joined.isFirstRecord('f1/0')).toBe(true);
+    expect(list.joined.isFirstRecord('f1/1')).toBe(false);
+    expect(list.joined.isFirstRecord('f2/0')).toBe(false);
+  });
+
+  it('what a border asked for in vain is asked again when the user moves', () => {
+    const list = listOf([2, 2]);
+    list.find(TOP);
+    file(list, 1).failsBeside = 1;
+    expect(() => list.walk('f0/0', 1)).toThrow('waits for ever');
+    list.joined.moved();
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('a move takes no rows away behind an empty file', () => {
+    const list = listOf([2, 0, 2]);
+    file(list, 1).isKnownEmpty = true;
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    list.joined.moved();
+    expect(list.joined.next('f0/1', 1)).toBe('f2/0');
+  });
+
+  it('an answer that is there at once is no news', () => {
+    const list = listOf([2, 0, 2], (files) => {
+      (files[1] as FakeFile).isRefused = true;
+    });
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    list.joined.changed();
+    const calls = list.calls();
+    expect(list.joined.next('f0/1', 1)).toBe('f1/');
+    expect(list.calls()).toBe(calls);
+  });
+});
+
+describe('files open ahead', () => {
+  it('as many as the limit says, on the side to which the view moves', () => {
+    const list = listOf(Array.from({ length: 40 }, () => 2));
+    list.find({ fraction: 0.5 });
+    list.joined.look('f20/0', 'f20/1', 1);
+    list.world.run();
+    expect(UI_FILES_AHEAD).toBe(8);
+    expect(opened(list)).toEqual(Array.from({ length: 9 }, (_, i) => 20 + i));
+    list.joined.look('f20/0', 'f20/1', -1);
+    list.world.run();
+    expect(opened(list)).toEqual(Array.from({ length: 17 }, (_, i) => 12 + i));
+  });
+
+  it('their first records are there when one comes to the border', () => {
+    const list = listOf([2, 2, 2]);
+    list.find(TOP);
+    for (let i = 0; i < 3; i++) {
+      list.joined.next('f0/1', 1);
+      list.joined.look('f0/0', 'f0/1', 1);
+      list.world.run();
+    }
+    expect(list.joined.next('f0/1', 1)).toBe('f1/0');
+    expect(file(list, 2).seeks).toBe(1);
+  });
+
+  it('fewer when many files are on the screen, and one at the least', () => {
+    const list = listOf(Array.from({ length: 60 }, () => 1));
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    const ahead = (shown: number) => {
+      for (let i = 0; i < 2; i++) list.joined.look('f0/0', `f${shown - 1}/0`, 1);
+      return list.files.filter((one) => list.joined.needs(one)).length - shown;
+    };
+    expect(UI_VIEWS_KEPT).toBe(24);
+    expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 7, 4, 1, 1]);
+  });
+
+  it('a file with nothing between two others is not needed', () => {
+    const list = listOf([1, 0, 1]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    for (let i = 0; i < 2; i++) list.joined.look('f0/0', 'f2/0', 1);
+    expect(list.files.map((one) => list.joined.needs(one))).toEqual([true, false, true]);
+  });
+
+  it('a file whose records are not here is not told what is on the screen', () => {
+    const list = listOf([1, 2, 1]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    file(list, 1).close();
+    file(list, 1).open();
+    list.world.run();
+    list.joined.look('f0/0', 'f2/0', 1);
+    expect(source(list, 1).looks).toEqual([]);
+    expect(source(list, 2).looks).toHaveLength(1);
+  });
+
+  it('says which files it needs', () => {
+    const list = listOf(Array.from({ length: 30 }, () => 1));
+    const needed = () => list.files.flatMap((one, at) => (list.joined.needs(one) ? [at] : []));
+    list.joined.seek({ fraction: 0.5 }, 1, () => {});
+    expect(needed()).toEqual([15]);
+    list.world.run();
+    expect(needed()).toEqual([]);
+    list.joined.next('f15/0', -1);
+    list.world.run();
+    list.joined.next('f15/0', -1);
+    expect(needed()).toEqual([14]);
+    for (let i = 0; i < 2; i++) list.joined.look('f15/0', 'f15/0', 1);
+    expect(needed()).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23]);
+  });
+
+  it('files with nothing do not count', () => {
+    const list = listOf(
+      Array.from({ length: 40 }, () => 2),
+      (files) => {
+        for (const one of files.slice(1, 31)) one.isEmpty = true;
+      },
+    );
+    list.find(TOP);
+    list.joined.look('f0/0', 'f0/1', 1);
+    list.world.run();
+    expect(opened(list)).toEqual([0, 31, 32, 33, 34, 35, 36, 37, 38]);
+  });
+
+  it('each source is told what of it is on the screen', () => {
+    const list = listOf([3, 2, 3]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    list.joined.look('f0/2', 'f2/1', 1);
+    expect(list.files.map(({ source }) => source?.looks.at(-1))).toEqual([
+      ['2', '2', 1],
+      ['0', '1', 1],
+      ['0', '1', 1],
+    ]);
+  });
+});
+
+describe('it waits for the counts', () => {
+  const held = (count: number) =>
+    listOf(
+      Array.from({ length: count }, (_, at) => (at === count - 1 ? 1 : 0)),
+      (files) => {
+        for (const one of files) one.isCounting = true;
+      },
+    );
+
+  it('500 files, of which only the last one has something', () => {
+    const list = held(500);
+    expect(list.find(TOP)).toBeUndefined();
+    expect(opened(list)).toEqual([0]);
+    let found: string | null | undefined;
+    list.joined.seek(TOP, 1, (key) => {
+      found = key;
+    });
+    list.world.run();
+    for (const one of list.files) {
+      one.isCounting = false;
+      one.isEmpty = one.ids.length === 0;
+      list.joined.changed();
+    }
+    list.world.run();
+    expect(found).toBe('f499/0');
+    expect(opened(list)).toEqual([0, 499]);
+  });
+
+  it('a border opens the next file, also when nobody looks ahead', () => {
+    const list = listOf([2, 0, 2], (files) => {
+      for (const one of files.slice(1)) one.isCounting = true;
+    });
+    list.find(TOP);
+    list.joined.next('f0/1', 1);
+    list.world.run();
+    list.joined.next('f0/1', 1);
+    list.world.run();
+    expect(opened(list)).toEqual([0, 1]);
+  });
+
+  it('looking ahead opens the next file, also when no border is there', () => {
+    const list = listOf([9, 2, 2], (files) => {
+      for (const one of files.slice(1)) one.isCounting = true;
+    });
+    list.find(TOP);
+    list.joined.look('f0/0', 'f0/1', 1);
+    list.world.run();
+    expect(opened(list)).toEqual([0, 1]);
+  });
+
+  it('a file that is open is read, however long it is counted', () => {
+    const list = listOf([2, 0, 2]);
+    list.find(END, -1);
+    list.find(TOP);
+    file(list, 2).isCounting = true;
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('at a border only the next file is opened', () => {
+    const list = listOf([2, 0, 0, 2], (files) => {
+      for (const one of files.slice(1)) one.isCounting = true;
+    });
+    list.find(TOP);
+    list.joined.look('f0/0', 'f0/1', 1);
+    expect(() => list.walk('f0/0', 1)).toThrow('waits for ever');
+    expect(opened(list)).toEqual([0, 1]);
+    for (const one of list.files) one.isCounting = false;
+    list.joined.changed();
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('forty files without a match, when nobody counts', () => {
+    const list = listOf(Array.from({ length: 40 }, () => 0));
+    // The page keeps 24 views: the one that was opened first is closed.
+    const views: FakeFile[] = [];
+    for (const one of list.files) {
+      one.tell = () => {
+        if (one.source && !views.includes(one)) views.push(one);
+        if (views.length > 24) views.shift()?.close();
+        list.joined.changed();
+      };
+    }
+    const all = () => list.files.reduce((sum, { opened }) => sum + opened, 0);
+    expect(list.find({ fraction: 0.5 })).toBeNull();
+    expect(all()).toBeLessThanOrEqual(80);
+    // The scroller looks again when something has changed. The views that were closed stay so.
+    const before = all();
+    for (let i = 0; i < 5; i++) expect(list.find(TOP)).toBeNull();
+    expect(all() - before).toBeLessThanOrEqual(1);
+  });
+
+  it('a file in which nothing was found is asked again when it is another one', () => {
+    const list = listOf([1, 0, 1]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    const grown = file(list, 1);
+    grown.close();
+    list.joined.changed();
+    expect(list.joined.next('f0/0', 1)).toBe('f2/0');
+    grown.ids.push('0');
+    grown.bytes += 10;
+    list.joined.changed();
+    expect(list.walk('f0/0', 1)).toEqual(['f0/0', 'f1/0', 'f2/0']);
+  });
+
+  it('nothing is remembered of a file in which something was found since', () => {
+    for (const find of ['border', 'jump']) {
+      const list = listOf([1, 0, 1]);
+      const middle = file(list, 1);
+      list.find(TOP);
+      list.walk('f0/0', 1);
+      middle.ids.push('0');
+      source(list, 1).grown();
+      if (find === 'border') list.walk('f0/0', 1);
+      else {
+        list.joined.seekFile(1, () => {});
+        list.world.run();
+      }
+      middle.close();
+      expect(list.walk('f0/0', 1)).toEqual(['f0/0', 'f1/0', 'f2/0']);
+    }
+  });
+
+  it('a source that knows at once that it has nothing', () => {
+    const list = listOf([0, 1]);
+    file(list, 0).open();
+    list.world.run();
+    source(list, 0).ended = { 1: true, [-1]: true };
+    expect(list.find(TOP)).toBe('f1/0');
+    file(list, 0).close();
+    list.joined.moved();
+    list.joined.next('f1/0', -1);
+    list.world.run();
+    expect(list.joined.next('f1/0', -1)).toBe('end');
+    expect(file(list, 0).opened).toBe(1);
+  });
+
+  it('a list of files that are closed, or were never opened, is empty', () => {
+    const list = listOf([0, 0], (files) => {
+      (files[0] as FakeFile).isEmpty = true;
+    });
+    list.find(TOP);
+    expect(list.joined.isEmpty).toBe(false);
+    file(list, 1).close();
+    expect(list.joined.isEmpty).toBe(true);
+  });
+
+  it('a source that has something now is asked again, and an empty one is not', () => {
+    const list = listOf([1, 0, 1]);
+    const middle = file(list, 1);
+    middle.isKnownEmpty = true;
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    const { seeks } = middle;
+    list.joined.changed();
+    expect(list.joined.next('f0/0', 1)).toBe('f2/0');
+    expect(middle.seeks).toBe(seeks);
+    middle.isKnownEmpty = false;
+    middle.ids.push('0');
+    source(list, 1).grown();
+    expect(list.walk('f0/0', 1)).toEqual(['f0/0', 'f1/0', 'f2/0']);
+  });
+});
+
+describe('a file that cannot be read is passed over', () => {
+  const broken = (counts: number[], ...which: number[]) =>
+    listOf(counts, (files) => {
+      for (const at of which) (files[at] as FakeFile).isUnreadable = true;
+    });
+
+  it('the files behind it follow, and it is asked once until the user moves', () => {
+    const list = broken([2, 2, 2], 1);
+    list.find(TOP);
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+    expect(list.walk('f2/1', -1)).toEqual(keysOf(list.files).toReversed());
+    expect(file(list, 1).seeks).toBe(1);
+    // With each move it is asked once again, and the rows behind it stay meanwhile.
+    for (const seeks of [2, 3]) {
+      list.joined.moved();
+      expect(list.joined.next('f0/1', 1)).toBe('f2/0');
+      expect(list.joined.next('f0/1', 1)).toBe('f2/0');
+      expect(file(list, 1).seeks).toBe(seeks);
+      list.world.run();
+    }
+    file(list, 1).isUnreadable = false;
+    list.joined.moved();
+    list.joined.next('f0/1', 1);
+    list.world.run();
+    expect(list.walk('f0/0', 1)).toHaveLength(6);
+  });
+
+  it('a jump into it finds the next record, and tries the file again', () => {
+    const list = broken([2, 2, 2], 1);
+    expect(list.find({ fraction: 0.5 })).toBe('f2/0');
+    expect(list.find({ fraction: 0.5 }, -1)).toBe('f0/1');
+    expect(file(list, 1).seeks).toBe(2);
+    file(list, 1).isUnreadable = false;
+    expect(list.find({ fraction: 0.5 })).toBe('f1/1');
+  });
+
+  it('after a jump to another file it is there again', () => {
+    const list = broken([2, 2, 2], 1);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    file(list, 1).isUnreadable = false;
+    list.find(TOP);
+    expect(list.walk('f0/0', 1)).toHaveLength(6);
+  });
+
+  it('all fail: nobody is told that there is nothing', () => {
+    const list = broken([2, 2], 0, 1);
+    const calls = list.calls();
+    expect(list.find(TOP)).toBeUndefined();
+    expect(list.joined.seeking).toBe(false);
+    expect(list.joined.isEmpty).toBe(false);
+    expect(list.calls()).toBeGreaterThan(calls);
+  });
+});
+
+describe('a file that cannot be opened', () => {
+  const refused = (counts: number[], at: number) =>
+    listOf(counts, (files) => {
+      (files[at] as FakeFile).isRefused = true;
+    });
+
+  it('one row says why, and the others are there', () => {
+    const list = refused([2, 5, 2], 1);
+    list.find(TOP);
+    expect(list.walk('f0/0', 1)).toEqual(['f0/0', 'f0/1', 'f1/', 'f2/0', 'f2/1']);
+    const [line] = list.joined.lines('f1/');
+    expect(line).toMatchObject({ id: 'f1/', kind: 'waiting', reason: 'gone' });
+    expect(list.joined.lines('f1/')).toBe(list.joined.lines('f1/'));
+    expect(list.joined.record('f1/')).toBeNull();
+    file(list, 1).failed = data('locked');
+    expect(list.joined.lines('f1/')[0]?.reason).toBe('locked');
+  });
+
+  it('its view is opened after all', () => {
+    const list = refused([2, 2], 1);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    file(list, 1).isRefused = false;
+    file(list, 1).open();
+    list.world.run();
+    expect(list.walk('f0/0', 1)).toEqual(['f0/0', 'f0/1', 'f1/0', 'f1/1']);
+  });
+
+  it('alone', () => {
+    const list = refused([3], 0);
+    expect(list.find(TOP)).toBe('f0/');
+    expect(list.walk('f0/', 1)).toEqual(['f0/']);
+    expect(list.joined.isEmpty).toBe(false);
+  });
+
+  it('the host draws its row', () => {
+    const list = refused([3], 0);
+    list.find(TOP);
+    expect(() => list.joined.draw(list.joined.lines('f0/')[0] as never)).toThrow('not drawn');
+  });
+});
+
+describe('jumps', () => {
+  it('a jump goes before a look ahead', () => {
+    const list = listOf([3, 3, 3]);
+    list.find(TOP);
+    list.joined.look('f0/0', 'f0/2', 1); // asks for the views of the others
+    let found: string | null | undefined;
+    list.joined.seek(END, -1, (key) => {
+      found = key;
+    });
+    while (found === undefined && list.world.step()) list.joined.look('f0/0', 'f0/2', 1);
+    expect(found).toBe('f2/2');
+  });
+
+  it('a new search is not taken for a failed one when the old one is stopped', () => {
+    const list = listOf([3, 3]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    // As the scroller does: a search that is no longer there has failed.
+    const seen: boolean[] = [];
+    for (const one of list.files) {
+      one.tell = () => {
+        list.joined.changed();
+        seen.push(list.joined.seeking);
+      };
+    }
+    let found: string | null = '';
+    list.joined.seek(TOP, 1, () => {
+      found = 'the old one';
+    });
+    list.joined.seek(END, -1, (key) => {
+      found = key;
+    });
+    expect(seen).toEqual([true]);
+    list.world.run();
+    expect(found).toBe('f1/2');
+  });
+
+  it('to a record of a file', () => {
+    const list = listOf([3, 3]);
+    expect(list.find({ id: 'f1/1' })).toBe('f1/1');
+    expect(list.joined.placeOf('f1/1')).toBe(1);
+    expect(list.joined.placeOf('f9/1')).toBe(-1);
+    expect(() => list.joined.seek({ id: 'f9/1' }, 1, () => {})).toThrow('not in the list');
+    expect(() => list.joined.seek({ id: '1' }, 1, () => {})).toThrow('not in the list');
+    expect(() => list.joined.seek({ number: 1 }, 1, () => {})).toThrow('one file');
+  });
+
+  it('to the start of a file, and behind the last one', () => {
+    const list = listOf([3, 0, 3]);
+    const go = (at: number) => {
+      let found: string | null | undefined;
+      list.joined.seekFile(at, (key) => {
+        found = key;
+      });
+      list.world.run();
+      return found;
+    };
+    expect(go(2)).toBe('f2/0');
+    expect(go(1)).toBe('f2/0');
+    expect(go(3)).toBe('f2/2');
+  });
+
+  it('a search that is stopped finds nothing any more', () => {
+    const list = listOf([3]);
+    let calls = 0;
+    list.joined.seek(TOP, 1, () => {
+      calls += 1;
+    });
+    expect(list.joined.seeking).toBe(true);
+    list.world.step(); // the view
+    expect(source(list, 0).seeking).toBe(true);
+    list.joined.stopSeek();
+    expect(list.joined.seeking).toBe(false);
+    expect(source(list, 0).seeking).toBe(false);
+    list.world.run();
+    expect(calls).toBe(0);
+  });
+
+  it('a late answer to an old search counts for nothing', () => {
+    const list = listOf([3, 3]);
+    list.find(TOP);
+    const late: ((id: string | null) => void)[] = [];
+    const slow = source(list, 0);
+    const seek = slow.seek.bind(slow);
+    slow.seek = (from, dir, found) => {
+      late.push(found);
+      seek(from, dir, () => {});
+    };
+    const found: (string | null)[] = [];
+    list.joined.seek(TOP, 1, (key) => found.push(key));
+    list.joined.seek(END, -1, (key) => found.push(key));
+    for (const answer of late) answer('0');
+    list.world.run();
+    expect(found).toEqual(['f1/2']);
+  });
+
+  it('nor does one to an old look ahead', () => {
+    const list = listOf([3, 3]);
+    list.find(TOP);
+    list.joined.next('f0/2', 1);
+    file(list, 1).open();
+    list.world.run();
+    const next = source(list, 1);
+    const late: ((id: string | null) => void)[] = [];
+    next.seek = (_from, _dir, found) => late.push(found);
+    list.joined.look('f0/0', 'f0/2', 1);
+    list.joined.seek(END, -1, () => {}); // in the same file
+    expect(late).toHaveLength(2);
+    late[1]?.('2');
+    late[0]?.(null);
+    Reflect.deleteProperty(next, 'seek');
+    expect(list.joined.next('f0/2', 1)).toBe('pending'); // and not the end
+    expect(list.find({ id: 'f0/0' })).toBe('f0/0');
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('a jump into a file in which nothing was found opens it again', () => {
+    const list = listOf([1, 0, 1]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    file(list, 1).close();
+    list.joined.seekFile(1, () => {});
+    list.world.run();
+    expect(file(list, 1).opened).toBe(2);
+    list.joined.seekFile(0, () => {});
+    list.world.run();
+    expect(file(list, 1).opened).toBe(2);
+  });
+
+  it('the view of the file is closed while it is searched', () => {
+    const list = listOf([3]);
+    let found: string | null | undefined;
+    list.joined.seek(TOP, 1, (key) => {
+      found = key;
+    });
+    list.world.step();
+    file(list, 0).close();
+    list.world.run();
+    expect(found).toBe('f0/0');
+    expect(file(list, 0).opened).toBe(2);
+  });
+});
+
+describe('the user stops the search', () => {
+  it('its file is not passed over afterwards, and nothing else is looked for', () => {
+    const list = listOf([2, 2, 2]);
+    list.find(TOP);
+    list.joined.look('f0/0', 'f0/1', 1);
+    list.world.step();
+    list.world.step(); // the views are open
+    list.joined.look('f0/0', 'f0/1', 1);
+    expect(source(list, 1).seeking).toBe(true);
+    list.world.pick = (below) => below - 1; // the third file answers, and the second does not yet
+    list.world.step();
+    list.joined.look('f0/0', 'f0/1', 1);
+    list.world.step();
+    source(list, 1).stopSearching();
+    const seeks = () => list.files.map((one) => one.seeks);
+    const before = seeks();
+    expect(list.joined.stopped).toBe(true);
+    expect(list.joined.note).toBe('');
+    expect(list.joined.next('f0/1', 1)).toBe('pending');
+    list.joined.look('f0/0', 'f0/1', 1);
+    list.world.run();
+    expect(seeks()).toEqual(before);
+    list.joined.moved();
+    list.joined.changed();
+    expect(list.joined.next('f0/1', 1)).toBe('pending');
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('no view is opened then', () => {
+    const list = listOf([2, 2]);
+    list.find(TOP);
+    expect(list.joined.next('f0/1', 1)).toBe('pending'); // is there more in the first file?
+    list.world.run();
+    source(list, 0).stopSearching();
+    expect(list.joined.next('f0/1', 1)).toBe('pending');
+    list.world.run();
+    expect(opened(list)).toEqual([0]);
+  });
+
+  it('a stopped jump is over, and the next one takes everything up', () => {
+    const list = listOf([2, 2]);
+    list.find(TOP);
+    list.joined.seek(END, -1, () => {});
+    list.world.step();
+    source(list, 1).stopSearching();
+    expect(list.joined.seeking).toBe(false);
+    expect(list.joined.stopped).toBe(true);
+    expect(list.find(TOP)).toBe('f0/0');
+    expect(list.joined.stopped).toBe(false);
+  });
+});
+
+describe('the thumb', () => {
+  it('is over the bytes of all files, and never goes back', () => {
+    const list = listOf([4, 4, 4], (files) => {
+      for (const [at, bytes] of [1_000, 1_000_000_000, 0].entries()) (files[at] as FakeFile).bytes = bytes;
+    });
+    list.find(TOP);
+    const places = list
+      .walk('f0/0', 1)
+      .flatMap((key) => [0, 0.5, 1].map((s) => list.joined.fraction(key, s)));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places[0]).toBe(0);
+    expect(places.at(-1)).toBe(1);
+    expect(list.joined.fraction('f1/2', 0)).toBeCloseTo(0.5, 5);
+    expect(list.joined.fraction('f9/0', 0)).toBe(0);
+    expect(list.find({ fraction: 0.5 })).toBe('f1/1');
+  });
+
+  it('files without a byte', () => {
+    const list = listOf([1, 1], (files) => {
+      for (const one of files) one.bytes = 0;
+    });
+    expect(list.find(TOP)).toBe('f0/0');
+    expect(list.find(END, -1)).toBe('f1/0');
+    expect(list.joined.fraction('f1/0', 0)).toBe(0.5);
+  });
+
+  it('follows a file that grows', () => {
+    const list = listOf([4, 4]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    expect(list.joined.fraction('f1/0', 0)).toBe(0.5);
+    file(list, 0).bytes = 300;
+    list.joined.changed();
+    expect(list.joined.fraction('f1/0', 0)).toBe(0.75);
+  });
+});
+
+it('a file grows: its new records stand before the next file', () => {
+  const list = listOf([2, 2]);
+  list.find(TOP);
+  list.walk('f0/0', 1);
+  list.walk('f1/1', -1);
+  file(list, 0).ids.push('2', '3');
+  source(list, 0).grown();
+  expect(list.joined.has('f1/0')).toBe(true);
+  expect(list.walk('f1/1', -1)).toEqual(['f1/1', 'f1/0', 'f0/3', 'f0/2', 'f0/1', 'f0/0']);
+});
+
+it('what is said of all files together', () => {
+  const list = listOf([2, 12]);
+  list.joined.seek(TOP, 1, () => {});
+  expect(list.joined.note).toBe(records.searching);
+  list.world.run();
+  list.walk('f0/0', 1);
+  expect(list.joined.isPartly).toBe(false);
+  source(list, 1).isPartly = true;
+  expect(list.joined.isPartly).toBe(true);
+  source(list, 0).note = data('one');
+  source(list, 1).note = data('two');
+  expect(list.joined.note).toBe('one');
+  list.joined.seek(END, -1, () => {});
+  expect(list.joined.note).toBe('two'); // that of the one that is waited for
+  list.joined.stopSeek();
+  expect(list.joined.note).toBe('one');
+  source(list, 1).seek(TOP, 1, () => {});
+  expect(list.joined.note).toBe('two');
+  source(list, 0).seek(TOP, 1, () => {});
+  expect(list.joined.note).toBe('one');
+  list.joined.seek(END, -1, () => {});
+  expect(list.joined.note).toBe('two');
+});
+
+it('the numbers never need less room than before', () => {
+  const list = listOf([1, 1]);
+  file(list, 0).ids = ['12345'];
+  list.find(TOP);
+  list.walk('f0/12345', 1);
+  expect(list.joined.digits(new Set(['f1/0']))).toBe(3);
+  expect(list.joined.digits(new Set(['f0/12345', 'f1/0']))).toBe(5);
+  expect(list.joined.digits(new Set(['f1/0']))).toBe(5);
+});
+
+describe('the place stays when the files in view change', () => {
+  /** The list with other files, from the record at the top on, as the data view will make it. */
+  function change({ files, world }: List, top: string, now: FakeFile[]): string | null | undefined {
+    const joined = new Joined(now, { changed: () => {}, draw: () => null as never });
+    for (const one of files) one.tell = () => joined.changed();
+    let found: string | null | undefined;
+    const take = (key: string | null) => {
+      found = key;
+    };
+    if (joined.placeOf(top) >= 0) joined.seek({ id: top }, 1, take);
+    else {
+      const keys = (list: FakeFile[]) => list.map(({ key }) => key);
+      joined.seekFile(placeBehind(splitKey(top).file, keys(files), keys(now)), take);
+    }
+    world.run();
+    return found;
+  }
+  const start = () => {
+    const list = listOf([2, 3, 2, 4]);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    return { list, files: list.files as [FakeFile, FakeFile, FakeFile, FakeFile] };
+  };
+
+  it('files above it are taken out, or stand in another order', () => {
+    const { list, files } = start();
+    const [a, b, c, d] = files;
+    expect(change(list, 'f2/1', [c, d])).toBe('f2/1');
+    expect(change(list, 'f2/1', [d, c, b, a])).toBe('f2/1');
+  });
+
+  it('its file is taken out', () => {
+    const { list, files } = start();
+    const [a, b, c, d] = files;
+    expect(change(list, 'f1/2', [a, c, d])).toBe('f2/0');
+    expect(change(list, 'f1/2', [a, d])).toBe('f3/0');
+    expect(change(list, 'f3/2', [a, b])).toBe('f1/2');
+  });
+});

@@ -118,6 +118,29 @@ it('a query goes with its place', () => {
   expect(viewOf([after], after)).toEqual(view);
 });
 
+it('a search goes with its place, and only the applied one', () => {
+  const tab = file(1, 'one.json');
+  look(tab, []);
+  tab.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
+  tab.place.search = ' red and more';
+  const view = viewOf([tab], tab);
+  const anchor = { id: '7', line: 1, px: 2.5 };
+  expect(view.places).toEqual([{ file: '/one.json', container: [], search: ' red', fraction: 0.25, anchor }]);
+  const after = file(9, 'one.json');
+  after.restore(view.places, 2);
+  expect(after.place).toMatchObject({ search: ' red', filter: { text: '', search: ' red' }, draft: '' });
+  expect(viewOf([after], after)).toEqual(view);
+
+  // With a filter both are there. Without a search none is told.
+  after.place.filter = { text: 'a == 1', search: ' red', highlights: [], unindexed: [] };
+  expect(viewOf([after], after).places[0]).toMatchObject({ filter: 'a == 1', search: ' red' });
+  after.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
+  expect(viewOf([after], after).places[0]).not.toHaveProperty('search');
+  // Anybody can have written the state: blanks alone are none.
+  after.restore([{ file: '/one.json', container: [], search: '  ', fraction: 0.5 }], 2);
+  expect(after.place).toMatchObject({ search: '  ', filter: null });
+});
+
 it('what is saved has the tree', () => {
   const tab = file(1, 'one.json');
   look(tab, ['0'], '70');
@@ -147,7 +170,7 @@ it('what is saved has the tree', () => {
 
   const after = file(9, 'one.json');
   after.restore(placesFor(viewOf([tab], tab), '/one.json'), 2);
-  expect(after.place).toMatchObject({ stages: place.stages, stage: 4, filter: { text: '' }, draft: '' });
+  expect(after.place).toMatchObject({ stages: place.stages, stage: null, joins: 4, filter: null, draft: '' });
   expect(after.place.query).toBe('$.length');
   expect(after.place.stages[0]).not.toHaveProperty('fraction');
   expect(viewOf([after], after)).toEqual(viewOf([tab], tab));
@@ -199,7 +222,7 @@ it('a stage that is not in the tree is not on the screen', () => {
   for (const more of [{ stage: 9 }, { stage: 9, stages }, { stage: 9, filter: 'a == 1' }]) {
     const tab = file(1, 'one.json');
     tab.restore([{ ...place, ...more }], 2);
-    expect(tab.place.stage).toBeNull();
+    expect(tab.place.joins).toBeNull();
     expect(tab.place.filter?.text).toBe('filter' in more ? 'a == 1' : undefined);
     expect(viewOf([tab], tab).places[0]).not.toHaveProperty('stage');
   }
@@ -275,7 +298,7 @@ it('stages whose filters were not told go back as they came', () => {
   tab.restore([shown, other], 2);
   // Nobody sees a stage without a filter.
   expect(tab.places.map((place) => place.stages.length)).toEqual([0, 0, 0]);
-  expect(tab.place).toMatchObject({ stage: 4, filter: { text: 'a > 1' } });
+  expect(tab.place).toMatchObject({ stage: null, joins: 4, filter: { text: 'a > 1' } });
   expect(viewOf([tab], tab).places).toEqual([shown, other]);
 });
 

@@ -186,6 +186,7 @@ describe('each dialog sends its action', () => {
   ] as const;
   it.each(cases)('%s', async (kind, action) => {
     const of = await page();
+    of.menu().focus();
     await of.open(TITLES[kind]);
     if (kind !== 'delete') of.type('path', ' user.plan ');
     if (kind === 'set') of.type('value', ' "pro" ');
@@ -195,6 +196,8 @@ describe('each dialog sends its action', () => {
     of.add().click();
     await until(() => of.dialog() === null, 'the dialog has closed');
     expect(of.adds()).toEqual([{ kind: 'bulk', view: of.session.place?.windows?.view.id, action }]);
+    // The button that has opened it can be off now: no record may match any more.
+    expect(document.activeElement).toBe($('viewport'));
     expect(of.toast()).toBe(bulkEdit.added);
   });
 });
@@ -212,6 +215,20 @@ it('the value goes out as it was typed', async () => {
     expect(of.adds()).toMatchObject([{ action: { text } }]);
     closePages();
   }
+});
+
+it('a dialog that was left takes no focus when the answer comes', async () => {
+  const of = await page();
+  await of.open(bulkEdit.deleteMatches);
+  await ready(of);
+  of.backend.reply = ({ op }) => (op === 'change.add' ? 'hold' : undefined);
+  of.add().click();
+  await settle();
+  of.dialog()?.close();
+  $('query').focus();
+  of.backend.release();
+  await until(() => of.toast() === bulkEdit.added, 'the toast');
+  expect(document.activeElement).toBe($('query'));
 });
 
 it('the toast waits for the answer', async () => {
@@ -529,6 +546,8 @@ it('it waits for the count', async () => {
   await of.open(bulkEdit.deleteMatches);
   await settle();
   expect(of.shown()).toBe('5 records affected, still counting');
+  const line = of.one('.count-line');
+  expect(['role', 'aria-busy'].map((name) => line.getAttribute(name))).toEqual(['status', 'true']);
   expect([of.add().textContent, of.add().disabled]).toEqual([editing.stillCounting, true]);
   of.count({ matched: 7, done: true });
   await ready(of);
@@ -537,6 +556,11 @@ it('it waits for the count', async () => {
     bulkEdit.add,
     null,
   ]);
+  expect(line.getAttribute('aria-busy')).toBe('false');
+  // The same words are not put there again, or a reader would say them with each letter that is typed.
+  const words = line.firstChild;
+  of.session.emit('changes');
+  expect(line.firstChild).toBe(words);
   of.count({ matched: 7, cancelled: true });
   expect(of.problem()).toBe(bulkEdit.countStopped);
   expect([of.add().disabled, of.add().textContent]).toEqual([true, bulkEdit.add]);
