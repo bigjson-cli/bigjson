@@ -249,8 +249,9 @@ it('a chain as text has no search', async () => {
 it('a bulk change names the search', async () => {
   const tab = start({ samples: [lines('{"m":"one"}', '{"m":"two"}')] });
   const within = [search('One')];
+  const sent = [search(' '), ...within];
   const { view } = await tab.ask('view.open', {
-    ...{ file: 1, container: [], spec: { mode: 'filter', text: '', within } },
+    ...{ file: 1, container: [], spec: { mode: 'filter', text: '', within: sent } },
   });
   await until(() => tab.events.some((event) => event.ev === 'view.count' && event.done), 'the count');
   const change = { kind: 'bulk', view: view.id, action: { op: 'remove', path: 'm' } } as const;

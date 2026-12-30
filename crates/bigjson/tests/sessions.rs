@@ -1915,3 +1915,213 @@ fn a_place_keeps_its_last_query() {
     assert_eq!(query("a"), Some(&json!("$.filter(. > 0)")));
     assert_eq!(query("b"), None);
 }
+
+// --------------------------------------------------- the files in view, and the search
+
+/// A view as the page of the simple view sends it: the filter of the files in view stands in
+/// the place of the shown one too, for an older bigjson.
+fn view_with(chosen: &[&str], search: &str, filter: &str) -> Value {
+    let mut shown = place_in(chosen[0], &json!([]), 0.5);
+    shown["filter"] = filter.into();
+    json!({
+        "active": chosen[0], "places": [shown], "chosen": chosen,
+        "wanted": { "search": search, "filter": filter },
+    })
+}
+
+fn save_view(tab: &mut Tab, view: &Value) {
+    tab.ask("session.save", json!({ "view": view }));
+}
+
+/// The files in view and what narrows them, as a page is told.
+fn choice(hello: &Value) -> (Value, Value) {
+    let view = view_of(hello);
+    (view["chosen"].clone(), view["wanted"].clone())
+}
+
+fn three_files() -> (Place, [String; 3]) {
+    let place = Place::new();
+    let paths = ["a.json", "b.json", "c.json"].map(|name| place.write(name, "{\"list\":[[1]]}"));
+    (place, paths)
+}
+
+const THREE: [&str; 5] = ["--session", "a", "a.json", "b.json", "c.json"];
+
+#[test]
+fn a_session_saves_the_choice() {
+    let (place, [a, b, c]) = three_files();
+    let server = place.start(&THREE);
+    let mut tab = server.tab();
+    let mut view = view_with(&[&a, &c], " Zoë ", "a == 1");
+    let mut inside = place_in(&b, &json!(["1"]), 0.25);
+    inside["search"] = "x y".into();
+    view["places"].as_array_mut().expect("a list").push(inside);
+    save_view(&mut tab, &view);
+    // Another tab gets it at once.
+    assert_eq!(view_of(&tab.ask("hello", json!({}))), &view);
+    drop(tab);
+    let place = server.stop();
+    assert_eq!(state(&place)["view"], view);
+    // And the next run.
+    let server = place.start(&SESSION);
+    assert_eq!(view_of(&server.greeted_tab().1), &view);
+    // A new session with the open files, too.
+    let mut tab = server.tab();
+    let new = json!({ "name": "b", "files": "current" });
+    let session = tab.ask("session.create", new)["session"].take();
+    assert_eq!(session["view"], view);
+}
+
+#[test]
+fn the_choice_follows_its_files() {
+    let (place, [a, b, c]) = three_files();
+    let server = place.start(&THREE);
+    let mut tab = server.tab();
+    save_view(&mut tab, &view_with(&[&b, &a, &c], "s", "a == 1"));
+    let wanted = json!({ "search": "s", "filter": "a == 1" });
+    drop(tab);
+
+    // One is found at another path.
+    let place = server.stop();
+    fs::rename(&b, place.path("moved.json")).expect("another name");
+    let server = place.start(&SESSION);
+    let (mut tab, hello) = server.greeted_tab();
+    assert_eq!(choice(&hello), (json!([b, a, c]), wanted.clone()));
+    let moved = shown_path(&server.path("moved.json"));
+    let to = json!({ "files": [b], "how": "move", "path": "moved.json" });
+    tab.ask("session.mend", to);
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(session["view"]["active"], moved);
+    assert_eq!(session["view"]["chosen"], json!([moved, a, c]));
+
+    // One is read again, after it was replaced.
+    let hello = tab.ask("hello", json!({}));
+    let id = |hello: &Value, name: &str| {
+        let files = hello["files"].as_array().expect("a list");
+        let file = files.iter().find(|file| file["name"] == name);
+        file.expect("it is open")["id"].clone()
+    };
+    fs::write(&a, "[7,8,9]").expect("it is written");
+    tab.ask("file.reload", json!({ "file": id(&hello, "a.json") }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(choice(&hello), (json!([moved, a, c]), wanted.clone()));
+
+    // One goes on in the file that `Save as` has written.
+    let file = id(&hello, "a.json");
+    tab.view(&json!({ "id": file }));
+    let set = json!({ "kind": "set", "container": [], "id": "1", "path": [], "text": "3" });
+    tab.ask("change.add", json!({ "file": file, "change": set }));
+    let new = shown_path(&server.path("new.json"));
+    tab.ask(
+        "save.as",
+        json!({ "file": file, "path": new, "overwrite": false }),
+    );
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(choice(&hello), (json!([moved, new, c]), wanted.clone()));
+
+    // One is closed.
+    tab.ask("file.close", json!({ "file": id(&hello, "c.json") }));
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(choice(&hello), (json!([moved, new]), wanted.clone()));
+    drop(tab);
+    let place = server.stop();
+    let state = state(&place);
+    assert_eq!(names_in(&state), ["new.json", "moved.json"]);
+    assert_eq!(state["view"]["chosen"], json!([moved, new]));
+    // It is still of one time, so the next run has all of it.
+    let server = place.start(&SESSION);
+    let expected = (json!([moved, new]), wanted);
+    assert_eq!(choice(&server.greeted_tab().1), expected);
+}
+
+/// A missing file is found where another one of the session is open, and both were in view.
+#[test]
+fn two_files_in_view_become_one() {
+    let (place, [a, b, c]) = three_files();
+    let server = place.start(&THREE);
+    save_view(&mut server.tab(), &view_with(&[&b, &a, &c], "", "a == 1"));
+    let place = server.stop();
+    fs::remove_file(&a).expect("it was there");
+    let server = place.start(&SESSION);
+    let mut tab = server.tab();
+    let to = json!({ "files": [a], "how": "move", "path": c });
+    tab.ask("session.mend", to);
+    let session = tab.event("session.updated")["session"].take();
+    assert_eq!(session["missing"], json!([]));
+    assert_eq!(session["view"]["chosen"], json!([b, c]));
+}
+
+/// `bigjson new.json` with a session that has three files in view.
+#[test]
+fn a_file_that_is_opened_is_alone() {
+    let (place, [a, b, c]) = three_files();
+    let new = place.write("new.json", "[1]");
+    let server = place.start(&THREE);
+    save_view(&mut server.tab(), &view_with(&[&a, &b, &c], "s", "a == 1"));
+    let place = server.stop();
+    // Without a file they are all there again.
+    let server = place.start(&SESSION);
+    assert_eq!(choice(&server.greeted_tab().1).0, json!([a, b, c]));
+    let server = server.stop().start(&["--session", "a", "new.json"]);
+    let hello = server.greeted_tab().1;
+    assert_eq!(view_of(&hello)["active"], new);
+    // What narrows the files in view stays, as with another click on the list of files.
+    let wanted = json!({ "search": "s", "filter": "a == 1" });
+    assert_eq!(choice(&hello), (json!([new]), wanted));
+    assert_eq!(open(&hello).len(), 4);
+}
+
+/// The page of the simple view knows no stages, and takes none away.
+#[test]
+fn trees_are_kept_without_being_named() {
+    let (place, [a, b, _]) = three_files();
+    let server = place.start(&THREE);
+    let (mut tab, hello) = server.greeted_tab();
+    let lists = [
+        (0, &a, json!([])),
+        (0, &a, json!(["1"])),
+        (1, &b, json!([])),
+    ];
+    let mut places = Vec::new();
+    for (at, path, list) in &lists {
+        let file = &hello["files"][*at]["id"];
+        let add = json!({ "kind": "add", "text": format!("a == {at}") });
+        tab.ask(
+            "stages.change",
+            json!({ "file": file, "container": list, "change": add }),
+        );
+        places.push(place_in(path, list, 0.5));
+    }
+    // The page of today names the stage on the screen.
+    let mut shown = places.clone();
+    for place in &mut shown {
+        place["stage"] = 1.into();
+    }
+    save(&mut tab, &a, &shown);
+    let hello = tab.ask("hello", json!({}));
+    let before = view_of(&hello)["places"].clone();
+    for (at, (index, ..)) in lists.iter().enumerate() {
+        assert_eq!(before[at]["stages"][0]["text"], format!("a == {index}"));
+        assert_eq!(before[at]["stage"], 1);
+    }
+
+    let mut view = view_with(&[&a, &b], "s", "a == 1");
+    places[0]["filter"] = "a == 1".into();
+    view["places"] = json!(places);
+    save_view(&mut tab, &view);
+    let mut expected = places;
+    for (at, place) in expected.iter_mut().enumerate() {
+        place["stages"] = before[at]["stages"].clone();
+    }
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(view_of(&hello)["places"], json!(expected));
+    drop(tab);
+    let place = server.stop();
+    assert_eq!(state(&place)["view"]["places"], json!(expected));
+    // Also in the next run, in which no page has asked for them.
+    let server = place.start(&SESSION);
+    let mut tab = server.tab();
+    save_view(&mut tab, &view);
+    let hello = tab.ask("hello", json!({}));
+    assert_eq!(view_of(&hello)["places"], json!(expected));
+}
