@@ -1011,7 +1011,9 @@ const VIEWER: Action[] = [
       await tab(page.locator('#viewport'));
       await toTheTop(page);
       await press('ArrowDown');
-      const before = Number(await current(page).locator('.num').textContent());
+      // Read before the move is drawn, it would be the line of before.
+      await expect(current(page).locator('.num')).toHaveText('2');
+      const before = 2;
       await press('ArrowDown');
       await expect(current(page).locator('.num')).toHaveText(String(before + 1));
       await press('ArrowUp');
