@@ -33,7 +33,7 @@ text = "Another session was opened during the copy. Drop the file again."
 [copy_failed]
 kind = "error"
 code = "upload"
-text = "The file could not be copied: {error:system}"
+text = "The file cannot be copied: {error:system}"
 
 [folder_left_alone]
 kind = "reason"
@@ -60,29 +60,29 @@ text = "bigjson has stopped"
 [stdin_not_stored]
 kind = "error"
 code = "write_failed"
-text = "Standard input cannot be stored: {error:system}"
+text = "The piped data cannot be copied: {error:system}"
 
 [no_space_for_stdin]
 kind = "error"
 code = "no_space"
-text = "There is not enough space to store standard input"
+text = "There is not enough space to copy the piped data"
 
 [stdin_unreadable]
 kind = "error"
 code = "read_failed"
-text = "Standard input cannot be read: {error:system}"
+text = "The piped data cannot be read: {error:system}"
 
 [stdin_read_no_further]
 kind = "error"
 code = "read_failed"
-text = "Standard input cannot be read any further: {error:system}. What came until then stays open."
+text = "The piped data cannot be read any further: {error:system}. What came until then stays open."
 
 [no_space_for_rest]
 kind = "error"
 code = "no_space"
-text = "There is not enough space for the rest of standard input. What came until then stays open."
+text = "There is not enough space for the rest of the piped data. What came until then stays open."
 
 [rest_not_stored]
 kind = "error"
 code = "write_failed"
-text = "The rest of standard input cannot be stored: {error:system}. What came until then stays open."
+text = "The rest of the piped data cannot be copied: {error:system}. What came until then stays open."

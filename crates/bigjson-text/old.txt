@@ -1,11 +1,4 @@
-copies.copy_failed
-copies.no_space_for_rest
-copies.no_space_for_stdin
-copies.rest_not_stored
 copies.stdin_name
-copies.stdin_not_stored
-copies.stdin_read_no_further
-copies.stdin_unreadable
 demo.no_copies
 demo.reads_only_as
 dropping.connection_lost
