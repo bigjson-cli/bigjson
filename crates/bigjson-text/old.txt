@@ -1,8 +1,4 @@
 copies.stdin_name
-files.folder_silent
-files.no_permission
-files.setting_not_stored
-files.stopped
 filter_bar.any_element
 filter_bar.applying
 filter_bar.broken_lines
