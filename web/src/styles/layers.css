@@ -218,6 +218,8 @@ select.text-input {
   max-height: calc(100vh - 64px);
   padding: 0;
   overflow: auto;
+  /* A name can be long and without a blank. */
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg-float);
@@ -239,6 +241,7 @@ select.text-input {
   padding: 10px 10px 6px 16px;
 }
 .dialog h2 {
+  min-width: 0;
   margin: 0;
   font-size: 14px;
   font-weight: 600;

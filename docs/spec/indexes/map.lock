@@ -80,7 +80,7 @@ files::restore::match_with_folder 2dcea27d252fd92d
 files::restore::move_places 087f91470f52a22c
 files::restore::not_cleared b81a67bb707b490c
 files::switch::Files::leave 29485bded14ddf36
-files::switch::Making::plan 4cc8fd1e995bfe76
+files::switch::Making::plan cac2428cbfafbd42
 files::track::Files::save_when_due f5257eee8b2dda7c
 files::track::Job::cancel 8730b68250350555
 files::track::Job::index_now 294174534034e2b5
@@ -116,6 +116,6 @@ session::indexes::stop a4d76bc8d592ba6f
 session::saved::no_session 0874ab826c4e9cd5
 session::storage::clear_cache 324b2b843349beaf
 session::storage::clear_unused a613a6f0d4c7b772
-sidebar#mountFiles 45b27e47c023f561
+sidebar#mountFiles 0465c030d31ea4f1
 sidebar#questionOf ea2ad34602e03005
 statusbar#mountStatusBar a07796cb51402fee
