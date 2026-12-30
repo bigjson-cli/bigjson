@@ -1,8 +1,4 @@
 copies.stdin_name
-launcher.install_again
-launcher.no_program
-launcher.report_it
-launcher.supported
 paths.bad_entry
 paths.not_a_list
 session_dialogs.copies_maybe_of_pipe
