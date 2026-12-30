@@ -3,6 +3,7 @@
 import { cut } from './completion.ts';
 import { icon } from './dom.ts';
 import { h, say } from './doors.ts';
+import type { FilterDraft } from './filterdraft.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as popupTexts from './texts/filter_popup.ts';
@@ -489,12 +490,7 @@ export function cardPlace(
 /** What the parts of the popup read of it: `PopupHost` of `filterpopup.ts`. */
 export interface Host {
   readonly session: Session;
-  readonly draft: {
-    readonly text: string;
-    readonly state: { readonly is: string };
-    add(text: string): Promise<void>;
-    setText(text: string): Promise<void>;
-  };
+  readonly draft: Pick<FilterDraft, 'state' | 'add' | 'setText'>;
 }
 
 /** `PopupPart` of `filterpopup.ts`. */

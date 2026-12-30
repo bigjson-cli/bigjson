@@ -9,7 +9,7 @@ import * as popupTexts from '../src/texts/filter_popup.ts';
 import * as suggestedTexts from '../src/texts/suggestions.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
-import { closePages, type FakeDraft, openLists } from './lists-page.ts';
+import { closePages, type FakeDraft, openLists, WRONG } from './lists-page.ts';
 
 afterEach(closePages);
 
@@ -47,7 +47,7 @@ const click = (element: Element | null | undefined, shiftKey = false) =>
   element?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey }));
 
 const wrong = (draft: FakeDraft, part: { changed(): void }) => {
-  draft.state = { is: 'wrong' };
+  draft.state = WRONG;
   part.changed();
 };
 

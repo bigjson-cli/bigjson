@@ -2,19 +2,20 @@
 // with the signatures of the plan: a session and a draft.
 import { vi } from 'vitest';
 import type { DemoOptions } from '../src/demo/server.ts';
+import type { FilterDraft } from '../src/filterdraft.ts';
 import type { Session } from '../src/session.ts';
 import type { TestBackend } from './backend.ts';
 import { closePages, openPage } from './panels-page.ts';
 
 export interface FakeDraft {
-  text: string;
-  state: { is: string };
+  state: FilterDraft['state'];
   add: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
   setText: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
 }
 
+export const WRONG: FilterDraft['state'] = { is: 'wrong', message: 'x', start: 0, end: 1, box: null };
+
 export const fakeDraft = (): FakeDraft => ({
-  text: '',
   state: { is: 'empty' },
   add: vi.fn(async () => {}),
   setText: vi.fn(async () => {}),

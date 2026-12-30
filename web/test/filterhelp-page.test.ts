@@ -5,7 +5,7 @@ import { filterHelp, SYNTAX } from '../src/filterhelp.ts';
 import * as popupTexts from '../src/texts/filter_popup.ts';
 import * as texts from '../src/texts/filter_syntax.ts';
 import { until } from './backend.ts';
-import { closePages, openLists } from './lists-page.ts';
+import { closePages, openLists, WRONG } from './lists-page.ts';
 
 afterEach(closePages);
 
@@ -295,7 +295,7 @@ describe('the card', () => {
 describe('an error stops adding', () => {
   it('says so in the help, which can be read', async () => {
     const { line, draft, card, part, q, lines } = await help();
-    draft.state = { is: 'wrong' };
+    draft.state = WRONG;
     part.changed();
     expect(lines().every((l) => l.getAttribute('aria-disabled') === 'true')).toBe(true);
     expect(q('.lists-note')?.textContent).toBe(popupTexts.mendFirst);
