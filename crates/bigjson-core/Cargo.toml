@@ -28,6 +28,10 @@ proptest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 
+[target.'cfg(target_env = "musl")'.dev-dependencies]
+# The allocator of the shipped program, for the tests that measure.
+mimalloc.workspace = true
+
 # The benchmarks are in `benches/`. Without this, `cargo bench` also runs the
 # unit tests of the library, which do not know the options of criterion.
 [lib]
