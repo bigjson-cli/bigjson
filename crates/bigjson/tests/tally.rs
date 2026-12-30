@@ -458,6 +458,45 @@ fn a_step_in_the_middle_of_a_count() {
     assert_eq!(told.ended.len(), 1);
 }
 
+/// Whatever moment a step meets, the last count is that of the newest state.
+#[test]
+fn no_step_is_missed() {
+    let lines = chunks_of_lines(3);
+    let mut page = Page::new(&[&lines]);
+    let shown = page.files[0].clone();
+    page.tab.view(&shown);
+    let all = 3 * LINES_PER_CHUNK as u64;
+    let mut rev = 0;
+    for round in 0..20 {
+        let one = page.open(&format!("n > 1 and n != {}", 1_000 + round));
+        for step in 0..=round % 4 {
+            if step == 2 {
+                page.counts(one);
+            }
+            let change = json!({
+                "kind": "set", "container": [], "id": "0", "path": [],
+                "text": format!("{{\"n\":{}}}", rev % 2 * 5),
+            });
+            page.tab.ask(
+                "change.add",
+                json!({ "file": shown["id"], "change": change }),
+            );
+            rev += 1;
+        }
+        loop {
+            let event = page.counts(one);
+            let Some(count) = event["counts"].get(0) else {
+                continue;
+            };
+            if event["done"] == true && count["rev"] == rev {
+                // The first of the steps has set 0.
+                assert_eq!(count["matched"], all - rev % 2, "round {round}");
+                break;
+            }
+        }
+    }
+}
+
 /// Nothing is wrong with a file that is read again or closed while it is counted.
 #[test]
 fn a_file_goes_in_the_middle_of_a_count() {

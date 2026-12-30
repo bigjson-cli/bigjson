@@ -549,6 +549,30 @@ mod tests {
         assert!(open(&all, "3", 100, list(3)).is_ok());
     }
 
+    /// The tally of a tab has its room beside the views: it takes none of theirs, and is not
+    /// taken for one of them.
+    #[test]
+    fn a_tally_is_no_view() {
+        let all = conditions();
+        let full = open(&all, "large", 95, list(2)).expect("the first");
+        let small: Vec<_> = (0..5)
+            .map(|n| open(&all, &format!("small {n}"), 9, list(3)))
+            .collect();
+        assert!(small.iter().all(Result::is_ok));
+        // Two small ones are always allowed in a tab, whatever its tally has.
+        let tally = open(&all, "tally", 9, List::of_tally(1));
+        let views = [1, 2].map(|n| open(&all, &format!("view {n}"), 9, list(1)));
+        assert!(tally.is_ok() && views.iter().all(Result::is_ok));
+        drop((full, small, tally, views));
+
+        // The newest one of a view is that of the view.
+        let view = open(&all, "a", 60, list(1)).expect("the first");
+        let tally = open(&all, "b", 40, List::of_tally(1)).expect("it just fits");
+        let next = open(&all, "c", 60, list(1));
+        assert!(next.is_ok(), "it replaces the view, and not the tally");
+        drop((view, tally));
+    }
+
     #[test]
     fn a_small_filter_needs_no_room_beside_large_ones() {
         let all = conditions();

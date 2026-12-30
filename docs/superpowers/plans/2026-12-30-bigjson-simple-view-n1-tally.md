@@ -30,9 +30,9 @@ messages come from `claude/v2-messages`.
 
 ## Tasks
 
-- [ ] The size: `the_bytes_of_the_matches`, `every_record_is_the_whole_file`, the property tests of the
+- [x] The size: `the_bytes_of_the_matches`, `every_record_is_the_whole_file`, the property tests of the
   pass and of its changes; the time of a bulk change and of one filter, before and after
-- [ ] Commit `feat: know the size of the matches`
-- [ ] The tally: `tests/tally.rs` with the tests of the plan but `a_schema_for_each_file`
-- [ ] Commit `feat: count many files with one request`
-- [ ] 500 files of 1,000 records in less than 1 s; each guard taken out once; all checks
+- [x] Commit `feat: know the size of the matches`
+- [x] The tally: `tests/tally.rs` with the tests of the plan but `a_schema_for_each_file`
+- [x] Commit `feat: count many files with one request`
+- [x] 500 files of 1,000 records in less than 1 s; each guard taken out once; all checks
