@@ -1,9 +1,11 @@
 app#startApp 272c18c4c1ce7af3
 backend#upload f54a62b3dd9c4daf
 banner#mountConnectionBanner fc3145d3988ff5f3
+banner#quoted f1862e8c54b95332
 banner#startCommand a4979ba31d63a5f3
 boot#boot 3115b391a42de577
 browse::access::Access::allows 420cd8347c8bd882
+browse::access::Access::keep_copies 82bfeb57c59aa43c
 browse::access::Access::new 9a9d3ba3340ddd8f
 browse::access::Access::open_copies 736c183f1cad6f01
 browse::access::Access::resolve 0bedaccd8ebc4485
@@ -35,12 +37,14 @@ files::hub::Hub::new_view 24b5c920c80e3d22
 files::hub::Hub::remove_tab 229cd43f7972d8e7
 files::hub::Hub::stop fc52a710c086fd36
 files::hub::Hub::tell_all 5b1810642242eb25
+files::hub::Hub::tell_viewers adda984c4918eeba
 files::restore::Files::let_go c061a0b3e9068f15
 files::restore::Files::open_one 69d5913c075d3640
 files::save::Files::stop_saves 58b9f2e250fc3e23
 files::save_as::Files::path_of_target 09cda31cc0673ee8
 files::save_as::Files::save_file_as c2d4c2882fff8756
 files::switch::Files::changes_at_risk 8221cf394c08de93
+files::switch::Files::leave bde18e6d738b863c
 files::switch::loss::Loss::covers fd7ac354f3ca0b48
 files::switch::loss::Loss::of_changes 7f3e0e7a1786f158
 files::watch::Files::state_on_disk 8b4c1708e197d8e4
@@ -66,6 +70,8 @@ server::http::answer 11dbdbbbaf99166e
 server::http::page a24129004122e8c9
 server::http::route f485d9b90e69e717
 server::http::socket 5f5ede1651c3e2aa
+server::http::static_file 1a9fd07af840dba3
+server::in_short 2cada5744337dc7f
 server::list_sessions e6cbaa70202fc8a5
 server::open_all 0ba1a167613a7367
 server::open_session a04bcfe8b6957ccc
@@ -87,6 +93,7 @@ server::program::serve bc04124da696d937
 server::secrets b059b0ef6691b675
 server::start_with 90cc05f4d02ded0b
 server::stop_files abc69b4224a3746c
+server::work::Work::run_in_time 05dc7e23cfffb459
 session#Session.canEdit 6ffc891893d14a6a
 session::export::answer 0b8802673467f9f2
 session::export::target d0f2f714102bfa1b

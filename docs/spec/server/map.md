@@ -48,6 +48,12 @@ cli | "Press Ctrl+C again to end bigjson without saving them" | text quitting.en
 cli | "Press Ctrl+C again to stop the save and end bigjson" | text quitting.stop_save_and_end
 cli | "Press Ctrl+C again to end bigjson without it" | text quitting.end_without_change
 cli | "Press Ctrl+C again to end bigjson and lose all of it" | text quitting.end_and_lose_all
+cli | "{file} has pending changes" | text quitting.has_changes
+cli | "{files:text} have pending changes" | text quitting.have_changes
+cli | "{file} is being saved" | text quitting.is_saved
+cli | "{files:text} are being saved" | text quitting.are_saved
+cli | "A change is being made" | text quitting.change_runs
+cli | "a change is being made" | text quitting.a_change_runs
 read_only | "bigjson was started with --read-only, so nothing can be changed" | text terminal.read_only
 outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
 bad_request | "The message cannot be read: {reason:system}" | text terminal.message_unreadable
@@ -69,13 +75,13 @@ g2 * cli | the current folder can be used |  | text terminal.no_current_folder |
 g3 * cli | the system names a home folder, when no other data folder is set |  | text terminal.no_home_folder | fn folders::Folders::find_from
 g4 * cli | the system gives threads and a way to hear signals |  | text terminal.cannot_start | fn server::program::run; server::program::serve
 g5 * cli | every --root is there, is a folder and can be read |  | text files.not_found; paths.not_a_folder; files.no_permission | fn browse::access::Access::new
-g6 * cli | a manifest, folders and a list of paths name at most 100 files, or --yes is given |  | text terminal.needs_yes | fn sources::steps
-g7 * cli | they name at most 500 files |  | text terminal.too_many_files | fn sources::steps
-g8 * cli | without a session, when files were named: one of them opens, or a folder was given |  | text terminal.no_file_opened | fn server::prepare
+g6 * cli | a manifest, folders and a list of paths name at most 500 files, also with --yes |  | text terminal.too_many_files | fn sources::steps
+g7 * cli | they name at most 100 files, or --yes is given |  | text terminal.needs_yes | fn sources::steps
+g8 * cli | without a session, when files were named: one of them opens, standard input can still open, or a folder was named without --from-dir |  | text terminal.no_file_opened | fn server::prepare
 g9 * cli | the system gives random numbers for the key and the name of the run |  | text terminal.no_random | fn server::secrets
 g10 * cli | the port of --port is free |  | text terminal.port_in_use | fn server::bind
 g11 * cli | without --port, one of the ports 4191 to 4290 is free |  | text terminal.no_free_port | fn server::bind
-g12 * cli | the address and port can be bound |  | text terminal.address_unusable | fn server::bind
+g12 * cli | the address and port can be bound; a port of --port that the system forbids is refused here |  | text terminal.address_unusable | fn server::bind
 fx: prints one link for each address (server); opens the first link in the browser (server)
 
 ### A-2 none "Show the help or the version"
@@ -194,7 +200,7 @@ g1 * outside_root | the path of the file still leads into a folder of --root | H
 
 ### A-14 none
 actor: system
-when: the WebSocket of a tab closes, or cannot be made
+when: the WebSocket of a tab closes, cannot be made, or `hello` is refused
 perm: any
 fn: client#ProtocolClient.#lost; client#ProtocolClient.#welcome
 look: the banner `Connecting again…`
@@ -242,32 +248,32 @@ fx: the server ends the requests of the tab, but a save and a save as go on; ope
 
 ## rules
 R-1 | the address is 127.0.0.1 unless --host names another one | fn server::start_with | at A-1
-R-2 | with --host and an address that is not of this computer alone (loopback), standard error says `Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted` | fn server::program::serve | at A-1
+R-2 | with --host and an address that is not of this computer alone (loopback), standard error says "Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted" | fn server::program::serve | at A-1
 R-3 | with --host 0.0.0.0 or ::, one link is printed for each address of this computer of that family, without IPv6 link-local ones, the loopback one first | fn server::addresses::reachable; server::addresses::of_open_host | at A-1
 R-4 | without --port the first free port from 4191 to 4290 is taken; a port that the system refuses with no permission is passed over | fn server::bind | at A-1
 R-5 | the files are opened before the port is bound; when the port cannot be had, they are closed again and the session is written | fn server::start_with | at A-1
-R-6 | standard output gets each link; `Press Ctrl+C to stop bigjson` follows only when it is a terminal | fn server::program::announce | at A-1
-R-7 | without --no-open the first link is opened; when that fails, standard output says `Open this link in your browser: {url}` | fn server::program::announce | at A-1
+R-6 | standard output gets each link; "Press Ctrl+C to stop bigjson" follows only when it is a terminal | fn server::program::announce | at A-1
+R-7 | without --no-open the first link is opened; when that fails, standard output says "Open this link in your browser: {url}" | fn server::program::announce | at A-1
 R-8 | an interrupt before the link is printed ends the start with code 0, without a question | fn server::program::serve | at A-1
-R-9 | exit code 0: a clean end after an interrupt, also when changes were lost or the session could not be written | fn server::program::serve; server::program::run | at A-16; A-17; A-18
+R-9 | exit code 0: a clean end after an interrupt, also when changes were lost or the session could not be written; and --help and --version | fn server::program::serve; export::command::refuse_words | at A-2; A-16; A-17; A-18
 R-10 | exit code 1: the port cannot be had, no file can be opened, a wrong --root, and the other reasons that stop a start | fn server::StartError::exit_code; server::program::fail | at A-1
 R-11 | exit code 2: --from-pipe without piped data, too many files, and words of the command line that cannot be read | fn server::StartError::exit_code; server::program::run; export::command::refuse_words | at A-1
 R-12 | the key is 16 random bytes written as 32 hex digits, new at every start | fn server::access::Token::new; server::secrets | at A-1; A-3
-R-13 | every request is checked first for one `Host` header that names this computer: `localhost`, 127.0.0.1, [::1] or an address that a link names; else status 403 and `This request does not come from the page of bigjson, so it is refused` | fn server::access::Hosts::check; server::access::Hosts::read; server::access::Hosts::is_here | at A-3; A-4
+R-13 | every request is checked first for one `Host` header that names this computer: `localhost`, 127.0.0.1, [::1] or an address that a link names; else status 403 and "This request does not come from the page of bigjson, so it is refused" | fn server::access::Hosts::check; server::access::Hosts::read; server::access::Hosts::is_here | at A-3; A-4
 R-14 | the port in `Host` can be any number, and none means 80 | fn server::access::Hosts::read | at A-3
-R-15 | a GET below `/assets/` needs no key | fn server::http::route | at A-3
-R-16 | a GET of `/` with `t` in its address: the right key gives the page and the cookie, a wrong one status 401 and `Open the link that bigjson printed in the terminal`, also with a right cookie | fn server::http::route; server::access::token_of_link | at A-3
-R-17 | every other request needs the cookie, else status 401 and `Open the link that bigjson printed in the terminal` | fn server::access::has_cookie; server::http::route | at A-3; A-4
+R-15 | a GET below `/assets/` needs no key; an unknown name there answers "There is nothing here" (404) | fn server::http::route; server::http::static_file | at A-3
+R-16 | a GET of `/` with `t` in its address: the right key gives the page and the cookie, a wrong one status 401 and "Open the link that bigjson printed in the terminal", also with a right cookie | fn server::http::route; server::access::token_of_link | at A-3
+R-17 | every other request needs the cookie, else status 401 and "Open the link that bigjson printed in the terminal" | fn server::access::has_cookie; server::http::route | at A-3; A-4
 R-18 | the cookie is named `bigjson_<port>` after the port in `Host`, and is HttpOnly and SameSite=Strict | fn server::access::Host::cookie_name; server::http::route | at A-3
-R-19 | the WebSocket and every request but a GET need one `Origin` that is `http://` and the `Host`, else status 403 and `This request does not come from the page of bigjson, so it is refused` | fn server::access::is_own_origin; server::http::route | at A-3; A-4
-R-20 | behind these checks, a wrong method of a known address answers `This is not possible here` (405), and any other address `There is nothing here` (404) | fn server::http::route | at A-3
+R-19 | the WebSocket and every request but a GET need one `Origin` that is `http://` and the `Host`, else status 403 and "This request does not come from the page of bigjson, so it is refused" | fn server::access::is_own_origin; server::http::route | at A-3; A-4
+R-20 | behind these checks, a wrong method of a known address answers "This is not possible here" (405), and any other address "There is nothing here" (404) | fn server::http::route | at A-3
 R-21 | a build without the page answers `This bigjson was built without its page. Run "npm ci" and "npm run build" in web/, then build again.` | fn server::http::page | at A-3
 R-22 | every answer forbids other sources, frames, type guessing and a referrer; the page is never stored by the browser | fn server::http::add_safety_headers; server::http::page | at A-3
 R-23 | the page takes the key out of the address bar as soon as it has loaded | fn boot#boot | at A-3
-R-24 | a request that comes while bigjson stops is answered with status 503 and `bigjson has stopped` | fn server::http::answer | at A-18
+R-24 | a request that comes while bigjson stops is answered with status 503 and "bigjson has stopped" | fn server::http::answer | at A-18
 R-25 | a page of another version than the server loads itself again, once for each version | fn client#ProtocolClient.#checkVersion | at A-4; A-14
 R-26 | each tab has its own connection, views and requests; open files, pending changes and the open session are one for all tabs | fn session::run; files::hub::Hub::add_tab; files::hub::Hub::remove_tab | at A-4
-R-27 | news go to every tab that has had its answer to `hello` | fn files::hub::Hub::listening; files::hub::Hub::tell_all | at A-4
+R-27 | news go only to tabs that have had their answer to `hello`: those about the files to all, those about one list to the tabs that show it | fn files::hub::Hub::listening; files::hub::Hub::tell_all; files::hub::Hub::tell_viewers | at A-4
 R-28 | a message, and a frame, is at most 40 MiB; a larger one breaks the connection | fn server::http::socket | at A-5
 R-29 | while 8 MiB of answers of a tab wait to be read, no further request of it is read or worked on | fn session::run; session::tab::Tab::has_room; session::tab::Tab::turn | at A-5
 R-30 | 8 requests of one kind of a tab work at the same time, the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
@@ -275,44 +281,50 @@ R-31 | `cancel` is done as soon as it is read, before the limit of 256 requests 
 R-32 | requests of one tab that are not worked off hold at most 80 MiB | fn session::requests::Reader::receive | at A-5
 R-33 | with --read-only a request that changes is refused before its other fields are read | fn session::message::read; session::message::changes_something | at A-7; A-8; A-9
 R-34 | every folder of --root counts from the folder of the start, with its links resolved | fn browse::access::Access::new | at A-1
-R-35 | with --root a path is checked after its links, and one that leaves the folders on its way is refused, also when it comes back | fn browse::access::Access::resolve; browse::access::Access::walk | at A-11; A-12; A-13
-R-36 | the folders of copies of bigjson and of the open session are allowed beside --root | fn browse::access::Access::allows; browse::access::Access::open_copies | at A-9; A-10; A-11; A-12; A-13
+R-35 | with --root a path is checked after its links, and one that leaves the folders on its way is refused, also when it comes back; a link from outside into them is allowed; a path outside gets the same message whether or not something is there | fn browse::access::Access::resolve; browse::access::Access::walk | at A-11; A-12; A-13
+R-36 | beside --root these are allowed: the folder of copies of bigjson unless it is a link, that of the open session, and those of sessions before it as long as a file in them is open | fn browse::access::Access::allows; browse::access::Access::open_copies; browse::access::Access::keep_copies | at A-9; A-10; A-11; A-12; A-13
 R-37 | the file dialog starts in the first folder of --root when the folder of the start is not allowed, and offers no parent outside | fn browse::list::Browser::first_folder; browse::list::Browser::list | at A-11
 R-38 | links that lead outside of --root are not listed, completed paths give nothing outside, and recent files outside are left out | fn browse::list::Browser::found; browse::list::Browser::complete; browse::list::Browser::recent | at A-11
 R-39 | a dropped file is searched for only in folders that reach into those of --root | fn browse::locate::Search::walk | at A-12
 R-40 | `bigjson` asks before it ends for pending changes, for saves at work and for a change on its way; not for an export, piped data or the session | fn files::switch::loss::Loss::of_changes; files::switch::Files::changes_at_risk | at A-16
 R-41 | a Ctrl+C within 500 ms of the question counts as the one that was asked about | fn server::program::Ending::hear | at A-16
-R-42 | a Ctrl+C for something that the last question did not name asks again | fn server::program::Ending::hear; files::switch::loss::Loss::covers | at A-16
+R-42 | a Ctrl+C for something that the last question did not name asks again, also for a further change of the same file; a question holds without a limit of time | fn server::program::Ending::hear; files::switch::loss::Loss::covers | at A-16
 R-43 | the question names up to 10 files and says how many more there are | fn server::program::of_files; server::program::question_about | at A-16
 R-44 | the end waits 1 second, on Windows 10, for saves and exports that were stopped; what is unfinished then is deleted | fn server::program::end; server::Running::stop_within | at A-18
 R-45 | a file that is just getting its name is waited for, at most 10 seconds | fn server::program::after_naming | at A-18
-R-46 | a session that is not written after 10 seconds is left, and the terminal says `The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing.` | fn server::stop_files | at A-18
+R-46 | a session that is not written after 10 seconds is left, and the terminal says "The disk does not answer, so bigjson ends without waiting for it. The last changes of the session may be missing."; when the session cannot be written for another reason, the terminal says that | fn server::stop_files; files::switch::Files::leave | at A-18
 R-47 | the page tries to connect again about every second, for 5 seconds; after that it never tries again, and only a reload starts anew | fn client#ProtocolClient.#lost; client#ProtocolClient.#stop | at A-14
-R-48 | a page that has stopped says `Start it again: ` with a command: the session, or the open files without piped ones, with no other option of this start; `Start it again with this session` when the session cannot be written in a command | fn banner#mountConnectionBanner; banner#startCommand | at A-14
+R-48 | a page that has stopped says "Start it again: " with a command: the open session, with `--session-dir=` when it lies in another folder, or the open files without piped ones and without those whose path cannot be written safely; the other options of this start, such as --read-only, --root and --port, are not in it; "Start it again with this session" when the session cannot be written in a command | fn banner#mountConnectionBanner; banner#startCommand; banner#quoted | at A-14
 R-49 | --verbose logs only lines of bigjson itself; of a request its method, path and status, never the part behind `?` | fn server::program::log_to_terminal; server::http::answer | at A-1
-R-50 | a fault inside is printed with its place only, never with its text | fn server::program::hide_panics | at A-1
+R-50 | a fault inside is printed as "Something went wrong inside bigjson, at {place:text}", with its place in the program only, never with its text | fn server::program::hide_panics | at A-1
 R-51 | control characters and signs that turn the direction of text are replaced in lines about problems | fn server::program::printable; server::program::complain | at A-1; A-16
-R-52 | a `bad_request` is not shown to the user; the page writes it to the console of the browser | fn client#ProtocolClient.#receive | at A-5
-R-53 | a refused upload, with a status and no reason that the page can read, is told as `bigjson refused the copy (status {status:plain})` | fn backend#upload | at A-3
-R-54 | the question goes to standard error: what would be lost, such as `{file} has pending changes`, then how to end | fn server::program::question_about; server::program::serve | at A-16
+R-52 | the page writes a `bad_request` to the console of the browser; most parts of the page do not show it to the user | fn client#ProtocolClient.#receive | at A-5
+R-53 | a refused upload, with a status and no reason that the page can read, is told as "bigjson refused the copy (status {status:plain})" | fn backend#upload
+R-54 | the question goes to standard error: what would be lost, such as "{file} has pending changes", then how to end | fn server::program::question_about; server::program::serve | at A-16
 R-55 | on Linux and macOS a closed terminal ends bigjson also when it was started with `nohup` | fn server::program::serve; server::program::Interrupts::listen | at A-17
-R-56 | with --read-only only the requests of changes, save, save as and an export with a path are refused; all other requests and dropped files are served as without it | fn session::message::changes_something; session::export::answer; server::http::route | at A-7; A-8; A-9; A-10
+R-56 | with --read-only only the requests of changes, the list of pending changes among them, save, save as and an export with a path are refused; all other requests and dropped files are served as without it | fn session::message::changes_something; session::export::answer; server::http::route | at A-7; A-8; A-9; A-10
 R-57 | `bigjson export` knows neither --read-only nor --root | fn cli::Command::try_from_words
+R-58 | a new start has a new key: old links and old cookies get status 401, so a tab of the run before says "bigjson has stopped" also when bigjson runs again on the same port; the new link has to be opened | fn server::secrets; server::access::has_cookie; client#ProtocolClient.#lost | at A-3; A-14
+R-59 | bigjson goes on when the last tab is closed; only an interrupt ends it | fn server::program::serve; files::hub::Hub::remove_tab | at A-18; A-19
+R-60 | while bigjson ends, a further Ctrl+C does nothing | fn server::program::serve; server::program::end | at A-16; A-18
+R-61 | each problem of the start is a line on standard error, before the links, and before "None of the files can be opened" one for each file | fn server::program::serve | at A-1
+R-62 | the first tab is told the first 3 problems of the start and how many more there are; files that are missing in the open session are told in the terminal and shown in the list of files | fn server::prepare; server::in_short; server::open_all | at A-1; A-4
+R-63 | when the preferences do not answer for 10 seconds, the address of the page answers status 500 and "The folder does not answer. Is its disk still connected?" | fn server::http::page; server::work::Work::run_in_time | at A-3
 
 ## effects
 E-1 | --read-only | the page offers no editing, no bulk edit and no save, and Ctrl S, Ctrl Z and Ctrl Y do nothing (file-changes) | fn session#Session.canEdit; help#mountHelp | at A-7; A-8; A-9
-E-2 | --read-only | the export dialog has no field for a path and offers only `Download` (export) | fn bulk#openExport | at A-10
+E-2 | --read-only | the export dialog has no field for a path and offers only "Download" (export) | fn bulk#openExport | at A-10
 E-3 | --root and a file of the command line or a manifest outside | it is not opened (opening) | fn sources::steps; sources::manifest; server::open_all | at A-1
-E-4 | --root and a file of a session outside | it stays missing with `Outside the folders of --root` (sessions) | fn files::restore::Files::open_one; sidebar#reasonOf
+E-4 | --root and a file of a session outside | it stays missing with "Outside the folders of --root" (sessions) | fn files::restore::Files::open_one; sidebar#reasonOf
 E-5 | --root and an open file whose path now leads outside | it counts as changed on the disk (opening) | fn files::watch::Files::state_on_disk
 E-6 | the end | pending changes are lost (file-changes) | fn files::Files::stop; files::hub::Hub::stop | at A-18
 E-7 | the end | a save that can still be stopped is stopped; one that is giving its file the name comes to its end (file-changes) | fn files::save::Files::stop_saves; server::Running::stop_within | at A-18
 E-8 | the end | exports that run are stopped, and downloads that wait are deleted (export) | fn files::hub::Hub::stop; server::Running::stop_within | at A-18
 E-9 | the end | the open session is written and let go (sessions) | fn files::restore::Files::let_go; files::Files::stop | at A-18
-E-10 | a lost connection that is not made again | pages with pending changes say `Pending changes are lost` (file-changes) | fn changes#Changes.constructor | at A-14
-E-11 | the start | with --clear-cache alone the cache is cleared and bigjson ends (storage) | fn server::program::run | at A-1
+E-10 | a lost connection that is not made again | pages with pending changes say "Pending changes are lost" (file-changes) | fn changes#Changes.constructor | at A-14
+E-11 | the start | with --clear-cache, and without files, --session and --sessions, the cache is cleared and bigjson ends, with code 1 when that fails; with one of them it goes on (storage) | fn server::program::run | at A-1
 E-12 | the start | with --sessions the sessions are listed and bigjson ends without a server (sessions) | fn server::program::run; server::list_sessions | at A-1
-E-13 | the start | the folder of sessions and the session of --session are opened before the port; either can stop the start with code 1 (sessions) | fn server::prepare; server::open_session | at A-1
+E-13 | the start | the folder of sessions is opened behind the check of --root (g5), and the session of --session behind the count of files (g7); either can stop the start with code 1 (sessions) | fn server::prepare; server::open_session | at A-1
 E-14 | `export` as the first word | no server starts (export) | fn cli::Command::try_from_words
 
 ## fields
