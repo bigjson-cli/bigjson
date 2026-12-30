@@ -324,6 +324,76 @@ describe('what is asked about a list for a filter or a query', () => {
     expect(askedAt(asked).at(-1)).toEqual([server.file(id).root.record(1).id]);
   });
 
+  it('a refusal from before the reload does not count', async () => {
+    const { server, backend, session, file, id, zoom } = await open();
+    await zoom('orders');
+    backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+    const answer = session.analyze('n', 1);
+    await settle();
+    backend.reply = () => undefined;
+    server.rewrite(id, documentOf(TURNED));
+    await session.reload(file);
+    await settle();
+    backend.push({ re: backend.requests('analyze')[0]?.id, ...failure('container_gone') });
+    expect(await answer).not.toBeNull();
+  });
+
+  it.each([
+    ['analyze', (session: Session, text: string) => session.analyze(text, text.length)],
+    ['query.analyze', (session: Session, text: string) => session.analyzeQuery(text, text.length, 'jsonl')],
+  ] as const)('an old question is not sent again behind a newer one: %s', async (op, ask) => {
+    const { server, backend, session, file, id, zoom } = await open();
+    await zoom('orders');
+    backend.keepsBack = (message) => 'tokens' in message;
+    const old = ask(session, 'n');
+    await settle();
+    server.rewrite(id, documentOf(TURNED));
+    await session.reload(file);
+    await settle();
+    const now = ask(session, 'n > 1');
+    await settle();
+    backend.letIn();
+    expect([await old, (await now) !== null]).toEqual([null, true]);
+    expect(backend.requests(op).map(({ text }) => text)).toEqual(['n', 'n > 1']);
+  });
+
+  it('a list that is gone meanwhile is not asked about again', async () => {
+    const { server, backend, session, file, id, zoom, shown } = await open();
+    const place = await zoom('limits', 'of');
+    backend.keepsBack = (message) => 'tokens' in message;
+    const answer = session.analyze('day', 3);
+    await settle();
+    server.rewrite(
+      id,
+      documentOf([
+        ['a', 1],
+        ['limits', { low: 1 }],
+      ]),
+    );
+    await session.reload(file);
+    expect((await shown()).crumbs).toEqual(['shop.json', 'limits']);
+    // It was found, and only then its last step was not there.
+    expect(place.lost).toBeNull();
+    backend.letIn();
+    expect(await answer).toBeNull();
+    expect(backend.count('analyze')).toBe(1);
+  });
+
+  it('a draft that got no answer has one when the list is found', async () => {
+    const { server, backend, session, file, id, zoom } = await open();
+    const place = await zoom('orders');
+    server.rewrite(id, documentOf(TURNED));
+    backend.reply = ({ op }) => (op === 'container.named' ? failure('read_failed') : undefined);
+    await session.reload(file);
+    await until(() => place.failed !== null, 'the fault');
+    const draft = session.draftOf(place);
+    await draft.setText('n > 2');
+    expect(draft.answer).toBeNull();
+    backend.reply = () => undefined;
+    session.tryAgain();
+    await until(() => draft.answer !== null, 'the answer');
+  });
+
   it('has no answer when the list is given up', async () => {
     const { server, backend, session, file, id, zoom } = await open();
     await zoom('orders');
@@ -339,8 +409,8 @@ describe('what is asked about a list for a filter or a query', () => {
 describe('the menu with the lists', () => {
   const items = () => [...document.querySelectorAll<HTMLElement>('.zoom-lists .item')];
   const names = () => items().map((item) => item.querySelector('.text')?.textContent);
-  const withBar = async () => {
-    const shown = await open();
+  const withBar = async (members = BEFORE) => {
+    const shown = await open(members);
     buildLayout(document.body);
     mountSearchBar(shown.session, { isOpen: false } as FilterPopup);
     shown.session.emit('place');
@@ -360,6 +430,28 @@ describe('the menu with the lists', () => {
     await until(() => !$('zoom-into').hidden, 'the lists again');
     $('zoom-into').click();
     expect(names()).toEqual(['users', 'orders', 'limits']);
+  });
+
+  it('is not there after a save until the new lists are', async () => {
+    const names = ['aa', 'bb', 'cc', 'dd'];
+    const { server, backend, session, file, id } = await withBar(names.map((name) => [name, [name]]));
+    const idOf = (at: number) => server.file(id).root.record(at).id;
+    // Then each list stands where the one before it was.
+    await session.changes.add({ kind: 'delete', container: [], id: idOf(0) });
+    backend.keepsBack = (message) => 'members' in message;
+    const view = session.place?.windows;
+    await session.changes.save(file);
+    await until(() => Boolean(session.place?.windows) && session.place?.windows !== view, 'the new file');
+    await settle();
+    expect($('zoom-into').hidden).toBe(true);
+    backend.letIn();
+    await settle();
+    $('zoom-into').click();
+    items()
+      .find((item) => item.textContent?.startsWith('bb'))
+      ?.click();
+    expect(server.file(id).root.record(0).key).toBe('bb');
+    expect(session.place?.path).toEqual([idOf(0)]);
   });
 
   it.each(['this tab', 'another tab'])('is not there until the new lists are: %s', async (who) => {

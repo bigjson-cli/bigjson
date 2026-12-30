@@ -974,7 +974,6 @@ export class Session {
       this.#choice = listChanged(this.#choice, this.listed, null);
       const isOut = wasInView && !this.#choice.files.includes(info.id);
       if (isOut) this.#choice = viewOnly(this.#choice, info.id);
-      this.#lookAtFields();
     }
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
     this.#common.heard(info.id);
