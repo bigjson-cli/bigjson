@@ -18,7 +18,7 @@ A session is a named piece of work. It remembers:
 
 It does not remember pending changes, text in a filter that you did not apply, which records were collapsed, or exports. Without a session, bigjson remembers none of that.
 
-<!-- after v12: a session also remembers the search and which files are in view -->
+<!-- after v12: a session also remembers the search and which files are in view. When one filter holds for all files in view, "the filter of each list" above is wrong -->
 
 ## Make and open a session
 
@@ -39,9 +39,9 @@ api-errors …
 …
 ```
 
-In the page, the button beside the name bigjson in the top bar opens the menu of the session. With a session open it has **Rename…**, **Duplicate…** and **Leave the session**; without one it has **Save as session…**. Below stand other sessions, **New session…**, **All sessions…** (the keys Shift S) and **Storage…**. Opening another session closes the open files; bigjson asks first when something would be lost.
+In the page, the button beside the name bigjson in the top bar opens the menu of the session. With a session open it has **Rename…**, **Duplicate…** and **Leave the session**; without one, and with an open file, it has **Save as session…**. Below stand other sessions, **New session…**, **All sessions…** (the keys Shift S) and **Storage…**. Opening another session closes the open files; bigjson asks first when something would be lost.
 
-**Save as session…** makes a session from what is open. **Leave the session** closes its files; the session stays on the disk. **Delete…**, in the menu **More** of a session in **All sessions…**, deletes the session, its indexes and copies. Your files stay as they are. The open session is deleted after you leave it.
+**Save as session…** makes a session from what is open. **Leave the session** closes its files; the session stays on the disk. **Delete…**, in the menu **More** of a session in **All sessions…**, deletes the session, its indexes and copies. Your files stay as they are, but for piped data the copy is the only one, and it is lost. To delete the open session, leave it first.
 
 A file that is in a session and is gone, or cannot be opened, stays in the list with the reason. **Find it…** points to where it is now, and **Remove from the session** removes it. A file that another program changed gets its indexes built again.
 
