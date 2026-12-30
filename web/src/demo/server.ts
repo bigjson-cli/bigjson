@@ -376,7 +376,7 @@ const REPLACED = ['analyze', 'query.analyze', 'export.preview', 'bulk.preview'] 
  */
 function laneOf(message: RequestMessage): string | null {
   if (!(REPLACED as readonly string[]).includes(message.op)) return null;
-  return message.op === 'analyze' && message.tree ? 'analyze, tree' : message.op;
+  return message.op === 'analyze' && message.tree ? 'analyze-tree' : message.op;
 }
 
 /** The server's side of one connection. */

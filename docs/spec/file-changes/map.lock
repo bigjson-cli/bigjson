@@ -16,7 +16,8 @@ export::command::is_unchanged c6c3b62d6663ff50
 files#TabFile.take 6738b0af082347a6
 files::Files::put_back bbda6c2362107606
 files::Files::read_again fbfe429bf20be2fb
-files::Files::read_for a5d98de846cd405e
+files::Files::read_for c1b4ffcbbfd880a1
+files::Files::replace 4ed2b66e1136b25c
 files::Files::start_again 1ae30a771cce2f57
 files::Files::write_own_copy bf4f915e312ff23b
 files::hub::Hub::file a0673fc13dfa952d
@@ -28,6 +29,7 @@ files::indexes::File::is_as_it_was_read a82162cc2adc0f7a
 files::pending::File::may_be_dropped 5c8490d142c070f3
 files::pending::File::may_step cbc364f691e0f7b0
 files::save::Files::has_not_changed 61f621e722b0caf3
+files::save::Files::try_to_take_saved_in 10523ebf96b5d5f3
 files::save::Files::why_not_saved f90b645bfc22a124
 files::track::Job::report 6ae7c04777b95662
 files::watch::File::disk_event ab8f43b978bb3424
@@ -68,6 +70,7 @@ session::export::Job::run 12266e6739a22051
 session::filter::tell_failure 19b03c3deda3faa5
 session::query::preview 2c8121d60000f3f3
 session::requests::Context::begin_anew efd8827932110338
+session::requests::Context::hello c9f1f076ae278d5e
 session::requests::Context::hint 0f70680b2f271169
 session::requests::Context::note_change d5f42f3d6a5cbe86
 session::requests::Context::reload fa944ad672e8909c

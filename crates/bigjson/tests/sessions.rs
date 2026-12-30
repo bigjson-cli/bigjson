@@ -2037,18 +2037,22 @@ fn the_choice_follows_its_files() {
 /// A missing file is found where another one of the session is open, and both were in view.
 #[test]
 fn two_files_in_view_become_one() {
-    let (place, [a, b, c]) = three_files();
-    let server = place.start(&THREE);
-    save_view(&mut server.tab(), &view_with(&[&b, &a, &c], "", "a == 1"));
-    let place = server.stop();
-    fs::remove_file(&a).expect("it was there");
-    let server = place.start(&SESSION);
-    let mut tab = server.tab();
-    let to = json!({ "files": [a], "how": "move", "path": c });
-    tab.ask("session.mend", to);
-    let session = tab.event("session.updated")["session"].take();
-    assert_eq!(session["missing"], json!([]));
-    assert_eq!(session["view"]["chosen"], json!([b, c]));
+    // Also when only the missing one was in view.
+    for is_in_view in [true, false] {
+        let (place, [a, b, c]) = three_files();
+        let server = place.start(&THREE);
+        let all: &[&str] = if is_in_view { &[&b, &a, &c] } else { &[&b, &a] };
+        save_view(&mut server.tab(), &view_with(all, "", "a == 1"));
+        let place = server.stop();
+        fs::remove_file(&a).expect("it was there");
+        let server = place.start(&SESSION);
+        let mut tab = server.tab();
+        let to = json!({ "files": [a], "how": "move", "path": c });
+        tab.ask("session.mend", to);
+        let session = tab.event("session.updated")["session"].take();
+        assert_eq!(session["missing"], json!([]));
+        assert_eq!(session["view"]["chosen"], json!([b, c]), "{is_in_view}");
+    }
 }
 
 /// `bigjson new.json` with a session that has three files in view.
@@ -2069,6 +2073,100 @@ fn a_file_that_is_opened_is_alone() {
     let wanted = json!({ "search": "s", "filter": "a == 1" });
     assert_eq!(choice(&hello), (json!([new]), wanted));
     assert_eq!(open(&hello).len(), 4);
+    // It ended before a page has said what it shows. The next run has the same.
+    let server = server.stop().start(&SESSION);
+    assert_eq!(view_of(&server.greeted_tab().1), view_of(&hello));
+}
+
+/// The missing file on the screen is found where another one in view is open, which had a filter
+/// of its own.
+#[test]
+fn the_filter_in_view_goes_with_the_file_on_the_screen() {
+    let (place, [a, b, c]) = three_files();
+    let server = place.start(&THREE);
+    let mut view = view_with(&[&b, &a, &c], "s", "a == 1");
+    let mut other = place_in(&c, &json!([]), 0.75);
+    other["filter"] = "z == 1".into();
+    view["places"].as_array_mut().expect("a list").push(other);
+    save_view(&mut server.tab(), &view);
+    let place = server.stop();
+    fs::remove_file(&b).expect("it was there");
+    let server = place.start(&SESSION);
+    let mut tab = server.tab();
+    let to = json!({ "files": [b], "how": "move", "path": c });
+    tab.ask("session.mend", to);
+    let session = tab.event("session.updated")["session"].take();
+    drop(tab);
+    let server = server.stop().start(&SESSION);
+    let hello = server.greeted_tab().1;
+    assert_eq!(view_of(&hello)["active"], c);
+    assert_eq!(view_of(&hello)["places"][0]["filter"], "a == 1");
+    let mut chosen: Vec<_> = each_of(&view_of(&hello)["chosen"]);
+    chosen.sort();
+    assert_eq!(chosen, [a, c]);
+    assert_eq!(view_of(&hello)["wanted"], view["wanted"]);
+    assert_eq!(view_of(&hello), &session["view"]);
+}
+
+fn each_of(texts: &Value) -> Vec<String> {
+    let texts = texts.as_array().into_iter().flatten();
+    let texts = texts.map(|text| text.as_str().expect("a text").to_owned());
+    texts.collect()
+}
+
+/// Twenty lists with stages take all the room of a file, and none of them goes for the place
+/// of the file as a whole.
+#[test]
+fn lists_with_stages_leave_the_choice() {
+    const LISTS: usize = 20;
+    let place = Place::new();
+    let lists = vec!["[1]"; LISTS].join(",");
+    let path = place.write("a.json", format!("[{lists}]"));
+    let server = place.start(&["--session", "a", "a.json"]);
+    let (mut tab, hello) = server.greeted_tab();
+    let file = &hello["files"][0]["id"];
+    let mut view = view_with(&[&path], "s", "a == 1");
+    let mut places = Vec::new();
+    for at in 0..LISTS {
+        let list = json!([(1 + 4 * at).to_string()]);
+        let add = json!({ "kind": "add", "text": "b == 1" });
+        tab.ask(
+            "stages.change",
+            json!({ "file": file, "container": list, "change": add }),
+        );
+        places.push(place_in(&path, &list, 0.5));
+    }
+    places.push(view["places"][0].take());
+    view["places"] = json!(places);
+    save_view(&mut tab, &view);
+    drop(tab);
+    let server = server.stop().start(&SESSION);
+    let hello = server.greeted_tab().1;
+    assert_eq!(
+        choice(&hello),
+        (view["chosen"].clone(), view["wanted"].clone())
+    );
+    let kept = view_of(&hello)["places"].as_array().expect("a list");
+    assert_eq!(kept.len(), LISTS + 1);
+    let has_stages = |place: &&Value| place["stages"][0]["text"] == "b == 1";
+    assert_eq!(kept.iter().filter(has_stages).count(), LISTS);
+    assert_eq!(kept[LISTS]["filter"], "a == 1");
+}
+
+/// The file on the screen is closed, and bigjson ends before a page shows another one.
+#[test]
+fn the_choice_outlives_the_file_on_the_screen() {
+    let (place, [a, b, c]) = three_files();
+    let server = place.start(&THREE);
+    let (mut tab, hello) = server.greeted_tab();
+    save_view(&mut tab, &view_with(&[&a, &b, &c], "s", "a == 1"));
+    tab.ask("file.close", json!({ "file": hello["files"][0]["id"] }));
+    drop(tab);
+    let server = server.stop().start(&SESSION);
+    let hello = server.greeted_tab().1;
+    let wanted = json!({ "search": "s", "filter": "a == 1" });
+    assert_eq!(choice(&hello), (json!([b, c]), wanted));
+    assert_eq!(view_of(&hello)["active"], b);
 }
 
 /// The page of the simple view knows no stages, and takes none away.

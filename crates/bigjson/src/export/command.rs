@@ -21,10 +21,9 @@ use std::time::{Duration, Instant, SystemTime};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::field_path;
 use bigjson_core::container::Container;
-use bigjson_core::doc::Containers;
 use bigjson_core::error::Error;
 use bigjson_core::limits::QUERY_MAX_BYTES;
-use bigjson_core::path::{self, FieldPath, FieldStep};
+use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::Profile;
 use bigjson_core::query::line_and_column;
 use bigjson_core::save::{Counted, Left, To, delete_unfinished};
@@ -44,7 +43,6 @@ use crate::folders::Folders;
 use crate::pipe::{DeletedAtEnd, Place, copy_all};
 use crate::prefs::check_query_length;
 use crate::protocol::{ContainerPath, ErrorCode, ExportFormat, FileId, FileKind, MissingValue};
-use crate::protocol::{PathStep, RecordId};
 use crate::saved_sessions::Origin;
 use crate::server::testing::Hooks;
 use crate::server::work::{Work, internal};
@@ -694,33 +692,10 @@ async fn track_at(
     if file.info().kind == FileKind::Jsonl {
         return Err(Refused::option(exporting::in_lines(file.name())));
     }
-    let (of_file, cancel) = (Arc::clone(&root), shared.cancel.clone());
-    let found = blocking(move || {
-        Containers::new()
-            .find(&*of_file, &names, &cancel)
-            .map(shown)
-    })
-    .await?;
-    let path = match found {
-        Ok(path) => path,
-        Err(Error::ContainerGone) => return Err(leads_to_nothing(files, file, &root, given).await),
-        Err(error) => return Err(error.into()),
-    };
-    let mut waiter = Waiter::new(&root);
-    loop {
-        waiter.mark();
-        let is_all_known = root.progress().done;
-        let (of_file, path, cancel) = (Arc::clone(file), path.clone(), shared.cancel.clone());
-        match blocking(move || of_file.track(&path, &cancel)).await? {
-            // The index has not come so far.
-            Err(failure) if failure.code == ErrorCode::ContainerGone && !is_all_known => {
-                waiter.wait(files).await?;
-            }
-            Err(failure) if failure.code == ErrorCode::ContainerGone => {
-                return Err(leads_to_nothing(files, file, &root, given).await);
-            }
-            track => return Ok(track?),
-        }
+    let (of_file, cancel) = (Arc::clone(file), shared.cancel.clone());
+    match blocking(move || of_file.track_by_names(&names, &cancel)).await? {
+        Err(Error::ContainerGone) => Err(leads_to_nothing(files, file, &root, given).await),
+        track => Ok(track?),
     }
 }
 
@@ -747,19 +722,6 @@ async fn leads_to_nothing(
         }
         None => Refused::option(said),
     }
-}
-
-/// As the protocol writes it.
-fn shown(path: path::ContainerPath) -> ContainerPath {
-    let path::ContainerPath::Inside { record, steps } = path else {
-        return ContainerPath(Vec::new());
-    };
-    let first = PathStep::Key(RecordId(record.to_string()).0);
-    let steps = steps.into_iter().map(|step| match step {
-        path::PathStep::Key(key) => PathStep::Key(key),
-        path::PathStep::Position(position) => PathStep::Position(position),
-    });
-    ContainerPath([first].into_iter().chain(steps).collect())
 }
 
 /// Where the export goes. `None`: to standard output.

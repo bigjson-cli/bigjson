@@ -20,7 +20,7 @@ export from standard input | `bigjson export -`, on the command line only
 --root | only paths below these folders are listed, completed, found and opened; the folders for copies are always allowed
 --session | the files of the command line are added to the session, and piped data is copied into its folder
 --read-only | changes nothing here: files are opened, dropped files copied and piped data copied as without it
---clear-cache | alone it does only this, and the program ends; at the start deletes the copies of dropped files and what a crash has left of piped data; a copy that another bigjson writes stays
+--clear-cache | alone it does only this, and the program ends; at the start deletes the copies of dropped files and what a crash has left of piped data; piped data that another bigjson writes and a copy that it has open stay
 --no-cache | changes nothing here but that no index of an opened file is kept between runs
 
 ## objects
@@ -336,7 +336,7 @@ g2 * write_failed | the copy can be made and written | copies | text copies.stdi
 g3 * no_space | the disk has room for it | copies | text copies.no_space_for_stdin | fn pipe::copy_all
 g4 * read_failed | standard input can be read | standard input | text copies.stdin_unreadable | fn pipe::copy_all
 g5 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
-w: copies=<the copy, deleted when the command ends; before it, copies of piped data that a crash has left 7 days ago or longer are deleted>
+w: copies=<the copy, deleted when the command ends; before it, copies that were last changed 7 days ago or longer are deleted: of piped data that a crash has left, and of dropped files that were open and that no bigjson has open now>
 fx: the copy is read to its end before anything is exported (export)
 
 ### A-6 none "Open files…"
@@ -384,7 +384,7 @@ api: file.open
 perm: any
 who: any tab
 screen: the dialog "Open files": `Open file` or `Open {count:plain} files`, `Enter`, or a double click; and the dialog for dropped files
-fn: openfiles#showBrowser; session#Session.openFiles; session::requests::Context::open; files::Files::add; files::Files::try_to_add
+fn: openfiles#showBrowser; session#Session.openFiles; session::requests::Context::open; files::Files::add; files::Files::try_to_add; folders::Folders::hold_copy
 read: hello [files]
 look: the list of files; the last file that opens is on the screen
 g1 * page | a file is chosen | - | text - | fn openfiles#showBrowser
@@ -400,7 +400,7 @@ g10 * no_permission | it may be read | the file | text files.no_permission | fn 
 g11 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
 g12 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 g13 * cancelled | the tab is still there; nobody sees the message | - | text files.stopped | fn files::Files::file_of
-w: settings=<the file, first in the list of recent files, unless it is a copy of a session>
+w: settings=<the file, first in the list of recent files, unless it is a copy of a session>; lock_file=<without a session, for a copy of a dropped file: made beside it, and locked until the file is closed>
 ev: files.updated
 fx: the file is added to the open session (sessions); its index and profile begin (indexes)
 
@@ -533,7 +533,7 @@ R-34 | One sure match is opened at once; one that is not sure is asked about; se
 R-35 | Without `crypto.subtle` the page sends no hashes, and the match is not sure | fn drop#hashes | at A-10
 R-36 | When every dropped file is open, the dialog closes; `Done` stops the search and the copies | fn drop#showDropped | at A-10; A-11
 R-37 | A dropped file has no size limit here; the name that is shown keeps at most 255 bytes, without folders and control characters | fn browse::upload::Browser::begin_upload; browse::upload::last_part | at A-11
-R-38 | At each start, copies that were last changed 7 days ago or longer are deleted, but not piped data that another bigjson writes; closing a dropped file or a crash leaves its copy there until then | fn folders::Folders::remove_old_copies; folders::Folders::remove_old
+R-38 | At each start, copies that were last changed 7 days ago or longer are deleted, but not piped data that another bigjson writes, nor a copy that another bigjson has open; closing a dropped file or a crash leaves its copy there until then | fn folders::Folders::remove_old_copies; folders::Folders::remove_old
 R-39 | When a session is opened, files in its folder for copies that its state does not name are deleted | fn session::saved::Current::remove_unnamed_copies | at T-11
 R-40 | A copy that bigjson stored in the cache is copied into the session that opens it | fn files::Files::copy_of_copy | at A-1; A-9
 R-41 | Many files are closed 100 at a time, and the pages are told the list once for those that close together | fn session#Session.closeAll; files::Files::tell_files_soon | at A-12
@@ -544,7 +544,7 @@ R-45 | A typed path whose folder cannot be listed, or whose file is not there, g
 R-46 | When nothing that was named can be opened, no folder for the dialog is among it and there is no session, the program ends with "None of the files can be opened", behind the reasons | fn server::prepare | at T-1; T-2; A-1; A-2; A-3; A-4
 R-47 | A folder of --root that is not there, is no folder or cannot be listed ends the program at the start with its message | fn browse::access::Access::new | at A-1; A-2; A-3; A-4; T-1; T-2
 R-48 | When the folder for copies is a link or a file, nothing in it is used or deleted: without a session no dropped file and no piped data can be copied; the terminal warns at the start | fn folders::Folders::own_copies; folders::Folders::left_alone | at T-1; T-2; A-5; A-11
-R-49 | `Copies outside of sessions` in the dialog `Storage` deletes the copies in the cache that are not open here, but not piped data that another bigjson writes | fn session::storage::Copies::look; session::storage::Copies::clear
+R-49 | `Copies outside of sessions` in the dialog `Storage` deletes the copies in the cache that are not open here, but not piped data that another bigjson writes, nor a copy that another bigjson has open | fn session::storage::Copies::look; session::storage::Copies::clear
 R-50 | When reading ends early, the page and the terminal say "The piped data cannot be read any further: {error:system}. What came until then stays open.", "There is not enough space for the rest of the piped data. What came until then stays open." or "The rest of the piped data cannot be copied: {error:system}. What came until then stays open."; the reading is not tried again | fn pipe::not_read; pipe::not_written; pipe::Copying::tell | at T-4; T-5; T-6; T-12
 R-51 | Without --from-pipe standard input is not read, and nothing says so: no copy of it is made, and when nothing else is named the page starts without a file | fn cli::Sources::input; sources::steps; server::program::run | at T-1; T-2; A-1
 R-52 | A folder that is dragged onto the page is taken for one file with the name of the folder: the page does not look into it, only files are searched for, and its row says "This file cannot be found. Browsers do not reveal where a dropped file lives." | fn drop#mountDrop; drop#showDropped; browse::locate::Search::check | at A-10
@@ -556,7 +556,7 @@ R-55 | When the parts of the path are wider than their place, the dialog shows t
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9
 E-2 | a file is closed | it leaves the session, and its copy and indexes are deleted when the state is on the disk, on sessions and indexes | fn files::restore::Files::forget; session::saved::Current::take_out | at T-7; A-12
 E-3 | a file is closed or read again | its views and exports end in all tabs, on export | fn files::hub::Hub::remove_file | at T-7; A-12; A-13; A-14
-E-4 | bigjson starts | old copies are deleted, and with --clear-cache all copies but the piped data that another bigjson writes | fn server::prepare; folders::Folders::clear_cache
+E-4 | bigjson starts | old copies are deleted, and with --clear-cache all copies but the piped data that another bigjson writes and the copies that it has open | fn server::prepare; folders::Folders::clear_cache
 
 ## fields
 OpenFile.id | number | the file in this run
