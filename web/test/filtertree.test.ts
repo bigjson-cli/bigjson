@@ -2,12 +2,11 @@
 // The tree of the filter popup, on the draft and the demo server. The popup around it is a
 // stand-in: it opens nothing, and notes what the tree asks of it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formOf } from '../src/demo/form.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { FilterDraft } from '../src/filterdraft.ts';
 import { type FilterTree, filterTree } from '../src/filtertree.ts';
 import * as texts from '../src/texts/filter_popup.ts';
-import { connect, settle } from './connect.ts';
+import { connect } from './connect.ts';
 import { button, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
@@ -25,6 +24,15 @@ and (
   or path startswith "/v1/orders"
 )`;
 
+/** Requests without an answer yet. */
+let running = 0;
+/** Waits until everything has been answered, and an answer has asked for nothing more. */
+async function settle(): Promise<void> {
+  for (let calm = 0; calm < 3; calm = running > 0 ? 0 : calm + 1) {
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
 const open: FilterTree[] = [];
 afterEach(() => {
   for (const tree of open.splice(0)) tree.close();
@@ -35,21 +43,22 @@ afterEach(() => {
 async function popup(text = '', options: { field?: string; records?: readonly string[] } = {}) {
   const { records = RECORDS, ...given } = options;
   const server = new DemoServer({ samples: [fileOf(records)] });
-  // The program answers for the draft and for a list side by side, the demo in two tabs.
-  const [tab, lists] = [connect(server), connect(server)];
-  const [first] = (await tab.ask('hello', {})).files;
+  const { ask: send } = connect(server);
+  const ask: typeof send = (op, fields) => {
+    running += 1;
+    return send(op, fields).finally(() => {
+      running -= 1;
+    });
+  };
+  const [first] = (await ask('hello', {})).files;
   if (!first) throw new Error('No file is open.');
   const container = { file: first.id, container: [] };
-  const profile = await tab.ask('profile.get', container);
+  const profile = await ask('profile.get', container);
   let part: FilterTree | null = null;
   /** Lets a test hold back the answers. */
   const gate = { hold: null as Promise<void> | null };
   const draft = new FilterDraft({
-    analyze: async (text, cursor) => {
-      const answer = await tab.ask('analyze', { ...container, text, cursor }).catch(() => null);
-      const tree = formOf(text);
-      return answer && { ...answer, ...(tree && { tree }) };
-    },
+    analyze: (text, cursor) => ask('analyze', { ...container, text, cursor, tree: true }).catch(() => null),
     changed: () => part?.changed(),
   });
   const apply = vi.fn(async () => {});
@@ -59,7 +68,7 @@ async function popup(text = '', options: { field?: string; records?: readonly st
   const complete = async (asked: string, cursor: number) => {
     newest += 1;
     const own = newest;
-    const answer = await lists.ask('analyze', { ...container, text: asked, cursor }).catch(() => null);
+    const answer = await ask('analyze', { ...container, text: asked, cursor }).catch(() => null);
     await gate.hold;
     return own === newest ? answer : null;
   };
