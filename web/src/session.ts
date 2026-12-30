@@ -3,7 +3,7 @@
 import { type ChangeHost, Changes } from './changes.ts';
 import { type Chosen, type Listed, listChanged, NONE, viewOnly } from './chosen.ts';
 import { type Client, RequestError } from './client.ts';
-import { CommonFields } from './commonfields.ts';
+import { CommonFields, isSameProfile } from './commonfields.ts';
 import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import {
@@ -105,8 +105,10 @@ export type Topic =
 
 /** The fields of what is in view, for the lists of fields and the suggested filters. */
 export interface FieldsInView {
-  /** `null`: not known yet. */
+  /** `null`: not known yet, or `refused`. */
   readonly profile: ProfileGetAnswer | null;
+  /** Why there are no fields of several files. */
+  readonly refused: Text | null;
   /** How many files they are of. */
   readonly files: number;
   /** The records of these files, as far as they are known. */
@@ -253,6 +255,8 @@ export class Session {
   readonly tallies: Tallies;
   readonly look = { wrap: false, colours: true };
   #files: TabFile[] = [];
+  /** The same by their ids. Asked for each file in view. */
+  #byId: ReadonlyMap<FileId, TabFile> = new Map();
   /** What narrows the records of the files in view. */
   readonly #scope = new Scope();
   /** The view that was on its way with another search or filter when its file was closed. */
@@ -517,11 +521,12 @@ export class Session {
     const several = this.#common.isWanted ? this.#common.shown : undefined;
     if (several === undefined) {
       const place = this.#place;
-      return { profile: place?.profile ?? null, files: 1, total: place?.found ?? 0 };
+      return { profile: place?.profile ?? null, refused: null, files: 1, total: place?.found ?? 0 };
     }
     const files = several?.files ?? this.inView.map(({ info }) => info.id);
     const total = files.reduce((sum, id) => sum + (this.#fileOf(id)?.found ?? 0), 0);
-    return { profile: several?.profile ?? null, files: files.length, total };
+    const { refused } = this.#common;
+    return { profile: several?.profile ?? null, refused, files: files.length, total };
   }
   /** The open files, for a click on the list of files. */
   get listed(): readonly Listed[] {
@@ -960,6 +965,8 @@ export class Session {
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
+    // This tab asks for the new profile itself, so no `profile.ready` comes for it.
+    this.#common.heard(info.id);
     this.#forgetLate(file);
     this.#forgetChange(file);
     this.emit('files');
@@ -986,7 +993,7 @@ export class Session {
   }
 
   #fileOf(id: FileId | null): TabFile | null {
-    return this.#files.find(({ info }) => info.id === id) ?? null;
+    return (id !== null && this.#byId.get(id)) || null;
   }
 
   /** Takes over the list of the server. */
@@ -1021,6 +1028,7 @@ export class Session {
         }
         return known;
       });
+      this.#byId = new Map(this.#files.map((file) => [file.info.id, file]));
       for (const file of before) {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
@@ -2686,7 +2694,13 @@ export class Session {
       const fields = { file: place.file.info.id, container: place.path };
       const profile = await this.client.request('profile.get', fields);
       if (place.profileRequest !== request) return;
+      const before = place.profile;
       place.profile = profile;
+      // The program tells a tab nothing of what it has answered. Another tab can have had the file
+      // read again: then this answer is the only news.
+      const isOther = before !== null && !isSameProfile(before, profile);
+      const isNews = isOther || this.#common.refused !== null;
+      if (isNews && place.path.length === 0) this.#common.heard(place.file.info.id);
       if (place === this.#place) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.
