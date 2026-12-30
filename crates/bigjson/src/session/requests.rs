@@ -803,6 +803,13 @@ mod tests {
             }
         }
 
+        /// The path of a file here as a session has it: on a Mac the temporary folder is behind
+        /// a link.
+        fn real(&self, name: &str) -> PathBuf {
+            let folder = std::fs::canonicalize(self.folder.path());
+            folder.expect("it is there").join(name)
+        }
+
         fn page(&self) -> Page<'_> {
             let app = app(self.running.as_ref().expect("it runs"));
             let tab = app.files.hub().add_tab().expect("it runs");
@@ -925,7 +932,7 @@ mod tests {
     #[test]
     fn a_tab_that_comes_during_a_reload_gets_the_new_places() {
         let place = Place::new(&["--session", "s"]);
-        let path = place.folder.path().join("a.json");
+        let path = place.real("a.json");
         let (old, new) = (r#"{"orders":[1]}"#, r#"{"before":0,"orders":[1]}"#);
         std::fs::write(&path, old).expect("it is written");
         let mut page = place.page();
@@ -1029,7 +1036,7 @@ mod tests {
     #[test]
     fn a_reload_right_after_another_one_loses_no_place() {
         let place = Place::new(&["--session", "s"]);
-        let path = place.folder.path().join("a.json");
+        let path = place.real("a.json");
         let texts = [
             r#"{"orders":[1]}"#,
             r#"{"b":0,"orders":[1]}"#,

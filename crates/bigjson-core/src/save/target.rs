@@ -777,7 +777,12 @@ impl Own {
     /// Lets go of the file. From now on no path leads to it.
     fn close(&self) {
         #[cfg(unix)]
-        lock(&self.file).take();
+        if let Some(file) = lock(&self.file).take() {
+            // A program that this process starts right now has a copy of the open file until
+            // its own code begins, and closing leaves the lock to that copy. Whoever reads the
+            // finished file asks for a lock only once.
+            let _ = file.unlock();
+        }
     }
 
     /// Does something with the open file.
@@ -1152,6 +1157,23 @@ mod tests {
         };
         clear(&folder.path().join("a"), system);
         assert!(!left.exists());
+    }
+
+    /// A child that starts has a copy of each open file of this process for an instant.
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_file_has_no_lock_while_a_copy_is_open() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join(".a.bigjson-0123456789abcdef.tmp");
+        let writer = File::create(&path).expect("a file");
+        writer.try_lock().expect("nobody has it");
+        let copy = writer.try_clone().expect("a copy");
+        let own = Own::holding(writer);
+        let reader = File::open(&path).expect("it is there");
+        assert!(reader.try_lock_shared().is_err(), "it is still written");
+        own.close();
+        assert!(reader.try_lock_shared().is_ok());
+        drop(copy);
     }
 
     /// The files of the system can lie elsewhere, too. There, only one that has lost its
