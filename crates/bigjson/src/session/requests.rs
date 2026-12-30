@@ -238,20 +238,6 @@ impl Context {
         drop(lock(&self.turn).take());
     }
 
-    /// Until a handler is written: `internal`, or what a test does in its place.
-    pub async fn stub(&self, op: &'static str) -> Result<(), Failure> {
-        let Some(stub) = self.app.hooks.stub.clone() else {
-            return Err(Failure::not_yet());
-        };
-        let (cancel, turn) = (self.call.cancel.clone(), Arc::clone(&self.turn));
-        apart(move || stub(op, &cancel, &|| drop(lock(&turn).take()))).await;
-        if self.call.cancel.is_cancelled() {
-            return Err(bigjson_core::error::Error::Cancelled.into());
-        }
-        self.answer(&Empty {});
-        Ok(())
-    }
-
     /// Answers the request, or gives the reason why it cannot be answered.
     /// `charge` is given back when the message is no longer needed.
     async fn work(
