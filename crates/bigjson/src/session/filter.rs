@@ -427,8 +427,9 @@ impl Held<Arc<Filtered>> {
         from: RowPlace,
         direction: Direction,
         inclusive: bool,
+        cancel: &Cancel,
     ) -> Result<Held<Rows>, Error> {
-        let search = RowSearch::new(&self.pass, from, direction, inclusive)?;
+        let search = RowSearch::new(&self.pass, from, direction, inclusive, cancel)?;
         Ok(Held {
             pass: Rows {
                 search,
@@ -1439,7 +1440,9 @@ mod tests {
         let filter = view.filter.as_ref().expect("a filter");
         let (held, _) = filter.now().expect("it is open");
         let start = RowPlace::File(bigjson_core::container::Place::Offset(0));
-        let mut rows = held.rows(start, Direction::Forward, true).expect("rows");
+        let mut rows = held
+            .rows(start, Direction::Forward, true, &Cancel::new())
+            .expect("rows");
         let mut all = Vec::new();
         let until = Instant::now() + PATIENCE;
         loop {
@@ -1591,7 +1594,9 @@ mod tests {
             let mut news = filter.news();
             let (held, _) = filter.now().expect("it is open");
             let start = RowPlace::File(bigjson_core::container::Place::Offset(0));
-            let mut rows = held.rows(start, Direction::Forward, true).expect("rows");
+            let mut rows = held
+                .rows(start, Direction::Forward, true, &Cancel::new())
+                .expect("rows");
             let mut next = || rows.pass.search.next(100, &Cancel::new()).expect("rows");
             assert!(next().rows.is_empty(), "the gate is shut");
             first_line(&place, "7");

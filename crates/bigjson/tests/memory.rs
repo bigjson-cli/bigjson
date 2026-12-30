@@ -11,6 +11,12 @@ use bigjson::server::testing::guessed_filter_bytes;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Condition, Content, STACK_BYTES, Subject, compile};
 
+/// The allocator of the shipped program, which holds the filters there: the one of musl
+/// takes less for many small values, and the guess would be compared with that.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Set in the processes that the test starts: which condition to measure.
 const PATTERN: &str = "BIGJSON_TEST_PATTERN";
 const COPIES: usize = 4;

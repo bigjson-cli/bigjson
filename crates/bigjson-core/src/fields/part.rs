@@ -5,7 +5,7 @@
 //! [`IndexFolder::while_current`]: the functions that say so are called inside of it,
 //! and call nothing that changes the folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ use crate::error::Error;
 use crate::limits::{FIELD_INDEX_MAX_SHARE, FIELD_INDEX_MIN_CHUNKS};
 use crate::path::ContainerPath;
 use crate::saved::{
-    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, random, write_new,
+    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, patiently, random, write_new,
 };
 
 /// What the names of the files end with.
@@ -142,7 +142,8 @@ impl Place {
         let mut temporary = path.to_owned().into_os_string();
         temporary.push(format!(".{:016x}{TEMPORARY_END}", random()));
         let temporary = PathBuf::from(temporary);
-        let written = write_new(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+        let written =
+            write_new(&temporary, bytes).and_then(|()| patiently(|| fs::rename(&temporary, path)));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }
@@ -293,6 +294,8 @@ struct State {
     data: Option<Arc<Data>>,
     /// Those that are of use, by their chunks.
     pieces: HashMap<u64, Piece>,
+    /// The chunks whose pieces were lost since this was opened, and not written again.
+    lost: HashSet<u64>,
     /// All of them together, and the chunks that they are about.
     piece_bytes: u64,
     covered: u64,
@@ -316,6 +319,7 @@ struct State {
 impl State {
     fn put(&mut self, piece: Piece) {
         self.take_out(piece.chunk);
+        self.lost.remove(&piece.chunk);
         self.piece_bytes += piece.bytes();
         self.covered += piece.span.len();
         self.pieces.insert(piece.chunk, piece);
@@ -326,6 +330,15 @@ impl State {
             self.piece_bytes -= old.bytes();
             self.covered -= old.span.len();
         }
+    }
+
+    /// Takes out a piece that cannot be used, and notes the loss.
+    fn lose(&mut self, chunk: u64) {
+        if self.pieces.contains_key(&chunk) {
+            self.lost.insert(chunk);
+        }
+        self.take_out(chunk);
+        self.is_listed = false;
     }
 
     fn on_disk(&self) -> u64 {
@@ -349,6 +362,7 @@ impl Part {
             state: Mutex::new(State {
                 data: None,
                 pieces: HashMap::new(),
+                lost: HashSet::new(),
                 piece_bytes: 0,
                 covered: 0,
                 end: 0,
@@ -405,6 +419,7 @@ impl Part {
         let mut state = State {
             data: None,
             pieces: HashMap::with_capacity(list.pieces.len()),
+            lost: HashSet::new(),
             piece_bytes: 0,
             covered: 0,
             end: list.size,
@@ -472,6 +487,7 @@ impl Part {
                 head_bytes,
             })),
             pieces: HashMap::new(),
+            lost: std::mem::take(&mut state.lost),
             piece_bytes: 0,
             covered: 0,
             end: head_bytes,
@@ -555,16 +571,24 @@ impl Part {
             .as_ref()
             .is_some_and(|now| Arc::ptr_eq(now, data));
         if is_same && state.pieces.get(&piece.chunk) == Some(piece) {
-            state.take_out(piece.chunk);
-            state.is_listed = false;
+            state.lose(piece.chunk);
         }
     }
 
     /// The same for the piece about a chunk, whichever it is.
     pub(super) fn drop_chunk(&self, chunk: u64) {
-        let mut state = lock(&self.state);
-        state.take_out(chunk);
-        state.is_listed = false;
+        lock(&self.state).lose(chunk);
+    }
+
+    /// The chunks that were lost and are not written again yet.
+    pub(super) fn lost(&self) -> HashSet<u64> {
+        lock(&self.state).lost.clone()
+    }
+
+    /// Somebody else has deleted the data file. Whoever has it open can still read it, but
+    /// what is written has to go into a new one, and that has no pieces.
+    fn is_gone_from_disk(&self, place: &Place) -> bool {
+        !self.is_deleted() && !place.is_there(&self.stem, DATA_END)
     }
 
     /// Adds a piece behind the others. Nothing happens when the index was deleted.
@@ -575,6 +599,10 @@ impl Part {
         let failed = |reason| not_written(&path, reason);
         if self.is_worthless(place, stamp) {
             self.renew(place)?;
+        } else if self.is_gone_from_disk(place) {
+            let gone: Vec<u64> = lock(&self.state).pieces.keys().copied().collect();
+            self.renew(place)?;
+            lock(&self.state).lost.extend(gone);
         }
         if lock(&self.state).has_bad_list {
             self.drop_list(place)?;
@@ -717,7 +745,7 @@ impl Part {
         let mut state = lock(&self.state);
         place.room.free(state.on_disk());
         state.data = None;
-        state.pieces = HashMap::new();
+        (state.pieces, state.lost) = (HashMap::new(), HashSet::new());
         (state.piece_bytes, state.covered) = (0, 0);
         (state.end, state.length, state.list_bytes) = (0, 0, 0);
     }

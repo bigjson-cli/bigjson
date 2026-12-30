@@ -211,10 +211,11 @@ impl Taken {
         matches!(plan, Plan::AsTheyAre(_)) && self.matches.is_none() && !self.is_all_known()
     }
 
-    /// Whether every record can be asked for. Lines are found without an index.
+    /// Whether every record can be asked for. Lines are found without an index. A document
+    /// without a value begins at its end, and only its index says that nothing is there.
     fn is_all_known(&self) -> bool {
-        let progress = self.track.progress();
-        progress.done || progress.reach >= self.track.bytes().size()
+        let (progress, size) = (self.track.progress(), self.track.bytes().size());
+        progress.done || (progress.reach >= size && self.track.extent().span.start < size)
     }
 
     /// Writes the export. Blocks, on a thread with the stack of conditions. The index of the
@@ -282,13 +283,15 @@ impl Taken {
                         known: Some(&matches.held.pass),
                     },
                 };
+                let wished = self.files.hooks().export_threads;
+                let threads = wished.or_else(|| NonZeroUsize::new(threads()));
                 let work = Ordered {
                     container: &container,
                     laid: &self.moment.laid,
                     choice,
                     maker: &**maker,
                     frame,
-                    threads: NonZeroUsize::new(threads()).unwrap_or(NonZeroUsize::MIN),
+                    threads: threads.unwrap_or(NonZeroUsize::MIN),
                     progress,
                     before_finish,
                 };
@@ -540,17 +543,17 @@ impl Taken {
     }
 
     /// Looks for the matches from the first one on. `None` when every record is taken. On a
-    /// thread with the stack of conditions: it can test the new records.
+    /// thread with the stack of conditions: it can test the new records, until `cancel` is set.
     ///
     /// # Errors
     ///
     /// Those of [`RowSearch::new`].
-    pub fn search(&self) -> Result<Option<RowSearch>, Error> {
+    pub fn search(&self, cancel: &Cancel) -> Result<Option<RowSearch>, Error> {
         let Some(matches) = &self.matches else {
             return Ok(None);
         };
         let from = RowPlace::File(Place::Offset(0));
-        RowSearch::new(&matches.held.pass, from, Direction::Forward, true).map(Some)
+        RowSearch::new(&matches.held.pass, from, Direction::Forward, true, cancel).map(Some)
     }
 
     /// The changes of its moment.

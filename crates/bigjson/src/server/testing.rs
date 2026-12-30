@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, PipeReader};
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -142,6 +143,8 @@ pub struct Hooks {
     pub late_gate: Option<Gate>,
     /// So long the end of a file waits for that look. The program has its own limit.
     pub late_wait: Option<Duration>,
+    /// So many threads make the outputs of an export, whatever the machine has.
+    pub export_threads: Option<NonZeroUsize>,
 }
 
 /// How long changes on disk are collected before a file is looked at.
