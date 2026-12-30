@@ -53,6 +53,13 @@ interface Opened {
 
 const toasts = () => [...document.querySelectorAll('.toast')].map((one) => one.textContent);
 
+/** A toast stands for 3.5 seconds. */
+function shortenToasts(): void {
+  const later = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, time?: number) =>
+    later(run, time === 3_500 ? 30 : time)) as typeof setTimeout);
+}
+
 /** Takes away the toasts, those that wait among them, and leaves the popup open. */
 async function goneToasts(): Promise<string[]> {
   const said: string[] = [];
@@ -586,10 +593,7 @@ it('a reason that the popup does not show any more is told elsewhere', async () 
 });
 
 it('no other notice is lost while a filter is being applied', async () => {
-  // A toast stands for 3.5 seconds.
-  const later = globalThis.setTimeout;
-  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, time?: number) =>
-    later(run, time === 3_500 ? 30 : time)) as typeof setTimeout);
+  shortenToasts();
   const opened = await page();
   const { backend, session, popup } = opened;
   await openCode(opened);
@@ -619,6 +623,45 @@ it('no other notice is lost while a filter is being applied', async () => {
   backend.release();
   await until(() => !popup.isOpen, 'the popup to close');
   expect(await goneToasts()).toEqual(['Four']);
+});
+
+it.each([
+  ['the popup was closed meanwhile', true],
+  ['the refusal names a place in the text', false],
+])('a notice is told, too, when %s', async (_, isClosed) => {
+  if (isClosed) shortenToasts();
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  // The answer comes when the notice is there.
+  let answer = () => {};
+  const isTold = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  const set = session.setFilter.bind(session);
+  vi.spyOn(session, 'setFilter').mockImplementation(async (text) => {
+    await isTold;
+    return set(text);
+  });
+  const span = isClosed ? {} : { span: { start: 4, end: 5 } };
+  backend.reply = ({ op, id }) =>
+    op === 'view.open'
+      ? { ev: 'error', re: id, code: isClosed ? 'busy' : 'filter', message: 'Refused', ...span }
+      : undefined;
+  key('Enter', { ctrlKey: true });
+  await until(() => vi.mocked(session.setFilter).mock.calls.length === 1, 'the filter on its way');
+  session.tell(data('Another'));
+  expect(toasts()).toEqual([]);
+  if (isClosed) key('Escape');
+  expect(popup.isOpen).toBe(!isClosed);
+  answer();
+  if (!isClosed) await says(filterBar.atLineColumn(5, 1, 'Refused'));
+  // Without a popup the refusal is a toast as well, and comes first.
+  if (isClosed) await until(() => toasts()[0] === 'Refused', 'the refusal');
+  if (isClosed) await until(() => toasts()[0] === 'Another', 'the other notice');
+  expect(toasts()).toEqual(['Another']);
 });
 
 it('Tab stays in the popup', async () => {
