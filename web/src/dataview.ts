@@ -456,13 +456,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
-  /** Other files have matches. */
+  /** Other files have matches. It is in the message only then. */
   const elsewhere = h('button.btn', {
-    ...{ type: 'button', hidden: true },
+    type: 'button',
     onclick: () =>
       session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null }),
   });
-  const message = h('div.nothing', { role: 'status', hidden: true }, said, elsewhere, remedy);
+  const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
 
   /** The container has records, but none of them matches. That it has none at all, `banner.ts` says. */
   const hasNoMatch = () =>
@@ -556,15 +556,14 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     } else if (place && place === session.place && hasNoMatch()) {
       const { inView } = session;
       const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
-      tellInstead(text, viewBar.showAll, () => {
-        void session.setSearch('', { isNow: true });
-        void session.setFilter('');
-      });
       // Those of a list inside of a file are not in the count of the files.
       const all = place.path.length === 0 ? session.tallies.all : null;
-      const matched = all && all.is !== 'failed' ? all.matched : 0;
-      elsewhere.hidden = matched === 0 || inView.length === session.files.length;
-      say(elsewhere, elsewhere.hidden ? '' : viewBar.lookInAll(matched));
+      const hasOthers = all !== null && all.is !== 'failed' && inView.length < session.files.length;
+      const showAll = () => {
+        void session.setSearch('', { isNow: true });
+        void session.setFilter('');
+      };
+      tellInstead(text, viewBar.showAll, showAll, hasOthers ? all.matched : 0);
     } else {
       hideMessage();
     }
@@ -577,11 +576,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (hadFocus) host.focus();
   }
 
-  function tellInstead(text: Text | '', action: Text | (Text | Node)[], run: () => void): void {
+  /** @param others  so many matches are in files that are not in view */
+  function tellInstead(text: Text | '', action: Text, run: () => void, others = 0): void {
     say(said, text);
-    remedy.replaceChildren(...[action].flat());
+    if (others === 0) elsewhere.remove();
+    else {
+      say(elsewhere, viewBar.lookInAll(others));
+      if (elsewhere.nextElementSibling !== remedy) remedy.before(elsewhere);
+    }
+    say(remedy, action);
     remedy.onclick = run;
-    elsewhere.hidden = true;
     message.hidden = false;
     if (!message.isConnected) host.append(message);
   }
