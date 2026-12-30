@@ -33,7 +33,9 @@
 - The row stays while it is asked again, once for each move. When the rest was read, it goes, but not while it is the first one on the screen: then the rest follows it.
 - **A file whose first window fails has one row too**, `unread`, from whichever side one comes, and a jump into it ends there. Each way is tried once for each move. Its records take the place of the row when it can be read, and a file with nothing in it takes the row away. Only when the view has gone (`not_open`, a lost connection) there is no row: another view will come.
 - **The row stands for the side from which one has met it**, until it leaves the screen. From above the first records take its place, from below the last ones, and then what stands below keeps its place: `JoinedHost.changed(hold)` names that row, and `Scroller.changed(hold)` holds it. So the end stays the end.
-- **Beyond the row nobody goes before the answer** of the try that a move has begun, or a whole file goes by unseen after one passing failure. On a disk that fails for good the rows behind it wait for that answer with each move.
+- **What stands behind a row stays drawn while it is asked again, and only the place waits**, for the row of a file and for those of gaps alike: `Source.waits(id, dir)`. The scroller asks it where the place leaves a row (`#walk`, the arrow keys), and on the way up for each row on the screen, as the place is above them already. Otherwise a whole file, or the rest of one, goes by unseen after one passing failure.
+- **When the answer brings records**, a way down ends at the first of them, and on the way up what has come above the held row counts as walked.
+- **A gap has a side too.** Met from outside, the other end of the file takes the place of its row.
 - **A move asks again for all that has failed**, also where the rows are here: they can be old, when what was to renew them has failed.
 - Whoever comes from below to a file whose end cannot be read sees that row, and from above the records that can be read. Once these are there, they are seen from below too.
 

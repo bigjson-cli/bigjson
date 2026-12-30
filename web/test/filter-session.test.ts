@@ -237,6 +237,58 @@ describe('a count', () => {
   });
 });
 
+describe('the same filter again, after the file has changed on the disk', () => {
+  const TEXT = 'n < 5';
+  async function applied() {
+    const shown = await show();
+    const { session, backend, counted } = shown;
+    await session.setFilter(TEXT);
+    await counted();
+    const again = async () => {
+      const before = shown.filters().length;
+      expect(await session.setFilter(TEXT)).toBe(true);
+      await counted();
+      return shown.filters().slice(before);
+    };
+    const { id } = shown.file(0).info;
+    const tell = (what: string) => backend.push({ ev: 'file.changed', file: id, what, canSaveAs: true });
+    expect(await again()).toEqual([]);
+    return { ...shown, again, tell };
+  }
+
+  for (const what of ['changed', 'gone']) {
+    it(`asks the server anew, once for each time: ${what}`, async () => {
+      const { again, tell } = await applied();
+      tell(what);
+      expect(await again()).toEqual([TEXT]);
+      expect(await again()).toEqual([]);
+      tell(what);
+      expect(await again()).toEqual([TEXT]);
+    });
+  }
+
+  it('also when it changes while the view is on its way', async () => {
+    const { session, backend, again, tell, counted } = await applied();
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    const other = session.setFilter('n < 9');
+    tell('changed');
+    backend.release();
+    expect(await other).toBe(true);
+    await counted();
+    await session.setFilter('n < 9');
+    expect(
+      backend.requests('view.open').filter(({ spec }) => spec && 'text' in spec && spec.text === 'n < 9'),
+    ).toHaveLength(2);
+    expect(await again()).toEqual([TEXT]);
+  });
+
+  it('not when it has only grown', async () => {
+    const { again, tell } = await applied();
+    tell('grown');
+    expect(await again()).toEqual([]);
+  });
+});
+
 describe('a newer filter on its way is not thrown away', () => {
   /** `odd == true` is applied, and the answer to the next filter is held back. */
   const holding = async (samples?: SampleFile[]) => {

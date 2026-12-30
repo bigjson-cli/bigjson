@@ -69,7 +69,7 @@ export function stagesBefore(popup: Host, changed: () => void, refused: () => vo
           { type: 'button', onclick: (event: MouseEvent) => void use(stage.id, event.shiftKey) },
           h('code', {}, seen(shownLabel(stages, stage, SHOWN), SHOWN)),
         );
-        // By this the list finds the button again that had the focus. It is no filter.
+        // not a text: by this the list finds the button again that had the focus. It is no filter.
         button.dataset.text = `stage ${stage.id}`;
         return h('div.row', {}, button);
       });

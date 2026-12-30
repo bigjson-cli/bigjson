@@ -485,6 +485,8 @@ export class TabFile implements FileTab {
   /** When the last save of it ran. */
   nameAtSave: string | null = null;
   disk: FileChanged | null = null;
+  /** How often it became another one on the disk, or went, while it was open. More lines do not count. */
+  rewrites = 0;
   /** The user has moved what this file shows. */
   isMoved = false;
   /** It was opened or moved in this tab, so no session may move it. */

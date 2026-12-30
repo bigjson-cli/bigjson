@@ -1032,8 +1032,10 @@ fn a_record_ahead_of_the_index_is_waited_for() {
 #[test]
 fn the_first_record_of_a_list_is_waited_for() {
     let gate = Gate::new();
+    let waits = Arc::new(AtomicUsize::new(0));
     let hooks = Hooks {
         index_gate: Some(gate.clone()),
+        index_waits: Some(Arc::clone(&waits)),
         ..Hooks::default()
     };
     let server = Place::new().start_with(&[], hooks);
@@ -1043,12 +1045,12 @@ fn the_first_record_of_a_list_is_waited_for() {
     let file = tab.open(&path);
     tab.view(&file);
     let way = json!({ "file": file["id"], "container": [], "record": "1", "path": [] });
+    // Each is waiting before the index goes on. One that does not wait never comes to that.
     let found = tab.send("container.find", way);
+    wait_until("the way", || waits.load(Ordering::Relaxed) == 1);
     let change = json!({ "file": file["id"], "change": insert(None, "1") });
     let added = tab.send("change.add", change);
-    tab.settle();
-    let is_answer = |message: &Value| [&found, &added].iter().any(|id| message["re"] == **id);
-    assert!(!tab.waiting.iter().any(is_answer));
+    wait_until("the new record", || waits.load(Ordering::Relaxed) == 2);
     gate.open();
     assert_eq!(tab.answer(found)["container"], json!(["1"]));
     assert_eq!(tab.answer(added)["seq"], 1);

@@ -12,6 +12,7 @@ export interface FakeDraft {
   add: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
   replace: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
   tree: FilterDraft['tree'];
+  wrong: FilterDraft['wrong'];
 }
 
 export const WRONG: FilterDraft['state'] = { is: 'wrong', message: 'x', start: 0, end: 1, box: null };
@@ -21,6 +22,7 @@ export const fakeDraft = (): FakeDraft => ({
   add: vi.fn(async () => {}),
   replace: vi.fn(async () => {}),
   tree: { not: false, join: 'and', nodes: [] },
+  wrong: null,
 });
 
 export async function openLists(

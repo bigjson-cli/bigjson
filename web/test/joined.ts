@@ -324,10 +324,12 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
     const keys = [from];
     for (let at = from; ; ) {
       joined.look(at, at, dir); // a screen of one row
-      let next = joined.next(at, dir);
+      // As the scroller walks: it draws what stands behind a row, but does not always go there.
+      const go = () => (joined.waits(at, dir) ? 'pending' : joined.next(at, dir));
+      let next = go();
       while (next === 'pending') {
         if (!world.step()) throw new Error(`The list waits for ever behind ${at}.`);
-        next = joined.next(at, dir);
+        next = go();
       }
       if (next === 'end') return keys;
       keys.push(next);

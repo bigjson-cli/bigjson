@@ -14,12 +14,12 @@ The package has two halves. The first has files of its own and changes nothing t
 
 ## Second half: the old bars go
 
-- [ ] 6. `layout.ts`: the hosts of the new parts and the symbols `i-search`, `i-schema` and `i-dots`; the markup of `.filterbar`, `.suggest` and `.toolbar` goes. The chain and the button of the stages get a place until `v10`
-- [ ] 7. `panels.ts`: the popup, the bar and the menu are mounted; `sidebar.ts`, `help.ts`, `bulk.ts`, `bulkedit.ts`, `statusbar.ts` and `rowactions.ts` follow the tables below
-- [ ] 8. `filterbar.ts`, `suggestbar.ts`, `viewbar.ts` and their tests go; what is only theirs in `filter.css`, `layout.css` and `panels.css` goes with them
-- [ ] 8a. `stripFolded` goes from `Prefs` and `PrefsSet`, the session and the demo, with a line in `crates/bigjson/src/prefs.rs` that leaves it out of the settings file at the next write
-- [ ] 9. `web/e2e/` by `applyFilter` and `search` of `page.ts`; `every old control has a new place` tries each row of the first table
-- [ ] 10. `web/design/steps.ts` and `design/`
+- [x] 6. `layout.ts`: the hosts of the new parts and the symbols `i-search`, `i-schema` and `i-dots`; the markup of `.filterbar`, `.suggest` and `.toolbar` goes. The chain and the button of the stages get a place until `v10`
+- [x] 7. `panels.ts`: the popup, the bar and the menu are mounted; `sidebar.ts`, `help.ts`, `bulk.ts`, `bulkedit.ts`, `statusbar.ts` and `rowactions.ts` follow the tables below
+- [x] 8. `filterbar.ts`, `suggestbar.ts`, `viewbar.ts` and their tests go; what is only theirs in `filter.css`, `layout.css` and `panels.css` goes with them
+- [x] 8a. `stripFolded` goes from `Prefs` and `PrefsSet`, the session and the demo, with a line in `crates/bigjson/src/prefs.rs` that leaves it out of the settings file at the next write
+- [x] 9. `web/e2e/` by `applyFilter` and `search` of `page.ts`; `every old control has a new place` tries each row of the first table
+- [x] 10. `web/design/steps.ts` and `design/`
 
 ## Every old control has a new place
 
@@ -94,7 +94,12 @@ The package has two halves. The first has files of its own and changes nothing t
 - **The fourth entry of `Bulk edit` says `Delete matching records…`**, the words of today. They stay (coordinator); the design follows when it is drawn from the page.
 - **The accent of `Filter` lies on the ground of the page.** On that of the bar the word has 4.33 to 1 in the light look, and 4.5 is needed.
 
+- **`Filter` stays on in an object container** (coordinator): it can be filtered by its names, `$key startswith "user_"`. Only the search and `Schema` are off there.
+- **`Edit` is hidden in the menu of a stage** until `v10`, which is merged together with this package.
+- **A refusal while no popup is open is a toast**, and the text goes into the draft, so that it is there when the popup is opened.
+- **A record shown in context stays where it is on the screen**, although the line above the records goes with the filter.
+
 ## Open
 
-- **The filter in an object container.** Today an object can be filtered by its names (`$key startswith "user_"`). Simple 8 turns `Filter` off there. That is the one thing that the old bars can do and the new one cannot. It is built as the design says; a filter that a session brings can still be removed with `×`.
-- **The stages between `v8` and `v10`.** The filter of a stage is edited in `#query`, which goes. Either `v10` is merged together with this package, or the second half hides `Edit` in the menu of a stage.
+- **A search of 256 KiB or more** is refused by the server with a sentence about an expression or about stages. The catalogue has no sentence for a search that is too long.
+- **The tests of the stages** (`test/{stagebar,stagespanel,stagepage-random}.test.ts`, `e2e/stages*.spec.ts`) go with `v10`. Until then those that type into the old input fail.
