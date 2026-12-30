@@ -9,7 +9,14 @@
 - [x] 3. The same over `Windows` and the demo server
 - [x] 4. The guards taken out one by one
 
-**After a word of the coordinator:** `dataview`, `scroller`, `lines`, `statusbar`, `banner`, `session`, `files`, `data.css`, with the rest of the tests of the package.
+**Second half**, on top of n2:
+
+- [ ] 5. `LineRef.file`, and `session.placeOf(line)`: the id of a line stays that of the record, for everybody outside of the scroller
+- [ ] 6. A module of its own for the views of the files in view: opens them, keeps `UI_VIEWS_KEPT`, tells the list of each change and each failure
+- [ ] 7. The data view shows several files as one list; `n3 LIST`
+- [ ] 8. The place stays when files are chosen, taken out, filtered, read again, saved
+- [ ] 9. The row under the mouse, the line between files, `Go to record`, `Try again`, a refresh that fails for good
+- [ ] 10. Frame time, the walk over 200 files, memory with 24 full views; `design/`; all checks
 
 ## Decisions
 
@@ -49,3 +56,11 @@
 - `isCounting` is true only for a file whose count will come. `Tallies.of` says "counting, 0" for ever for files behind the first 500 and when a tally is refused: these are not counting, or the list waits for good.
 - `Scroller.show` takes an id or a fraction. It needs a way to call `seekFile`, for when the file of the first row is taken out.
 - When every view has gone, scrolling brings nothing back, and a jump does. The message needs `Try again`, with the words that exist.
+
+## The second half: how
+
+- **The key of a row does not leave the data view.** The scroller and its lines have `file/record`. `lineAt`, `current` and all that others get have the id of the record and `file`; `elementOf`, `select`, `showLine`, `flash` and `update` take that back. So `Windows`, `Folds`, the requests and the changes stay as they are.
+- **One file is shown as today**, by `Rows` without `Joined`, with ids that have no file. All tests of the scroller and the data view hold that.
+- **`session.place` is that of the file of the first row, or of the one with the open editor.** Whoever acts on a line asks `session.placeOf(line)`. To go through: `rowactions` (165, 170, 293, 339, 343, 404, 442, 520), `recordeditor` (178 to 492), `editing` (78, 443 to 539), and in the session `toggleFold`, `showInFull`, `zoomIn`, `showInContext`, `copyValue`, `#refresh`. About the changes of several files (`pending`, `saveas`, `banner`) and exports (`bulk`, `bulkedit`) n5 and n6 decide.
+- **The views.** Today four stay open (`OPEN_VIEWS`), and with another filter those of the other files are dropped (`#leaveOld`). For the files in view the new module decides both: a view goes only when `Joined.needs` says no and no editor is open there, and an old one is opened again when the list asks for it. The rows on the screen stay until the first new ones are here.
+- **`Part`** comes from a place: `isEmpty` and `isCounting` from `tallies.of(id)`, `reading` from the change state and `readings`. A file whose count will not come is not counting.
