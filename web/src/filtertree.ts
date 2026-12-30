@@ -90,6 +90,7 @@ const isBlank = (node: Node): boolean =>
 const otherJoin = ({ join }: Level) => (join === 'and' ? 'or' : 'and');
 // not a text: the language of filters
 const wordOf = ({ not, op }: Pick<Row, 'not' | 'op'>): string => (not ? `not ${op}` : op);
+// not a text: the language of filters
 const isKindOp = (op: string): boolean => op === 'is' || op === 'is not';
 
 /** The words of one node alone. */
@@ -1094,7 +1095,9 @@ function comparisonsOf(offers: readonly Completion[]): Comparison[] {
       if (has.has('startswith')) others.push({ op: 'icontains', not: false, detail: syntax.wordIcontains });
       return [own, ...others];
     }
+    // not a text: the language of filters
     if (op === 'in') return [own, { op: 'not in', not: false, detail: syntax.wordNoneOf }];
+    // not a text: the language of filters
     if (op === 'is') return [own, { op: 'is not', not: false, detail: syntax.wordHasOtherType }];
     return [own];
   });
