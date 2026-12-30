@@ -14,7 +14,7 @@
 //! looked at (`settle`), into a state of its own that holds only the record. When a single
 //! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
@@ -51,18 +51,130 @@ impl Which {
         (kind, seq, at, anchor).hash(&mut hash);
         hash.finish()
     }
+
+    /// Whether only one value can ever have this name. A bulk change can bring its text to
+    /// another value of the same object when earlier changes are taken back.
+    fn is_unique(self) -> bool {
+        !matches!(self, Self::Text { anchor: 1.., .. })
+    }
+
+    /// Whether both are the same place in the text of one change.
+    fn is_beside(self, other: Self) -> bool {
+        let place = |which| match which {
+            Self::File(_) => None,
+            Self::Text { seq, at, .. } => Some((seq, at)),
+        };
+        place(self).is_some_and(|own| place(other) == Some(own))
+    }
 }
 
 /// All that a value is called, the newest first. The last one is that of its own beginning. Each
 /// change that puts its text there gives it one more. When an earlier change is taken back, that
 /// text can be somewhere else, or be a new member and take the place of nothing. It is still that
 /// value: so a later change belongs to it by the newest name that is left.
-pub(super) type Names = Arc<[Which]>;
+#[derive(Clone, Debug, Default)]
+pub(super) struct Names {
+    all: Arc<[Which]>,
+    /// Where the text of a bulk change stands in which the value began. `None`: its last name is
+    /// that of no other value.
+    within: Option<Arc<Brought>>,
+}
+
+impl std::ops::Deref for Names {
+    type Target = [Which];
+
+    fn deref(&self) -> &[Which] {
+        &self.all
+    }
+}
+
+/// The pairs of [`Brought`] that were compared, by where they are. The value whose place a text took
+/// and the object around it can both have begun in one older text, and so on. Each text is looked at
+/// once: otherwise there would be more ways to it with each text inside of another.
+type Compared = HashSet<(*const Brought, *const Brought)>;
+
+impl PartialEq for Names {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_equal(other, &mut Compared::new())
+    }
+}
+
+impl Eq for Names {}
+
+impl<const N: usize> From<[Which; N]> for Names {
+    fn from(all: [Which; N]) -> Self {
+        Self {
+            all: all.into(),
+            within: None,
+        }
+    }
+}
+
+impl Names {
+    /// Where the names begin that the value had before the text came by which it has the one at
+    /// `index`. `None`: that is its beginning.
+    fn before(&self, index: usize) -> Option<usize> {
+        let mut rest = (index + 1)..self.len();
+        rest.find(|at| !self[*at].is_beside(self[index]))
+    }
+
+    /// Whether these can be the names of one value at two moments, between which an earlier change
+    /// was taken back. Each list counts from a place on.
+    /// `known` are the pairs that need no second look: one that cannot be ends all of it.
+    fn can_be(&self, from: usize, there: &Self, there_from: usize, known: &mut Compared) -> bool {
+        let (own, other) = (&self[from..], &there[there_from..]);
+        let (Some(first), Some(other_first)) = (own.last(), other.last()) else {
+            return true;
+        };
+        match (first.is_unique(), other_first.is_unique()) {
+            (true, true) => first == other_first,
+            (true, false) => other.iter().any(|one| own.contains(one)),
+            // It began as a member that a bulk change has added, and goes on being that one when
+            // the text takes the place of a value.
+            (false, true) => true,
+            (false, false) => match (&self.within, &there.within) {
+                (Some(own), Some(other)) => own.can_be(other, known),
+                _ => true,
+            },
+        }
+    }
+
+    /// The same for a value that is there and has the name at `index`, too. `before` is what the
+    /// text with that name has taken the place of there, and `brought` where that text stands.
+    fn is_same(
+        &self,
+        index: usize,
+        before: Option<(&Self, usize)>,
+        brought: Option<&Brought>,
+    ) -> bool {
+        if self[index].is_unique() {
+            return true;
+        }
+        match (self.before(index), before) {
+            (Some(from), Some((there, there_from))) => {
+                self.can_be(from, there, there_from, &mut Compared::new())
+            }
+            (Some(_), None) => true,
+            (None, _) => match (&self.within, brought) {
+                (Some(own), Some(other)) => own.can_be(other, &mut Compared::new()),
+                _ => true,
+            },
+        }
+    }
+
+    fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
+        self.all == other.all
+            && match (&self.within, &other.within) {
+                (Some(own), Some(other)) => own.is_equal(other, known),
+                (own, other) => own.is_none() && other.is_none(),
+            }
+    }
+}
 
 /// A value can be changed very often, but it keeps not more names: the newest ones, and that of
 /// its beginning. The one before is among them, and leads to those before that. In the text of a
 /// bulk change each value has one name for each of those of the object around that text.
-const NAMES_MAX: usize = 32;
+pub(super) const NAMES_MAX: usize = 32;
 
 /// So many of them: the newest ones, and the last.
 fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> {
@@ -75,14 +187,52 @@ fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> 
 }
 
 /// To what a change has brought its text.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct Brought {
     /// See [`Which::Text`]: one for each name of the object that got the text as a member, or
     /// else of the value whose place it took. None for a single change.
     pub anchors: Box<[u64]>,
     /// The names of the value whose place it took.
     pub replaced: Option<Names>,
+    /// The names of the object, when a text has come to it or to what is around it.
+    pub around: Option<Names>,
 }
+
+impl Brought {
+    /// Whether the text can be there for the same value at two moments. A member that it adds
+    /// goes on being the value whose place it has taken at another moment.
+    fn can_be(&self, there: &Self, known: &mut Compared) -> bool {
+        if !known.insert((self, there)) {
+            return true;
+        }
+        let mut is_same = |one: &Option<Names>, other: &Option<Names>| match (one, other) {
+            (Some(one), Some(other)) => one.can_be(0, other, 0, known),
+            _ => true,
+        };
+        is_same(&self.replaced, &there.replaced) && is_same(&self.around, &there.around)
+    }
+
+    fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
+        if std::ptr::eq(self, other) || !known.insert((self, other)) {
+            return true;
+        }
+        let mut is_same = |one: &Option<Names>, other: &Option<Names>| match (one, other) {
+            (Some(one), Some(other)) => one.is_equal(other, known),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        self.anchors == other.anchors
+            && is_same(&self.replaced, &other.replaced)
+            && is_same(&self.around, &other.around)
+    }
+}
+
+impl PartialEq for Brought {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_equal(other, &mut Compared::new())
+    }
+}
+
+impl Eq for Brought {}
 
 /// A run of bytes in a new text that came with one change. A text with many edits has very
 /// many of them, so they are small.
@@ -103,6 +253,7 @@ impl Part {
         let brought = replaced.map(|names| Brought {
             anchors: Box::default(),
             replaced: Some(names),
+            around: None,
         });
         Self {
             start: 0,
@@ -118,6 +269,8 @@ impl Part {
         let brought = Brought {
             anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
             replaced,
+            // An object of the file is told by its name alone.
+            around: (around.len() > 1 || around.within.is_some()).then(|| around.clone()),
         };
         Self {
             brought: Some(Arc::new(brought)),
@@ -129,6 +282,17 @@ impl Part {
         match &self.brought {
             Some(brought) if !brought.anchors.is_empty() => &brought.anchors,
             _ => &[0],
+        }
+    }
+
+    /// Whether it is, or has taken the place of, a member that a bulk change with a number below
+    /// this one has added.
+    pub fn is_new_member(&self, below: u64) -> bool {
+        let replaced = self.brought.as_ref().and_then(|one| one.replaced.as_ref());
+        match replaced.and_then(|names| names.last()) {
+            Some(Which::Text { seq, anchor, .. }) => *seq < below && *anchor != 0,
+            Some(Which::File(_)) => false,
+            None => self.seq < below && self.anchors()[0] != 0,
         }
     }
 
@@ -160,22 +324,41 @@ pub(super) fn which_at(parts: &[Part], at: u64) -> Option<Names> {
     });
     let older = replaced.into_iter().flat_map(|names| names.iter().copied());
     let all: Vec<Which> = own.chain(older).collect();
-    Some(some_of(all.into_iter(), NAMES_MAX).into())
+    let within = match replaced {
+        Some(names) => names.within.clone(),
+        None => part.brought.clone().filter(|one| !one.anchors.is_empty()),
+    };
+    Some(Names {
+        all: some_of(all.into_iter(), NAMES_MAX).into(),
+        within,
+    })
 }
 
-/// Where the value with this name starts in a text of these parts, which has so many bytes.
-pub(super) fn place_of(parts: &[Part], size: u64, which: Which) -> Option<u64> {
+/// Where the value with the name at `index` starts in a text of these parts, which has so many
+/// bytes.
+pub(super) fn place_of(parts: &[Part], size: u64, names: &Names, index: usize) -> Option<u64> {
+    let which = names[index];
     let ends = parts.iter().skip(1).map(|next| next.start).chain([size]);
     parts.iter().zip(ends).find_map(|(part, end)| {
-        if part.replaced().is_some_and(|names| names.contains(&which)) {
-            return Some(part.start);
+        if let Some(there) = part.replaced()
+            && let Some(at) = there.iter().position(|one| *one == which)
+        {
+            let before = there.before(at).map(|from| (there, from));
+            let within = there.within.as_deref().filter(|_| before.is_none());
+            if names.is_same(index, before, within) {
+                return Some(part.start);
+            }
         }
         let Which::Text { seq, at, anchor } = which else {
             return None;
         };
         let inside = at.checked_sub(part.from)?;
-        let is_it = part.seq == seq && part.anchors().contains(&anchor);
-        (is_it && inside < end - part.start).then_some(part.start + inside)
+        let is_here =
+            part.seq == seq && inside < end - part.start && part.anchors().contains(&anchor);
+        let brought = part.brought.as_deref();
+        let before = brought.and_then(|one| one.replaced.as_ref());
+        let before = before.map(|there| (there, 0));
+        (is_here && names.is_same(index, before, brought)).then_some(part.start + inside)
     })
 }
 
@@ -1580,6 +1763,7 @@ mod tests {
                     brought: Some(Arc::new(Brought {
                         anchors: [edit.span.start].into(),
                         replaced: Some([first].into()),
+                        around: None,
                     })),
                     ..Part::whole(step + 1, None)
                 };
@@ -1623,7 +1807,7 @@ mod tests {
                     let bytes = (0..size).map(|at| {
                         let names = which_at(parts, at).expect("a part holds it");
                         // The same text can be there more than once, and then it is the first.
-                        let place = place_of(parts, size, names[0]).expect("it is there");
+                        let place = place_of(parts, size, &names, 0).expect("it is there");
                         assert_eq!(which_at(parts, place).as_ref(), Some(&names));
                         (text[at as usize], names.to_vec())
                     });
@@ -1642,9 +1826,9 @@ mod tests {
     #[test]
     fn a_value_has_so_many_names() {
         let own: Names = [Which::File(7)].into();
-        let mut names = Arc::clone(&own);
+        let mut names = own.clone();
         for seq in 1..=1_000 {
-            let part = Part::of_bulk(seq, &own, Some(Arc::clone(&names)));
+            let part = Part::of_bulk(seq, &own, Some(names.clone()));
             names = which_at(&[part], 0).expect("a value");
             let count = usize::try_from(seq).expect("it is small") + 1;
             assert_eq!(names.len(), count.min(NAMES_MAX));
