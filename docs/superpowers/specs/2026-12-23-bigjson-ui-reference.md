@@ -1076,7 +1076,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | `stopped` | `stopped at N% · SIZE. The built part is used.` |
 | `failed` | the message in the danger color, for example `There is not enough space for the index` |
 
-- `More` on a field: `Stop` (only while it builds), `Continue` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
+- `More` on a field: `Stop` (only while it builds; it stops every index of this list that is being built), `Continue` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
 - `Rebuild all…`, only with a session, reads the file again and builds all its indexes anew. It asks first: title `Rebuild the indexes of FILE?`, text `bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.`, buttons `Cancel`, `Rebuild`. The place on the screen stays, as after a reload.
 - Adding: an input with the field names of the profile, those of the applied filter first. `Enter` or `Add`. For a field inside a list, a note below the input: `items is indexed: items[].price is a part of it`. Several can be added one after the other.
 - After a delete the focus goes to the next row, or to the input.

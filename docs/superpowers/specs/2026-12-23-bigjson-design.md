@@ -1151,7 +1151,7 @@ A browser never tells a page where a dropped file lives, so bigjson looks for it
 3. A file with the same name, size and time whose hashes match is opened in place. Several matches: the user picks one.
 4. No match: the dialog asks for the path, or offers "Open a copy". The page then copies the file into bigjson's cache folder. The dialog says that edits change the copy and that Save as writes it elsewhere.
 
-**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
+**Decision:** copies are deleted when they are 7 days old, at the start of bigjson, and by `--clear-cache`, which also deletes exports that wait for their download. A copy and the file that holds its name (section 12, "Transport") are deleted together. Copies do not count towards the 1 GiB of the index cache. The copy of standard input goes earlier: see below. While a session is open, copies are made in the session and stay as long as it has the file ([section 14a](#14a-sessions)).
 
 The hashes need a secure context, which `127.0.0.1` is. With `--host` over plain HTTP the page cannot hash. The match is then by name, size and time only, and the user always confirms.
 
@@ -1183,7 +1183,7 @@ Opening a file that is already open shows the open one.
 - **Ctrl+C** in a terminal reaches both programs, so it ends bigjson too.
 - **`--read-only`** forbids changes to files that the user named. The copy is bigjson's own, so it is written all the same.
 - **`--no-cache`** turns off saved indexes. The copy is needed, so it is written all the same. Its index is never saved, with or without this option.
-- **Deletion. Decision:** the copy is deleted when bigjson ends, also by Ctrl+C, unlike the copies of dropped files. What is piped is often a log, with private data in it and gigabytes long, and nobody expects a pipe to leave it on the disk; and it can usually be made again. `--help` says so. The same holds for the other ways to ask a program to end: a closed terminal, SIGTERM, and Ctrl+\\ on Linux and macOS. If bigjson is killed or crashes, the copy stays, and goes after 7 days or with `--clear-cache`, as the others do.
+- **Deletion. Decision:** the copy is deleted when bigjson ends, also by Ctrl+C, unlike the copies of dropped files. Closing the file and Save as delete it earlier. What is piped is often a log, with private data in it and gigabytes long, and nobody expects a pipe to leave it on the disk; and it can usually be made again. `--help` says so. The same holds for the other ways to ask a program to end: a closed terminal, SIGTERM, and Ctrl+\\ on Linux and macOS. If bigjson is killed or crashes, the copy stays, and goes after 7 days or with `--clear-cache`, as the others do.
 - **Another bigjson** never deletes a copy that is in use, neither when it is old nor with `--clear-cache`. **Decision:** beside the copy lies `<stored name>.lock`, which bigjson keeps locked as long as it has the copy. The system gives the lock back when the program ends, in whatever way, so it is sure and needs no clock. The copy itself is not locked, because on Windows it could then not be read. On a network drive that knows no locks, the rule does not hold.
 - **Recent files** do not name the copy.
 

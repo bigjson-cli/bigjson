@@ -41,9 +41,9 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 
 - Paths in a manifest count from its folder. Without `--recursive`, `--from-dir`
   leaves out the subfolders.
-- `--from-pipe` shows the data while it arrives, from a copy that is deleted when
-  bigjson ends, unless a [session](#sessions) is open. A JSON document opens when
-  all of it is here.
+- `--from-pipe` shows the data while it arrives, from a copy. The copy is deleted when
+  you close the file or save it under a name, and when bigjson ends, unless a
+  [session](#sessions) is open then. A JSON document opens when all of it is here.
 - `--from-pipe=paths` reads a list of files instead, one on each line:
   `ls -t logs/*.jsonl | bigjson --from-pipe=paths`. With `=paths0` they end with a
   zero byte: `git ls-files -z '*.json' | bigjson --from-pipe=paths0`.
@@ -275,8 +275,9 @@ removes or renames a field in all records that match the filter, or deletes them
 **Changes are pending until you save.** They are kept in memory, all tabs show them, and
 your file is not touched. The bar below the records says how many there are. `Changes` lists
 them, takes one back or shows its record; `Undo` and `Redo` go through all of them.
-bigjson asks before it closes a file, reads it again, switches the session or ends with
-pending changes. They are gone when bigjson has ended or crashed, also in a session.
+With pending changes, bigjson asks before it closes a file, reads it again, switches the
+session or ends after Ctrl+C. It does not ask when the terminal is closed or the system
+ends it. The changes are gone when bigjson has ended or crashed, also in a session.
 
 **Save** (`Ctrl S`, `⌘ S` on a Mac) writes a new file beside yours, `.<name>.bigjson-….tmp`,
 and gives it the name of your file in one step.
@@ -412,10 +413,10 @@ by itself. It lists the others and asks first, and it builds all indexes anew.
 
 A filter reads the whole file. An index on the fields that it names saves that. It is
 made only when you ask for it: press `I`, or `Index this field` in the card of a
-field, or take the offer in the status bar after a slow filter. Indexes are kept in a
+field while a session is open, or take the offer in the status bar after a slow filter. Indexes are kept in a
 session, and are offered for files, and for lists in a JSON document, from 256 MiB on.
-A filter that was answered from one says `· index` in the status bar. Its result is
-always the same as without.
+When indexes answered at least half of a filter, the status bar says `· index`. The
+result is always the same as without.
 
 Measured on 10 GB of log lines (29.5 million records) on a cloud machine with 4
 virtual cores at 2.1 GHz, one run each:
