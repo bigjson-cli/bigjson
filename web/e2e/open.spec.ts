@@ -69,8 +69,8 @@ test('offers a copy', async ({ page, run }, testInfo) => {
   await page.getByRole('button', { name: /Open a copy/ }).click();
   await expect(record(page, '1')).toContainText('in the browser');
   await expect(page.locator('#file-name')).toHaveText('nowhere.jsonl');
-  // The copy and the file with its name.
-  expect(copiesIn(testInfo.outputPath('run'))).toHaveLength(2);
+  // The copy, the file with its name, and its lock as long as it is open.
+  expect(copiesIn(testInfo.outputPath('run'))).toHaveLength(3);
 });
 
 test('keeps the settings', async ({ page, run }, testInfo) => {
