@@ -689,6 +689,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       (place, windows, name) => new Rows(session, place, windows, name),
       {
         changed: (hold) => changedList(made, hold),
+        failed: (why) => session.tell(why),
         draw: (line) => renderLine(line, null, session.look.wrap, null),
       },
       before,
