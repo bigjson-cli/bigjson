@@ -29,8 +29,8 @@ pub static FIELD_TO_INDEX: Text = Text::fixed("Field to index");
 /// label: Fields
 pub static FIELDS: Text = Text::fixed("Fields");
 
-/// action: Go on
-pub static GO_ON: Text = Text::fixed("Go on");
+/// action: Continue
+pub static GO_ON: Text = Text::fixed("Continue");
 
 /// action: Index this field
 pub static INDEX_THIS_FIELD: Text = Text::fixed("Index this field");
@@ -47,14 +47,14 @@ pub fn indexing_path(path: impl Display, percent: u64) -> Text { Text::made(form
 /// notification: {path} is indexed
 pub fn is_indexed(path: impl Display) -> Text { Text::made(format!("{path} is indexed")) }
 
-/// hint: {list} is indexed: {field} is a part of it.
-pub fn list_is_indexed(field: impl Display, list: impl Display) -> Text { Text::made(format!("{list} is indexed: {field} is a part of it.")) }
+/// hint: {list} is indexed: {field} is a part of it
+pub fn list_is_indexed(field: impl Display, list: impl Display) -> Text { Text::made(format!("{list} is indexed: {field} is a part of it")) }
 
 /// reader: More for {path}
 pub fn more_for(path: impl Display) -> Text { Text::made(format!("More for {path}")) }
 
-/// error: The index could not be built.
-pub static NOT_BUILT: Text = Text::fixed("The index could not be built.");
+/// error: The index cannot be built
+pub static NOT_BUILT: Text = Text::fixed("The index cannot be built");
 
 /// part: ready
 pub static READY: Text = Text::fixed("ready");
@@ -89,8 +89,8 @@ pub static TITLE: Text = Text::fixed("Indexes");
 /// part: today, {time}
 pub fn today_at(time: impl Display) -> Text { Text::made(format!("today, {time}")) }
 
-/// empty: Nothing is known about the indexes yet.
-pub static UNKNOWN: Text = Text::fixed("Nothing is known about the indexes yet.");
+/// empty: Nothing is known about the indexes yet
+pub static UNKNOWN: Text = Text::fixed("Nothing is known about the indexes yet");
 
 /// status: {used} of {max} used
 pub fn used(max: impl Display, used: impl Display) -> Text { Text::made(format!("{used} of {max} used")) }

@@ -38,7 +38,7 @@ text = "{state:text}. The built part is used."
 [not_built]
 kind = "error"
 where = "the same, when the server gives no reason"
-text = "The index could not be built."
+text = "The index cannot be built"
 
 [indexed]
 kind = "status"
@@ -93,12 +93,12 @@ text = "An index makes filters on its field fast, also when the file is larger t
 
 [unknown]
 kind = "empty"
-text = "Nothing is known about the indexes yet."
+text = "Nothing is known about the indexes yet"
 
 [list_is_indexed]
 kind = "hint"
 where = "below the input"
-text = "{list} is indexed: {field} is a part of it."
+text = "{list} is indexed: {field} is a part of it"
 
 [rebuild_title]
 kind = "question"
@@ -120,7 +120,7 @@ text = "Stop"
 [go_on]
 kind = "action"
 where = "the menu of an index that was stopped"
-text = "Go on"
+text = "Continue"
 
 [more_for]
 kind = "reader"

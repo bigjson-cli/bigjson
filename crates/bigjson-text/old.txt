@@ -1,8 +1,4 @@
 copies.stdin_name
-index_panel.go_on
-index_panel.list_is_indexed
-index_panel.not_built
-index_panel.unknown
 indexes.file_is_small
 indexes.file_not_in_session
 indexes.not_in_a_session

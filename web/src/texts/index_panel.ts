@@ -24,8 +24,8 @@ export const fieldToIndex: Text = /* @__PURE__ */ made(`Field to index`);
 /** label: Fields */
 export const fields: Text = /* @__PURE__ */ made(`Fields`);
 
-/** action: Go on */
-export const goOn: Text = /* @__PURE__ */ made(`Go on`);
+/** action: Continue */
+export const goOn: Text = /* @__PURE__ */ made(`Continue`);
 
 /** action: Index this field */
 export const indexThisField: Text = /* @__PURE__ */ made(`Index this field`);
@@ -42,14 +42,14 @@ export const indexingPath = (path: string, percent: number): Text => made(`index
 /** notification: {path} is indexed */
 export const isIndexed = (path: string): Text => made(`${path} is indexed`);
 
-/** hint: {list} is indexed: {field} is a part of it. */
-export const listIsIndexed = (field: string, list: string): Text => made(`${list} is indexed: ${field} is a part of it.`);
+/** hint: {list} is indexed: {field} is a part of it */
+export const listIsIndexed = (field: string, list: string): Text => made(`${list} is indexed: ${field} is a part of it`);
 
 /** reader: More for {path} */
 export const moreFor = (path: string): Text => made(`More for ${path}`);
 
-/** error: The index could not be built. */
-export const notBuilt: Text = /* @__PURE__ */ made(`The index could not be built.`);
+/** error: The index cannot be built */
+export const notBuilt: Text = /* @__PURE__ */ made(`The index cannot be built`);
 
 /** part: ready */
 export const ready: Text = /* @__PURE__ */ made(`ready`);
@@ -84,8 +84,8 @@ export const title: Text = /* @__PURE__ */ made(`Indexes`);
 /** part: today, {time} */
 export const todayAt = (time: string): Text => made(`today, ${time}`);
 
-/** empty: Nothing is known about the indexes yet. */
-export const unknown: Text = /* @__PURE__ */ made(`Nothing is known about the indexes yet.`);
+/** empty: Nothing is known about the indexes yet */
+export const unknown: Text = /* @__PURE__ */ made(`Nothing is known about the indexes yet`);
 
 /** status: {used} of {max} used */
 export const used = (max: string, used: string): Text => made(`${used} of ${max} used`);
