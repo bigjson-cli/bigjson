@@ -330,6 +330,8 @@ it('the actions stand as in the preview', async () => {
   const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
   const names = shown.map((action) => action.getAttribute('aria-label'));
   expect(names).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+  // A button with only an icon has the same words as its tooltip.
+  expect(shown.map((action) => action.getAttribute('title'))).toEqual(names);
 });
 
 it('filter by a broken line', async () => {
@@ -967,7 +969,7 @@ describe('a menu that was open while another tab', () => {
   };
   it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'file.reload');
-    expect([session.place?.editor, notices]).toEqual([null, [editing.recordsNotOpen]]);
+    expect([session.place?.editor, notices]).toEqual([null, [editing.menuOutdated]]);
   });
   it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'change.add');
