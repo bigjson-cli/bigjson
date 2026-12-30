@@ -1,17 +1,8 @@
 // The tree of a filter, as `analyze` gives it: levels of `and` and `or`, and rows. It is cut from
 // the tokens, as in the program (`cond/form.rs`).
+import type { FilterJoin, FilterNode, FilterValue, FilterValueKind } from '../protocol/index.ts';
 import { FORM_NODES } from './limits.ts';
 import { type Lexeme, parse, QueryError, tokenize } from './query.ts';
-
-// As the protocol has them. They go when it does.
-type FilterJoin = 'and' | 'or';
-type FilterValueKind = 'text' | 'number' | 'bool' | 'null' | 'date' | 'pattern' | 'kind' | 'field';
-type FilterValue = { is: FilterValueKind; text: string; plain?: string };
-export type FilterNode = { start: number; end: number; not?: boolean } & (
-  | { kind: 'level'; join: FilterJoin; nodes: FilterNode[] }
-  | { kind: 'row'; field: string; op: string; right: FilterValue[] }
-  | { kind: 'code'; text: string }
-);
 
 const LITERALS: Partial<Record<Lexeme['type'], FilterValueKind>> = {
   ...{ string: 'text', number: 'number', bool: 'bool', null: 'null' },
