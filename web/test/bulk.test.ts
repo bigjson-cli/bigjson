@@ -12,7 +12,6 @@ import type {
   ViewCount,
 } from '../src/protocol/index.ts';
 import { isQuery } from '../src/session.ts';
-import { labelOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -20,7 +19,6 @@ import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
 import * as saving from '../src/texts/saving.ts';
 import { failure, until } from './backend.ts';
-import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, canUse, closePages, menuEntry, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -631,20 +629,6 @@ it('every list can be exported', async () => {
 
   await openPage({ samples: [] });
   expect(isOff()).toBe(true);
-});
-
-it('a stage is a filtered list', async () => {
-  const { session, backend, dialog, click, says, path } = await exporting();
-  noteChains(backend);
-  await click(common.cancel);
-  await putOnStage(session, [{ id: 1, name: 'some', text: 'n > 3' }], 1);
-  await session.setFilter('');
-  await until(() => session.place?.count?.done === true, 'the count of the stage');
-  menuEntry('Export').click();
-  expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
-  expect(path().value).toBe('/data/logs/events.filtered.jsonl');
-  expect(says()).toContain(exportTexts.toExport(session.place?.count?.matched ?? 0));
-  expect(dialog().querySelectorAll('p.where-line:not(.stage-line)')).toHaveLength(0);
 });
 
 it('the ending follows the format', async () => {
@@ -2066,71 +2050,6 @@ it('random steps: the dialog shows what the server was asked and answered', asyn
     }
   }
 }, 120_000);
-
-it('the export says in which stage it is', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  const stages = [
-    { id: 1, name: 'some', text: 'n > 3' },
-    { id: 2, parent: 1, text: 'n > 9', rest: true },
-  ];
-  const way = `${filterBar.allRecords} › ${stages.map((one) => labelOf(stages, one)).join(' › ')}`;
-  /** Applies a filter, opens the dialog, and gives its title and the lines at the top. */
-  const says = async (filter: string) => {
-    await session.setFilter(filter);
-    await until(() => session.place?.count?.done === true, 'the count');
-    menuEntry('Export').click();
-    const lines = [...dialog().querySelectorAll('p.where-line')];
-    const said = lines.map((line) => [line.classList.contains('stage-line'), line.textContent]);
-    const title = dialog().getAttribute('aria-label');
-    await click(common.cancel);
-    return [title, ...said];
-  };
-  const TITLE = exportTexts.titleMatching;
-  await click(common.cancel);
-  expect(await says('n >= 5')).toEqual([TITLE, [false, `${exportTexts.whereFilter}n >= 5`]]);
-
-  await putOnStage(session, stages, 2);
-  expect(await says('')).toEqual([TITLE, [true, `${exportTexts.inStage}${way}`]]);
-  expect(await says('n >= 5')).toEqual([
-    TITLE,
-    [true, `${exportTexts.inStage}${way}`],
-    [false, `${exportTexts.whereFilter}n >= 5`],
-  ]);
-});
-
-it('the line about the stage shows a name that turns text around as harmless, each part alone', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  const stages = [
-    { id: 1, name: '\u202egnp.<b>x</b>', text: 'n > 3' },
-    { id: 2, parent: 1, text: 'n > 5' },
-  ];
-  await click(common.cancel);
-  await putOnStage(session, stages, 2);
-  await until(() => session.place?.count?.done === true, 'the count');
-  menuEntry('Export').click();
-  const line = dialog().querySelector('p.stage-line');
-  expect(line?.textContent).toBe(
-    `${exportTexts.inStage}${filterBar.allRecords} › \ufffdgnp.<b>x</b> › n > 5`,
-  );
-  expect([...(line?.querySelectorAll('bdi') ?? [])].map(({ textContent }) => textContent)).toEqual([
-    filterBar.allRecords,
-    '\ufffdgnp.<b>x</b>',
-    'n > 5',
-  ]);
-  expect(line?.querySelector('b')).toBeNull();
-});
-
-it('the line about the stage cuts a long filter', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  await click(common.cancel);
-  await putOnStage(session, [{ id: 1, text: `n != ${'9'.repeat(5_000)}` }], 1);
-  await until(() => session.place?.count?.done === true, 'the count');
-  menuEntry('Export').click();
-  expect(dialog().querySelector('p.stage-line')?.textContent?.length).toBeLessThan(300);
-});
 
 it('the line about the filter of the bar is harmless, alone and cut', async () => {
   const { session, dialog, click } = await exporting();

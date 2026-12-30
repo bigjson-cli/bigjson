@@ -10,7 +10,6 @@ import type { Change, ViewCount } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
-import * as filterBar from '../src/texts/filter_bar.ts';
 import * as records from '../src/texts/records.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, testClient, until } from './backend.ts';
@@ -267,15 +266,6 @@ describe('records that were changed under a filter', () => {
     await session.setFilter('n == 7 and even == false');
     await settle();
     expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
-
-    // In a stage, too.
-    await changes.undo();
-    await session.stages.next();
-    await until(() => session.place?.count?.matched === 1, 'the stage');
-    await changes.add({ kind: 'delete', container: [], id });
-    await until(() => session.place?.count?.matched === 0, 'the count');
-    await settle();
-    expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
   });
 
   it('they leave when the same filter is applied again', async () => {
@@ -489,77 +479,6 @@ describe('the place stays', () => {
     expect(top()).toEqual(before);
     expect(new Set(tops.map((place) => JSON.stringify(place)))).toEqual(new Set([JSON.stringify(before[0])]));
   });
-});
-
-describe('a stage', () => {
-  it('says when no records are left, and goes back', async () => {
-    const { session, message, said, press, host } = await show(numbered(100));
-    await session.setFilter('even == true');
-    await session.stages.next();
-    await settle();
-    expect(message()).toBeNull();
-    await session.setFilter('n == 1');
-    await settle();
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    host.focus();
-    message()?.querySelector('button')?.focus();
-    await press(`${records.backTo}even == true`);
-    await until(() => message() === null, 'the parent');
-    expect(session.place?.stage).toBe(1);
-    expect(document.activeElement).toBe(host);
-  });
-
-  it('goes back to all records from a stage of the top', async () => {
-    const { session, said, press } = await show(numbered(100));
-    await session.setFilter('n > 1000');
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    await press(`${records.backTo}${filterBar.allRecords}`);
-    await until(() => said() === null, 'all records');
-    expect(session.place?.stage).toBeNull();
-  });
-
-  it('says that no record matches when a filter stands in the bar', async () => {
-    const { session, said, press } = await show(numbered(100));
-    await session.setFilter('even == true');
-    await session.stages.next();
-    await settle();
-    await session.setFilter('n > 1000');
-    await until(() => said() === NO_MATCH, 'the message');
-    await press(viewBar.showAll);
-    await until(() => said() === null, 'the stage');
-    expect(session.place?.stage).toBe(1);
-  });
-
-  it('does not say that of a stage that is not counted yet', async () => {
-    const { session, said, backend } = await show(numbered(100));
-    await session.setFilter('n > 1000');
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    await session.stages.show(null);
-    await settle();
-    // Nothing is known of the new view until its count is there.
-    backend.keepsBack = (message) => 'ev' in message && message.ev === 'view.count';
-    await session.stages.show(1);
-    await settle();
-    expect(said()).not.toBe(records.noRecordsLeft);
-    backend.letIn();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-  });
-});
-
-it('the way back names a stage without the marks that turn text around', async () => {
-  const { session, message } = await show(numbered(100));
-  await session.setFilter('even == true');
-  await session.stages.next();
-  await settle();
-  await session.stages.rename(1, '\u202egnp.x');
-  await session.setFilter('n == 1');
-  await session.stages.next();
-  await until(() => message()?.querySelector('button') != null, 'the message');
-  expect(message()?.querySelector('button')?.textContent).toBe(`${records.backTo}\ufffdgnp.x`);
-  expect(message()?.querySelector('button bdi')?.textContent).toBe('\ufffdgnp.x');
 });
 
 describe('the keys of the current line', () => {

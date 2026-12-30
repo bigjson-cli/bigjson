@@ -58,9 +58,6 @@ export const goesIntoQuery = (count: number): Text => count === 1 ? made(`${plur
 /** warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet */
 export const guardNote: Text = /* @__PURE__ */ made(`Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet`);
 
-/** label: In  */
-export const inStage: Text = /* @__PURE__ */ made(`In `);
-
 /** label: JSON array */
 export const json: Text = /* @__PURE__ */ made(`JSON array`);
 

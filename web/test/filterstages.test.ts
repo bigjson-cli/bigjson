@@ -206,3 +206,33 @@ it('the share is that of the file', async () => {
   expect(session.place?.count).toMatchObject({ matched: 60, checked: 1_000 });
   expect(document.querySelector('#st-count')?.textContent).toMatch(/ · 6% · /);
 });
+
+it('nothing names a stage but this group and its note', async () => {
+  const { session, choose, section } = await recent(STAGES, undefined, 1);
+  expect(session.notice).toBe(viewBar.stagesJoined);
+  document.querySelector<HTMLElement>('#show-help')?.click();
+  document.querySelector<HTMLElement>('#view-menu')?.click();
+  const named = () => {
+    const words: string[] = [document.body.textContent];
+    for (const element of document.querySelectorAll('*')) {
+      for (const { name, value } of element.attributes) {
+        if (['id', 'class', 'title', 'aria-label', 'placeholder'].includes(name)) words.push(value);
+      }
+    }
+    return words.flatMap((text) => text.match(/\S* ?stages?\b.{0,10}/gi) ?? []);
+  };
+  expect(section()?.textContent).toContain(viewBar.recentStages);
+  await choose(popupTexts.suggested);
+  // Only the note, which is on the screen still.
+  expect(named().length).toBeLessThanOrEqual(1);
+  for (const words of named()) expect(viewBar.stagesJoined).toContain(words);
+  // What the page can say elsewhere.
+  const areas = import.meta.glob<Record<string, unknown>>('../src/texts/*.ts', { eager: true });
+  const said = Object.entries(areas).flatMap(([path, area]) =>
+    Object.entries(area).flatMap(([name, text]) => (/stage/i.test(String(text)) ? [`${path} ${name}`] : [])),
+  );
+  // The server says the others, when it refuses a way or has no room for the trees.
+  const allowed =
+    /\/(stages|sessions)\.ts |filters\.ts tooManyStagePatterns$|view_bar\.ts (stagesJoined|stagesNotJoined|recentStages)$/;
+  expect(said.filter((one) => !allowed.test(one))).toEqual([]);
+});

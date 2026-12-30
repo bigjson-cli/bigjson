@@ -5,7 +5,7 @@ import { RequestError } from '../src/client.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { BulkPreviewAnswer, RecordId, Stage, ViewCount } from '../src/protocol/index.ts';
+import type { BulkPreviewAnswer, RecordId, ViewCount } from '../src/protocol/index.ts';
 import { told } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
@@ -13,8 +13,8 @@ import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
-import { putOnStage } from './chains.ts';
 import { connect, settle } from './connect.ts';
 import { button, canUse, closePages, menuEntry, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -125,11 +125,11 @@ const TITLES = {
   delete: bulkEdit.deleteMatches,
 };
 
-it('the menu opens each of the four, after a stage too', async () => {
+it('the menu opens each of the four, after a search too', async () => {
   const all = await page({ filter: '' });
   expect(canUse('Bulk edit')).toBe(false);
-  // A stage without a search and a filter narrows the list as well.
-  await putOnStage(all.session, [{ id: 1, parent: null as never, text: 'n >= 0', rest: false }], 1);
+  await all.session.setSearch('n', { isNow: true });
+  await until(() => Boolean(all.session.place?.count?.matched), 'the count');
   expect(canUse('Bulk edit')).toBe(true);
   menuEntry('Bulk edit').click();
   expect(all.items().map(({ textContent }) => textContent)).toEqual(Object.values(TITLES));
@@ -724,16 +724,13 @@ it('the where line', async () => {
   expect(expected.join('')).toContain(exportTexts.whereFilter);
   expect(expected.join('')).not.toContain('\u202e');
   expect(expected.join('').length).toBeLessThan(400);
-  // A chain of stages.
-  const stages = [
-    { id: 1, parent: null as never, text: 'n >= 0', rest: false, name: 'errors\u2066' },
-    { id: 2, parent: 1, text: 'n >= 1', rest: false },
-  ] as Stage[];
-  await putOnStage(of.session, stages, 2);
-  const chain = await lineOfExport();
-  expect(chain[0]).toContain('In ');
-  expect(chain[0]).toContain('›');
-  expect(await lineOfBulk()).toEqual(chain);
+  // The search stands there like the filter.
+  await of.session.setSearch('user', { isNow: true });
+  const both = await lineOfExport();
+  expect(both).toHaveLength(2);
+  expect(both[0]).toContain(viewBar.wasSearched('user'));
+  expect(both[1]).toEqual(expected[0]);
+  expect(await lineOfBulk()).toEqual(both);
 });
 
 it('by keyboard', async () => {

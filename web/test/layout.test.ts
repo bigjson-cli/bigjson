@@ -22,12 +22,9 @@ import { mountSearchBar } from '../src/searchbar.ts';
 import type { Session } from '../src/session.ts';
 import { mountSessions } from '../src/sessionspanel.ts';
 import { mountSidebar } from '../src/sidebar.ts';
-import { mountStageBar } from '../src/stagebar.ts';
-import { mountStagesPanel } from '../src/stagespanel.ts';
 import { mountStatusBar } from '../src/statusbar.ts';
 import { mountStorage } from '../src/storagepanel.ts';
 import { data } from '../src/text.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import { mountTopbar } from '../src/topbar.ts';
 import { mountViewMenu } from '../src/viewmenu.ts';
@@ -56,8 +53,6 @@ vi.mock('../src/saveas.ts', () => ({ mountSaveAs: vi.fn() }));
 vi.mock('../src/searchbar.ts', () => ({ mountSearchBar: vi.fn() }));
 vi.mock('../src/sessionspanel.ts', () => ({ mountSessions: vi.fn() }));
 vi.mock('../src/sidebar.ts', () => ({ mountSidebar: vi.fn() }));
-vi.mock('../src/stagebar.ts', () => ({ mountStageBar: vi.fn() }));
-vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: vi.fn() }));
 vi.mock('../src/statusbar.ts', () => ({ mountStatusBar: vi.fn(() => ({ goTo: vi.fn() })) }));
 vi.mock('../src/storagepanel.ts', () => ({ mountStorage: vi.fn() }));
 vi.mock('../src/topbar.ts', () => ({ mountTopbar: vi.fn() }));
@@ -122,7 +117,6 @@ describe('the layout', () => {
     const added = [
       ...['empty-command', 'file-search', 'close-listed'],
       ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
-      ...['stage-chain', 'stages-panel', 'stages-title', 'stage-count', 'stage-tree'],
       ...['pending-stop', 'search-bar', 'lines', 'i-search', 'i-schema', 'i-dots'],
     ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
@@ -154,21 +148,6 @@ describe('the layout', () => {
     expect([button?.getAttribute('aria-haspopup'), button?.getAttribute('aria-expanded')]).toEqual([
       'menu',
       'false',
-    ]);
-  });
-
-  it('the elements of stages wait', () => {
-    buildLayout(document.body);
-    const at = (id: string) => document.getElementById(id) as HTMLElement;
-    for (const id of ['stage-chain', 'stages-panel']) expect(at(id), id).toMatchObject({ hidden: true });
-    const chain = at('stage-chain');
-    expect([chain.tagName, chain.getAttribute('aria-label')]).toEqual(['NAV', layout.stages]);
-    expect(chain.previousElementSibling?.id).toBe('search-bar');
-    expect(at('stages-panel').nextElementSibling?.classList.contains('fields-head')).toBe(true);
-    const tree = at('stage-tree');
-    expect([tree.getAttribute('role'), tree.getAttribute('aria-labelledby')]).toEqual([
-      'tree',
-      'stages-title',
     ]);
   });
 
@@ -245,14 +224,13 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the eighteen style sheets, in the same order', () => {
+it('both pages link the seventeen style sheets, in the same order', () => {
   const names = [
     'tokens',
     'layout',
     'data',
     'panels',
     'filter',
-    'stages',
     'sessions',
     'indexes',
     'export',
@@ -294,8 +272,6 @@ it('every way leads to its place', () => {
   const open = {
     ...{ sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() },
     ...{
-      next: vi.fn(),
-      tree: vi.fn(),
       save: vi.fn(),
       undo: vi.fn(),
       redo: vi.fn(),
@@ -307,10 +283,10 @@ it('every way leads to its place', () => {
     },
   };
   const attachEditors = vi.fn();
-  const session = { stages: { next: open.next }, attachEditors, on: vi.fn() } as unknown as Session;
+  const session = { attachEditors, on: vi.fn() } as unknown as Session;
   const mounts = {
     ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes },
-    ...{ mountStageBar, mountStagesPanel, mountExport, mountBulkEdit, mountSaveAs, mountPending },
+    ...{ mountExport, mountBulkEdit, mountSaveAs, mountPending },
     ...{ mountRecordEditor, mountEditing, mountBanners, mountFilterPopup, mountSearchBar, mountViewMenu },
   };
   const early: string[] = [];
@@ -326,7 +302,6 @@ it('every way leads to its place', () => {
     early.push('indexes');
     return { open: open.indexes, add: open.add };
   });
-  vi.mocked(mountStagesPanel).mockImplementation(() => ({ focus: open.tree }));
   vi.mocked(mountExport).mockImplementation(() => ({ open: open.exports }));
   vi.mocked(mountBulkEdit).mockImplementation(() => ({ open: open.bulk }));
   const popup = { isOpen: false, open: open.filter, close: () => {} };
@@ -364,8 +339,6 @@ it('every way leads to its place', () => {
   expect(vi.mocked(mountIndexes).mock.calls[0]?.[1].drawers).toBe('the drawers');
   expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
   expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
-  expect(leads(mountHelp, 'nextStage')).toEqual([['next']]);
-  expect(leads(mountHelp, 'focusStages')).toEqual([['tree']]);
   for (const name of ['save', 'undo', 'redo']) expect(leads(mountHelp, name)).toEqual([[name]]);
   expect(leads(mountPending, 'commit')).toEqual([['commit']]);
   expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);

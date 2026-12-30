@@ -24,7 +24,6 @@ import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
-import * as filterBar from '../src/texts/filter_bar.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
@@ -931,7 +930,7 @@ test('the place stays', async ({ page, context, run }, testInfo) => {
   expect([found, found - 1]).toContain(await matches(second));
 });
 
-const STAGE = 'level == "error"';
+const FILTER = 'level == "error"';
 
 for (const way of ['save', 'save as'] as const) {
   test(`a session comes back after a ${way}`, async ({ page, run }, testInfo) => {
@@ -956,18 +955,7 @@ for (const way of ['save', 'save as'] as const) {
     await setValue(page, '2', 'level', '"error"');
     await pick(page, '1', editing.deleteRecord);
     await isPending(page, 2);
-    await applyFilter(page, STAGE);
-    await matches(page);
-    await page.locator('#viewport').focus();
-    await page.keyboard.press('n');
-    const shownStage = page.locator('#stages-panel [aria-current="true"] .label');
-    await expect(shownStage).toHaveText(STAGE);
-    // A session keeps what a stage shows, and the filter of the bar only where no stage is shown.
-    const [stage, filter] = way === 'save' ? [STAGE, ''] : [filterBar.allRecords, 'status == 500'];
-    if (filter) {
-      await page.getByRole('treeitem', { name: filterBar.allRecords }).click();
-      await applyFilter(page, filter);
-    }
+    await applyFilter(page, FILTER);
     const found = await matches(page);
     expect(found).toBeGreaterThan(100);
     await goTo(page, '50%');
@@ -990,13 +978,10 @@ for (const way of ['save', 'save as'] as const) {
       await writeAs(page, testInfo.outputPath(name));
       await expect(toast(page, pending.savedAs(name))).toBeVisible();
     }
-    const isBack = async (stage: string, filter: string) => {
+    const isBack = async () => {
       await expect(page.locator('#file-name')).toHaveText(name);
       await expect(page.locator('#files .file')).toHaveCount(1);
-      await expect(shownStage).toHaveText(stage);
-      await expect(page.locator('#stages-panel .label').getByText(STAGE, { exact: true })).toBeVisible();
-      if (filter) await expect(applied(page)).toHaveText(filter);
-      else await expect(applied(page)).toBeHidden();
+      await expect(applied(page)).toHaveText(FILTER);
       expect(await matches(page)).toBe(found);
       await expect.poll(() => content(page)).toEqual(shown);
       expect(await exactTop(page)).toBe(top - 1);
@@ -1005,7 +990,7 @@ for (const way of ['save', 'save as'] as const) {
       await isIndexed();
       await page.keyboard.press('Escape');
     };
-    await isBack(stage, filter);
+    await isBack();
     // The page tells the session where it is some seconds later. Until then the place of before
     // stands there, or only its share of the bytes.
     const isTold = () => {
@@ -1016,8 +1001,7 @@ for (const way of ['save', 'save as'] as const) {
     await program.stop();
     const next = await run({ args });
     await page.goto(next.url);
-    // What a stage showed is a filter after a new start.
-    await isBack(filterBar.allRecords, filter || STAGE);
+    await isBack();
     // Nothing of it is told as a change of somebody else.
     await expect(page.locator('.banner.since')).toBeHidden();
   });

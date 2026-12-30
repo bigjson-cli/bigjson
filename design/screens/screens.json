@@ -25,7 +25,6 @@
       { "name": "Filtered", "title": "A filter with its count" },
       { "name": "QueryError", "title": "A filter with an error" },
       { "name": "History", "title": "Earlier filters" },
-      { "name": "Stages", "title": "A second stage on the matches" },
       { "name": "NoMatch", "title": "No record matches" },
       { "name": "SimpleMenu", "title": "The menu of the view, after a search" }
     ]

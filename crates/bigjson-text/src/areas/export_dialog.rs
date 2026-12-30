@@ -62,9 +62,6 @@ pub fn goes_into_query(count: u64) -> Text { let is_one = count == 1; let count 
 /// warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet
 pub static GUARD_NOTE: Text = Text::fixed("Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet");
 
-/// label: In 
-pub static IN_STAGE: Text = Text::fixed("In ");
-
 /// label: JSON array
 pub static JSON: Text = Text::fixed("JSON array");
 

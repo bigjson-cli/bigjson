@@ -1143,10 +1143,8 @@ describe('after a save each place is where it was', () => {
     session.toggleFold(lineOf(idAt(page, 201)));
     const { fraction } = place;
     expect(fraction).toBeGreaterThan(0.5);
-    place.left.set(1, { anchor: { id: '5', line: 1, px: 1 }, fraction: 0.25 });
     progress(100, { done: true, anchors: [anchorOf(viewId, [], null)] });
     expect(place).toMatchObject({ anchor: null, current: null, fraction });
-    expect(place.left.get(1)).toEqual({ anchor: null, fraction: 0.25 });
     expect(place.folds.isOpen(idAt(page, 201), [])).toBe(false);
     await topIs(page, 200);
   });

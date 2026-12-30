@@ -190,7 +190,7 @@ Below it stand lines of 34px, only while they have something to say:
 </section>
 <section id="Sidebar">
 <h3>Sidebar</h3>
-<iframe loading="lazy" tabindex="-1" title="Sidebar" style="width: 960px; height: 323px" srcdoc="&lt;!-- @dsCard group=&quot;Frame&quot; height=323 width=960 subtitle=&quot;Open files, stages, fields&quot; --&gt;
+<iframe loading="lazy" tabindex="-1" title="Sidebar" style="width: 960px; height: 323px" srcdoc="&lt;!-- @dsCard group=&quot;Frame&quot; height=323 width=960 subtitle=&quot;Open files and fields&quot; --&gt;
 &lt;!doctype html&gt;
 &lt;html lang=&quot;en&quot;&gt;
 &lt;head&gt;
@@ -205,35 +205,11 @@ Below it stand lines of 34px, only while they have something to say:
 &lt;/body&gt;
 &lt;/html&gt;
 "></iframe>
-<pre>The sidebar lists the open files, the stages of the file on the screen, and its fields.
+<pre>The sidebar lists the open files and the fields of the file on the screen.
 
 - **File row** (42px): name, and below it format, number of records and size. The active one has `bg-active` and a 2px edge in `accent`. A dot in `modified` tells of pending changes. A 2px line in `accent` at the bottom shows the progress of the index. The two buttons at the right come with the pointer or the focus.
 - **Field row** (24px): path in the data font, type in `text-faint`, and the share of records that have the field when not all have it. The type `mix` is in `warn`, since it is often a fault in the data. The field card opens when the pointer rests on a row or the focus is on it; a click puts the path into the filter.
 - Headings are 11px, 600, in capitals. Only headings of groups in the sidebar, the drawer `Indexes` and the dialog `Storage` have capitals.</pre>
-</section>
-<section id="StageTree">
-<h3>StageTree</h3>
-<iframe loading="lazy" tabindex="-1" title="StageTree" style="width: 960px; height: 199px" srcdoc="&lt;!-- @dsCard group=&quot;Frame&quot; height=199 width=960 subtitle=&quot;Stages of a file, and the trail to the current one&quot; --&gt;
-&lt;!doctype html&gt;
-&lt;html lang=&quot;en&quot;&gt;
-&lt;head&gt;
-&lt;link rel=&quot;stylesheet&quot; href=&quot;tokens.css&quot;&gt;
-&lt;link rel=&quot;stylesheet&quot; href=&quot;components/bundle.css&quot;&gt;
-&lt;meta charset=&quot;utf-8&quot;&gt;
-&lt;title&gt;StageTree&lt;/title&gt;
-&lt;/head&gt;
-&lt;body&gt;
-&lt;svg class=&quot;sprite&quot; aria-hidden=&quot;true&quot;&gt;&lt;symbol id=&quot;i-chevron&quot; viewBox=&quot;0 0 16 16&quot;&gt;&lt;path d=&quot;M6 3.500L10.500 8 6 12.500&quot;/&gt;&lt;/symbol&gt;&lt;symbol id=&quot;i-more&quot; viewBox=&quot;0 0 16 16&quot;&gt;&lt;path d=&quot;M3.500 8v.01M8 8v.01M12.500 8v.01&quot; stroke-width=&quot;2&quot;/&gt;&lt;/symbol&gt;&lt;/svg&gt;
-&lt;div class=&quot;ds&quot;&gt;&lt;div class=&quot;ds-cell&quot;&gt;&lt;p class=&quot;ds-note&quot;&gt;Tree in the sidebar&lt;/p&gt;&lt;aside class=&quot;sidebar&quot; style=&quot;width:252px;border:1px solid var(--border)&quot;&gt;&lt;section class=&quot;stages-panel&quot; style=&quot;max-height:none;margin:0;border:0&quot;&gt;&lt;div class=&quot;side-head&quot;&gt;&lt;h2&gt;Stages&lt;/h2&gt;&lt;span class=&quot;count&quot;&gt;3&lt;/span&gt;&lt;/div&gt;&lt;ul class=&quot;stage-tree&quot; role=&quot;tree&quot;&gt;&lt;li class=&quot;stage&quot; role=&quot;treeitem&quot; aria-level=&quot;1&quot; aria-expanded=true tabindex=&quot;-1&quot; style=&quot;padding-left:4px&quot;&gt;&lt;span class=&quot;twist&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-chevron&quot;/&gt;&lt;/svg&gt;&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;All records&lt;/span&gt; &lt;span class=&quot;count&quot;&gt;1,000,000&lt;/span&gt;&lt;button class=&quot;icon-btn more&quot; type=&quot;button&quot; tabindex=&quot;-1&quot; aria-label=&quot;More&quot; title=&quot;More&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-more&quot;/&gt;&lt;/svg&gt;&lt;/button&gt;&lt;/li&gt;&lt;li class=&quot;stage&quot; role=&quot;treeitem&quot; aria-level=&quot;2&quot; aria-expanded=true tabindex=&quot;-1&quot; style=&quot;padding-left:18px&quot;&gt;&lt;span class=&quot;twist&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-chevron&quot;/&gt;&lt;/svg&gt;&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;level == &quot;error&quot;&lt;/span&gt; &lt;span class=&quot;count&quot;&gt;37,844&lt;/span&gt;&lt;button class=&quot;icon-btn more&quot; type=&quot;button&quot; tabindex=&quot;-1&quot; aria-label=&quot;More&quot; title=&quot;More&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-more&quot;/&gt;&lt;/svg&gt;&lt;/button&gt;&lt;/li&gt;&lt;li class=&quot;stage&quot; role=&quot;treeitem&quot; aria-level=&quot;3&quot; aria-current=true tabindex=&quot;-1&quot; style=&quot;padding-left:32px&quot;&gt;&lt;span class=&quot;twist none&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-chevron&quot;/&gt;&lt;/svg&gt;&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;latency_ms &amp;gt; 500&lt;/span&gt; &lt;span class=&quot;count&quot;&gt;9,126&lt;/span&gt;&lt;button class=&quot;icon-btn more&quot; type=&quot;button&quot; tabindex=&quot;-1&quot; aria-label=&quot;More&quot; title=&quot;More&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-more&quot;/&gt;&lt;/svg&gt;&lt;/button&gt;&lt;/li&gt;&lt;li class=&quot;stage&quot; role=&quot;treeitem&quot; aria-level=&quot;2&quot; tabindex=&quot;-1&quot; style=&quot;padding-left:18px&quot;&gt;&lt;span class=&quot;twist none&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-chevron&quot;/&gt;&lt;/svg&gt;&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;user.plan == null&lt;/span&gt; &lt;span class=&quot;count&quot;&gt;84,961&lt;/span&gt;&lt;button class=&quot;icon-btn more&quot; type=&quot;button&quot; tabindex=&quot;-1&quot; aria-label=&quot;More&quot; title=&quot;More&quot;&gt;&lt;svg class=&quot;i&quot;&gt;&lt;use href=&quot;#i-more&quot;/&gt;&lt;/svg&gt;&lt;/button&gt;&lt;/li&gt;&lt;/ul&gt;&lt;/section&gt;&lt;/aside&gt;&lt;/div&gt;&lt;div class=&quot;ds-cell&quot;&gt;&lt;p class=&quot;ds-note&quot;&gt;Trail in the filter bar&lt;/p&gt;&lt;div class=&quot;search-bar&quot; style=&quot;min-height:0;padding:7px 8px 1px;border:1px solid var(--border)&quot;&gt;&lt;nav class=&quot;stage-chain&quot; aria-label=&quot;Stages&quot;&gt;&lt;div class=&quot;chain-parts&quot;&gt;&lt;button class=&quot;chain-part&quot; type=&quot;button&quot; tabindex=&quot;-1&quot;&gt;&lt;span class=&quot;label&quot;&gt;All records&lt;/span&gt;&lt;span class=&quot;count&quot;&gt;1,000,000&lt;/span&gt;&lt;/button&gt;&lt;span class=&quot;chain-sep&quot;&gt;›&lt;/span&gt;&lt;button class=&quot;chain-part&quot; type=&quot;button&quot; tabindex=&quot;-1&quot;&gt;&lt;span class=&quot;label&quot;&gt;level == &quot;error&quot;&lt;/span&gt;&lt;span class=&quot;count&quot;&gt;37,844&lt;/span&gt;&lt;/button&gt;&lt;span class=&quot;chain-sep&quot;&gt;›&lt;/span&gt;&lt;button class=&quot;chain-part&quot; type=&quot;button&quot; aria-current=&quot;true&quot; tabindex=&quot;-1&quot;&gt;&lt;span class=&quot;label&quot;&gt;latency_ms &amp;gt; 500&lt;/span&gt;&lt;span class=&quot;count&quot;&gt;9,126&lt;/span&gt;&lt;/button&gt;&lt;/div&gt;&lt;/nav&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;
-&lt;/body&gt;
-&lt;/html&gt;
-"></iframe>
-<pre>A stage is a filter that was kept, so that the next filter looks only at its records.
-
-- The tree in the sidebar shows every stage of the file, the trail below the bar only the way to the current one.
-- The current stage has `bg-active` and is 600; in the tree it also has a 2px edge in `accent`.
-- A stage without a name of its own shows its filter. The number of records stands at the right in `text-muted`, `…` until it is known.
-- Each level of the tree is moved in by 14px.</pre>
 </section>
 <section id="StatusBar">
 <h3>StatusBar</h3>

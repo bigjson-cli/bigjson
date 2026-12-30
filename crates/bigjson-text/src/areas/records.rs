@@ -11,9 +11,6 @@ use crate::{Text, format};
 /// label: Record ≈{number:number}
 pub fn about(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record ≈{number}")) }
 
-/// action: Back to 
-pub static BACK_TO: Text = Text::fixed("Back to ");
-
 /// part: clears the filter
 pub static CLEARS_FILTER: Text = Text::fixed("clears the filter");
 
@@ -55,9 +52,6 @@ pub static NO_FILE_OPEN: Text = Text::fixed("No file is open");
 
 /// empty: No record matches the filter
 pub static NO_MATCH: Text = Text::fixed("No record matches the filter");
-
-/// empty: No records are left at this stage
-pub static NO_RECORDS_LEFT: Text = Text::fixed("No records are left at this stage");
 
 /// error: These records are not open
 pub static NOT_OPEN: Text = Text::fixed("These records are not open");
@@ -106,9 +100,6 @@ pub static SHOW_IN_CONTEXT: Text = Text::fixed("Show in context");
 
 /// action: Show more
 pub static SHOW_MORE: Text = Text::fixed("Show more");
-
-/// part: shows the stage above
-pub static STAGE_ABOVE: Text = Text::fixed("shows the stage above");
 
 /// error: Syntax error at byte {offset:number}: {reason}
 pub fn syntax_error(offset: u64, reason: impl Display) -> Text { let offset = format::number(offset); Text::made(format!("Syntax error at byte {offset}: {reason}")) }

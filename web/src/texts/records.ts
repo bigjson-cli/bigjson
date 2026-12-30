@@ -7,9 +7,6 @@ import { made, type Text } from '../text.ts';
 /** label: Record ≈{number:number} */
 export const about = (number: number): Text => made(`Record ≈${formatCount(number)}`);
 
-/** action: Back to  */
-export const backTo: Text = /* @__PURE__ */ made(`Back to `);
-
 /** part: clears the filter */
 export const clearsFilter: Text = /* @__PURE__ */ made(`clears the filter`);
 
@@ -51,9 +48,6 @@ export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open`);
 
 /** empty: No record matches the filter */
 export const noMatch: Text = /* @__PURE__ */ made(`No record matches the filter`);
-
-/** empty: No records are left at this stage */
-export const noRecordsLeft: Text = /* @__PURE__ */ made(`No records are left at this stage`);
 
 /** error: These records are not open */
 export const notOpen: Text = /* @__PURE__ */ made(`These records are not open`);
@@ -102,9 +96,6 @@ export const showInContext: Text = /* @__PURE__ */ made(`Show in context`);
 
 /** action: Show more */
 export const showMore: Text = /* @__PURE__ */ made(`Show more`);
-
-/** part: shows the stage above */
-export const stageAbove: Text = /* @__PURE__ */ made(`shows the stage above`);
 
 /** error: Syntax error at byte {offset:number}: {reason} */
 export const syntaxError = (offset: number, reason: string): Text => made(`Syntax error at byte ${formatCount(offset)}: ${reason}`);

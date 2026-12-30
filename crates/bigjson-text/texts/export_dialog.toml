@@ -93,11 +93,6 @@ text = "Preview"
 kind = "label"
 text = "Write to"
 
-[in_stage]
-kind = "label"
-where = "the stages follow"
-text = "In "
-
 [where_filter]
 kind = "label"
 where = "the filter follows"

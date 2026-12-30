@@ -306,15 +306,6 @@ const STEPS: Record<string, Steps> = {
       await demo.leave();
     },
   ],
-  Stages: [
-    COUNTING,
-    async (demo) => {
-      await demo.filter(SLOW_ERRORS, 1500);
-      await demo.page.focus('#viewport');
-      await demo.press('n', 800);
-      await demo.filter('path icontains "orders"', 1500);
-    },
-  ],
   NoMatch: [COUNTED, (demo) => demo.filter('level == "nothing"', COUNTED_IN)],
 
   EditValue: ['', (demo) => demo.editValue()],

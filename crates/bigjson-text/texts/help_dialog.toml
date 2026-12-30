@@ -116,14 +116,6 @@ text = "Move in the completion list, accept"
 kind = "help"
 text = "Back to the applied filter"
 
-[make_stage]
-kind = "help"
-text = "Make the filter a stage"
-
-[apply_and_stage]
-kind = "help"
-text = "Apply and make it a stage"
-
 [previous_next_line]
 kind = "help"
 text = "Previous, next line"
@@ -147,10 +139,6 @@ text = "Go to a record or percentage"
 [back_to_parent]
 kind = "help"
 text = "Back to the parent list"
-
-[tree_of_stages]
-kind = "help"
-text = "All stages"
 
 [unfold_fold]
 kind = "help"

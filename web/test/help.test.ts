@@ -3,14 +3,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
-import type { TabPlace } from '../src/files.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as pending from '../src/texts/pending.ts';
 import { closePages, openPage, press } from './panels-page.ts';
-
-/** The tree in the sidebar is there only as far as the key goes. */
-const focusTree = vi.hoisted(() => vi.fn());
-vi.mock('../src/stagespanel.ts', () => ({ mountStagesPanel: () => ({ focus: focusTree }) }));
 
 /** What the panel of the pending changes does with the keys is its own matter. */
 const { save, undo, redo } = vi.hoisted(() => ({ save: vi.fn(), undo: vi.fn(), redo: vi.fn() }));
@@ -72,8 +67,6 @@ it('the shortcuts dialog lists what works', async () => {
       ['Ctrl Space', helpDialog.openCompletion],
       ['↑ ↓ Enter', helpDialog.moveInCompletions],
       [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
-      ['N', helpDialog.makeStage],
-      ['T', helpDialog.treeOfStages],
       ['↑ ↓', helpDialog.previousNextLine],
       ['Space', helpDialog.pageDown],
       ['PgUp PgDn', helpDialog.pageUpDown],
@@ -92,7 +85,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', helpDialog.intoCard],
     ]),
   );
-  expect(keys).toHaveLength(40);
+  expect(keys).toHaveLength(38);
   expect(groups().map(({ title }) => title)).toEqual([
     helpDialog.groupFilter,
     helpDialog.groupMove,
@@ -211,43 +204,6 @@ it('the keys of sessions and indexes', async () => {
   expect(key('S', { shiftKey: true })).toBe(true);
 });
 
-it('the keys of stages', async () => {
-  const { session } = await openPage({ samples: [orders] });
-  const next = vi.spyOn(session.stages, 'next').mockResolvedValue(true);
-  focusTree.mockClear();
-  const key = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
-    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
-    target.dispatchEvent(event);
-    return event.defaultPrevented;
-  };
-  const calls = () => [next.mock.calls.length, focusTree.mock.calls.length];
-
-  // Without a tree there is nothing to go to.
-  expect(key('t')).toBe(false);
-  expect(key('n')).toBe(true);
-  expect(key('N', { shiftKey: true })).toBe(true);
-  expect(calls()).toEqual([2, 0]);
-  (session.place as TabPlace).stages = [{ id: 1, text: 'a == 1' }];
-  expect(key('t')).toBe(true);
-  expect(key('T', { shiftKey: true })).toBe(true);
-  expect(calls()).toEqual([2, 2]);
-
-  const field = h('input');
-  document.body.append(field);
-  $('show-help').click();
-  for (const name of ['n', 't']) expect(key(name)).toBe(false);
-  closeAll();
-  for (const name of ['n', 't']) {
-    expect(key(name, {}, field)).toBe(false);
-    for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-      expect(key(name, more)).toBe(false);
-    }
-  }
-  await session.close(session.files[0] as never);
-  for (const name of ['n', 't']) expect(key(name)).toBe(false);
-  expect(calls()).toEqual([2, 2]);
-});
-
 /** Presses a key, and says whether it was taken from the browser. */
 const isTaken = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
   const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
@@ -360,4 +316,27 @@ it('read-only has no keys of editing', async () => {
   // Without a file there is nothing that the keys could be about.
   await session.close(session.files[0] as never);
   for (const [name, init] of undoKeys) expect(isTaken(name, init)).toBe(false);
+});
+
+it('the keys are gone', async () => {
+  const { session, backend } = await openPage({ samples: [orders] });
+  await session.setFilter('total > 1');
+  const before = backend.sent.length;
+  for (const name of ['n', 'N', 't', 'T', 'e', 'E']) {
+    for (const target of [document.body, $('viewport')]) {
+      const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      expect(event.defaultPrevented, name).toBe(false);
+    }
+  }
+  // Outside of the popup it is the key of the browser.
+  const event = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  document.body.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  expect(backend.sent).toHaveLength(before);
 });
