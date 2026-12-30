@@ -20,6 +20,7 @@ import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as files from './texts/files.ts';
 import * as recordEditor from './texts/record_editor.ts';
+import type { Windows } from './windows.ts';
 
 export interface RecordEditor {
   /** Asks for the text of the record, then opens on it. */
@@ -441,6 +442,8 @@ export function mountRecordEditor(session: Session): RecordEditor {
       own.isSending = true;
       input.readOnly = true;
       confirm.disabled = true;
+      const view = own.place.windows;
+      const seen = view?.seenRev(line.id);
       const { made, said } = await make(() => changes.rename(line, path, to));
       own.isSending = false;
       input.readOnly = false;
@@ -453,8 +456,12 @@ export function mountRecordEditor(session: Session): RecordEditor {
         return;
       }
       done();
-      const renamed = path.length === 0 ? path : [...path.slice(0, -1), to];
-      session.view.select?.({ ...line, path: renamed, key: keyOf(renamed) });
+      if (path.length === 0) {
+        session.view.select?.(line); // its line has no name of its own
+        return;
+      }
+      const renamed = [...path.slice(0, -1), to];
+      goToRenamed(own.place, view, { ...line, path: renamed, key: keyOf(renamed) }, seen);
     }
 
     function done(): void {
@@ -462,6 +469,25 @@ export function mountRecordEditor(session: Session): RecordEditor {
       session.view.focus();
       session.view.sayCurrent?.();
     }
+  }
+
+  /**
+   * The line keeps being the current one under its new name. The record comes with it only after
+   * the answer, and until then no line has that name. `seen`: the state in which it had the old one.
+   */
+  function goToRenamed(place: Place, windows: Windows | null, line: LineRef, seen?: number): void {
+    if (!windows) return;
+    const { current } = place;
+    const isThere = () => {
+      if (place.windows === windows && windows.seenRev(line.id) === seen) return false;
+      // Who has gone to another line meanwhile stays there.
+      if (session.place === place && place.current === current) session.view.select?.(line);
+      return true;
+    };
+    if (isThere()) return;
+    const stop = windows.onChange(() => {
+      if (isThere()) stop();
+    });
   }
 
   function loseNaming(own: Naming, reason: Text): void {

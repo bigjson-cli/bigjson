@@ -942,6 +942,31 @@ describe('a key gets a new name', () => {
     expect(page.textOf(0)).toContain('"severity":"error"');
   });
 
+  it('in an unfolded record, and its line stays the current one', async () => {
+    const page = await show();
+    page.session.foldAll(true, 9);
+    await until(() => page.rows().length > 5, 'the lines');
+    await settle();
+    const rowOf = (text: string) => page.rows().findIndex((row) => row.textContent?.includes(text));
+    // As the program does it: the event comes after the answer, and only then the record.
+    page.backend.keepsBack = (message) => 'ev' in message && message.ev === 'changes.updated';
+    await rename(page, 0, ['user', 'id'], rowOf('"id": 7'));
+    await enter(page, 'number');
+    page.backend.letIn();
+    await until(() => rowOf('"number": 7') > 0, 'the new name');
+    await settle();
+    expect(page.current()).toContain('"number": 7');
+    // Who has gone on meanwhile is not called back.
+    page.backend.keepsBack = (message) => 'ev' in message && message.ev === 'changes.updated';
+    await rename(page, 0, ['level'], rowOf('"level"'));
+    await enter(page, 'severity');
+    page.session.view.select?.(page.line(rowOf('"n"')));
+    page.backend.letIn();
+    await until(() => rowOf('"severity"') > 0, 'the new name');
+    await settle();
+    expect(page.current()).toContain('"n"');
+  });
+
   it('of a member that is a record of an object, by the button', async () => {
     const page = await show(documentOf({ alpha: '1', beta: '2' }));
     await rename(page, 0, []);
