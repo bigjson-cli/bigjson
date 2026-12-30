@@ -1,6 +1,21 @@
 # Fuzzing
 
 - Day: 2026-12-30
+- Commit: 46db162c790a
+- Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 10 s and 2048 MB for each (query_run: 30 s, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one)
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| changes | 20.0 | 154582 | 128 | 12312 | 12336 | 6 s | 122 MB | no find |
+| save | 20.0 | 289823 | 241 | 11632 | 11651 | 1 s | 612 MB | no find |
+| schema | 20.0 | 620570 | 516 | 12755 | 12838 | 4 s | 79 MB | no find |
+
+Twenty minutes for each of the three targets whose oracle had changed after the review: `changes` and `save` compare the spacing around new texts, too, and `schema` looks for the kind of a violation. No find.
+
+## `changes` and `save` on the mended program
+
+- Day: 2026-12-30
 - Commit: 38dfa83cda12
 - Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
 - Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 10 s and 2048 MB for each (query_run: 30 s, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one)
