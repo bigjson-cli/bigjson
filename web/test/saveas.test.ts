@@ -167,8 +167,17 @@ describe('Save as', () => {
     expect(choices()).toEqual(['Stop', 'Save']);
     expect([input().disabled, button('Save', dialog()).disabled]).toEqual([true, true]);
     expect(document.activeElement).toBe(button('Stop', dialog()));
+    // A reader hears that it has begun, and not each percent.
+    const state = dialog().querySelector('[role="status"]') as HTMLElement;
+    expect(state.getAttribute('aria-live')).toBe('polite');
+    await stepUntil(stepper, () => !paragraphs().includes('Writing a new copy… 0%'), 'the half');
+    expect([state.textContent, state.getAttribute('aria-live')]).toEqual([
+      expect.stringMatching(/^Writing a new copy… [1-9]\d?%$/),
+      'off',
+    ]);
     choose('Stop');
     await until(() => choices().includes('Cancel'), 'the end');
+    expect(state.getAttribute('aria-live')).toBe('polite');
     expect([problem(), paragraphs(), input().value]).toEqual([null, [], '/c.jsonl']);
     expect(document.activeElement).toBe(input());
     expect(file.info.name).toBe('a.jsonl');

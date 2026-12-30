@@ -23,6 +23,21 @@ text = "Undo"
 kind = "action"
 text = "Redo"
 
+[undo_done]
+kind = "reader"
+where = "after `Undo`; the bar says the number of changes behind it"
+text = "Undo is done"
+
+[redo_done]
+kind = "reader"
+where = "after `Redo`"
+text = "Redo is done"
+
+[none_left]
+kind = "reader"
+where = "the same, when the bar goes because no change is left"
+text = "{step:text}, nothing is pending"
+
 [discard_all]
 kind = "action"
 text = "Discard all"

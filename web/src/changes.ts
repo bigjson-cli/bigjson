@@ -521,29 +521,32 @@ export class Changes {
     return this.#host.client.request('bulk.preview', { view: viewOf(place), action }, newest.signal);
   }
 
-  undo(): Promise<void> {
+  /** Says whether the server has taken it, as `redo`. */
+  undo(): Promise<boolean> {
     return this.#step('change.undo');
   }
-  redo(): Promise<void> {
+  redo(): Promise<boolean> {
     return this.#step('change.redo');
   }
-  discard(): Promise<void> {
-    return this.#step('change.discard');
+  async discard(): Promise<void> {
+    await this.#step('change.discard');
   }
   /** `rev`: the change state in which the user has seen the change, or the record that it is about. */
-  revert(seq: number, rev?: number): Promise<void> {
-    return this.#step('change.revert', { seq, ...(rev !== undefined && { rev }) });
+  async revert(seq: number, rev?: number): Promise<void> {
+    await this.#step('change.revert', { seq, ...(rev !== undefined && { rev }) });
   }
 
-  async #step(op: Step, more: { seq?: number; rev?: number } = {}): Promise<void> {
+  async #step(op: Step, more: { seq?: number; rev?: number } = {}): Promise<boolean> {
     const file = this.#host.active;
-    if (!file || !this.#mayChange(file)) return;
+    if (!file || !this.#mayChange(file)) return false;
     try {
       const fields = { file: file.info.id, ...more } as { file: FileId; seq: number };
       await this.#run(file, this.#sent(file, op, fields));
       this.#isBehind.add(file);
+      return true;
     } catch (error) {
       this.#tellError(error);
+      return false;
     }
   }
 
