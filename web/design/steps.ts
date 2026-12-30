@@ -547,6 +547,8 @@ const STEPS: Record<string, Steps> = {
     '',
     async (demo) => {
       await demo.simpleView();
+      // It comes with Release 3, and the preview does not show it before.
+      await demo.page.evaluate(() => document.querySelector('#schema')?.removeAttribute('hidden'));
       await demo.click('#schema');
       await demo.click('[data-do=rules]');
       await demo.leave();
