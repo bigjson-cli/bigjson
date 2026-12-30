@@ -1603,7 +1603,7 @@ describe('a search', () => {
         return state % below;
       };
       const pick = (from: readonly string[]) => from[random(from.length)] ?? '';
-      const { session, backend, client } = await open();
+      const { session, backend, client, file } = await open({}, [numbered(20, 'other.jsonl')]);
       const hold = () => {
         backend.reply = ({ op }) => (op === 'view.open' && random(2) === 0 ? 'hold' : undefined);
       };
@@ -1611,16 +1611,30 @@ describe('a search', () => {
       const ends: Promise<unknown>[] = [];
       /** What the bar has to end with. `null`: that hangs on what was there already. */
       let filter: string | null = '';
+      // It comes back only after a second, so not each run has one.
+      const lost = seed % 5 === 0 ? random(8) : null;
       for (let step = 0; step < 8; step++) {
-        const what = random(6);
+        const what = random(8);
+        if (step === lost) {
+          backend.lose();
+          filter = null;
+        }
         if (what <= 1) {
           ends.push(session.setSearch(pick(words), { isNow: what === 0 }));
         } else if (what <= 3) {
           filter = pick(filters);
           ends.push(session.setFilter(filter));
-          if (filter === 'level ==') filter = null;
+          if (filter === 'level ==' || client.state !== 'open') filter = null;
         } else if (what === 4) {
           session.callBackFilter();
+          filter = null;
+        } else if (what === 5) {
+          session.activate(file(1));
+          if (random(2) === 0) await settle();
+          session.activate(file(0));
+        } else if (what === 6) {
+          // A filter that is entered before its end goes with the old view, and the user is told.
+          await session.reload(file(0));
           filter = null;
         } else {
           backend.release();
@@ -1630,8 +1644,10 @@ describe('a search', () => {
       }
       backend.release();
       await Promise.all(ends);
+      await until(() => client.state === 'open', `the connection, seed ${seed}`);
+      await settle();
       const place = session.place as TabPlace;
-      await until(() => !place.opening && !place.pause, `rest, seed ${seed}`);
+      await until(() => !place.opening && !place.pause && place.windows !== null, `rest, seed ${seed}`);
       const { search = '', text = '' } = place.filter ?? {};
       expect(search, `seed ${seed}`).toBe(place.search.trim() ? place.search : '');
       if (filter !== null) expect(text, `seed ${seed}`).toBe(filter);
