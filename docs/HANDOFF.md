@@ -15,10 +15,10 @@ Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 | 5 Hardening | Part one, and the checks of the release (r). Part two comes after phase 4 |
 | Language | About 10 of 14. l3c, round 3, is built on a branch; then l6a with l6d, l6b, l7 |
 | The design in the source | complete: `design/`, held by `npm run design` in `web/` |
-| Filter popup, with Code and Tree | The design is approved (2026-12-30). To be built after the release: `2026-12-30-bigjson-filter-popup-design.md` |
+| Simple view: one bar, the filter as a popup, the files in view | The design is approved (2026-12-30). To be built after the release: `2026-12-30-bigjson-simple-view-design.md` and `2026-12-30-bigjson-filter-popup-design.md` |
 | Feature documentation | A sample, the sessions, on `claude/feature-docs`. It waits for the owner's word |
 | Generate records | On hold: the owner said "not now" on 2026-12-29. The design waits in pull request 192. Do not ask again |
-| Other data sources; import of CSV and other files | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
+| Other data sources; import of CSV and other files, in stages such as flatten | On the roadmap, looked into: `2026-12-30-bigjson-sources-research.md`. Only when the owner asks |
 
 Authority: `docs/superpowers/specs/2026-12-23-bigjson-design.md`, with the UI reference, the Conditions, Queries and Schema references and the style guide beside it.
 Plans, all in `docs/superpowers/plans/`:
@@ -31,7 +31,8 @@ Plans, all in `docs/superpowers/plans/`:
 ## What comes next
 
 1. **The release.** The run of `release.yml`, the publishing and the tag wait for the owner, each with a word of its own. The older state without editing stays on `claude/release-0.2.0`.
-2. **After it, the filter popup:** a plan from the approved design, then its packages.
+2. **After it, the simple view** with the filter popup and the choice of files: a plan from the two approved designs, then its packages. It changes how the schema check and the stages meet the filter, so the plan comes before the page packages of phase 4.
+   At the same time: the first of the held faults below, and three small mends in tests (review of j-same, at the end of this list of faults).
 3. **What is built and waits on branches** comes to `main`, each with `main` merged into it and all checks run again:
 
 | Branch | Package | State |
@@ -49,15 +50,18 @@ Plans, all in `docs/superpowers/plans/`:
 
 Known, not mended, in no package of a plan. The owner asked not to widen the work, so each waits for a package that has the file, or for the owner's word.
 
+- **A wrong value in the saved file, after five steps in one order.** In `{"n":1,"o":{}}`: delete `n`; rename `o` to `n`; set `n` in all records with a bulk change; edit `n` in the record; take back only the old deletion, in the drawer. The edit then moves to the other member. The record on the screen shows it before the save. Undo step by step is right. Found by 1 of 2,000 random runs (seed 458, task list of j-same). The review: the release can go out with it, the mend is about 10 to 30 lines around `Part::of_bulk` and `Text::place` and needs a long random run. It comes first after the release.
 - **Memory with changes in long records.** `Holders::walk` (`crates/bigjson-core/src/overlay/changes/laid.rs`) makes a room of its own for each call: 9 edits in each of 20 lines of 60 MiB took 489 to 513 MB, against a goal of 250. The review of b2 saw 446 to 486 MB with a bulk change. One shared room is a change of 8 lines and gave 113 to 173 MB there, but took 2.7 times as long.
 - **Memory of many bulk changes in one large record.** Since the mend of b2 a value keeps all its names (at most 32). A single edit in a record with 1,000,000 items under 4 bulk changes had a peak of 1.7 GB; the limit of 512 MiB is looked at only after the step is worked out. Idea: fewer names, 8 for instance.
 - **An edit can still move to another value** after a rename, 32 texts on that one value, an edit, and 32 reverts one by one. It should rest instead.
-- **An edit can move to another member of its record** when a deletion is taken back. In `{"n":1,"o":{}}`: delete `n`, rename `o` to `n`, set `n` in all records with a bulk change, edit `n` in the record, take the deletion back. The edit belongs to the renamed member and goes to the other one. Found by 1 of 2,000 random runs (seed 458, task list of j-same).
 - **Two savers at the same moment.** Between the last look at the file and the rename lies a short gap: what another program writes in it is lost. No system offers a way around it that works everywhere.
 - **A reload overtakes a waiting change** (`web/src/changes.ts`, `#untilSure`). Idea: look into `#trusts` again after the wait.
 - **After a jump by id the server holds the old top record** (`web/src/windows.ts`). Idea: compare with `told` too.
 - **A repaired index can still hide a loss** when the file has grown by a whole chunk since: see p of phase 5 in the notes.
 - **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
+- **After a broken connection a second `Apply` makes a second record.** Program and demo do the same.
+- **An export of a list that is gone** writes 0 records and, with `overwrite`, leaves an empty file; `export.preview` refuses.
+- **Three tests of j-same to mend:** a lone `\r` in a typed value has no row in `a_new_value_on_one_line_stays_as_typed`; `the_first_record_of_a_list_is_waited_for` can miss its fault under load, because `settle` can overtake `change.add`; the comparison of the servers does not see a program that always says `touched: null`.
 
 ## Decisions of the owner
 
@@ -81,7 +85,7 @@ On 2026-12-29 the owner took the advice on all 19 decisions that were open here.
 
 The package "answers" is small and stands in no plan; the owner approved it with these answers. Its texts and fields are in sections 10 and 12 of the spec. Branch: `claude/p3-answers`.
 
-**On 2026-12-30:** phase 3 first, and the first release has editing; the designed pages and the design system are in the source and always up to date (`design/README.md`); the filter popup as designed.
+**On 2026-12-30:** phase 3 first, and the first release has editing; the designed pages and the design system are in the source and always up to date (`design/README.md`); the filter popup, the simple view and the choice of files as designed; import, when it is built, works in stages such as flatten.
 
 **On 2026-12-29:** the first release is `0.2.0`; one filter syntax comes before it; the packages are `@bigjson/cli` and `@bigjson/<platform>`, and the command stays `bigjson`; the scope is the owner's.
 
@@ -110,9 +114,9 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 **One filter syntax is held by one set of cases:** `crates/bigjson-core/tests/one_syntax.rs` and `web/test/one-syntax.test.ts` run every case of Conditions in a query too, and hold a list of what is left out, with reasons. `web/contract/queries.test.ts` compares program and demo: results, messages with their places, colours, and completion. More random cases: `PROPTEST_CASES=6000` for `one_syntax` and `queries_property`, `BIGJSON_RANDOM=20` for `web/test/one-syntax.test.ts` and `web/test/demo-query-conditions.test.ts`.
 
-**Last run of all checks**, on `01d48ba`: 2,812 Rust tests passed, 0 failed, 4 ignored; text tools 31; page 3,787; contract 50; end to end in Chromium 136; builds, formatting, type check and lints clean.
+**Last run of all checks**, on `f11eccb3` (`main` since pull request 209): 3,105 Rust tests passed, 0 failed, 4 ignored; text tools 31; page 3,841; contract 57; end to end in Chromium 163; the 54 designed screens; builds, formatting, type check and lints clean.
 
-**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`; web `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
+**Tests that fail now and then** under load, each passes alone: Rust `a_reader_can_be_taken_back`, `two_pipes_in_one_session`, `a_later_field_joins_the_build`, `a_repaired_chunk_proves_nothing`, `a_file_that_changes_meanwhile`, `a_view_of_a_copy_is_remembered`, `the_state_of_a_file_follows_that_of_the_session`, `a_session_from_a_session_builds_its_fields`, `a_long_chain_is_written_quickly`, `a_shared_value_does_not_explode`, `a_second_name_of_a_crash_goes`, `a_closed_file_takes_its_failure_with_it`, `a_file_that_stays_in_memory_is_told`, `a_download_that_breaks_off_shows_no_path_of_ours`, `edits_can_be_stopped`, `memory_stays_within_its_limit`, `a_program_that_ends_badly_is_told`, `a_file_that_is_closed_right_after`; web `another tab changes the tree`, `records that fail are counted`, `the menu knows what is possible > in an object`, `changes-random` (seed 1350), `a session that cannot be saved…`, `random steps keep a sound tree`, and the two of `filterbar` about Escape; end to end `finds one match at the end`, `stops a waiting export`, and two in `filter.spec.ts` (the lines 194 and 277). Three Rust tests that start the program as another user need an open `/tmp`.
 
 **One test that fails always in a run behind a shell `&`:** `a_program_that_ends_badly_is_told` (`xtask/tests/drive.rs`) hangs for its 60 s, because the shell lets the run ignore SIGINT and every program that it starts takes that over. For a run in the background: `env --default-signal=INT cargo test …`.
 
@@ -145,5 +149,5 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 
 ## Housekeeping
 
-- About 155 merged `claude/…` branches are on the remote and can be deleted. Never merge `claude/exciting-euler-h6pwrl` (a probe) and `claude/p4-trial-engine` (the trial engine: phase 4 starts from it, keep it until then).
+- The merged `claude/…` branches on the remote can be deleted: `git branch -r --merged origin/main` lists them. Never merge `claude/exciting-euler-h6pwrl` (a probe) and `claude/p4-trial-engine` (the trial engine: phase 4 starts from it, keep it until then).
 - All sessions of the packages are archived.
