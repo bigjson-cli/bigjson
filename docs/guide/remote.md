@@ -20,13 +20,13 @@ Run bigjson on the server with `--no-open`, forward its port with SSH, and open 
 ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --read-only --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-With `-t`, bigjson on the server ends when the connection does. Leave out `--read-only` when you want to edit. The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
+With `-t`, bigjson on the server ends when the connection does, also when the network fails. Leave out `--read-only` when you want to edit, and save often: **pending changes are lost with the connection.** The server needs bigjson: see [how to build it](files.md#start). The link holds a token, so use the whole link. When the port on your computer is another one, change the port in the link.
 
 ```sh
 bigjson --no-open --port 4191 events.jsonl
 ```
 
-Everything about files then means the disks of the server: paths, the dialog that opens files, and the search for a dropped file. A file that you drop from your own computer is not found there, so bigjson offers to open a copy.
+Everything about files then means the disks of the server: paths, the dialog that opens files, and the search for a dropped file. A file that you drop from your own computer is not found there, so bigjson offers to open a copy. That sends the whole file to the server and keeps it there for up to 7 days.
 
 ## The port
 
@@ -34,7 +34,7 @@ bigjson takes the first free port from 4191 to 4290 on `127.0.0.1`, or the port 
 
 ## `--host`
 
-`--host <ADDR>` binds that address instead of `127.0.0.1`. **Anyone on the network who has the link can then reach your files**, and the connection is not encrypted. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
+`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. **Anyone on the network who has the link can then reach your files**, and the connection is not encrypted. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
 
 ```sh not run: opens a port to the network
 bigjson --host 0.0.0.0 --no-open events.jsonl
@@ -63,5 +63,5 @@ bigjson runs until you press Ctrl+C. `-v` or `--verbose` says what it does, neve
 | Exit code | When |
 |---|---|
 | 0 | bigjson was ended, or `--clear-cache` was given alone |
-| 1 | None of the given files can be opened, or bigjson cannot start |
+| 1 | None of the given files can be opened and there is no `--session`, or bigjson cannot start, for example because the port of `--port` is in use |
 | 2 | A wrong option, too many files, or `--from-pipe` without piped data |
