@@ -498,12 +498,12 @@
 <div class="popup-side">
 <div class="lists">
 <div class="tabs" role="tablist" aria-label="Add to the filter">
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Suggested</button>
-<button type="button" role="tab" aria-selected="true" tabindex="0" data-focus="plain">Recent</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Syntax</button></div>
+<button type="button" role="tab" id="filter-tab-4-suggested" aria-selected="false" tabindex="-1">Suggested</button>
+<button type="button" role="tab" id="filter-tab-4-recent" aria-selected="true" tabindex="0" data-focus="plain">Recent</button>
+<button type="button" role="tab" id="filter-tab-4-syntax" aria-selected="false" tabindex="-1">Syntax</button></div>
 <div class="lists-body">
-<p class="lists-note" hidden></p>
-<div class="list" role="tabpanel">
+<p class="lists-note" hidden role="status"></p>
+<div class="list" role="tabpanel" tabindex="0" aria-labelledby="filter-tab-4-recent">
 <div class="row">
 <button class="use" type="button" data-text="level == &quot;error&quot;">
 <code>level == "error"</code></button>

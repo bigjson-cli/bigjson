@@ -594,12 +594,12 @@
 <div class="popup-side" data-hover="1">
 <div class="lists" data-hover="1">
 <div class="tabs" role="tablist" aria-label="Add to the filter">
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Suggested</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Recent</button>
-<button type="button" role="tab" aria-selected="true" tabindex="0">Syntax</button></div>
+<button type="button" role="tab" id="filter-tab-2-suggested" aria-selected="false" tabindex="-1">Suggested</button>
+<button type="button" role="tab" id="filter-tab-2-recent" aria-selected="false" tabindex="-1">Recent</button>
+<button type="button" role="tab" id="filter-tab-2-syntax" aria-selected="true" tabindex="0">Syntax</button></div>
 <div class="lists-body" data-hover="1">
-<p class="lists-note" hidden></p>
-<div class="list" role="tabpanel" hidden></div>
+<p class="lists-note" hidden role="status"></p>
+<div class="list" role="tabpanel" tabindex="0" aria-labelledby="filter-tab-2-syntax" hidden></div>
 <div class="help" data-hover="1">
 <div class="find"><input type="search" autocomplete="off" spellcheck="false" placeholder="Search, e.g. date, list, missing" aria-label="Search the syntax" value=""><button class="icon-btn unfind" type="button" hidden title="Clear the search" aria-label="Clear the search"></button></div>
 <p class="lists-note" hidden></p>
@@ -613,7 +613,7 @@
 <button type="button">Calculate</button>
 <button type="button">The record</button></div>
 <div class="items" data-hover="1">
-<h3>Compare</h3>
+<h2>Compare</h2>
 <button class="oper" type="button">
 <code>==</code>
 <span>equals</span></button>
@@ -638,7 +638,7 @@
 <button class="oper on" type="button" aria-describedby="filter-usage-2" data-hover="1">
 <code>not in</code>
 <span data-hover="1">is none of these, or missing</span></button>
-<h3>Text</h3>
+<h2>Text</h2>
 <button class="oper" type="button">
 <code>contains</code>
 <span>has this text in it</span></button>
@@ -663,14 +663,14 @@
 <button class="oper" type="button">
 <code>upper()</code>
 <span>the text in upper case</span></button>
-<h3>Dates</h3>
+<h2>Dates</h2>
 <button class="oper" type="button">
 <code>2026-12-15</code>
 <span>a day, without quotes</span></button>
 <button class="oper wide" type="button">
 <code>2026-12-15T09:00Z</code>
 <span>a time on a day</span></button>
-<h3>Missing and types</h3>
+<h2>Missing and types</h2>
 <button class="oper" type="button">
 <code>missing()</code>
 <span>the field is not there</span></button>
@@ -689,7 +689,7 @@
 <button class="oper" type="button">
 <code>type()</code>
 <span>the type as text</span></button>
-<h3>Lists</h3>
+<h2>Lists</h2>
 <button class="oper" type="button">
 <code>contains</code>
 <span>has this value</span></button>
@@ -711,7 +711,7 @@
 <button class="oper" type="button">
 <code>len()</code>
 <span>how long the list is</span></button>
-<h3>Combine</h3>
+<h2>Combine</h2>
 <button class="oper" type="button">
 <code>and</code>
 <span>both must pass</span></button>
@@ -724,7 +724,7 @@
 <button class="oper" type="button">
 <code>( )</code>
 <span>this goes first</span></button>
-<h3>Calculate</h3>
+<h2>Calculate</h2>
 <button class="oper" type="button">
 <code>+ - * / %</code>
 <span>calculate with numbers</span></button>
@@ -740,7 +740,7 @@
 <button class="oper" type="button">
 <code>json()</code>
 <span>the JSON inside a text</span></button>
-<h3>The record</h3>
+<h2>The record</h2>
 <button class="oper" type="button">
 <code>$line</code>
 <span>its number in the file</span></button>
@@ -766,7 +766,7 @@
 <dt>Does not match</dt>
 <dd><code>{"service": "auth"}</code></dd></dl>
 <p class="tip">Click to add it to your filter</p>
-<button class="btn" type="button"></button></div></div></div></div></div></div>
+<button class="btn" type="button" aria-disabled="false"></button></div></div></div></div></div></div>
 <div class="popup-foot">
 <span class="popup-state" role="status">Applied</span>
 <button class="btn" type="button">Clear</button>
