@@ -530,3 +530,35 @@ test('read-only has nothing to edit with', async ({ page, run }, testInfo) => {
   socket.close();
   expect(readFileSync(path, 'utf8')).toBe(`${lines.join('\n')}\n`);
 });
+
+test('a list without a record gets a first one, and a save says what it leaves out', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('empty.jsonl');
+  writeFileSync(path, '');
+  const program = await run({ files: [path] });
+  await page.goto(program.url);
+  await page.getByRole('button', { name: editing.insertRecord }).click();
+  await expect(area(page)).toBeFocused();
+  await page.keyboard.type('"first": 1');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(current(page)).toContainText('{"first":1}');
+
+  // An open record that was not applied is no part of the save.
+  await chooseOfLine(page, editing.insertBelow);
+  await page.keyboard.type('"second": 2');
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(toast(page, pending.savedWithoutDraft)).toBeVisible();
+  // The file had no line end, so there is none behind its last record.
+  expect(readFileSync(path, 'utf8')).toBe('{"first":1}');
+  await expect(area(page)).toHaveValue(/"second": 2/);
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(toast(page, pending.draftNotSaved)).toBeVisible();
+  await area(page).press('ControlOrMeta+Enter');
+  await pendingIs(page, 1);
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.locator('.toast').getByText(pending.saved, { exact: true })).toBeVisible();
+  expect(readFileSync(path, 'utf8')).toBe('{"first":1}\n{"second":2}');
+});

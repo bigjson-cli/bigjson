@@ -81,13 +81,16 @@ test('a million records', async ({ page, run }, testInfo) => {
     let read = 0;
     for (;;) {
       const [was, is] = [await before.next(), await after.next()];
-      expect(is.done).toBe(was.done);
-      if (was.done) break;
+      // One is longer than the other: the numbers below tell it.
+      if (was.done || is.done) {
+        if (!was.done || !is.done) read = -1;
+        break;
+      }
       read += 1;
       if (is.value === was.value) continue;
       changed += 1;
-      const wanted = { ...JSON.parse(was.value ?? ''), level: 'fatal' };
-      if (JSON.stringify(JSON.parse(is.value ?? '')) !== JSON.stringify(wanted)) {
+      // Its member is on the top level, so no other value has this name behind these signs.
+      if (is.value !== was.value.replace('"level":"error"', '"level":"fatal"')) {
         throw new Error(`record ${read} is ${is.value}`);
       }
     }
