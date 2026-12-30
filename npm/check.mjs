@@ -13,7 +13,7 @@
 // each program. `cargo xtask npm` puts them into the packages.
 
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -620,7 +620,9 @@ async function main() {
 	}
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The real path, because that is the one of a module. Else a script that is reached through
+// a link would do nothing, and that would look like a pass.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	main().then(
 		// A connection of the check may still be open.
 		() => process.exit(0),
