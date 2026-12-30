@@ -2251,7 +2251,8 @@ test('edits a value by keyboard alone', async ({ page, run }, testInfo) => {
   await expect(page.locator('.toast').getByText(pending.saved, { exact: true })).toBeVisible();
   await inRecords(page);
   expect(readFileSync(path, 'utf8')).toBe('{"n":1,"level":"warn"}\n{"n":2}\n');
-  // The next key is one of the records.
+  // The next key is one of the records, as soon as those of the new file are there.
+  await expect(rows(page).locator('.bar')).toHaveCount(0);
   await press('ArrowUp');
   await expect(line).toHaveText('n: 1');
   expect(await page.evaluate(() => (window as unknown as { pointed: number }).pointed)).toBe(0);
