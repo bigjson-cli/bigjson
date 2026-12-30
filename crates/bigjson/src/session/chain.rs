@@ -1,20 +1,20 @@
-//! What a view with a filter tests: the stages above, and the text of the bar.
+//! What a view with a filter tests: the search and the stages above, and the text of the bar.
 
 use bigjson_core::cond::{ChainError, Condition, Link, compile_chain};
 use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_text::stages;
 
 use super::filter::{is_blank, trimmed};
-use super::requests::not_yet;
 use crate::failure::Failure;
 use crate::prefs::check_length;
 use crate::protocol::{BulkWhere, ErrorCode, StageFilter};
 
-/// At least one condition, each of them not blank.
+/// At least one link. A search in it is not blank.
 pub(crate) struct Chain {
     links: Vec<StageFilter>,
-    /// How many of them are stages. The one behind them is the text of the bar.
-    stages: usize,
+    /// Which links of `within` are in it, by their places there. The one behind them is the
+    /// text of the bar.
+    places: Vec<usize>,
 }
 
 impl Chain {
@@ -25,11 +25,7 @@ impl Chain {
     /// `stage_refused`: too many stages. `filter`: too long, alone or together.
     pub fn of(text: String, within: Vec<StageFilter>) -> Result<Option<Self>, Failure> {
         check_length(&text)?;
-        if within.iter().any(|link| link.search) {
-            return Err(not_yet());
-        }
-        let stages = within.len();
-        if stages > STAGE_DEPTH_MAX {
+        if within.len() > STAGE_DEPTH_MAX {
             let message = stages::chain_too_deep(STAGE_DEPTH_MAX as u64);
             return Err(Failure::said(ErrorCode::StageRefused, message));
         }
@@ -38,7 +34,10 @@ impl Chain {
             let message = stages::FILTERS_TOO_LONG_TOGETHER.clone();
             return Err(Failure::said(ErrorCode::Filter, message));
         }
-        let mut links = within;
+        // Blanks alone are no search: they would leave out the records without one.
+        let is_link = |(_, link): &(usize, StageFilter)| !(link.search && is_blank(&link.text));
+        let (places, mut links): (Vec<_>, Vec<_>) =
+            within.into_iter().enumerate().filter(is_link).unzip();
         if !is_blank(&text) {
             links.push(StageFilter {
                 text,
@@ -46,7 +45,7 @@ impl Chain {
                 search: false,
             });
         }
-        Ok((!links.is_empty()).then_some(Self { links, stages }))
+        Ok((!links.is_empty()).then_some(Self { links, places }))
     }
 
     /// Two chains with one name have the same records. A filter that has become a stage
@@ -54,23 +53,30 @@ impl Chain {
     pub fn name(&self) -> String {
         if let [
             StageFilter {
-                text, rest: false, ..
+                text,
+                rest: false,
+                search: false,
             },
         ] = &self.links[..]
         {
             return format!("filter:{}", trimmed(text));
         }
-        let links = self
-            .links
-            .iter()
-            .map(|link| (trimmed(&link.text), link.rest));
+        let links = self.links.iter().map(|link| {
+            // Every blank of a search counts.
+            let text = if link.search {
+                link.text.as_str()
+            } else {
+                trimmed(&link.text)
+            };
+            (text, link.rest, link.search)
+        });
         let links: Vec<_> = links.collect();
         format!("stages:{}", serde_json::json!(links))
     }
 
     /// As the page has sent it: the text of the bar, and the stages above.
     pub fn scope(&self) -> BulkWhere {
-        let (within, bar) = self.links.split_at(self.stages);
+        let (within, bar) = self.links.split_at(self.places.len());
         BulkWhere::Filter {
             text: bar
                 .first()
@@ -80,8 +86,8 @@ impl Chain {
         }
     }
 
-    pub fn texts(&self) -> impl Iterator<Item = &str> {
-        self.links.iter().map(|link| link.text.as_str())
+    pub fn links(&self) -> impl Iterator<Item = &StageFilter> {
+        self.links.iter()
     }
 
     /// On a thread with the stack for it.
@@ -89,11 +95,11 @@ impl Chain {
         let links = self.links.iter().map(|link| Link {
             text: &link.text,
             is_rest: link.rest,
-            is_search: false,
+            is_search: link.search,
         });
         let links: Vec<_> = links.collect();
         compile_chain(&links).map_err(|ChainError { link, error }| Failure {
-            link: (link < self.stages).then_some(link as u64),
+            link: self.places.get(link).map(|place| *place as u64),
             ..error.into()
         })
     }
@@ -138,6 +144,49 @@ mod tests {
         ];
         let different: std::collections::HashSet<_> = others.iter().collect();
         assert_eq!(different.len(), others.len(), "{others:?}");
+    }
+
+    fn search(text: &str) -> StageFilter {
+        StageFilter {
+            search: true,
+            ..link(text, false)
+        }
+    }
+
+    #[test]
+    fn two_searches_have_two_names() {
+        let name = |within: &[StageFilter], text: &str| chain(within, text).name();
+        let names = [
+            name(&[search("a")], ""),
+            name(&[search("A")], ""),
+            name(&[search(" a")], ""),
+            name(&[search("a ")], ""),
+            name(&[search("a\u{feff}")], ""),
+            name(&[link("a", false)], ""),
+            name(&[link("a", true)], ""),
+            name(&[search("a"), link("a", false)], ""),
+            name(&[link("a", false), search("a")], ""),
+        ];
+        let different: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(different.len(), names.len(), "{names:?}");
+        assert_eq!(name(&[search("a")], " a "), names[7]);
+    }
+
+    #[test]
+    fn blanks_alone_are_no_search() {
+        for blank in ["", " ", "\t\n\u{feff}"] {
+            let of = |text: &str| Chain::of(text.to_owned(), vec![search(blank)]);
+            assert!(matches!(of(""), Ok(None)), "{blank:?}");
+            let filter = of("a").expect("it is short").expect("a condition");
+            assert_eq!(filter.name(), "filter:a");
+        }
+        // A link that is wrong has the place that the page knows.
+        let wrong = chain(&[search(" "), link("a ==", false)], "b");
+        let failure = wrong.compile().err().expect("it is wrong");
+        assert_eq!(failure.link, Some(1));
+        let wrong = chain(&[search(" "), link("a", false)], "b ==");
+        let failure = wrong.compile().err().expect("it is wrong");
+        assert_eq!(failure.link, None);
     }
 
     #[test]

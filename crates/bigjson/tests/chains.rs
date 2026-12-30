@@ -9,7 +9,7 @@ use std::sync::Arc;
 use bigjson::server::testing::{Hooks, PassGate};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::cond::{Content, Subject, compile};
-use bigjson_core::limits::{MIB, STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
+use bigjson_core::limits::{CHANGE_TEXT_MAX_CHARS, MIB, STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_core::profile::Profile;
 use bigjson_text::filters;
 use bigjson_text::stages;
@@ -301,6 +301,129 @@ fn a_filter_that_became_a_stage_is_not_counted_again() {
     // Its rest is something else.
     let rest = view(&mut tab, on(&file, &[(first.0, true)], ""));
     assert_eq!(tab.counted(&rest)["matched"], 5);
+}
+
+/// The fields of a `view.open` with a search and a filter.
+fn searched(file: &Value, search: &str, text: &str) -> Value {
+    let within = json!([{ "text": search, "search": true }]);
+    json!({
+        "file": file["id"],
+        "container": [],
+        "spec": { "mode": "filter", "text": text, "within": within },
+    })
+}
+
+#[test]
+fn a_search_narrows_a_view() {
+    let content = [
+        r#"{"n":1,"msg":"Timeout é"}"#,
+        r#"{"n":2,"msg":"no time out"}"#,
+        r#"{"timeout":3}"#,
+        r#"{"n":4,"msg":"a TIMEOUT \u00c9"}"#,
+        r#"{"n":5, broken timeout"#,
+        r#"{"n":6}"#,
+        "",
+    ]
+    .join("\n");
+    let (server, mut tab, file) = opened(&content);
+    let records: Vec<&str> = content.lines().collect();
+    for (search, text, expected) in [
+        ("timeout", "", &[0, 2, 3, 4][..]),
+        ("timeout", "n > 1", &[3]),
+        ("É", "", &[0, 3]),
+        // Blanks count.
+        (" timeout", "", &[3, 4]),
+        ("time ", " ", &[1]),
+        // It is no condition.
+        ("n == 1", "", &[]),
+        ("\"n\":6}", "", &[5]),
+    ] {
+        let view = view(&mut tab, searched(&file, search, text));
+        let expected: Vec<&str> = expected.iter().map(|at| records[*at]).collect();
+        assert_eq!(texts(&mut tab, &view), expected, "{search:?} {text:?}");
+        let count = tab.counted(&view);
+        assert_eq!(
+            (&count["matched"], &count["checked"]),
+            (&json!(expected.len()), &json!(6)),
+            "{search:?} {text:?}"
+        );
+    }
+    let marked = view(&mut tab, searched(&file, "time out", "msg contains \"x\""));
+    assert_eq!(
+        marked["highlights"],
+        json!([
+            { "kind": "text", "text": "time out", "ignoreCase": true },
+            { "kind": "text", "text": "x", "ignoreCase": false },
+        ])
+    );
+
+    // Blanks alone are no search, and nothing is tested.
+    for blank in ["", "  ", "\t\u{feff}"] {
+        let all = view(&mut tab, searched(&file, blank, ""));
+        assert_eq!(all.get("highlights"), None);
+        let answer = tab.window(&all, json!({ "fraction": 0 }), 1, 100);
+        assert_eq!(
+            (each(&answer, "id").len(), &answer["checked"]),
+            (records.len(), &json!(0))
+        );
+    }
+    let failed = error(&mut tab, searched(&file, &"x".repeat(MIB as usize), ""));
+    assert_eq!(
+        (&failed["code"], &failed["link"]),
+        (&json!("regex"), &json!(0))
+    );
+    drop(server);
+}
+
+/// A result that is kept is found by the name of its filter.
+#[test]
+fn no_search_gets_the_result_of_another() {
+    let (_server, mut tab, file) = opened("{\"a\":\"x\"}\n{\"b\":\"A a\"}\n[]\n\" a\"\n");
+    for (search, expected) in [("a", 3), ("A", 3), (" a", 2), ("a ", 1), ("[", 1)] {
+        let view = view(&mut tab, searched(&file, search, ""));
+        assert_eq!(tab.counted(&view)["matched"], expected, "{search:?}");
+    }
+    let filter = tab.filter(&file, "a");
+    assert_eq!(tab.counted(&filter)["matched"], 1);
+}
+
+#[test]
+fn the_drawer_knows_a_search() {
+    let long = "9".repeat(CHANGE_TEXT_MAX_CHARS + 1);
+    let (_server, mut tab, file) = opened(&format!("{}{long}\n", lines(20)));
+    for (search, text, shown) in [
+        (
+            ":1",
+            "n > 3",
+            json!({ "mode": "filter", "text": "n > 3",
+            "within": [{ "text": ":1", "search": true }] }),
+        ),
+        (
+            "INFO",
+            "",
+            json!({ "mode": "filter", "text": "",
+            "within": [{ "text": "INFO", "search": true }] }),
+        ),
+        (
+            &long,
+            "",
+            json!({ "mode": "filter", "text": "", "within": [
+            { "text": format!("{}…", &long[1..]), "search": true }] }),
+        ),
+        (" ", "n > 3", json!({ "mode": "filter", "text": "n > 3" })),
+    ] {
+        let view = view(&mut tab, searched(&file, search, text));
+        tab.counted(&view);
+        let change = json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } });
+        tab.ask(
+            "change.add",
+            json!({ "file": file["id"], "change": change }),
+        );
+        let list = tab.ask("change.list", json!({ "file": file["id"] }));
+        let last = list["changes"].as_array().and_then(|all| all.last());
+        assert_eq!(last.expect("a change")["where"], shown, "{search:?}");
+        tab.ask("change.undo", json!({ "file": file["id"] }));
+    }
 }
 
 #[test]
