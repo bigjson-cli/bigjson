@@ -51,9 +51,9 @@ process.on('exit', () => {
   for (const child of running) child.kill('SIGKILL');
 });
 
-/** Starts bigjson and waits for its link. `--read-only`: nothing of editing is on a picture. */
+/** Starts bigjson and waits for its link. */
 async function start(folder, args, { piped = false } = {}) {
-  const child = spawn(PROGRAM, ['--no-open', '--port', '0', '--read-only', ...args], {
+  const child = spawn(PROGRAM, ['--no-open', '--port', '0', ...args], {
     cwd: join(ROOT, 'logs'),
     env: { ...process.env, BIGJSON_DATA_DIR: join(ROOT, folder) },
     stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -83,7 +83,8 @@ async function start(folder, args, { piped = false } = {}) {
     url,
     input: child.stdin,
     stop: () => {
-      child.kill('SIGINT');
+      // A signal of the system: Ctrl+C would ask first while a change is pending.
+      child.kill('SIGTERM');
       return ended;
     },
   };
@@ -240,7 +241,7 @@ async function lists() {
   const other = await start('lists', ['--session', 'old audit']);
   const program = await start('lists', []);
   const page = await open(program);
-  await page.locator('#go-on').getByText('Go on with').waitFor();
+  await page.locator('#go-on').getByText('Continue with').waitFor();
   await take(page, 'none');
   for (const [name, picture] of [
     ['march import', 'free'],
@@ -330,7 +331,7 @@ async function opened() {
   await program.stop();
   await page
     .locator('.banner.connection')
-    .filter({ hasText: 'bigjson stopped.' })
+    .filter({ hasText: 'bigjson has stopped' })
     .waitFor({ timeout: 60_000 });
   await take(page, 'ended');
   await page.context().close();
@@ -368,6 +369,49 @@ async function files() {
   await finish(other, theirs);
 }
 
+/** Changes one value of the first record, and waits until the change is pending. */
+async function change(page) {
+  await row(page).waitFor();
+  await page.locator('#viewport .flow [data-path].n').first().dblclick();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('12345');
+  await page.keyboard.press('Enter');
+  await page.getByRole('group', { name: 'Pending changes' }).waitFor();
+}
+
+async function changes() {
+  await makeAll('changes');
+  const program = await start('changes', ['--session', 'api errors']);
+  const page = await open(program);
+  await change(page);
+  await pick(page, 'march import');
+  await dialog(page, 'Discard the changes and switch?').waitFor();
+  await take(page, 'ask-changes');
+  await finish(page, program);
+
+  if (!has('ask-saving')) return;
+  if (!existsSync(logs('large.jsonl'))) writeLarge();
+  const second = await start('changes', ['--session', 'large logs', logs('large.jsonl')]);
+  // From the question on, nothing more of the program reaches the page: the save ends soon.
+  let isHeld = false;
+  const tab = await open(second, (each) =>
+    each.routeWebSocket(/\/ws$/, (socket) => {
+      socket.connectToServer().onMessage((message) => {
+        if (!isHeld) socket.send(message);
+      });
+    }),
+  );
+  await change(tab);
+  await tab.keyboard.press('ControlOrMeta+s');
+  await pick(tab, 'march import');
+  await dialog(tab, 'Stop the save and switch?').waitFor();
+  isHeld = true;
+  await take(tab, 'ask-saving');
+  await finish(tab, second);
+  // It has the change in it by now.
+  rmSync(logs('large.jsonl'));
+}
+
 async function questions() {
   await makeAll('questions');
   // In a session, the copy of what is piped in stays; without one it is lost.
@@ -387,19 +431,19 @@ async function questions() {
   await pick(page, 'Save as session…');
   await dialog(page, 'Save as session').getByRole('textbox', { name: 'Name' }).fill('from the pipe');
   await page.keyboard.press('Enter');
-  await dialog(page, 'Save as session').getByText('Data is still coming through the pipe.').waitFor();
+  await dialog(page, 'Save as session').getByText('Piped data is still arriving.').waitFor();
   await dialog(page, 'Save as session').getByRole('button', { name: 'Save without it' }).waitFor();
   await take(page, 'ask-pipe');
   await page.keyboard.press('Escape');
   program.input.end();
   await page.locator('#files .file').filter({ hasText: 'stdin' }).filter({ hasText: '4 records' }).waitFor();
   await pick(page, 'march import');
-  await dialog(page, 'Switch anyway?').getByText('What was piped in is in no session.').waitFor();
+  await dialog(page, 'Switch anyway?').getByText('The piped data is in no session.').waitFor();
   await take(page, 'ask-piped');
   await finish(page, program);
 
   if (!has('ask-export')) return;
-  writeLarge();
+  if (!existsSync(logs('large.jsonl'))) writeLarge();
   const second = await start('questions', ['--session', 'large logs', logs('large.jsonl')]);
   const tab = await open(second);
   await row(tab).waitFor();
@@ -439,6 +483,7 @@ try {
   if (has('none', 'free', 'elsewhere', 'damaged', 'name-refused', 'delete', 'deleted')) await lists();
   if (has('switch', 'open', 'new', 'not-saved', 'ask-unsaved', 'ended')) await opened();
   if (has('changed', 'missing', 'held')) await files();
+  if (has('ask-changes', 'ask-saving')) await changes();
   if (has('ask-input', 'ask-pipe', 'ask-piped', 'ask-export')) await questions();
 } finally {
   await browser.close();
