@@ -8,11 +8,11 @@ Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
 
 | Phase | State |
 |---|---|
-| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete |
+| 0 Setup, 1 Viewer, 2 Filter, 2h Load files, 2x Sessions and field indexes, 2y Queries, 2z Stages | complete. The bar and the panel of the stages are gone from the page until Release 2; the program still has them |
 | One filter syntax, in the filter bar and in queries | complete |
 | 3 Editing | complete, 22 of 22. What is proven: "Acceptance" in its plan |
 | 4 Schema check | On `main`: s1, a1, a2, b, s2. The rest belongs to Release 3 |
-| 5 Hardening | Everything is built. z, the last check with the acceptance, is at work: `docs/measurements/`. The random attack tests run for an hour each |
+| 5 Hardening | Everything is built. z is at work: every acceptance point with its test stands in `docs/measurements/acceptance.md`. The tables of the final commit follow |
 | Language | complete, l0 to l7. Every text comes from the catalogue; the compiler and the test `doors` refuse one that does not |
 | The design in the source | complete: `design/`, held by `npm run design` in `web/` |
 | Simple view: one bar, the filter as a popup, the files in view | Release 1 is complete: v1 to v10, v12 and n1 to n4 of `2026-12-30-bigjson-simple-view.md`. v11, n5 and n6 belong to Release 2, n7 and n8 to Release 3 |
@@ -143,15 +143,11 @@ In a cloud session `BIGJSON_CHROMIUM=/opt/pw-browsers/chromium` names the browse
 - **The page: Linux and Chromium only**, in cloud sessions, since pull request 44. The owner ran the end-to-end tests on a Mac in three browsers on 2026-12-25; nothing of phases 2y to 5 was in that run.
 - **The Rust tests** also run on macOS (both kinds), Linux on ARM and Windows, in the test builds of `release.yml`.
 - Never run: the page on Windows; Firefox and WebKit since stages; an NVMe disk; a screen reader; a real finger; anything above 10 GB.
-- `docs/measurements/` holds the numbers of the shipped build on 10 GB from before e and c2 of phase 5: j of phase 5 takes them again.
+- `docs/measurements/` holds the numbers of the shipped build on 10 GB, with editing and saving, taken on 2026-12-30 before the simple view. z takes them again on the final commit.
 
 ## Checks only the owner can do
 
-- 15 minutes with VoiceOver before 1.0 (plan 5, "Acceptance").
-- A real file of 10 GB on a disk of the owner's, later with a bulk change and Save.
-- Dropping a file from Downloads; the clipboard in Safari.
-- Everything on Windows and macOS, through the workflows when they are turned on again; billing on GitHub first.
-- The `release.yml` run and everything about npm.
+They stand in the order of their weight, with commands, at the end of `docs/measurements/acceptance.md`. Besides: the run of `release.yml`, and everything about npm (`docs/releasing.md`).
 
 ## Housekeeping
 

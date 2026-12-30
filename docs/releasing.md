@@ -1,10 +1,10 @@
 # How bigjson is released
 
-The first release is `0.2.0`: the viewer, the filter, editing and saving, sessions, field indexes, stages, and exports with queries. The schema check comes later. On Windows, Save is off: nobody has run its tests there yet.
+The first release is `0.2.0`: the viewer, the filter, editing and saving, sessions, field indexes, and exports with queries. The schema check comes later. A session of an earlier version can have stages: each list opens with them as one filter. On Windows, Save in place is off, and `Save as…` takes its place: only automated tests have saved files there.
 
 A version consists of six npm packages: `@bigjson/cli`, which holds a small launcher and gives the command `bigjson`, and one with the program for each platform, `@bigjson/darwin-arm64`, `@bigjson/darwin-x64`, `@bigjson/linux-x64`, `@bigjson/linux-arm64` and `@bigjson/win32-x64`.
 
-**Checked and not checked.** The packages and the commands were tried on Linux on 2026-12-29. The rules and prices of npm and GitHub were looked up in their documents on the same day. Where to click is from memory: where a page looks different, the page is right. What nobody has looked up carries the mark **(not checked)**.
+**Checked and not checked.** The packages and the commands were tried on Linux on 2026-12-29. The rules of npm and GitHub were looked up in their documents on the same day. Where to click is from memory: where a page looks different, the page is right. What nobody has looked up carries the mark **(not checked)**.
 
 ## For the owner: about an hour, in this order
 
@@ -33,24 +33,16 @@ npm can take packages from GitHub without a password ("trusted publishing"). Tha
 - **The first version** goes up from your own computer, by hand: step 8. The files are those that GitHub has built and tested.
 - **Every later version** goes up from GitHub, after you have done [this once](#later-versions-trusted-publishing).
 
-### 4. Decide whether the repository becomes public (10 minutes)
+### 4. The repository is public (nothing to do)
 
-| | Public | Stays private |
-|---|---|---|
-| A run of the workflow | costs nothing | about $4, see step 6 |
-| Approval before publishing | on every plan | only with GitHub Enterprise |
-| Proof on npm of where a package was built | yes, from the second version on | no |
-| The links in the package, "Source and issues" and "report it at" | work | lead nowhere for everybody else |
-| What everybody can read | all code, all plans, every branch, every commit with its name **and its mail address** | nothing |
-
-Advice: public, because the package names the address for faults. Look at the last row first: what was public once can be copied and does not come back. To do it: **Settings → General → Danger Zone → Change visibility**. It is best done before step 6.
+So GitHub said on 2026-12-30. A run of the workflow costs nothing, everybody can follow the links in the package, and npm can show where a package was built, from the second version on. Everybody can also read all code, all plans, every branch, and every commit with its name and its mail address. Were it private again, a run would cost about $4, and the approval of step 5 would need GitHub Enterprise.
 
 ### 5. The environment `npm` and the variable `NPM_PUBLISH` (5 minutes)
 
 On GitHub, in the repository:
 
 1. **Settings → Environments → New environment** → name `npm` → **Configure environment**.
-2. **Not needed; the owner decided on 2026-12-30 to go without it.** Then the coordinator asks before each tag, and nothing is published without a yes. Who wants GitHub to ask as well: tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. A public repository has this box on every plan, a private one only with GitHub Enterprise: that is why step 4 comes first. **So while the repository is private, nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
+2. **Not needed; the owner decided on 2026-12-30 to go without it.** Then the coordinator asks before each tag, and nothing is published without a yes. Who wants GitHub to ask as well: tick **Required reviewers**, add yourself, leave "Prevent self-review" off, **Save protection rules**. **Without that box nobody is asked before a version is published: the variable `NPM_PUBLISH` and the tag are the only gates.** Whoever may push a tag may then publish.
 3. Under **Deployment branches and tags** choose **Selected branches and tags** and add the tag rule `v*`, if it is offered.
 4. **Do not make the variable yet.** Without `NPM_PUBLISH` the workflow publishes nothing, which is what the first version needs. Later: **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `NPM_PUBLISH`, value `yes`.
 
@@ -58,22 +50,13 @@ On GitHub, in the repository:
 
 The coordinator first does [its part](#for-the-coordinator) and gives you the full hash of the commit. Then:
 
-1. If the repository is private: your picture → **Settings → Billing and licensing**: a budget for Actions of at least $20, or the run may stop in the middle.
-2. **Actions → Release → Run workflow** → the branch `claude/release-0.2.0` → **Run workflow**. It publishes nothing. That branch stays on the commit of the release, so that work on `main` can go on.
-3. It is good when every box but `publish` is green. `publish` is grey: skipped.
-4. If a box is red, stop here and give the coordinator the address of the run. bigjson has never run on Windows, and its Rust tests never on macOS, so the first run may well find something. Nothing is lost but the price.
+1. **Actions → Release → Run workflow** → the branch that the coordinator names → **Run workflow**. It publishes nothing. That branch stays on the commit of the release, so that work can go on elsewhere.
+2. It is good when every box but `publish` is green. `publish` is grey: skipped.
+3. If a box is red, stop here and give the coordinator the address of the run. When a box says that no machine was found for it, **Re-run failed jobs** is enough.
 
-What it costs in a private repository, beyond the minutes that the plan has free. The prices were looked up; the minutes are an estimate from runs on Linux, since nothing has run there yet:
+How long the builds took on 2026-12-30: Linux 18 to 21 minutes, the Mac with an Apple chip 21 to 25, Windows 25 to 37, the Mac with an Intel chip 44 to 55. They run side by side.
 
-| Machines | Minutes, about | Dollars a minute | Dollars |
-|---|---|---|---|
-| macOS, two builds and two trials | 50 | 0.062 | 3.10 |
-| Windows | 50 | 0.010 | 0.50 |
-| Linux x64: page, build, packages, trial | 40 | 0.006 | 0.24 |
-| Linux arm64 | 30 | 0.005 | 0.15 |
-| **Together** | | | **about 4** |
-
-If every build ran to its limit of 90 minutes, it would be about $15.
+**How far the runs have come (2026-12-30).** With the simple view, on dd14f655, both Linux and both Mac builds passed all their tests. On Windows one test failed, which was in too much of a hurry; on be062685, before the simple view, Windows had passed. No run has been green to its end yet: on be062685 the check of the packages stopped at its row `no network`. That is mended since, and no run has shown it yet.
 
 ### 7. Look at the result (3 minutes)
 
@@ -120,7 +103,7 @@ The files stay on GitHub for 7 days only. **What is published from point 3 on ca
 
 ### 9. The tag (3 minutes)
 
-A tag `v…` starts the workflow once more, which would cost another $4 for nothing. So:
+A tag `v…` starts the workflow once more, for nothing. So:
 
 1. **Actions → Release → `…` → Disable workflow.**
 2. `git fetch origin && git tag v0.2.0 <the hash of steps 6 and 7> && git push origin v0.2.0`
@@ -141,7 +124,7 @@ Once, for each of the six packages, on npm: the package → **Settings → Trust
 
 Then make the variable `NPM_PUBLISH` of step 5. Publishing like this needs npm 11.5.1 and Node 22.14 or later. The workflow takes Node 24, which brings one that is new enough **(not checked)**.
 
-From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, you approve `publish` on the page of the run, and it goes up. In a private repository nobody asks: the tag alone publishes. Tag only the hash that the coordinator gave you, and before you approve compare the commit of the run with it, as in step 7. The order is: the platforms first, then the workflow waits until npm shows all five, for 30 minutes at most, and `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
+From then on a version is: the coordinator raises it, you push the tag, GitHub builds, tests and checks, and it goes up. Without required reviewers (step 5) nobody asks: the tag alone publishes. With them you approve `publish` on the page of the run, and compare its commit before that, as in step 7. Tag only the hash that the coordinator gave you. The order is: the platforms first, then the workflow waits until npm shows all five, for 30 minutes at most, and `@bigjson/cli` last. No run by hand is needed before, but it is wise after large changes.
 
 ## For the coordinator
 
@@ -155,7 +138,7 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 | No fault is open that the release must not have | coordinator | `docs/HANDOFF.md`, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |
 | The packages are right | `node npm/check.mjs`, here and in the run | step 7 |
-| The owner may publish in the scope; public or private (question d of the design spec) | owner | steps 1 and 4 |
+| The owner may publish in the scope | owner | step 1 |
 | 15 minutes with a screen reader | owner | before 1.0; not needed for 0.2.0 |
 
 ### Raise the version
@@ -218,7 +201,7 @@ Without the flag the program names the home folder of whoever built it, in the m
 | Step | Undo |
 |---|---|
 | The environment, the variable | delete them |
-| A run of the workflow | its price is spent; nothing else stays. Its files go after 7 days |
+| A run of the workflow | nothing stays. Its files go after 7 days |
 | The repository is public | it can be made private again, but copies of it remain |
 | The tag | `git push --delete origin v0.2.0`, as long as nobody uses it |
 | **A version on npm** | **no.** A number that was used once is used for ever, also after a deletion |
@@ -233,7 +216,7 @@ It stays there, and everybody who installs it sees the sentence. `npm deprecate 
 
 ## When it breaks in the middle
 
-**The run is red before `publish`.** Nothing is out. When one job failed for a reason that is not ours (no network, no machine): **Re-run failed jobs** on the page of the run; what has passed is not paid for again. Otherwise it needs a mend, a merge and a new run. A tag that stands on the wrong commit is deleted and set anew; that is allowed as long as nothing with that version is on npm.
+**The run is red before `publish`.** Nothing is out. When one job failed for a reason that is not ours (no network, no machine): **Re-run failed jobs** on the page of the run; what has passed does not run again. Otherwise it needs a mend, a merge and a new run. A tag that stands on the wrong commit is deleted and set anew; that is allowed as long as nothing with that version is on npm.
 
 **Some of the packages are out and one failed.** Read the sentence of npm first: it is mostly the login or the scope. Never raise the version for this, and never build again: the six files belong together, and the missing ones are still in the artifact `packages`.
 
