@@ -3,6 +3,7 @@
 import { cut } from './completion.ts';
 import { icon } from './dom.ts';
 import { h, say } from './doors.ts';
+import type { TabPlace } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -521,7 +522,7 @@ export function cardPlace(
 /** What the parts of the popup read of it: `PopupHost` of `filterpopup.ts`. */
 export interface Host {
   readonly session: Session;
-  readonly draft: Pick<FilterDraft, 'state' | 'wrong' | 'tree' | 'add' | 'replace'>;
+  readonly draft: Pick<FilterDraft, 'text' | 'state' | 'wrong' | 'tree' | 'add' | 'replace'>;
 }
 
 /** `PopupPart` of `filterpopup.ts`. */
@@ -536,9 +537,12 @@ export interface Part {
  * Why nothing can be added to the draft: it has an error, or it is too long for a tree, which is
  * what a filter is added to. `null`: something can.
  */
-export function blocked({ draft }: Host): Text | null {
+export function blocked({ session, draft }: Host): Text | null {
   // A row that is not finished hides in `state` that another one is wrong.
   if (draft.state.is === 'wrong' || draft.wrong) return popupTexts.mendFirst;
+  // The server has not read it at all, and the foot says why. Without its tree nothing can be added.
+  const { unread } = (session.place as TabPlace | null) ?? {};
+  if (draft.tree === null && unread && unread.text === draft.text) return popupTexts.mendFirst;
   return draft.state.is === 'right' && draft.tree === null ? popupTexts.tooLong : null;
 }
 
