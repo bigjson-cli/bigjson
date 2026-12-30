@@ -276,6 +276,15 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     unmarked.hidden = !session.placesInView.some(({ filter }) => filter && isGivenUp(filter));
   }
 
+  /** A number is one of the file of the first row. The other places are those of all files in view. */
+  function hintInFiles(known: number | null): Text {
+    const { active, inView } = session;
+    const name = active?.info.name ?? '';
+    return known === null
+      ? statusBar.goHintInFilesUnread(name, inView.length)
+      : statusBar.goHintInFiles(known, name, inView.length);
+  }
+
   function openGoTo(): void {
     const input = h('input.text-input', {
       placeholder: statusBar.goPlaceholder,
@@ -285,9 +294,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     });
     const known = total();
     const hinted = known === null ? statusBar.goHint : statusBar.goHintUpTo(known);
-    const { active, isOneOfSeveral } = session;
-    const of = isOneOfSeveral && active ? pending.barOf(active.info.name, hinted) : hinted;
-    const note = h('p.form-note', {}, of);
+    const note = h('p.form-note', {}, session.isOneOfSeveral ? hintInFiles(known) : hinted);
     const form = h(
       'form.goto',
       {

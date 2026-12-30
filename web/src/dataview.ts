@@ -19,6 +19,8 @@ import type { DataView, GoTarget, Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as files from './texts/files.ts';
+import { fileFailed } from './texts/files_in_view.ts';
+import * as reader from './texts/reader.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
@@ -224,7 +226,11 @@ class Rows implements Source {
   }
 
   failure(dir: Direction): Text | null {
-    return this.windows.failure(dir)?.message ?? null;
+    const message = this.windows.failure(dir)?.message;
+    if (message === undefined) return null;
+    const { name } = this.#place.file.info;
+    // Between the rows of two other files nobody knows whose records are missing.
+    return this.#name(NO_RECORD) === NO_RECORD ? message : fileFailed(name, message);
   }
 
   retry(): void {
@@ -415,7 +421,23 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return number ? records.scrollTip(number, share) : data(share); // not a text: a percentage
     },
     isOff: () => isOff(),
+    told: (line, said) => (list ? toldInList(list, line, said) : said),
   });
+
+  /** The file of the line that a reader has heard last. */
+  let heard: string | null = null;
+  /** The number of a record says nothing when that of the line before is one of another file. */
+  function toldInList(of: OneList<Rows>, line: Line, said: Text): Text {
+    const part = of.partOf(line.id);
+    if (!part) return said;
+    const isAlready = heard === part.key;
+    heard = part.key;
+    // The reason why something is missing names the file.
+    if (!of.joined.record(line.id)) return said;
+    const above = line.path.length === 0 ? of.joined.next(line.id, -1) : line.id;
+    const isFirst = above === 'end' || (above !== 'pending' && of.partOf(above) !== part);
+    return isAlready && !isFirst ? said : reader.inFile(part.file.info.name, said);
+  }
 
   const topRecord = () => (scroller.anchor && source()?.record(scroller.anchor.id)) ?? null;
 
@@ -655,6 +677,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     list?.stop();
     list = null;
     put = null;
+    heard = null;
   }
 
   /** The first record on the screen, or where it was, in the files that are in view now. */

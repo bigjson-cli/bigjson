@@ -2,7 +2,7 @@
 // The place in a list of several files stays when one of them is read again, saved, closed or grows.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
-import type { FileTab } from '../src/files.ts';
+import type { FileTab, TabPlace } from '../src/files.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
@@ -120,4 +120,22 @@ it('when all records unfold, and fold again', async () => {
   shown.session.foldAll(false);
   await settle();
   expect(rowsOf(shown).at(-1)).toBe('c29');
+});
+
+it('when its place in the file becomes another one before the list is drawn', async () => {
+  const shown = await atB5();
+  const { session } = shown;
+  const [b, c] = ['b', 'c'].map((name) => file(shown, name).info.id) as [number, number];
+  const place = file(shown, 'b').place as TabPlace;
+  const { id } = place.windows?.next(shown.line(5).id, 1) as { id: string };
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+  session.choose({ files: [b, c], before: null, last: b });
+  // After a save the records have other ids, and a record can be asked for.
+  place.anchor = { id, line: 0, px: 0 };
+  session.view.show(place);
+  vi.stubGlobal('requestAnimationFrame', (run: () => void) => setTimeout(run));
+  for (const run of frames.splice(0)) run();
+  await settle();
+  expect(rowsOf(shown)[0]).toBe('b11');
 });
