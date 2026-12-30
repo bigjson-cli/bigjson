@@ -380,9 +380,9 @@ describe('each request of changes', () => {
       [{ container, id }, []],
       [{ container: [], id: container[0] as string }, ['o']],
     ] as const) {
-      await expect(add(tab, { kind: 'rename', ...at, path: [...path], to: 'a' })).rejects.toEqual(
-        refusal('exists', expect.any(String)),
-      );
+      await expect(
+        add(tab, { kind: 'rename', ...at, container: [...at.container], path: [...path], to: 'a' }),
+      ).rejects.toEqual(refusal('exists', expect.any(String)));
     }
   });
 

@@ -806,8 +806,10 @@ it('an export goes to the same places', async () => {
   const { tab } = start({}, [lines(), lines(['1'], 'c.jsonl')]);
   await tab.ask('file.close', { file: 2 });
   const { id: view } = await openView(tab);
-  const exportTo = async (path: string, overwrite = false) =>
-    (await tab.ask('export', { view, format: 'jsonl', path, overwrite })).path;
+  const exportTo = async (path: string, overwrite = false) => {
+    const answer = await tab.ask('export', { view, format: 'jsonl', path, overwrite });
+    return 'path' in answer && answer.path;
+  };
   for (const [path, overwrite, reason] of [
     ['', true, refusal('not_found', 'The path does not end with the name of a file')],
     ['/data/', true, refusal('not_found', 'The path does not end with the name of a file')],
