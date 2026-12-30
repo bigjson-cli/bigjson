@@ -97,7 +97,7 @@ test('500 files can be used', async ({ page, run }, testInfo) => {
   await expect(page.locator('#file-name')).toHaveText('f499.jsonl');
   await program.stop();
   const banner = page.locator('.banner.connection');
-  await expect(banner).toContainText('bigjson stopped.', { timeout: 7_000 });
+  await expect(banner).toContainText('bigjson has stopped', { timeout: 7_000 });
   // It names all the files, and does not cover the records.
   expect((await banner.boundingBox())?.height).toBeLessThan(720 / 2);
 });
@@ -163,7 +163,7 @@ test('what is piped in can be closed, and a file be dropped beside it', async ({
   await close.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Close stdin?' });
-  await expect(dialog).toContainText('bigjson stops reading standard input.');
+  await expect(dialog).toContainText('bigjson stops reading the piped data');
   await dialog.getByRole('button', { name: common.cancel }).click();
   await expect(names(page)).toHaveCount(2);
   await close.focus();

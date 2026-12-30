@@ -449,7 +449,7 @@ describe.each([
     const big = () => $('empty').querySelector('.big')?.textContent;
     expect([big(), goOn().hidden]).toEqual(['bare has no files yet', true]);
     await tellMissing(backend, session.saved as OpenSession, [gone('/a/x.json', 'not_found')]);
-    expect(big()).toBe('None of the files of this session could be opened');
+    expect(big()).toBe('None of the files of this session can be opened');
     await session.openSession(null);
     await settle();
     expect(big()).toBe(layout.dropHere);
@@ -472,7 +472,7 @@ describe.each([
     await until(() => !goOn().hidden, 'the list');
     expect([goOnNames(), goOn().textContent]).toEqual([
       ['work 0', 'work 1'],
-      'Go on withwork 01 filenowwork 11 file1 minuteAll sessions…',
+      'Continue withwork 01 fileNowwork 11 file1 minuteAll sessions…',
     ]);
     closePages();
     const { backend } = await open(options(7));
@@ -686,19 +686,19 @@ describe.each([
     await tellMissing(backend, { ...saved, name: 'my logs' }, []);
     session.client.close();
     expect(banner('connection')?.textContent).toBe(
-      `bigjson stopped.Start it again: ${start('--session="my logs"')}`,
+      `bigjson has stoppedStart it again: ${start('--session="my logs"')}`,
     );
     closePages();
     const other = await open(three());
     await tellMissing(other.backend, { ...(other.session.saved as OpenSession), name: '$(x)' }, []);
     other.session.client.close();
-    expect(banner('connection')?.textContent).toBe('bigjson stopped.Start it again with this session.');
+    expect(banner('connection')?.textContent).toBe('bigjson has stoppedStart it again with this session');
     closePages();
     // Without a session the files are named, as before.
     const plain = await open({ samples: [events] });
     plain.session.client.close();
     expect(banner('connection')?.textContent).toBe(
-      `bigjson stopped.Start it again: ${start(pathOf(events))}`,
+      `bigjson has stoppedStart it again: ${start(pathOf(events))}`,
     );
   });
 

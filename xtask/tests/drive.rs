@@ -1000,6 +1000,34 @@ fn a_count_of_a_part_is_no_count() {
 }
 
 /// `measure` waits for these itself, and not with `ask`.
+/// The program tells the end of an index once: in the answer when it is done by then, else in
+/// an event. A small list can be done in either way.
+#[test]
+fn a_list_that_is_indexed_already_is_not_waited_for() {
+    for is_done in [true, false] {
+        let play = move |mut stream: TcpStream| {
+            let id = message(&mut stream)["id"].take();
+            let records = if is_done { json!(5) } else { json!(null) };
+            let view = json!({ "id": 2, "kind": "list", "records": records });
+            say(&mut stream, &json!({ "re": id, "view": view }));
+            if !is_done {
+                let done = json!({
+                    "ev": "index.progress", "file": 1, "container": ["7"], "records": 5,
+                    "done": true,
+                });
+                say(&mut stream, &done);
+            }
+            let _ = stream.read(&mut [0]);
+        };
+        with_server(play, move |stage| {
+            let mut page = Page::over(stage.start().unwrap());
+            let (file, list) = (json!({ "id": 1 }), json!(["7"]));
+            let (records, _) = page.open_list(&file, &list, PATIENCE).unwrap();
+            assert_eq!(records, 5, "{is_done}");
+        });
+    }
+}
+
 #[test]
 fn a_refused_export_is_no_export() {
     let refusal = json!({ "ev": "error", "code": "write_failed", "message": "The disk is full." });

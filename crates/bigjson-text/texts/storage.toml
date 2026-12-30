@@ -54,11 +54,11 @@ text = "Open"
 
 [row_indexes]
 kind = "label"
-text = "indexes {size}"
+text = "Indexes {size}"
 
 [row_copies]
 kind = "label"
-text = "copies {size}"
+text = "Copies {size}"
 
 [field_indexes]
 kind = "label"

@@ -73,8 +73,8 @@ export const leaveOut: Text = /* @__PURE__ */ made(`Leave them out`);
 /** label: Values that are not there */
 export const missing: Text = /* @__PURE__ */ made(`Values that are not there`);
 
-/** error: There is not enough space for the download. */
-export const noSpaceDownload: Text = /* @__PURE__ */ made(`There is not enough space for the download.`);
+/** error: There is not enough space for the download */
+export const noSpaceDownload: Text = /* @__PURE__ */ made(`There is not enough space for the download`);
 
 /** error: These records have too many fields for this, or too long names. Write a query with those that you want. */
 export const noStart: Text = /* @__PURE__ */ made(`These records have too many fields for this, or too long names. Write a query with those that you want.`);
@@ -82,8 +82,8 @@ export const noStart: Text = /* @__PURE__ */ made(`These records have too many f
 /** error: The value must be JSON: text needs double quotes */
 export const notJson: Text = /* @__PURE__ */ made(`The value must be JSON: text needs double quotes`);
 
-/** error: The download cannot be written. */
-export const notWritten: Text = /* @__PURE__ */ made(`The download cannot be written.`);
+/** error: The download cannot be written */
+export const notWritten: Text = /* @__PURE__ */ made(`The download cannot be written`);
 
 /** label: Preview */
 export const preview: Text = /* @__PURE__ */ made(`Preview`);
@@ -106,20 +106,20 @@ export const previewNotFinished = (count: number): Text => made(` · ${formatCou
 /** status: {outputs:output} so far, still looking for matching records */
 export const previewSoFar = (outputs: number): Text => made(`${plural(outputs, 'output', 'outputs')} so far, still looking for matching records`);
 
-/** empty: Queries you use appear here. */
-export const queriesEmpty: Text = /* @__PURE__ */ made(`Queries you use appear here.`);
+/** empty: Queries you use appear here */
+export const queriesEmpty: Text = /* @__PURE__ */ made(`Queries you use appear here`);
 
 /** reader: Recent queries */
 export const recentQueries: Text = /* @__PURE__ */ made(`Recent queries`);
 
-/** title: Replace the file */
-export const replaceTitle: Text = /* @__PURE__ */ made(`Replace the file`);
+/** question: Replace the file? */
+export const replaceTitle: Text = /* @__PURE__ */ made(`Replace the file?`);
 
-/** status:  so far */
+/** part:  so far */
 export const soFar: Text = /* @__PURE__ */ made(` so far`);
 
-/** hint:  A field that only few records have can be missing. */
-export const someFieldsNote: Text = /* @__PURE__ */ made(` A field that only few records have can be missing.`);
+/** hint:  They come from a sample. A field that only few records have can be missing. */
+export const someFieldsNote: Text = /* @__PURE__ */ made(` They come from a sample. A field that only few records have can be missing.`);
 
 /** status: Stopping… */
 export const stopping: Text = /* @__PURE__ */ made(`Stopping…`);

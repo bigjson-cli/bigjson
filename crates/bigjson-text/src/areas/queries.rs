@@ -17,8 +17,8 @@ pub static COLUMN_NAMES_TOO_LONG: Text = Text::fixed("The names of these columns
 /// error: Put ( ) around one of the comparisons
 pub static COMPARISONS_NEED_PARENTHESES: Text = Text::fixed("Put ( ) around one of the comparisons");
 
-/// error: "$" stands only at the start. Inside a function use its name, such as r
-pub static DOLLAR_ONLY_AT_START: Text = Text::fixed("\"$\" stands only at the start. Inside a function use its name, such as r");
+/// error: "$" stands only at the start. Inside a function use its name, such as r.
+pub static DOLLAR_ONLY_AT_START: Text = Text::fixed("\"$\" stands only at the start. Inside a function use its name, such as r.");
 
 /// error: Put ( ) around "??" or around "{other}"
 pub fn else_needs_parentheses(other: impl Display) -> Text { Text::made(format!("Put ( ) around \"??\" or around \"{other}\"")) }
@@ -44,8 +44,8 @@ pub static FIELD_NAMES_TOO_LONG: Text = Text::fixed("The names of these fields a
 /// error: The fields of these records are not known. Write a query that ends in {{…}} with fixed names.
 pub static FIELDS_UNKNOWN: Text = Text::fixed("The fields of these records are not known. Write a query that ends in {…} with fixed names.");
 
-/// error: The names in an object are fixed. Use Object.fromEntries for others
-pub static FIXED_NAMES: Text = Text::fixed("The names in an object are fixed. Use Object.fromEntries for others");
+/// error: The names in an object are fixed. Use Object.fromEntries for others.
+pub static FIXED_NAMES: Text = Text::fixed("The names in an object are fixed. Use Object.fromEntries for others.");
 
 /// error: A function can stand only in map, flatMap and reduce
 pub static FUNCTION_ONLY_IN_SHAPING: Text = Text::fixed("A function can stand only in map, flatMap and reduce");
@@ -95,14 +95,14 @@ pub fn name_twice(word: impl Display) -> Text { Text::made(format!("This functio
 /// error: This query is nested too deeply
 pub static NESTED_TOO_DEEPLY: Text = Text::fixed("This query is nested too deeply");
 
-/// error: "{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself
-pub fn no_step(name: impl Display) -> Text { Text::made(format!("\"{name}\" is no step. The steps are filter, map and flatMap, and each works on one record by itself")) }
+/// error: "{name}" is no step. The steps are filter, map and flatMap, and each works on one record by itself.
+pub fn no_step(name: impl Display) -> Text { Text::made(format!("\"{name}\" is no step. The steps are filter, map and flatMap, and each works on one record by itself.")) }
 
-/// error: "{run}" is not a number. Write it as JSON does: 1, 0.5, 1e3
-pub fn not_a_number(run: impl Display) -> Text { Text::made(format!("\"{run}\" is not a number. Write it as JSON does: 1, 0.5, 1e3")) }
+/// error: "{run}" is not a number. Write it as JSON does: 1, 0.5 or 1e3.
+pub fn not_a_number(run: impl Display) -> Text { Text::made(format!("\"{run}\" is not a number. Write it as JSON does: 1, 0.5 or 1e3.")) }
 
-/// error: Nothing can be set in a query. Use == to compare
-pub static NOTHING_IS_SET: Text = Text::fixed("Nothing can be set in a query. Use == to compare");
+/// error: Nothing can be set in a query. Use == to compare.
+pub static NOTHING_IS_SET: Text = Text::fixed("Nothing can be set in a query. Use == to compare.");
 
 /// error: "{number}" is too large for a number
 pub fn number_too_large(number: impl Display) -> Text { Text::made(format!("\"{number}\" is too large for a number")) }
@@ -128,8 +128,8 @@ pub static START_FROM_FIELDS: Text = Text::fixed("Start from the fields");
 /// error: "{word}" is not part of this language: a query has no statements
 pub fn statement(word: impl Display) -> Text { Text::made(format!("\"{word}\" is not part of this language: a query has no statements")) }
 
-/// error: A table needs a query that ends in {{…}} with fixed names.
-pub static TABLE_NEEDS_OBJECT: Text = Text::fixed("A table needs a query that ends in {…} with fixed names.");
+/// error: A table needs a query that ends in {{…}} with fixed names
+pub static TABLE_NEEDS_OBJECT: Text = Text::fixed("A table needs a query that ends in {…} with fixed names");
 
 /// error: This function takes one or two names: the item and its position
 pub static TAKES_ITEM_NAMES: Text = Text::fixed("This function takes one or two names: the item and its position");
@@ -143,8 +143,8 @@ pub static TAKES_RESULT_NAMES: Text = Text::fixed("This function takes two or th
 /// error: "test" is written /…/.test(s)
 pub static TEST_IS_WRITTEN: Text = Text::fixed("\"test\" is written /…/.test(s)");
 
-/// error: A text in quotes ends with its line. Write \n, or use backquotes
-pub static TEXT_ENDS_WITH_LINE: Text = Text::fixed("A text in quotes ends with its line. Write \\n, or use backquotes");
+/// error: A text in quotes ends with its line. Write \n, or use backquotes.
+pub static TEXT_ENDS_WITH_LINE: Text = Text::fixed("A text in quotes ends with its line. Write \\n, or use backquotes.");
 
 /// error: This query is too long
 pub static TOO_LONG: Text = Text::fixed("This query is too long");
@@ -167,32 +167,32 @@ pub fn unexpected(sign: impl Display) -> Text { Text::made(format!("Unexpected \
 /// error: This text has an escape that is not known
 pub static UNKNOWN_ESCAPE: Text = Text::fixed("This text has an escape that is not known");
 
-/// error: Unknown field "{word}". Use {known}
-pub fn unknown_field(known: impl Display, word: impl Display) -> Text { Text::made(format!("Unknown field \"{word}\". Use {known}")) }
+/// error: Unknown field "{word}". Use {known}.
+pub fn unknown_field(known: impl Display, word: impl Display) -> Text { Text::made(format!("Unknown field \"{word}\". Use {known}.")) }
 
-/// error: Unknown function "{name}".
-pub fn unknown_function(name: impl Display) -> Text { Text::made(format!("Unknown function \"{name}\".")) }
+/// error: Unknown function "{name}"
+pub fn unknown_function(name: impl Display) -> Text { Text::made(format!("Unknown function \"{name}\"")) }
 
 /// error: Unknown function "{name}". Did you mean "{meant}"?
 pub fn unknown_function_meant(meant: impl Display, name: impl Display) -> Text { Text::made(format!("Unknown function \"{name}\". Did you mean \"{meant}\"?")) }
 
-/// error: Unknown method "{name}".
-pub fn unknown_method(name: impl Display) -> Text { Text::made(format!("Unknown method \"{name}\".")) }
+/// error: Unknown method "{name}"
+pub fn unknown_method(name: impl Display) -> Text { Text::made(format!("Unknown method \"{name}\"")) }
 
 /// error: Unknown method "{name}". Did you mean "{meant}"?
 pub fn unknown_method_meant(meant: impl Display, name: impl Display) -> Text { Text::made(format!("Unknown method \"{name}\". Did you mean \"{meant}\"?")) }
 
-/// error: Unknown name "{word}".
-pub fn unknown_name(word: impl Display) -> Text { Text::made(format!("Unknown name \"{word}\".")) }
+/// error: Unknown name "{word}"
+pub fn unknown_name(word: impl Display) -> Text { Text::made(format!("Unknown name \"{word}\"")) }
 
-/// error: Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen
-pub fn unknown_name_hyphen(name: impl Display, value: impl Display, word: impl Display) -> Text { Text::made(format!("Unknown name \"{word}\". Write {value}[\"{name}\"] for a name with a hyphen")) }
+/// error: Unknown name "{word}". Write {value}["{name}"] for a name with a hyphen.
+pub fn unknown_name_hyphen(name: impl Display, value: impl Display, word: impl Display) -> Text { Text::made(format!("Unknown name \"{word}\". Write {value}[\"{name}\"] for a name with a hyphen.")) }
 
 /// error: Unknown name "{word}". Did you mean "{meant}"?
 pub fn unknown_name_meant(meant: impl Display, word: impl Display) -> Text { Text::made(format!("Unknown name \"{word}\". Did you mean \"{meant}\"?")) }
 
-/// error: Unknown type "{name}".
-pub fn unknown_type(name: impl Display) -> Text { Text::made(format!("Unknown type \"{name}\".")) }
+/// error: Unknown type "{name}"
+pub fn unknown_type(name: impl Display) -> Text { Text::made(format!("Unknown type \"{name}\"")) }
 
 /// error: Unknown type "{name}". Did you mean "{meant}"?
 pub fn unknown_type_meant(meant: impl Display, name: impl Display) -> Text { Text::made(format!("Unknown type \"{name}\". Did you mean \"{meant}\"?")) }

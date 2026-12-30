@@ -368,7 +368,7 @@ it('an error stays in the dialog', async () => {
 
 it('a refusal of the program is shown', async () => {
   const { backend, click, error } = await exporting();
-  const refusal = 'This version of bigjson cannot do this yet.';
+  const refusal = 'This version of bigjson cannot do this yet';
   backend.reply = ({ op }) => (op === 'export' ? failure('internal', refusal) : undefined);
   await click(exportTexts.doExport);
   expect(error()).toBe(refusal);
@@ -950,10 +950,10 @@ it('a refusal of a preview is told', async () => {
   await pass(1_000);
   const good = preview().textContent;
   backend.reply = ({ op }) =>
-    op === 'export.preview' ? failure('internal', 'This version of bigjson cannot do this yet.') : undefined;
+    op === 'export.preview' ? failure('internal', 'This version of bigjson cannot do this yet') : undefined;
   query(MAP);
   await pass(1_000);
-  expect(below()).toBe('This version of bigjson cannot do this yet.');
+  expect(below()).toBe('This version of bigjson cannot do this yet');
   expect([preview().textContent, preview().classList.contains('stale')]).toEqual([good, true]);
   backend.reply = ({ op }) =>
     op === 'export.preview'
@@ -1676,10 +1676,10 @@ it('a start that answers after a refusal still has the query checked', async () 
   await pass();
   backend.release(); // the question of the field, which the start has overtaken
   await pass(1_000);
-  expect(fieldSays()).toContain('Unknown name "nothing".');
+  expect(fieldSays()).toContain('Unknown name "nothing"');
   backend.letIn();
   await pass(1_000);
-  expect([enabled(), fieldSays()?.includes('Unknown name "nothing".')]).toEqual([[false, false], true]);
+  expect([enabled(), fieldSays()?.includes('Unknown name "nothing"')]).toEqual([[false, false], true]);
 });
 
 it('a late refusal of a table with the fields of before is not shown', async () => {

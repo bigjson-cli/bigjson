@@ -5,7 +5,7 @@
 - What it covers: phases 0 to 2z. Editing and the schema check are looked at in part two.
 - Tables: [targets.md](targets.md), [large-file.md](large-file.md), [fuzzing.md](fuzzing.md). Machine, build and all runs stand there.
 
-This page is written by hand from those tables and from the tests. "Met" means met by every run on that machine: 4 virtual cores, Linux, a virtual disk.
+This page is written by hand from those tables and from the tests. Its numbers are those of commit 59cf173dc560; the tables have been taken again since. "Met" means met by every run on that machine: 4 virtual cores, Linux, a virtual disk.
 
 ## The targets of the design spec, section 18
 

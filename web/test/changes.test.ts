@@ -248,7 +248,7 @@ const CODES: ErrorCode[] = [
   ...(['container_gone', 'not_open', 'internal'] as const),
 ];
 it('a refusal is told and changes nothing', async () => {
-  const { changes, one, refuse, notices, sent } = await show();
+  const { changes, one, backend, refuse, notices, sent } = await show();
   const before = one.pending;
   const calls: [Op, () => Promise<unknown>][] = [
     ['change.add', () => changes.add(set('0'))],
@@ -263,12 +263,16 @@ it('a refusal is told and changes nothing', async () => {
       notices.length = 0;
       const done = call();
       await refuse(op, code);
+      // The same code is told of a list that was read again. Here it is the file that is closed.
+      const isAsked = code === 'not_open' && op !== 'changes.export';
+      if (isAsked) await refuse('change.list', 'not_open');
       expect(await done).toBe(op === 'change.add' ? null : undefined);
       expect(notices, `${op}, ${code}`).toEqual([`The server says ${code}.`]);
     }
   }
   expect(one.pending).toEqual(before);
-  expect(sent()).toHaveLength(CODES.length + 3 * (calls.length - 1));
+  expect(sent().filter((op) => op !== 'change.list')).toHaveLength(CODES.length + 3 * (calls.length - 1));
+  expect(backend.count('change.list')).toBe(1);
   // A fault of the page is nothing for the user.
   vi.spyOn(console, 'error').mockImplementation(() => {});
   notices.length = 0;
@@ -727,7 +731,7 @@ describe('find leads into a record with changes', () => {
     expect(one.place).toBe(place);
     await answer('container.find', { container: ['0', 'items'] });
     expect(one.place.path).toEqual(['0', 'items']);
-    expect(one.place.crumbs[1]?.label).toBe('record 1');
+    expect(one.place.crumbs[1]?.label).toBe('Record 1');
     // The user has gone elsewhere meanwhile.
     session.zoomTo([]);
     session.zoomIn(renamed);
@@ -795,7 +799,7 @@ describe('the server is told in which state a record was seen', () => {
   });
   it('a zoom into what was seen before the file was read again', async () => {
     const page = await show();
-    const { session, one, backend, refuse, notices } = page;
+    const { session, one, backend, answer, refuse, notices } = page;
     Object.assign(backend.server.file(one.info.id), { rev: 20 });
     await session.reload(one);
     await until(() => Boolean(one.place.windows?.record('0')), 'the rows');
@@ -803,8 +807,9 @@ describe('the server is told in which state a record was seen', () => {
     // The rows would lead to the list of another record.
     expect(one.place.path).toEqual([]);
     await refuse('container.find', 'not_open');
+    await answer('change.list', listed(21, []));
     expect(revs(page, 'container.find')).toEqual([4]);
-    expect([one.place.path, notices]).toEqual([[], ['The server says not_open.']]);
+    expect([one.place.path, notices]).toEqual([[], [editing.nothingChanged]]);
     session.zoomIn({ ...lineOf('0'), path: ['items'], kind: 'open', rev: 21 });
     expect(one.place.path).toEqual(['0', 'items']);
   });
@@ -942,7 +947,7 @@ describe('a change while this tab reads the file again', () => {
     expect(await added).toBeNull();
     await undone;
     expect(sent()).toEqual([]);
-    expect(notices).toEqual([editing.recordsNotOpen, editing.recordsNotOpen]);
+    expect(notices).toEqual([editing.nothingChanged, editing.nothingChanged]);
 
     await until(() => Boolean(one.place.windows), 'the new view');
     await settle();
@@ -1143,7 +1148,7 @@ describe('after a save each place is where it was', () => {
     const page = await showAt200();
     const { session, one, progress } = page;
     session.zoomTo([idAt(page, 200), 'items'], 'items');
-    one.setLabel([idAt(page, 200)], 'record 200', true);
+    one.setLabel([idAt(page, 200)], 'Record 200', true);
     const { place } = one;
     await until(() => Boolean(place.windows), 'the list');
     place.draft = 'typed';
@@ -1154,19 +1159,19 @@ describe('after a save each place is where it was', () => {
     expect(one.knownPlace(container)).toBe(place);
     expect(one.knownPlace([idAt(page, 200), 'items'])).toBeNull();
     // Which number the record has now, nobody knows.
-    expect(place.crumbs.map(({ label }) => label)).toEqual(['one.jsonl', 'record', 'items']);
+    expect(place.crumbs.map(({ label }) => label)).toEqual(['one.jsonl', 'Record', 'items']);
     await until(() => Boolean(place.windows), 'the list again');
     expect(page.backend.requests('view.open').at(-1)).toMatchObject({ container });
     // Where the record has not moved, its number stays.
-    one.setLabel(container.slice(0, 1), 'record 203', true);
+    one.setLabel(container.slice(0, 1), 'Record 203', true);
     page.updated(5, 1, []);
     progress(100, { done: true, anchors: [anchorOf(viewOf(place), container, null)] });
-    expect(place.crumbs[1]?.label).toBe('record 203');
+    expect(place.crumbs[1]?.label).toBe('Record 203');
   });
   it.each([
     // The number of a record can be another one now. The name of a member is not.
-    ['a record', false, {}, 'record'],
-    ['a changed record', true, {}, 'record'],
+    ['a record', false, {}, 'Record'],
+    ['a changed record', true, {}, 'Record'],
     ['a member', false, { key: 'orders' }, 'orders'],
     ['a changed member', true, { key: 'orders' }, 'orders'],
   ])('the breadcrumb of %s that has moved', async (_, isChanged, more, label) => {
@@ -1179,7 +1184,7 @@ describe('after a save each place is where it was', () => {
     session.zoomIn({ ...lineOf(from), path: ['items'], kind: 'open' });
     if (isChanged) await answer('container.find', { container: [from, 'items'] });
     expect(one.place.path).toEqual([from, 'items']);
-    expect(one.place.crumbs[1]?.label).toBe('key' in more ? 'orders' : 'record 200');
+    expect(one.place.crumbs[1]?.label).toBe('key' in more ? 'orders' : 'Record 200');
     await until(() => Boolean(one.place.windows), 'the list');
     progress(100, { done: true, anchors: [anchorOf(viewOf(one.place), [to, 'items'], null)] });
     expect(one.place.crumbs[1]?.label).toBe(label);
@@ -1830,7 +1835,7 @@ describe('a file that another tab has read again', () => {
     expect(await added).toBeNull();
     await saved;
     expect(page.sent()).toEqual([]);
-    expect(notices).toEqual([editing.draftLost, editing.recordsNotOpen]);
+    expect(notices).toEqual([editing.draftLost, editing.nothingChanged]);
   });
   it('and one that nobody has touched', async () => {
     const page = await show();
@@ -1871,7 +1876,36 @@ describe('a file that another tab has read again', () => {
     for (const isSure of sure) changes.trust(one, Promise.resolve(isSure));
     expect(await changes.add(set('0'))).toBeNull();
     expect(sent()).toEqual([]);
-    expect(notices).toEqual([editing.recordsNotOpen]);
+    expect(notices).toEqual([editing.nothingChanged]);
+  });
+  it('a change that waited until its file was closed', async () => {
+    const { changes, backend, one, two, sent, notices } = await show();
+    let isSame = (_: boolean) => {};
+    changes.trust(one, new Promise((resolve) => (isSame = resolve)));
+    const added = changes.add(set('0'));
+    backend.push({ ev: 'files.updated', files: [two.info] });
+    isSame(false);
+    expect(await added).toBeNull();
+    expect([sent(), notices]).toEqual([[], [editing.recordsNotOpen]]);
+  });
+  it('a question that comes while a change waits is waited for, too', async () => {
+    const { changes, one, sent, notices } = await show();
+    const answers: ((isSame: boolean) => void)[] = [];
+    const ask = () => changes.trust(one, new Promise((resolve) => answers.push(resolve)));
+    ask();
+    const added = changes.add(set('0'));
+    const undone = changes.undo();
+    await settle();
+    // The user has the file read again, before the answer to the first question.
+    ask();
+    answers[0]?.(true);
+    await settle();
+    expect(sent()).toEqual([]);
+    answers[1]?.(false);
+    expect(await added).toBeNull();
+    await undone;
+    expect(sent()).toEqual([]);
+    expect(notices).toEqual([editing.nothingChanged, editing.nothingChanged]);
   });
   it('restore does not take an entry of the new file', async () => {
     const page = await show();
@@ -1882,7 +1916,7 @@ describe('a file that another tab has read again', () => {
     session.activate(one);
     await changes.restore('0');
     expect(sent()).toEqual([]);
-    expect(notices).toEqual([editing.recordsNotOpen]);
+    expect(notices).toEqual([editing.nothingChanged]);
   });
 });
 
@@ -1942,7 +1976,7 @@ describe('a lost connection', () => {
     expect(await added).toBeNull();
     expect(backend.count('change.add')).toBe(0);
     expect(place.editor).toBeNull();
-    expect(notices).toEqual([editing.draftLost, editing.recordsNotOpen]);
+    expect(notices).toEqual([editing.draftLost, editing.nothingChanged]);
     expect(place.windows).not.toBe(before);
     // From now on the ids are those of the new file.
     void changes.add(set('0'));

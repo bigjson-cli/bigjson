@@ -302,7 +302,7 @@ it('the text of a filter is text', async () => {
 
 it('a refusal of another kind is shown', async () => {
   const { backend, session } = await page();
-  const refusal = 'This version of bigjson cannot do this yet.';
+  const refusal = 'This version of bigjson cannot do this yet';
   backend.reply = ({ op }) =>
     op === 'view.open' ? { ev: 'error', code: 'internal', message: refusal } : undefined;
   type('level == "warn"');

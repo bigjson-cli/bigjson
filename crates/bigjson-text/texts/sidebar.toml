@@ -3,62 +3,62 @@
 [indexes_of_file]
 kind = "warning"
 where = "before files are closed"
-text = "Its indexes ({size:bytes}) are deleted."
+text = "Its indexes ({size:bytes}) are deleted"
 
 [indexes_of_some]
 kind = "warning"
 where = "the same"
-text = "The indexes of {count:number} of them ({size:bytes}) are deleted."
+text = "The indexes of {count:number} of them ({size:bytes}) are deleted"
 
 [indexes_and_after]
 kind = "warning"
 where = "before one file is taken out of the session"
-text = "Its indexes ({size:bytes}) are deleted. {after:text}"
+text = "Its indexes ({size:bytes}) are deleted. {after:text}."
 
 [index_and_after]
 kind = "warning"
 where = "the same, when there is one index"
-text = "Its index ({size:bytes}) is deleted. {after:text}"
+text = "Its index ({size:bytes}) is deleted. {after:text}."
 
 [count_indexes_and_after]
 kind = "warning"
 where = "the same, when there are more"
-text = "Its {count:number} indexes ({size:bytes}) are deleted. {after:text}"
+text = "Its {count:number} indexes ({size:bytes}) are deleted. {after:text}."
 
 [copy_deleted_too]
 kind = "warning"
 where = "behind what is said of the indexes"
-text = "The copy is deleted too. The file that you dropped stays as it is."
+text = "The copy is deleted too, and the file that you dropped stays as it is"
 
 [file_stays]
 kind = "hint"
 where = "a question about files that leave a session, and the dialog that deletes a stage"
-text = "The file stays as it is."
+text = "The file stays as it is"
 
 [take_out_files]
 kind = "question"
-text = "Take {count:file} out of the session?"
+text = "Remove {count:file} from the session?"
 
 [files_stay]
 kind = "warning"
 where = "behind what is said of the indexes"
-text = "{sentence:text} The files stay as they are."
+text = "{sentence:text}. The files stay as they are."
 
 [take_out]
 kind = "action"
-text = "Take out"
+text = "Remove"
 
 [take_out_file]
 kind = "question"
-text = "Take {name} out of the session?"
+text = "Remove {name} from the session?"
 
 [other_stays]
 kind = "hint"
-text = "The other file stays on the disk as it is."
+text = "The other file stays on the disk as it is"
 
 [others_stay]
 kind = "hint"
-text = "The other files stay on the disk as they are."
+text = "The other files stay on the disk as they are"
 
 [close_file]
 kind = "question"
@@ -73,12 +73,12 @@ other = "Close {name} and {count:number} other files?"
 
 [copy_gone]
 kind = "warning"
-text = "The copy of {name} is deleted. What was piped in cannot be opened again."
+text = "The copy of {name} is deleted. The piped data cannot be opened again."
 
 [stops_and_copy_gone]
 kind = "warning"
 where = "the same, while the data still arrives"
-text = "bigjson stops reading standard input. The copy of {name} is deleted. What was piped in cannot be opened again."
+text = "bigjson stops reading the piped data. The copy of {name} is deleted. The piped data cannot be opened again."
 
 [close_and_delete]
 kind = "action"
@@ -86,42 +86,42 @@ text = "Close and delete"
 
 [close_piped]
 kind = "question"
-text = "Close {count:number} files that were piped in?"
+text = "Close {count:number} files with piped data?"
 
 [close_piped_and_others]
 kind = "question"
 where = "the same, with other files"
 by = "others"
-one = "Close {count:number} files that were piped in and {others:number} other file?"
-other = "Close {count:number} files that were piped in and {others:number} other files?"
+one = "Close {count:number} files with piped data and {others:number} other file?"
+other = "Close {count:number} files with piped data and {others:number} other files?"
 
 [stops_reading]
 kind = "warning"
-text = "bigjson stops reading standard input."
+text = "bigjson stops reading the piped data"
 
 [copies_gone]
 kind = "warning"
-text = "Their copies are deleted. What was piped in cannot be opened again."
+text = "Their copies are deleted. The piped data cannot be opened again."
 
 [not_opened]
 kind = "status"
 where = "below a file of the session that is not open"
-text = "not opened: somebody else made this session"
+text = "Not opened: somebody else made this session"
 
 [not_found]
 kind = "status"
 where = "the same"
-text = "not found"
+text = "Not found"
 
 [no_permission]
 kind = "status"
 where = "the same"
-text = "may not be read"
+text = "You are not allowed to read it"
 
 [outside_root]
 kind = "status"
 where = "the same"
-text = "outside the folders of --root"
+text = "Outside the folders of --root"
 
 [no_file]
 kind = "empty"
@@ -148,7 +148,7 @@ text = "Find it…"
 [take_out_of_session]
 kind = "action"
 where = "the same"
-text = "Take out of the session"
+text = "Remove from the session"
 
 [reopen_json]
 kind = "action"
@@ -194,7 +194,7 @@ text = "No matching field"
 
 [partly]
 kind = "hint"
-text = "Only a part of the fields is listed."
+text = "Only a part of the fields is listed"
 
 [about]
 kind = "reader"
@@ -229,7 +229,7 @@ text = "Top values"
 [conditions]
 kind = "label"
 where = "the same"
-text = "Conditions"
+text = "Filters"
 
 # The dialog that opens files, `openfiles.ts`.
 
@@ -273,4 +273,4 @@ text = "Recent"
 [first_entries]
 kind = "hint"
 where = "below a list that is cut"
-text = "Only the first {count:plain} entries are shown."
+text = "Only the first {count:plain} files and folders are shown"

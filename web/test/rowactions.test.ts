@@ -643,7 +643,7 @@ it('the picked value is said', async () => {
   expect(await heard('.')).toBe(last); // the last one
   expect(await heard(',')).toBe('d[1]: []');
   // An open record has no pick.
-  expect(await heard('ArrowRight')).toBe('Record 1, unfolded, 4 keys');
+  expect(await heard('ArrowRight')).toBe('Record 1, expanded, 4 keys');
   expect(await heard('ArrowDown')).toBe('a: 1');
   await key('.');
   expect(status()).toBe('a: 1');
@@ -911,7 +911,7 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
   await settle();
   expect(backend.requests('change.add').at(-1)).toMatchObject({ change: { kind: 'delete', id }, rev: 0 });
   expect(backend.server.pending.count(backend.server.file(1))).toBe(0);
-  expect(page.notices).toEqual(['This list is not open']);
+  expect(page.notices).toEqual([editing.nothingChanged]);
 });
 
 describe('the server is told when the record was seen for which the menu was opened', () => {
@@ -1013,6 +1013,28 @@ describe('a menu that was open while another tab', () => {
       expect(page.notices).toHaveLength(1);
       expect(page.notices[0]).toContain('This menu is out of date. Open it again');
       expect(page.sent()).toHaveLength(sent);
+    },
+  );
+  it.each([editing.deleteRecord, editing.duplicateRecord])(
+    'has saved, before this one hears of it: %s',
+    async (label) => {
+      const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+      const { items, backend } = page;
+      const other = connect(backend.server);
+      await other.ask('change.add', { file: 1, change: { kind: 'delete', container: [], id: page.id(0) } });
+      await settle();
+      await page.openMenu(1);
+      // All that the server tells by itself is on its way.
+      backend.keepsBack = (message) => 'ev' in message && message.ev !== 'error';
+      await other.ask('save', { file: 1 });
+      items()
+        .find(({ textContent }) => textContent === label)
+        ?.click();
+      await until(() => page.notices.length > 0, 'the word');
+      other.transport.close();
+      expect(page.notices).toEqual(['The file was saved or read again, so nothing was changed. Try again.']);
+      expect(backend.server.pending.count(backend.server.file(1))).toBe(0);
+      backend.letIn();
     },
   );
   it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
@@ -1332,7 +1354,7 @@ it('a new record that is taken back leaves the one beside it current', async () 
   await choose(2, editing.deleteRecord);
   expect(current()?.textContent).toBe('3');
   await until(() => status() !== '', 'a sentence');
-  expect(status()).toBe('Record 3, folded, 2 keys');
+  expect(status()).toBe('Record 3, collapsed, 2 keys');
   press('ArrowDown');
   await settle();
   expect(current()?.textContent).toBe('4');
@@ -1505,10 +1527,10 @@ describe('everything has a key', () => {
     };
     await choose(records.unfoldFully);
     await until(() => status() !== '', 'a sentence');
-    expect(status()).toBe('Record 1, unfolded, 1 key');
+    expect(status()).toBe('Record 1, expanded, 1 key');
     await choose(editing.deleteRecord);
     await until(() => status() !== '', 'a sentence');
-    expect(status()).toBe('Record 1, unfolded, 1 key, deleted');
+    expect(status()).toBe('Record 1, expanded, 1 key, deleted');
     await choose(editing.restoreRecord, true);
     expect($('viewport').querySelector('.row.deleted')).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 250));

@@ -105,7 +105,7 @@ fn an_old_text_is_a_text() {
     assert!(is_sorted(old().lines()), "sort old.txt, each id once");
 
     let small = "[good]\nkind = \"action\"\ntext = \"Close\"\n\
-                 [bad]\nkind = \"action\"\ntext = \"Expand\"\n";
+                 [bad]\nkind = \"action\"\ntext = \"Unfold\"\n";
     let small = catalogue_of([("x", small)]).expect("a catalogue");
     assert_eq!(
         not_old(&words.wrong(&small), "x.bad\nx.gone\nx.good\n"),
@@ -295,7 +295,7 @@ fn each_rule_finds_its_word() {
         ("pattern", "It needs a pattern"),
         ("chain", "The chain has too many stages"),
         ("container", "This view is gone"),
-        ("collapse", "Collapse all"),
+        ("fold", "Fold all"),
         ("cancel-work", "The export was canceled"),
         ("skip", "Broken records are skipped"),
         ("drop-changes", "Drop them and switch"),
@@ -305,6 +305,7 @@ fn each_rule_finds_its_word() {
         ("may-not", "You may not read this file"),
         ("store", "The setting is stored"),
         ("pipe", "Data comes through the pipe"),
+        ("stdin", "What came from stdin"),
         ("drive", "Is the drive connected"),
         ("upload", "The upload has ended"),
         ("violation", "Three violations"),
@@ -332,6 +333,7 @@ fn each_rule_finds_its_word() {
 
     // Other ways to say the same.
     for (id, text) in [
+        ("fold", "Unfold a record"),
         ("take-out", "Take … out"),
         ("take-out", "The file was taken out"),
         ("take-out", "This takes the open file out of the session"),
@@ -350,6 +352,7 @@ fn each_rule_finds_its_word() {
         ("x", "action", "Cancel"),
         ("terminal", "help", "Read standard input"),
         ("log", "", "Standard input has ended"),
+        ("copies", "part", "stdin"),
         ("x", "hint", "Drop a file here"),
         ("schema", "hint", "It has a list of patterns"),
         (

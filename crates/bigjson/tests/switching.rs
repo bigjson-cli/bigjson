@@ -2018,7 +2018,7 @@ fn a_session_that_cannot_be_written() {
 /// to the end of the reading alone would not say so.
 #[test]
 fn open_input_does_not_hide_that_no_session_has_the_data() {
-    let both = "Standard input is still open, and the piped data is in no session. Switch, and \
+    let both = "Piped data is still arriving, and the piped data is in no session. Switch, and \
                 lose both?";
     for is_beside_a_session in [false, true] {
         let (program, _input, mut tab, _) = piped(&[], "1\n2\n", false);
@@ -2650,7 +2650,7 @@ fn an_export_does_not_hide_a_reading() {
     let file = piped_file(&mut tab, "arriving");
     let other = duplicate(&mut tab, "one");
     let _export = exporting(&server, &file);
-    let expected = "An export is running, and piped data is still coming. Switch, and lose both?";
+    let expected = "An export is running, and piped data is still arriving. Switch, and lose both?";
     all_ways_ask(&mut tab, &other, "busy", |message| message == expected);
 }
 
@@ -2660,7 +2660,7 @@ fn a_reading_does_not_hide_that_no_session_has_the_data() {
     let _open = OpenPassesAtEnd(gate);
     let mut tab = server.tab();
     piped_file(&mut tab, "arriving");
-    let expected = "Standard input is still open, and the piped data is in no session. Switch, and \
+    let expected = "Piped data is still arriving, and the piped data is in no session. Switch, and \
                     lose both?";
     // Without a session there is none to leave.
     let new = json!({ "name": "new", "files": "none" });
@@ -2688,7 +2688,7 @@ fn pending_changes_do_not_hide_piped_data_that_no_session_has() {
 /// The session that cannot be written is the last of the reasons in the sentence.
 #[test]
 fn a_session_that_cannot_be_written_is_told_with_each_reason() {
-    let reading = "Standard input is still open, the piped data is in no session";
+    let reading = "Piped data is still arriving, the piped data is in no session";
     let changes = "stdin has pending changes, the piped data is in no session";
     for (has_ended, has_changes, begins) in [
         (true, false, None),
@@ -2756,12 +2756,12 @@ fn a_yes_about_an_export_does_not_delete_piped_data() {
     let id = id_of(&mut tab, "mine");
     // The tab was asked about the export while the session still had nothing to lose.
     let _export = exporting(&server, &file);
-    let expected = "An export is running, piped data is still coming, and the piped data is in no \
+    let expected = "An export is running, piped data is still arriving, and the piped data is in no \
                     session. Switch, and lose all of it?";
     assert_eq!(told(&mut tab, "session.open", to(&other)), busy(expected));
     change(&mut tab, &file);
     // A change since the question is a new reason.
-    let now = "stdin has pending changes, an export is running, piped data is still coming, and \
+    let now = "stdin has pending changes, an export is running, piped data is still arriving, and \
                the piped data is in no session. Switch, and lose all of it?";
     assert_eq!(told(&mut tab, "session.open", by_force(&other)), busy(now));
     tab.ask("session.open", by_force(&other));
