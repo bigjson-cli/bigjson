@@ -14,11 +14,12 @@ command line | --session, --session-dir, --sessions
 --session-dir | the folder of sessions; a relative one counts from the folder of the start; it is made if it is not there
 --sessions | lists the sessions of the folder, one on a line, and ends
 --read-only | changes nothing here: sessions are made, opened, saved and deleted as without it
---root | a file of a session outside of these folders is not opened and stays missing
+--root | a file of a session outside of these folders is not opened and stays missing; its copies are always allowed; a folder that cannot be used ends the program at the start
 --yes | lets a manifest, folders and a list of paths name more than 100 files, at most 500
 --as | the kind of the files of the command line; the session keeps it
 --from-pipe | with a session, the copy of the data belongs to it and stays when bigjson ends; without one it is deleted then
---clear-cache | empties the index cache, and nothing in a session
+--clear-cache | deletes nothing in a session; it empties the index cache, the copies outside of sessions and the downloads, and ends the program when no file, --session or --sessions is given
+--no-cache | changes nothing here: the indexes of a session are read and kept as without it
 
 ## objects
 file | a session names at most 500; each has a key in it, and an open one belongs to at most one session
@@ -99,6 +100,16 @@ busy | "{files:text} are being saved. Stop the save, discard the changes and swi
 busy | "Stop the save and switch?" | text quitting.stop_and_switch
 busy | "A change is being made. Stop it and switch?" | text quitting.stop_change_and_switch
 busy | "Switch, and lose all of it?" | text quitting.lose_all
+busy | "{file} is being saved" | text quitting.is_saved
+busy | "{files:text} are being saved" | text quitting.are_saved
+busy | "{file} has pending changes" | text quitting.has_changes
+busy | "{files:text} have pending changes" | text quitting.have_changes
+busy | "{file} and {others:number} other file" | text quitting.name_and_others
+busy | "{file} and {others:number} other files" | text quitting.name_and_others
+busy | "a change is being made" | text quitting.a_change_runs
+busy | "an export is running" | text quitting.an_export_runs
+busy | "piped data is still arriving" | text quitting.data_still_comes
+busy | "the piped data is in no session" | text quitting.piped_in_no_session
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
 saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "An export is running. Stop it and switch?" | text sessions.export_running
@@ -210,7 +221,7 @@ g12 * write_failed | the state of the new session can be written | state | text 
 g13 * cancelled | the tab is still there, and bigjson does not end | - | text files.stopped | fn files::switch::Files::make_from_open
 w: new=<made, then renamed to session>; state=<name, the open files, those that the session before misses, its places, the starred filters and queries of the session that is open, else those of the user>; lock=<empty file>; copies=<copies of the open copies, with their names and times>; indexes=<follow for the files that are open>; ignore=<made with is_given, when nothing has its name>
 ev: files.updated; session.updated
-fx: after `Save as session…` the page says "Session {name} was saved" (sessions); no file is closed (files); pending changes stay pending in the open files and are not asked about, and saves go on (file-changes); indexes on fields are built again (indexes); the session that was open becomes free (sessions)
+fx: after `Save as session…` the page says "Session {name} was saved" (sessions); no file is closed (files); pending changes stay pending in the open files and are not asked about, and saves go on (file-changes); after `Save without it` the piped data goes on arriving in its open file, which is in no session (files); indexes on fields are built again (indexes); the session that was open becomes free (sessions)
 
 ### T-3 none>open
 actor: command line
@@ -220,13 +231,14 @@ who: the start of the program
 fn: server::prepare; server::open_session; saved_sessions::SavedSessions::create
 look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
-g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
-g3 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
-g4 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
-g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
-g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
-g7 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
-w: new=<made, then renamed to session>; state=<name, the files of the command line, the starred filters and queries of the user>; lock=<empty file>; ignore=<made with is_given, when nothing has its name>
+g2 * cli | each folder of --root is there, is a folder and can be read | --root | text files.not_found; files.no_permission; paths.not_a_folder | fn browse::access::Access::new
+g3 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
+g4 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
+g5 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g6 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
+g7 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
+g8 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
+w: new=<made, then renamed to session>; state=<name, the files of the command line, the last one that opened on the screen, the starred filters and queries of the user>; lock=<empty file>; ignore=<made with is_given, when nothing has its name>
 fx: files of the command line that cannot be opened belong to the session and are missing (files)
 
 ### T-4 none>free "Duplicate"
@@ -295,16 +307,17 @@ who: the start of the program
 fn: server::prepare; server::open_session; saved_sessions::SavedSessions::find; saved_sessions::SavedSessions::open; server::restore
 look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
-g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
-g3 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
-g4 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
-g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
-g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
-g7 * session_damaged | its state can be read | state | text sessions.cannot_be_read | fn saved_sessions::SavedSessions::load
-g8 * write_failed | its lock can be opened, or made | lock | text sessions.not_locked | fn saved_sessions::SavedSessions::lock
-g9 * session_busy | no other bigjson has it open | lock | text sessions.open_elsewhere | fn saved_sessions::SavedSessions::lock
-w: lock=<held>; state.usedAt=<now>; state.files=<with those of the command line>; ignore=<made with is_given, when nothing has its name>
-fx: files of the command line that the session knows are allowed, and opened as the kind of --as (files)
+g2 * cli | each folder of --root is there, is a folder and can be read | --root | text files.not_found; files.no_permission; paths.not_a_folder | fn browse::access::Access::new
+g3 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
+g4 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
+g5 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g6 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
+g7 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
+g8 * session_damaged | its state can be read | state | text sessions.cannot_be_read | fn saved_sessions::SavedSessions::load
+g9 * write_failed | its lock can be opened, or made | lock | text sessions.not_locked | fn saved_sessions::SavedSessions::lock
+g10 * session_busy | no other bigjson has it open | lock | text sessions.open_elsewhere | fn saved_sessions::SavedSessions::lock
+w: lock=<held>; state.usedAt=<now>; state.files=<with those of the command line>; state.view=<the last file of the command line that opened is on the screen>; ignore=<made with is_given, when nothing has its name>
+fx: files of the command line that the session knows are allowed, and opened as the kind of --as (files); those that cannot be opened belong to the session and are missing (files)
 
 ### T-7 open>free "Leave the session"
 actor: person
@@ -336,11 +349,11 @@ fx: the building of its indexes stops (indexes)
 
 ### T-9 open>free
 actor: system
-when: the program is asked to end: Ctrl+C, a signal to end, or the end of its terminal
+when: the program is asked to end: Ctrl+C, a signal to end, on Linux and macOS the end of its terminal, on Windows Ctrl+Break
 fn: server::program::serve; server::Running::stop_within; server::stop_files; files::Files::stop; files::restore::Files::let_go
 look: the list of --sessions
 g1 * write_failed | the disk answers within 10 seconds | state | text sessions.ends_without_disk | fn server::stop_files
-g2 * write_failed | the state can be written | state | text sessions.not_saved | fn saved_sessions::locked::Locked::write
+g2 * write_failed | the state can be written; the terminal does not say it again when it was told before | state | text sessions.not_saved | fn session::saved::Current::write; saved_sessions::locked::Locked::write
 w: state=<what has changed>; lock=<given back>
 fx: pending changes are lost (file-changes); saves and exports that run are stopped, and a save that is giving its file the name comes to its end (file-changes) (exports)
 
@@ -601,8 +614,8 @@ g2 * no_space | the disk has room, when the file is a copy that lies outside of 
 g3 * write_failed | such a copy can be copied | copies | text copies.file_not_copied | fn browse::upload::copy_into
 g4 * write_failed | the path of the file is valid UTF-8; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.path_not_utf8 | fn saved_sessions::content::tidy
 g5 * too_large | the session has fewer than 500 files; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.too_many_files | fn saved_sessions::content::tidy
-w: state.files=<with the file>; copies=<a copy of its own>
-ev: files.updated
+w: state.files=<with the file; one that was missing or held at this path is open, with its places>; copies=<a copy of its own>
+ev: files.updated; session.updated
 
 ### A-12 open
 actor: system
@@ -623,13 +636,14 @@ screen: the row "Indexes not used for 30 days" of the dialog `Storage`
 fn: session::storage::clear; session::storage::clear_unused; session::storage::unused_of
 read: storage.get [unused]
 look: the size in this row
-g1 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
+g1 * page | the size in the row is not zero, and it is not being cleared | StorageGetAnswer.unused | text - | fn storagepanel#showStorage
+g2 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 w: indexes=<all of a free session not used for 30 days, else those of files that a session does not have any more; none of a session that is damaged or open elsewhere>
 fx: the page says "Freed {size:bytes}" (sessions); the indexes are built again when the session is opened (indexes)
 
 ### A-14 none
 actor: system
-when: the program starts, with a session or without one
+when: the program starts, with a session or without one, also with --sessions
 fn: saved_sessions::SavedSessions::remove_leftovers
 w: deleted=<deleted>; new=<deleted, when nothing in it has changed for 24 hours>
 
@@ -640,8 +654,8 @@ fn: files::save::Files::take_saved_in; files::restore::Files::remember_again; fi
 look: the list of open files
 g1 * write_failed | after a save as another file: the new path is valid UTF-8; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.path_not_utf8 | fn saved_sessions::content::tidy
 g2 * too_large | after a save as another file, of a file that was not in the session: it has fewer than 500 files; else the file is open and not remembered | state.files | text sessions.not_remembered; sessions.too_many_files | fn saved_sessions::content::tidy
-w: state.view=<the places of the file, with the lists where they are now, without the record at the top>; state.files=<after a save as: the new path under a new key, with the places, stages and indexed fields; one that was missing at this path goes out>; indexes=<after a save as, those of the old key are deleted>
-ev: files.updated
+w: state.view=<the places of the file, with the lists where they are now, without the record at the top>; state.files=<after a save as: the new path under a new key, with the places, stages and indexed fields; one that was missing at this path goes out>; indexes=<after a save in its place, those of the file are deleted and built again; after a save as, those of the old key are deleted>
+ev: files.updated; session.updated
 fx: the saved changes are in the file, and no pending change was ever in the session (file-changes); the old file of a save as stays on the disk (files)
 
 ## rules
@@ -652,7 +666,7 @@ R-4 | when an empty session is made and nothing has to be asked, a secret that c
 R-5 | one reason has a question of its own; several are named in one sentence, which ends with "Switch, and lose both?" for two, "Switch, and lose all of it?" for more, and "Continue without it, and lose what changed?" when data is left out | fn files::switch::loss::Loss::text | at T-1; T-2; T-5; T-7
 R-6 | `force` says yes to the question that this tab was asked last; a tab that was never asked, as after its connection was lost, says yes to an export, to piped data and to a session that cannot be written, and never to pending changes, a save or a change on its way | fn session::switch::Sessions::yes_of; files::switch::loss::Loss::covers | at T-1; T-2; T-5; T-7
 R-7 | the open session counts as one that cannot be written only when something in it has changed since it was written | fn saved_sessions::locked::Inner::write | at T-1; T-2; T-5; T-7
-R-8 | a session that is asked for and is open already is answered, and nothing else happens | fn session::switch::open | at T-5
+R-8 | the page does not ask for the session that is open already: `Open` is off in its row; a request for it is answered, and nothing else happens | fn sessionspanel#canOpen; session::switch::open | at T-5
 R-9 | before a switch, the page shows the sentence of the server below the title "Switch anyway?", with the button "Switch anyway"; the title is "The session cannot be saved" when that is one of the reasons; when the open files are kept, data that still arrives alone is asked about in the dialog of the name, with the button "Save without it" | fn sessionspanel#askBusy; sessionspanel#openSaveAs; sessionspanel#openNewSession | at T-1; T-2; T-5; T-7
 R-10 | the page is silent about bad_request when it opens or leaves a session | fn sessionspanel#tellRefusal | at T-5; T-7
 R-11 | a new session that could not be opened, or for which the user is asked first, is deleted again | fn session::switch::Sessions::unmake | at T-1; T-2
@@ -680,7 +694,7 @@ R-32 | session.save for another session than the open one is answered, and does 
 R-33 | a tab has at most 256 requests at once; one more is refused with "Too many requests of this tab are waiting" | fn session::tab::Tab::begin
 R-34 | sessions are opened, made and mended one after the other | fn session::switch::Context::in_turn | at T-1; T-2; T-5; T-7; A-8; A-9; A-10
 R-35 | a failure that comes up later is told on the page and in the terminal; of several, the page tells the first three and the number of the others | fn session::saved::Current::tell; server::in_short | at T-2; T-8; A-6; A-11
-R-36 | the drawer `Indexes` asks for a session before it indexes a field, and indexes it when the session is made | fn indexpanel#mountIndexes | at T-2
+R-36 | the drawer `Indexes` asks for a session before it indexes a field, and indexes it when the session is made; a click or a key outside of the dialog drops that | fn indexpanel#mountIndexes | at T-2
 R-37 | when the system gives no more file handles, a file that fails to open is missing with "The system lets bigjson open no more files", and those behind it are not tried | fn files::restore::Files::open_wanted | at A-7; A-8; A-9
 R-38 | with --session-dir, that folder takes the place of `sessions` in everything that this map says | fn server::open_sessions | at T-3; T-6; A-2
 R-39 | the dialog of sessions shows no files, size and last use of a damaged session | fn sessionspanel#openList | at A-1
@@ -712,14 +726,16 @@ R-64 | two sessions have one name only when somebody copied the folder of one, o
 R-65 | while data arrives in no session, two reasons hold: what was piped in would be deleted, and the reading would end; the first one holds in a session, too, as long as the data cannot be shown yet | fn files::switch::Files::has_piped_in_no_session; files::switch::Files::is_arriving | at T-1; T-5; T-7
 R-66 | the page offers editing unless --read-only is given, so with --read-only it makes no pending changes and asks about none | fn session#Session.canEdit; sessionspanel#hasPendingChanges | at T-1; T-5; T-7; T-9; T-10
 R-67 | pending changes are kept in memory only: a session stores none of them, so none is in its state, in its copies or in a duplicate, and none comes back when it is opened again | fn files::switch::Making::plan; saved_sessions::SavedSessions::duplicate | at T-4; T-5; T-7; T-9; T-10
-R-68 | a switch stops a save that runs, ends the changes that are on their way, and closes the files with their pending changes; the files on the disk stay as the last save left them | fn files::hub::Hub::begin_switch | at T-1; T-5; T-7
+R-68 | a switch stops a save that runs, ends the changes that are on their way, and closes the files with their pending changes; the files on the disk stay as the last save left them, but a save that is giving its file the name comes to its end first | fn files::hub::Hub::begin_switch; files::switch::Files::alone | at T-1; T-5; T-7
 R-69 | a session made from the open files closes none, so pending changes stay pending and saves go on; a dropped or piped file is copied as it is on the disk | fn files::switch::Files::make_from_open; files::switch::Making::copy | at T-2
 R-70 | a change that a page has sent before the switch is waited for half a second before the user is asked about it | fn files::switch::Files::may_leave | at T-1; T-5; T-7
 R-71 | when a tab with pending changes is closed or loaded again, the browser asks first; the session and the changes stay in bigjson | fn saveas#wouldLoseChanges | at T-7; T-9
-R-72 | before Ctrl+C ends bigjson while something is being saved, pending or on its way, the terminal asks once: "Press Ctrl+C again to end bigjson without saving them", "Press Ctrl+C again to stop the save and end bigjson", "Press Ctrl+C again to end bigjson without it" or "Press Ctrl+C again to end bigjson and lose all of it"; an export or a session that cannot be written is no reason, a signal of the system or a closed terminal ends without asking, and a Ctrl+C within half a second of the question is not taken for a yes | fn server::program::Ending::hear; server::program::question_about | at T-9
+R-72 | before Ctrl+C ends bigjson while something is being saved, pending or on its way, the terminal asks: "Press Ctrl+C again to end bigjson without saving them", "Press Ctrl+C again to stop the save and end bigjson", "Press Ctrl+C again to end bigjson without it" or "Press Ctrl+C again to end bigjson and lose all of it"; an export or a session that cannot be written is no reason, a signal of the system or a closed terminal ends without asking, a Ctrl+C within half a second of the question is not taken for a yes, and one for something that the question did not name brings a new question | fn server::program::Ending::hear; server::program::question_about; files::switch::loss::Loss::covers | at T-9
 R-73 | a file that is opened while a save is giving its path a new file waits for that | fn files::Files::try_to_add | at A-11
 R-74 | a file that was saved and cannot be read again is closed, and stays in the session | fn files::save::Files::close_saved | at A-15
 R-75 | a query of a place that is too long, and a schema check that is too long, are not kept | fn session::saved::keep_view; saved_sessions::content::view_of | at A-5; A-7
+R-76 | without a connection, or when it is lost before the answer, the page says "The connection to bigjson was lost"; what was asked goes on in bigjson, but a session that is being made from the open files, and is not open yet, is given up and deleted again; once connected again, the page shows the session that is open then | fn client#ProtocolClient.#send; client#ProtocolClient.#failAll; session#Session.#connectionChanged; files::switch::Files::make_from_open | at T-1; T-2; T-4; T-5; T-7; T-17; A-1; A-3; A-4; A-8; A-9; A-10; A-13
+R-77 | a session that is not open and is deleted, duplicated or renamed in one tab is told to no other tab: their lists show it when they are read again | fn session::switch::delete; session::switch::duplicate; session::switch::rename | at T-4; T-17; A-1; A-3
 
 ## effects
 E-1 | an export runs, and the user says yes to a switch | it ends with "Another session was opened" (exports) | fn session::tab::Tab::stop_exports | at T-1; T-5; T-7

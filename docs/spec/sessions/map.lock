@@ -2,11 +2,14 @@ banner#mendOnce 4a027e0c79e66bcc
 banner#mountHeldBanner caf06ad8662c6330
 banner#mountSinceBanner d1977dffbe026100
 banner#startCommand a4979ba31d63a5f3
+browse::access::Access::new 9a9d3ba3340ddd8f
 browse::access::Access::resolve 0bedaccd8ebc4485
 browse::access::check_length 1a9323116e804bf0
 browse::upload::Upload::look_at_session 33fe649f8863101a
 browse::upload::copy_into 3372e63b6ed2ecd7
 cli::session_name 3e6d5da73b5cb7a8
+client#ProtocolClient.#failAll ba3ce38b0b163f57
+client#ProtocolClient.#send e48c06b6e2a65daf
 core::source::SourceFile::open c44eabae27659057
 core::source::first_record_offset eedb03bfae768f0c
 files::Files::copy_of_copy e707fca9da17a45b
@@ -37,6 +40,7 @@ files::restore::leads_out e0c8327b48b0b840
 files::save::Files::close_saved 391fa9a438e58b66
 files::save::Files::take_saved_in 93d2a6e416425d06
 files::save_as::Files::remember_new 7ff180dfffecd80f
+files::switch::Files::alone 784b78fe6bda6de6
 files::switch::Files::has_piped_in_no_session 4cac0f0503fc6b1f
 files::switch::Files::is_arriving 9fed992f0954e48b
 files::switch::Files::leave bde18e6d738b863c
@@ -113,6 +117,7 @@ server::program::serve bc04124da696d937
 server::restore b9125fbfd51b52f4
 server::start_with 90cc05f4d02ded0b
 server::stop_files abc69b4224a3746c
+session#Session.#connectionChanged c33784eb67bd14f8
 session#Session.#planSave 6e16775833b341f6
 session#Session.#saveSoon 99eddacd25f5b2f7
 session#Session.#sendView 96ebba351046cbdb
