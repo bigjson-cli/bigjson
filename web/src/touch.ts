@@ -99,7 +99,7 @@ export class Touch {
 
   #move({ pointerId, clientX: x, clientY: y, timeStamp: at }: PointerEvent): void {
     const finger = this.#finger;
-    if (finger?.id !== pointerId) return;
+    if (!finger || finger.id !== pointerId) return;
     if (!finger.isSwipe) {
       if (Math.hypot(x - finger.x, y - finger.y) < SWIPE) return;
       // A long press has selected text, or the finger moves an end of it. The event that tells of
@@ -122,7 +122,7 @@ export class Touch {
   #leave({ pointerId, timeStamp: at }: PointerEvent): void {
     this.#leftAt = at;
     const finger = this.#finger;
-    if (finger?.id !== pointerId) return;
+    if (!finger || finger.id !== pointerId) return;
     this.#finger = null;
     const recent = finger.recent.filter((place) => at - place.at <= SPEED_TIME);
     const [first, last] = [recent[0], recent.at(-1)];
