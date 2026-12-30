@@ -211,8 +211,10 @@ export function filterLists(popup: Host): Part {
       return h('section', {}, h('h3', {}, title), ...buttons);
     });
     const rest = profile.suggestions.length - listed;
+    const hadFocus = list.contains(document.activeElement);
     list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));
     showState();
+    if (hadFocus) list.querySelector<HTMLElement>('button')?.focus();
   }
 
   /** The estimates follow the number of records. */
@@ -282,7 +284,9 @@ export function filterLists(popup: Host): Part {
     if (!held) return;
     // A list that is made again keeps the focus where it was.
     const same = [...list.querySelectorAll<HTMLElement>('button')].find(
-      (button) => button.className === held.className && button.dataset.text === held.dataset.text,
+      (button) =>
+        button.classList.contains('star') === held.classList.contains('star') &&
+        button.dataset.text === held.dataset.text,
     );
     (same ?? list.querySelector<HTMLElement>('button'))?.focus();
   }

@@ -183,6 +183,15 @@ describe('the card', () => {
     expect(card().hidden).toBe(true);
   });
 
+  it('shows with the focus of a key also after a press that ended elsewhere', async () => {
+    const { line, card, q } = await help();
+    pointer('pointerdown', line('=='));
+    pointer('pointerdown', document.body);
+    key('Tab', q('input') as Element);
+    line('!=').focus();
+    expect(card().hidden).toBe(false);
+  });
+
   it('has no records for $line', async () => {
     const { line, card } = await help();
     line('$line').focus();

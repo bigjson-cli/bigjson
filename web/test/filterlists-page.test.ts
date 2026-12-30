@@ -117,6 +117,16 @@ describe('recent replaces', () => {
     expect((await session.history()).find(({ text }) => text === 'n == 2')?.starred).toBe(true);
   });
 
+  it('the focus stays on a star that was pressed', async () => {
+    const { all } = await recent();
+    const star = () => all<HTMLButtonElement>('.list .row .star')[2];
+    star()?.focus();
+    click(star());
+    await until(() => all('.list .star[aria-pressed="true"]').length === 2, 'the star');
+    expect((document.activeElement as HTMLElement).classList.contains('star')).toBe(true);
+    expect((document.activeElement as HTMLElement).dataset.text).toBe('n == 2');
+  });
+
   it('Clear history leaves the starred ones and the applied filter', async () => {
     const { all, texts } = await recent();
     click(all<HTMLButtonElement>('.list button.clear')[0]);

@@ -761,8 +761,15 @@ export function filterHelp(popup: Host): Part {
     else if (shown?.button === found.button) hide();
     else show(found, true);
   });
+  // A key that moves the focus here ends what a press has said, also one that had no click.
+  host.addEventListener(
+    'keydown',
+    () => {
+      pressed = '';
+    },
+    true,
+  );
   items.addEventListener('keydown', (event) => {
-    pressed = '';
     const at = listed.findIndex(({ button }) => button === document.activeElement);
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (at < 0 || !step) return;
