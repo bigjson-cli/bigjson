@@ -889,6 +889,58 @@ describe('a place in a session', () => {
       }
     });
 
+    it.each([
+      ['another one', 'n >= 7'],
+      ['none', ''],
+    ])('brings no old filter back after all files were closed: there was %s', async (_, text) => {
+      const { session, backend, mend } = await later(NOW, ALL);
+      const other = await second(backend);
+      await mend('a.jsonl');
+      expect(session.place?.filter?.text).toBe('n >= 5');
+      await session.setFilter(text);
+      await session.setSearch('', { isNow: true });
+      await session.closeAll(session.files);
+      await settle();
+      await mend('b.jsonl');
+      for (const one of [session, other]) {
+        expect(one.files.map(({ info }) => info.name)).toEqual(['b.jsonl']);
+        expect([one.place?.filter, one.place?.search]).toEqual([null, '']);
+      }
+    });
+
+    it('has them in view also when another session was open before', async () => {
+      const files = ['/a.jsonl', '/b.jsonl'];
+      const { session } = await show({
+        sessions: [
+          { name: 'mine', state: 'open', files: ['/c.jsonl'] },
+          { name: 'theirs', files, held: files, view: NOW },
+        ],
+      });
+      expect(session.files).toHaveLength(1);
+      const { sessions } = await session.sessions();
+      await session.openSession(sessions.find(({ name }) => name === 'theirs')?.id ?? '');
+      await settle();
+      expect(session.files).toEqual([]);
+      await session.mendFiles(files, 'open');
+      await settle();
+      expect([session.inView.length, session.place?.filter?.text]).toEqual([2, 'n >= 5']);
+    });
+
+    it('belongs to no session that is made of open files', async () => {
+      const { session, backend, inView } = await later(NOW, ['a.jsonl']);
+      expect(inView()).toEqual(['b.jsonl']);
+      const info = session.files[0]?.info as OpenFile;
+      const files = [
+        ...session.files.map((one) => one.info),
+        { ...info, id: 9, path: '/a.jsonl', name: 'a.jsonl' },
+      ];
+      backend.push({ ev: 'files.updated', files });
+      const made = { id: 'made-1', name: 'made', view: { active: null, places: [] }, missing: [] };
+      backend.push({ ev: 'session.updated', session: made });
+      await settle();
+      expect([session.saved?.name, inView()]).toEqual(['made', ['b.jsonl']]);
+    });
+
     it('an object comes beside no other file', async () => {
       const names = ['/a.jsonl', '/one.json', '/b.jsonl'];
       const { session } = await show({
