@@ -1,5 +1,29 @@
 # Fuzzing
 
+- Day: 2026-12-30
+- Commit: c34702877f10
+- Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 10 s and 2048 MB for each (query_run: 30 s, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one)
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| scan | 60.0 | 115858822 | 32174 | 1009 | 1621 | under 1 s | 34 MB | no find |
+| document | 60.0 | 27818890 | 7725 | 1271 | 1963 | under 1 s | 35 MB | no find |
+| conditions | 60.0 | 2965638 | 823 | 7789 | 13145 | 1 s | 110 MB | no find |
+| queries | 60.0 | 6290586 | 1746 | 9314 | 13646 | under 1 s | 124 MB | no find |
+| query_run | 60.1 | 3885912 | 1078 | 11065 | 16250 | 17 s | 347 MB | no find |
+| changes | 60.0 | 628181 | 174 | 11904 | 12079 | 3 s | 80 MB | no find |
+| save | 60.0 | 1373748 | 381 | 11232 | 11409 | under 1 s | 363 MB | no find |
+| raw_edit | 60.0 | 21465116 | 5960 | 3078 | 3131 | under 1 s | 37 MB | no find |
+| schema | 60.0 | 4669142 | 1296 | 11170 | 12710 | 2 s | 80 MB | no find |
+
+An hour for each of the nine targets, no find. Four of them are new: `changes`, `save`, `raw_edit` and `schema`. They ran in three rounds of three side by side, one core left free, all on the commit above.
+
+- `changes` and `save` play up to 40 steps for each input and compare the whole file with a model, so they do few runs a second.
+- **The known fault stands in the program while this is written:** `docs/HANDOFF.md`, "Held faults", first point. The two targets find it. They tell it apart by a second model that has the same fault, and go on; every other difference is a find.
+
+## Twelve minutes for each of the first five targets
+
 - Day: 2026-12-29
 - Commit: 59cf173dc560
 - Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64

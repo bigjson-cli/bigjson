@@ -25,13 +25,13 @@ Work is test-first. The program is not changed: what the fuzzer finds is reporte
 
 ## Tasks
 
-- [ ] 1. The model and its player: `fuzz/src/{model,play,pieces}.rs`
-- [ ] 2. `changes`: sees the known fault
-- [ ] 3. `save`
-- [ ] 4. `raw_edit`
-- [ ] 5. `schema`
-- [ ] 6. `query_run` at the limit of steps (a false find, in the notes for n)
-- [ ] 7. Seeds, dictionaries, regressions, `the_oracles_can_fail`, the table of `xtask`
-- [ ] 8. See each find a fault that is put in by hand
-- [ ] 9. The hours, and `docs/measurements/fuzzing.md`
-- [ ] 10. Each guard out once; merge `origin/main`; all checks; one push; the report
+- [x] 1. The model and its player: `fuzz/src/{model,play,pieces}.rs`
+- [x] 2. `changes`: sees the known fault
+- [x] 3. `save`
+- [x] 4. `raw_edit`
+- [x] 5. `schema`
+- [x] 6. `query_run` at the limit of steps (a false find, in the notes for n)
+- [x] 7. Seeds, dictionaries, regressions, `the_oracles_can_fail`, the table of `xtask`
+- [x] 8. See each find a fault that is put in by hand
+- [x] 9. The hours, and `docs/measurements/fuzzing.md`
+- [x] 10. Each guard out once; merge `origin/main`; all checks; one push; the report
