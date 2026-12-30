@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
+import { RequestError } from '../src/client.ts';
+import { Refusal } from '../src/demo/handler.ts';
+import { QueryError } from '../src/demo/queries/lexer.ts';
+import { QueryError as FilterError } from '../src/demo/query.ts';
 import { around, h, say, sayAs } from '../src/dom.ts';
-import { openDialog, toast } from '../src/layers.ts';
-import { data, type Text, told } from '../src/text.ts';
+import { openDialog, openMenu, openPopover, toast } from '../src/layers.ts';
+import { data, joined, type Text, told } from '../src/text.ts';
 import * as banners from '../src/texts/banners.ts';
 import * as dropping from '../src/texts/dropping.ts';
 import * as files from '../src/texts/files.ts';
@@ -69,6 +73,20 @@ it('other words do not compile', () => {
     openDialog({ title: 'Hello', body: h('p'), actions: [] });
     // @ts-expect-error a button
     openDialog({ title: banners.reload, body: h('p'), actions: [{ label: 'OK' }] });
+    // @ts-expect-error a line of a menu
+    openMenu(h('p'), [{ label: 'Hello', run: () => {} }]);
+    // @ts-expect-error the name of a popover
+    openPopover(h('p'), h('p'), { label: 'Hello' });
+    // @ts-expect-error why a request failed
+    new RequestError('internal', 'Hello');
+    // @ts-expect-error what the demo refuses
+    new Refusal('internal', 'Hello');
+    // @ts-expect-error what is wrong with a filter
+    new FilterError('Hello', 0, 1);
+    // @ts-expect-error what is wrong with a query
+    new QueryError('Hello');
+    // @ts-expect-error a sign between texts that is a word
+    joined([banners.reload], ' and ');
     // @ts-expect-error a number as a text
     banners.recordsAdded('3');
     // @ts-expect-error no value
