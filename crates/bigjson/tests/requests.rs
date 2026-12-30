@@ -1081,7 +1081,8 @@ fn too_many_requests_are_refused_and_answered() {
     assert!((200..300).contains(&waiting.len()), "{}", waiting.len());
     // The others still work, and there is room again after a `cancel`.
     for id in waiting.drain(..10) {
-        tab.send("cancel", json!({ "target": id }));
+        // It counts too, until it has its answer.
+        tab.ask("cancel", json!({ "target": id }));
         assert_eq!(tab.answer(id)["code"], "cancelled");
     }
     tab.ask("fs.recent", json!({}));
