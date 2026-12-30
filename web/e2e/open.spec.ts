@@ -141,3 +141,31 @@ test('a click beside a dialog gives the focus back', async ({ page, run }) => {
   await page.mouse.up();
   await expect(dialog).toBeVisible();
 });
+
+test('a narrow window shows the names of the files, and the folder in which they are', async ({
+  page,
+  run,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const { cwd } = await folder(
+    testInfo.outputPath('files', 'a-folder-with-a-long-name', 'here'),
+    'chosen.jsonl',
+  );
+  const program = await run({ cwd });
+  await page.goto(program.url);
+  await page.locator('#empty-open').click();
+  const name = page.getByRole('option', { name: /chosen\.jsonl/ }).locator('.text');
+  await expect(name).toBeVisible();
+  // Not cut: its own text needs no more room than it has.
+  expect(await name.evaluate((el) => [el.clientWidth > 60, el.scrollWidth - el.clientWidth])).toEqual([
+    true,
+    0,
+  ]);
+  const crumbs = page.locator('.browser-bar .crumbs');
+  const last = crumbs.getByRole('button').last();
+  await expect(last).toHaveText('here');
+  await expect(last).toBeInViewport({ ratio: 0.95 });
+  // The steps before it are still reached.
+  await crumbs.getByRole('button').first().focus();
+  await expect(crumbs.getByRole('button').first()).toBeInViewport({ ratio: 0.95 });
+});
