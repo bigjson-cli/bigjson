@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// With several files in view nothing is edited yet, and the page says why wherever one would edit.
+// A list of several files on the whole page. Nothing is edited there yet, and the page says why wherever
+// one would edit; and what the page says around the list names the file it is about.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
 import { DemoServer } from '../src/demo/server.ts';
@@ -149,4 +150,31 @@ it('the bar and the drawer name the file they speak of', async () => {
   await settle();
   expect([file(0).pending.count, file(1).pending.count]).toEqual([0, 0]);
   expect(said()).toBeNull();
+});
+
+it('the banner names each file in view that was replaced on the disk', async () => {
+  await show(0, 1);
+  const said = () => {
+    const banner = document.querySelector<HTMLElement>('.banner.disk');
+    return banner?.hidden ? null : [...(banner?.children ?? [])].map(({ textContent }) => textContent);
+  };
+  const TEXT = 'This file changed on the disk. Reload it to see the new content.';
+  const replaced = (at: number) =>
+    backend.push({ ev: 'file.changed', file: file(at).info.id, what: 'changed', canSaveAs: true });
+  expect(said()).toBeNull();
+  replaced(1);
+  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  replaced(0);
+  // First that of the first row, and then the other one.
+  expect(said()).toEqual(['a.jsonl', TEXT, 'Reload']);
+  const reload = async () => {
+    document.querySelector<HTMLElement>('.banner.disk button')?.click();
+    await settle();
+  };
+  await reload();
+  expect(said()).toEqual(['b.jsonl', TEXT, 'Reload']);
+  await reload();
+  expect(said()).toBeNull();
+  expect(backend.requests('file.reload').map((ask) => ask.file)).toEqual([file(0).info.id, file(1).info.id]);
+  expect(rows()).toHaveLength(6);
 });

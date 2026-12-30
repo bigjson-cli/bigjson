@@ -67,6 +67,7 @@ import { chainOf } from './stages.ts';
 import { Tallies } from './tallies.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
+import { fileFailed } from './texts/files_in_view.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
 import * as stageTexts from './texts/stages.ts';
@@ -825,6 +826,13 @@ export class Session {
   #isPart(place: Place): boolean {
     const { files } = this.#choice;
     return files.length > 1 && place.path.length === 0 && files.includes(place.file.info.id);
+  }
+
+  /** What is on the screen: the place, or those of all files of the list. */
+  get #shownPlaces(): TabPlace[] {
+    const place = this.#place;
+    if (!place) return [];
+    return this.#isPart(place) ? this.#choice.files.flatMap((id) => this.#fileOf(id)?.place ?? []) : [place];
   }
 
   #activate(file: FileTab): void {
@@ -1984,7 +1992,12 @@ export class Session {
       else this.#refused.add(windows);
     } else if (code === 'container_gone' && place.path.length > 0) this.#gone(place);
     else if (code === 'internal' && place.filter) this.#break(place);
-    else if (code !== 'disconnected' && place === this.#place) this.#tellError(error);
+    else if (code === 'disconnected') return;
+    else if (this.#isPart(place)) {
+      // What cannot be read beyond the rows has a row. That they are old and stay so, only this tells.
+      if (windows.isOutdated)
+        this.#tellError({ code, message: fileFailed(place.file.info.name, error.message) });
+    } else if (place === this.#place) this.#tellError(error);
   }
 
   // ------------------------------------------------------- what the pass tells
@@ -2056,6 +2069,7 @@ export class Session {
     const wish = Symbol('filter');
     this.#wishes.set(place.scope, wish);
     const { joins } = place;
+    this.#openOthersAgain(place, wanted);
     if (this.#isShown(place, wanted)) {
       place.opening = null; // a view that is on its way is not wanted any more
     } else if (
@@ -2068,6 +2082,18 @@ export class Session {
     }
     if (wanted.filter) this.#remember('filter', wanted.filter);
     return true;
+  }
+
+  /**
+   * What is applied already is applied again. In the other files of the list, too, it finds what is
+   * there now. When it is another one, `#leaveOld` does that.
+   */
+  #openOthersAgain(place: TabPlace, wanted: Wanted): void {
+    if (keyOfWanted(wanted) !== keyOfWanted(place.applied)) return;
+    for (const other of this.#shownPlaces) {
+      const isOld = other.windows && !other.opening && !this.#isShown(other, wanted);
+      if (other !== place && isOld) void this.#open(other, wanted);
+    }
   }
 
   /** Whether the view of a place shows just this, whole and as the records are now. */
@@ -2213,9 +2239,10 @@ export class Session {
 
   /** Opens the view again, after a fault or a stopped count. */
   tryAgain(): void {
-    const place = this.#place;
-    if (!place || place.opening) return; // a newer view is on its way
-    if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+    for (const place of this.#shownPlaces) {
+      if (place.opening) continue; // a newer view is on its way
+      if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+    }
   }
 
   /** The draft of the filter popup of a list. It begins with the filter that is applied there. */

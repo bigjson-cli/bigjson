@@ -522,7 +522,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   }
 
   function tellNothing(): void {
-    if (session.place?.isBroken) {
+    // In a list the rows of the file say so, and those of the others are to be seen.
+    if (!list && session.place?.isBroken) {
       tellInstead(files.fault, common.tryAgain, () => session.tryAgain());
     } else if (place === session.place && scroller.nothing === 'stopped') {
       tellInstead(stoppedSaid, records.searchOn, resume);
@@ -839,6 +840,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         break;
       case 'reopen':
         if (own) reloadFile(session, own.file, 'jsonl');
+        break;
+      case 'again':
+        session.tryAgain();
+        // Those whose view is there ask for what they could not read.
+        list?.joined.retry();
+        list?.joined.moved();
+        list?.joined.changed();
     }
   }
 
@@ -868,7 +876,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   // --------------------------------------------------------------- the keys
 
   function right(line: Line, isHeld = false): void {
-    if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more')
+    if (line.kind === 'stub' || line.kind === 'lazy' || line.kind === 'more' || line.action === 'again')
       act(line, line.action ?? '', false);
     // The text of a value that was cut comes before what is folded.
     else if (line.action === 'more') act(line, 'more', false);
