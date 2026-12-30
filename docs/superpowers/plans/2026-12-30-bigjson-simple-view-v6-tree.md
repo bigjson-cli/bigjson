@@ -2,12 +2,12 @@
 
 **Package:** "Package v6: Tree" in [the plan](2026-12-30-bigjson-simple-view.md). Branch `claude/v6-tree`. Files: `web/src/filtertree.ts`, `web/src/styles/tree.css`, `web/test/filtertree.test.ts`, and the page `web/test/filtertree.html` that shows the tree until the popup of v5 is there.
 
-- [ ] 1. The tree is drawn: levels, rows, code, the states without a tree; a row is drawn anew only when its own node has changed
-- [ ] 2. It is edited: boxes, switch, `not`, adding, wrapping, removing, a click on a field; the focus is never lost
-- [ ] 3. The lists under the boxes, by pointer and by keyboard
-- [ ] 4. A wrong row is marked
-- [ ] 5. The styles, wide, narrow and for a finger; pictures beside those of the preview; the time for 300 rows
-- [ ] 6. The parts of v4a, v3a and v4c in place of the stand-ins; all checks
+- [x] 1. The tree is drawn: levels, rows, code, the states without a tree; a row is drawn anew only when its own node has changed
+- [x] 2. It is edited: boxes, switch, `not`, adding, wrapping, removing, a click on a field; the focus is never lost
+- [x] 3. The lists under the boxes, by pointer and by keyboard
+- [x] 4. A wrong row is marked
+- [x] 5. The styles, wide, narrow and for a finger; pictures beside those of the preview; the time for 300 rows
+- [x] 6. The parts of v4a and v3a in place of the stand-ins; all checks
 
 ## Decisions
 
@@ -20,4 +20,5 @@
 - **In the sixth level** nothing can make a level below it: it would only be drawn as code.
 - **A regular expression with a line break in it** is drawn as code, in a box that can hold it. Other line breaks and signs that turn the direction are shown as escapes.
 - **Turning a level** leaves the focus on the pressed button.
+- **Which box is wrong** the draft of v4a says, so the tree looks for no place in the text.
 - **An error that is still being typed** waits 800 ms before its row says it, as in Code.

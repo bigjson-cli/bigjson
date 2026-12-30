@@ -2776,6 +2776,9 @@ code.after {
     justify-content: center;
     min-width: 34px;
   }
+  .ft-op span {
+    flex: 0 1 auto;
+  }
   .ft-two input {
     padding-left: 26px;
   }
