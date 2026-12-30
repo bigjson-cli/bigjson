@@ -225,7 +225,8 @@ async fn run(
                 // One can have been closed or changed, and the news of it are on their way.
                 let all = 0..places.len();
                 one.look_again(&mut places, all, &mut left, &mut counts);
-                let is_done = running.is_empty() && left.is_empty();
+                // One that is put in line just now is told with a later event.
+                let is_done = running.is_empty();
                 if counts.is_empty() && (!is_done || is_done_told) {
                     continue;
                 }

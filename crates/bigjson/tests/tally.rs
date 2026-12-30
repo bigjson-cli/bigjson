@@ -7,13 +7,14 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use bigjson::server::testing::{Hooks, PassGate, guessed_filter_bytes, load};
+use bigjson::server::testing::{Gate, Hooks, PassGate, guessed_filter_bytes, load};
 use bigjson_core::limits::{GIB, TALLY_FILES_AT_ONCE, TALLY_FILES_MAX};
 use bigjson_text::filters;
 use serde_json::{Value, json};
 use support::indexes::pass_threads;
 use support::server::{
-    LINES_PER_CHUNK, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines, wait_until,
+    LINES_PER_CHUNK, OpenAtEnd, OpenPassesAtEnd, Place, Server, chunks_of_lines, numbered_lines,
+    wait_until,
 };
 use support::tab::{Tab, window, with_filter};
 
@@ -581,11 +582,18 @@ fn a_step_is_told_once() {
     }
 }
 
-/// A count that waits for the next event is not told when its file is closed meanwhile.
+/// A count that waits for the next event is not told when its file is closed meanwhile, also
+/// when the news of that are late. And an event without a count says nothing.
 #[test]
 fn nothing_is_told_of_a_closed_file() {
     let lines = numbered_lines(3);
-    let mut page = Page::new(&[lines.as_bytes(); 8]);
+    let late = Gate::new();
+    let hooks = Hooks {
+        list_gate: Some(late.clone()),
+        ..Hooks::default()
+    };
+    let mut page = Page::with(&[lines.as_bytes(); 8], hooks);
+    let _open = OpenAtEnd(late);
     let one = page.open("n > 1");
     page.told(one);
     for closed in 1..8 {
