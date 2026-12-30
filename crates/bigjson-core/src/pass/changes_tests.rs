@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use proptest::prelude::*;
 
 use super::property_tests::{conditions, document_file, lines_file, records_of_cases};
+use super::state::Next;
 use super::test_support::*;
 use super::{Answered, Candidate, Count, Filtered, Notes, Passes, Question, RecordTest, Verdict};
 use crate as base;
@@ -123,6 +124,47 @@ fn a_hundred_steps_in_a_row() {
     let state = passes.state();
     let pass = state.passes.values().next().expect("there is one");
     assert_eq!(pass.earlier(), (0, 0));
+}
+
+/// So many records differ that it takes several jobs. A stopped count is late until the last
+/// one, and right after that. The threads are this one.
+#[test]
+fn a_stopped_count_is_late_until_it_is_right() {
+    let (_, mut world) = hundred_chunks();
+    let passes = Passes::new();
+    let test = starts_with_x();
+    let run_one = || {
+        let next = passes.state().next().0;
+        let Next::Test(job) = next else { return false };
+        passes.run(job);
+        true
+    };
+    let view = open_over(&passes, &world, &test);
+    while run_one() {}
+    assert!(!view.is_late());
+    view.stop_counting();
+    let next = follow(&view, &world.act((0..100).map(|record| set(record, true))));
+    drop(view);
+    let shown = world.shown(&*test, &mut Once::default());
+    let mut jobs = 0;
+    while next.is_late() {
+        assert!(run_one(), "nobody puts it right");
+        jobs += 1;
+    }
+    assert!(jobs > 1, "one job was enough");
+    assert_eq!(next.count().matched, shown.matched);
+
+    // Stopped before anything was counted: a new record is late, too.
+    let (_, mut world) = hundred_chunks();
+    let view = open_over(&passes, &world, &test);
+    view.stop_counting();
+    let next = follow(&view, &world.act([Act::Insert(None, b"x".to_vec())]));
+    drop(view);
+    assert!(next.is_late());
+    while next.is_late() {
+        assert!(run_one(), "nobody looks at it");
+    }
+    assert_eq!(next.count().matched, 1);
 }
 
 /// Only the moments that a chunk needs are held, however many steps there were.
