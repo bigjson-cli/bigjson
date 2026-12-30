@@ -38,7 +38,9 @@ describe('every record once and in order', () => {
   });
 
   it('every answer comes in any order, files fail, are counted, closed, and jumps cross the looks ahead', () => {
-    for (let seed = FIRST; seed < FIRST + RUNS; seed++) {
+    /** These have found something once. */
+    const known = RUNS > 1 ? [4034, 11729] : [];
+    for (const seed of [...known, ...Array.from({ length: RUNS }, (_, i) => FIRST + i)]) {
       try {
         tryOne(seed);
       } catch (error) {
@@ -703,6 +705,7 @@ describe('a file that cannot be read has one row that says why', () => {
       (one as FakeFile).isKnownEmpty = true;
     });
     expect(list.find(TOP)).toBeNull();
+    source(list, 0).ended = { 1: false, [-1]: false }; // it asks the server again
     file(list, 0).isUnreadable = true;
     expect(list.find(END, -1)).toBe('f0/unread');
     list.joined.look('f0/unread', 'f0/unread', -1);

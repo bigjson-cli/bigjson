@@ -601,7 +601,9 @@ export class Joined implements Source {
     const way = WAYS.find((one) => this.#gap(at, one));
     if (why) {
       this.#wish = null;
-      wish.found(rowKey(this.#parts[at] as Part, way ? GAPS[way] : UNREAD));
+      // The place hangs on it from now on, and not only from the next frame.
+      this.#top = rowKey(this.#parts[at] as Part, way ? GAPS[way] : UNREAD);
+      wish.found(this.#top);
       return;
     }
     wish.hasFailed = true;
