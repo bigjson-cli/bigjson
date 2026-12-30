@@ -47,8 +47,8 @@ pub static HELP_FILE: Text = Text::fixed("The file to read, or - for standard in
 /// help: Files to open. For a folder, the file dialog opens there
 pub static HELP_FILES: Text = Text::fixed("Files to open. For a folder, the file dialog opens there");
 
-/// help: Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT
-pub static HELP_FILTER: Text = Text::fixed("Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT");
+/// help: Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT
+pub static HELP_FILTER: Text = Text::fixed("Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT");
 
 /// help: Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl
 pub static HELP_FORMAT: Text = Text::fixed("Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl");
@@ -62,8 +62,8 @@ pub static HELP_FROM_FILE: Text = Text::fixed("Open the files that this JSON fil
 /// help: Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open
 pub static HELP_FROM_PIPE: Text = Text::fixed("Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open");
 
-/// help: Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files
-pub static HELP_HOST: Text = Text::fixed("Bind this address instead of 127.0.0.1. Anyone on the network who has the link can then reach the files");
+/// help: Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link
+pub static HELP_HOST: Text = Text::fixed("Bind this address instead of 127.0.0.1. Anyone who has the link can then open and change every file that you can. The connection is not encrypted, so others on the network can read the link");
 
 /// help: Export this list inside a JSON document, not its top, such as data.orders
 pub static HELP_IN: Text = Text::fixed("Export this list inside a JSON document, not its top, such as data.orders");
@@ -212,8 +212,8 @@ pub static NOTHING_PIPED_EXPORT: Text = Text::fixed("bigjson export - needs pipe
 /// hint: Open this link in your browser: {url}
 pub fn open_the_link(url: impl Display) -> Text { Text::made(format!("Open this link in your browser: {url}")) }
 
-/// warning: Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted
-pub static OPEN_TO_NETWORK: Text = Text::fixed("Warning: anyone on the network who has the link can reach the files, and the connection is not encrypted");
+/// warning: Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.
+pub static OPEN_TO_NETWORK: Text = Text::fixed("Warning: anyone who has the link can open and change every file that you can. The connection is not encrypted, so others on the network can read the link.");
 
 /// help: Use this port
 pub static PORT: Text = Text::fixed("Use this port");

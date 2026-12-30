@@ -5,7 +5,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +35,9 @@ pub const LONG_WAIT: Duration = Duration::from_secs(1200);
 
 /// Between two looks at something that tells nobody when it changes.
 pub const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// The first start of PowerShell on a computer can take many seconds.
+const SHELL_TIME_MAX: Duration = Duration::from_secs(60);
 
 /// How often the system is asked to forget a file. On a busy machine a page that somebody
 /// has in hand at that moment stays.
@@ -116,10 +119,49 @@ pub fn size_of(path: &Path) -> Result<u64, Failed> {
     Ok(about.len())
 }
 
-/// The bytes that are free on the disk of a folder. `None` where `df` does not tell.
+/// The bytes that are free on the disk of a folder. `None` where the system does not tell.
 pub fn free_space(folder: &Path) -> Option<u64> {
+    if cfg!(windows) {
+        // A `df` of Git for Windows does not know paths that begin with `\\?\`.
+        let drive = drive_of(&fs::canonicalize(folder).ok()?)?;
+        // Its answer is a number in every language of the system.
+        let ask = format!("[IO.DriveInfo]::new('{drive}').AvailableFreeSpace");
+        let options = ["-NoProfile", "-NonInteractive", "-Command", &ask];
+        let mut shell = Command::new("powershell.exe");
+        let told = told_within(shell.args(options), SHELL_TIME_MAX)?;
+        return told.trim().parse().ok();
+    }
     let told = Command::new("df").arg("-Pk").arg(folder).output().ok()?;
     free_in(&String::from_utf8_lossy(&told.stdout))
+}
+
+/// What a command prints, which is a few words. `None` when it does not end in time: then it is
+/// killed.
+fn told_within(command: &mut Command, patience: Duration) -> Option<String> {
+    let begun = Instant::now();
+    let streams = command.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = streams.stdout(Stdio::piped()).spawn().ok()?;
+    while matches!(child.try_wait(), Ok(None)) {
+        if begun.elapsed() >= patience {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        thread::sleep(LOOK_AGAIN);
+    }
+    let told = child.wait_with_output().ok()?;
+    Some(String::from_utf8_lossy(&told.stdout).into_owned())
+}
+
+/// The letter of the drive that a path of Windows begins with.
+fn drive_of(path: &Path) -> Option<char> {
+    match path.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(char::from(letter)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The number before the share in the last line of `df -Pk`: both names around the numbers
@@ -966,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn the_free_space_is_read_from_df() {
+    fn the_free_space_is_told() {
         let head = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
         let of = |line: &str| free_in(&format!("{head}{line}\n"));
         assert_eq!(of("/dev/vda 300 100 200 34% /"), Some(200 << 10));
@@ -974,9 +1016,29 @@ mod tests {
         assert_eq!(of("a disk 9 1 8 12% /my disk"), Some(8 << 10));
         assert_eq!(free_in(head), None);
         assert_eq!(free_in(""), None);
-        if cfg!(unix) {
-            assert!(free_space(Path::new("/")).is_some());
+        assert!(free_space(&env::temp_dir()).is_some());
+    }
+
+    #[test]
+    fn a_command_that_hangs_tells_nothing() {
+        // Each is the program itself: a shell around it would be killed alone.
+        let (mut says, mut hangs);
+        if cfg!(windows) {
+            says = Command::new("cmd");
+            says.args(["/C", "echo 7"]);
+            hangs = Command::new("ping");
+            hangs.args(["-n", "60", "127.0.0.1"]);
+        } else {
+            says = Command::new("echo");
+            says.arg("7");
+            hangs = Command::new("sleep");
+            hangs.arg("60");
         }
+        let told = told_within(&mut says, Duration::from_secs(60));
+        assert_eq!(told.as_deref().map(str::trim), Some("7"));
+        let begun = Instant::now();
+        assert_eq!(told_within(&mut hangs, Duration::from_millis(100)), None);
+        assert!(begun.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -91,4 +91,19 @@ test("smoke fails on a package above 10 MB", unix, async (t) => {
 
 test("smoke refuses wrong options", async () => {
 	assert.equal(run("nowhere", "all").status, 1);
+});
+
+test("a script that is reached through a link does its work", async (t) => {
+	const root = await mkdtemp(path.join(tmpdir(), "bigjson-smoke-test-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const linked = path.join(root, "npm");
+	// Windows lets every user make a junction, and only some of them another link.
+	await symlink(path.dirname(smoke), linked, "junction");
+	for (const name of ["smoke.mjs", "check.mjs", "wait.mjs"]) {
+		const result = spawnSync(process.execPath, [path.join(linked, name), "--no-such-option"], {
+			encoding: "utf8",
+			timeout: 120_000,
+		});
+		assert.notEqual(result.status, 0, `${name} did nothing`);
+	}
 });

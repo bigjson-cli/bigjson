@@ -1404,6 +1404,17 @@ fn field_folders(session: &Path) -> usize {
 /// As long as the end of a list is not known, nobody knows that it is too small.
 #[test]
 fn a_list_that_is_too_small_gives_its_turn_back() {
+    small_lists(false);
+}
+
+#[test]
+fn a_list_that_is_known_to_be_too_small_is_refused() {
+    small_lists(true);
+}
+
+/// Three small lists and a big one are to be indexed, at once or when it is known how long the
+/// small ones are.
+fn small_lists(are_known: bool) {
     let list = |name: &str, bytes: usize| {
         let records = vec!["{\"id\":12,\"pad\":\"--------------------------------\"}"; bytes / 52];
         format!("\"{name}\":[{}]", records.join(","))
@@ -1426,19 +1437,38 @@ fn a_list_that_is_too_small_gives_its_turn_back() {
         json!([at.to_string()])
     };
     let lists = ["s1", "s2", "s3", "big"].map(at);
-    for container in &lists {
+    // It can have come to the end before there was a tab.
+    let is_indexed = !file["records"].is_null();
+    if are_known {
+        if !is_indexed {
+            tab.indexed(&file);
+        }
+        // The end of a list is known when its own index is done, as long as somebody shows it.
+        for container in &lists[..3] {
+            tab.view_in(&file, container.clone());
+            indexes_that(&mut tab, &file, container, "its size", |list| {
+                list["refused"] == "small"
+            });
+        }
+    }
+    for (at, container) in lists.iter().enumerate() {
         // It is there when the index of the document has come to it.
         loop {
             let id = tab.send("index.create", fields(&file, container, &["id"]));
             let answer = tab.answer(id);
             if answer["ev"] != "error" {
+                assert!(!are_known || at == 3, "{answer}");
+                break;
+            }
+            // Its own index can be quicker than this request.
+            if answer["message"] == indexes::FILE_IS_SMALL.as_str() && at < 3 {
+                assert_eq!(answer["code"], "index_refused");
                 break;
             }
             assert_eq!(answer["code"], "container_gone", "{answer}");
         }
     }
-    // It can have come to the end before there was a tab.
-    if file["records"].is_null() {
+    if !are_known && !is_indexed {
         tab.indexed(&file);
     }
     ready(&mut tab, &file, &lists[3]);

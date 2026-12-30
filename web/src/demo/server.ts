@@ -165,6 +165,8 @@ export class DemoServer {
   readonly pending = new DemoPending(this);
   readonly #indexes = new WeakMap<Container, Index>();
   readonly #layouts = new Map<string, ReturnType<typeof layOut>>();
+  /** See `rewrite`. */
+  readonly #written = new Map<FileId, ReturnType<typeof layOut>>();
   readonly #files = new Map<FileId, DemoFile>();
   #lastFile = 0;
   #lastView = 0;
@@ -353,6 +355,26 @@ export class DemoServer {
     const file = this.file(id);
     file.onDisk = what;
     this.sendToAll({ ev: 'file.changed', file: id, what, canSaveAs: what !== 'changed' });
+  }
+
+  /** For a test: another program has written this into an open file. The next reload reads it. */
+  rewrite(id: FileId, sample: SampleFile): void {
+    this.#written.set(id, layOut(sample));
+    this.changeOnDisk(id);
+  }
+
+  /** What another program has written is in the file now: its records begin elsewhere. */
+  takeWritten(file: DemoFile): void {
+    const { info } = file;
+    const written = this.#written.get(info.id);
+    if (!written) return;
+    this.#written.delete(info.id);
+    const { root, size } = written;
+    this.saved.set(info.path, { name: info.name, kind: info.kind, size, root, mtime: Date.now() });
+    this.stages.followSave(info.id, (container) => (container.length === 0 ? container : null));
+    Object.assign(file, { root, isAgain: true });
+    file.info = { ...info, holds: root.kind, size, records: null, moved: (info.moved ?? 0) + 1 };
+    file.info.records = this.index(file, [], root).done ? root.count : null;
   }
 
   closeViews(file: DemoFile): void {

@@ -198,7 +198,7 @@ fn not_as_listed(hits: Vec<String>, list: &str) -> Vec<String> {
     more.chain(fewer).collect()
 }
 
-/// Neither the README nor a log line is in the catalogue. They keep to its words.
+/// Neither the README, the user guide nor a log line is in the catalogue. They keep to its words.
 #[test]
 fn the_readme_and_the_log_have_no_forbidden_word() {
     let words = Words::load();
@@ -208,10 +208,31 @@ fn the_readme_and_the_log_have_no_forbidden_word() {
             .flat_map(|text| words.forbidden(area, "", text));
         found.map(|what| format!("{name}: {what}")).collect()
     };
-    let readme = |text: &str| hits("README.md", "readme", sentences(text));
+    // "in view" is a term of the dictionary, and no `view` in the sense of a list.
+    let written = |text: &str| sentences(&text.replace("in view", "…"));
+    let readme = |text: &str| hits("README.md", "readme", written(text));
     let log = |name: &str, code: &str| hits(name, "log", log_lines(code));
 
     let mut wrong = readme(&read(&repository().join("README.md")));
+    let mut pages: Vec<_> = fs::read_dir(repository().join("docs/guide"))
+        .expect("the user guide")
+        .map(|entry| entry.expect("a page of the guide").path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "md"))
+        .collect();
+    pages.sort();
+    assert!(pages.len() >= 9, "only {} pages of the guide", pages.len());
+    for page in pages {
+        let name = page
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        wrong.extend(hits(
+            &format!("docs/guide/{name}"),
+            "readme",
+            written(&read(&page)),
+        ));
+    }
     let mut lines = 0;
     for (name, code) in sources(&repository().join("crates/bigjson/src")) {
         lines += log_lines(&code).len();

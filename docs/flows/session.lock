@@ -666,7 +666,7 @@ session-held.png constant STAGES_INTERVAL 15b6cfbd62e03cdb
 session-held.png constant START_COMMAND 3b353f98653af1da
 session-held.png constant STATES 4c4619b2719a5293
 session-held.png function banner#mendOnce 77787bc97767271d
-session-held.png function sidebar#mountFiles 59dae3dd6d2c5faa
+session-held.png function sidebar#mountFiles b4bce9eb48e34498
 session-held.png text sessions.none_open 36f0a3b89a3832c7
 session-held.png text sessions.not_missing 5fd4a21c9d8ada2e
 session-held.png text sessions.path_only_with_move ec673ba8eb555e3a
@@ -700,7 +700,7 @@ session-missing.png constant STAGES_INTERVAL 15b6cfbd62e03cdb
 session-missing.png constant START_COMMAND 3b353f98653af1da
 session-missing.png constant STATES 4c4619b2719a5293
 session-missing.png function banner#mendOnce 77787bc97767271d
-session-missing.png function sidebar#mountFiles 59dae3dd6d2c5faa
+session-missing.png function sidebar#mountFiles b4bce9eb48e34498
 session-missing.png text sessions.none_open 36f0a3b89a3832c7
 session-missing.png text sessions.not_missing 5fd4a21c9d8ada2e
 session-missing.png text sessions.path_only_with_move ec673ba8eb555e3a

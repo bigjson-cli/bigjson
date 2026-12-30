@@ -113,6 +113,8 @@ export function viewOf(
   const fit = new Set(byWorth.filter((place) => take([place])));
   const named = ofActive.filter((place) => fit.has(place));
   const places = files.flatMap((file) => {
+    // Of a file that it does not name the session keeps the places, and has found them itself.
+    if (file.places.some((place) => (place as TabPlace).lost)) return [];
     if (file === active) return named;
     const all = placesOf(file, false);
     return take(all) ? all : [];

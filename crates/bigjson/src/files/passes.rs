@@ -177,9 +177,42 @@ impl PassThreads {
         }
     }
 
-    /// For a view that opens a filter on a container, at the state `rev`.
-    pub fn route(&self, track: &Arc<Track>, name: &str, rev: u64) -> OnRoute {
-        self.routes.begin(address(track), name, rev)
+    /// For a view that opens a filter on a container, at this moment.
+    pub fn route(&self, track: &Arc<Track>, name: &str, moment: &Moment) -> OnRoute {
+        self.routes.begin(address(track), name, moment)
+    }
+
+    /// Goes on from what another view with the same filter has counted, at the moment to which
+    /// that one has got: see [`Passes::go_on_over`]. `before` is one more moment to look at.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the system gives no thread.
+    pub fn go_on(
+        &self,
+        track: &Arc<Track>,
+        name: &str,
+        test: &Arc<dyn RecordTest>,
+        before: Option<Moment>,
+        news: &News,
+    ) -> Result<Option<(Filtered, Moment)>, Failure> {
+        self.start()?;
+        let container = as_container(track);
+        let at = |moment: &Moment| {
+            let question = Question {
+                name,
+                test: Arc::clone(test),
+                laid: Arc::clone(&moment.laid),
+                rev: moment.rev,
+                focus: track.extent().span.start,
+            };
+            let pass = self
+                .passes
+                .go_on_over(&container, question, Arc::clone(news))?;
+            Some((pass, moment.clone()))
+        };
+        let of_others = self.routes.first_of(address(track), name, at);
+        Ok(of_others.or_else(|| before.as_ref().and_then(at)))
     }
 
     /// [`open_at`](Self::open_at) for the records as they are in the file on the disk.

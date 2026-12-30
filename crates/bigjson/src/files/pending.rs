@@ -215,6 +215,8 @@ impl File {
         let mut now = lock(&self.pending.now);
         now.rev = now.rev.max(rev);
         now.first_rev = now.rev;
+        let times = before.moved.load(Ordering::Acquire);
+        self.moved.fetch_add(times, Ordering::AcqRel);
     }
 
     /// The container as the core names it.
@@ -738,6 +740,22 @@ mod tests {
         assert_eq!((new.rev(), new.pending_now().count), (8, 0));
         // Or the numbers of its changes would come a second time.
         assert_eq!(new.pending_now().first_rev, 8);
+    }
+
+    /// Both were compared with the first state, and the pages know the one between them.
+    #[test]
+    fn a_reload_after_another_one_says_that_the_lists_moved() {
+        let place = Place::new(Hooks::default());
+        let _entered = place.runtime.enter();
+        let old = place.open("a.jsonl");
+        let read = || place.files.read_again(old.id(), None, &Cancel::new());
+        let [one, two] = [read(), read()].map(|read| read.expect("it is read"));
+        for (read, moved) in [(one, None), (two, Some(1))] {
+            let is_put_back = place.files.put_back(&read, None, None, |_| ());
+            assert!(is_put_back.expect("nothing is pending"));
+            let new = place.files.get(old.id()).expect("it is open");
+            assert_eq!(new.info().moved, moved);
+        }
     }
 
     #[test]

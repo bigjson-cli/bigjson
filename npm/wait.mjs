@@ -6,7 +6,7 @@
 // package before that gets no program. `release.yml` calls this before it publishes
 // the main package.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -81,7 +81,9 @@ async function main() {
 	}
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The real path, because that is the one of a module. Else a script that is reached through
+// a link would do nothing, and that would look like a pass.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	main().then(
 		() => process.exit(0),
 		(error) => {
