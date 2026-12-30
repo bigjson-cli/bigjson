@@ -12,10 +12,13 @@ The fourth fault is of the same kind, but has another cause: a value keeps 32 na
 
 ## Decisions
 
-- **What a text has taken the place of** is a part of its name. Two texts of one bulk change in one object are two values when each has taken the place of a value of its own and these are not the same. This holds for all that is inside of the text, too, and for what later bulk changes put into it.
+- **What a text has taken the place of** tells one text of a bulk change from another. `Names` has beside the names where the text stands in which the value began (`Brought`), and that has the names of the value whose place it took and those of the object around it. Two of them can be one value unless each began at a value of its own and these are two (`Names::can_be`). So it holds for all that is inside of the text, too, and for what later bulk changes put into it. An object of the file is told by its name alone, so most texts keep nothing more.
 - **A text that is a new member** goes on being the value that was edited, as before: `an_edit_stays_when_the_old_value_is_back` and `an_edit_stays_with_a_value_that_was_new` stay as they are.
 - **Lost names.** An edit whose value has more names than are kept rests when only the first name is left and an earlier bulk change has a text of its own there as a new member.
-- **The model** of the tests had the same rule, and so the same fault. It learns the new one, with all names and without a limit.
+- **The model** of the tests had the same rule, and so the same fault. It has the new one now, with all names, with a text for each of them, and without a limit.
+- **The demo server** had a part of the fault: an edit inside of a text that a bulk change had brought. Its value now knows whose place the text took (`isSamePlace`).
+- **What stays different in the demo**, as before this package, and moves nothing to a member that had nothing to do with it: `{"cost":1}`, a bulk change adds `price`, another one sets it, an edit, and the first is taken back: the edit rests in the demo and stays with `price` in the program. And `cost` renamed to `price`, set by a bulk change, edited, and the rename taken back: the edit is at `cost` in the demo, and at the new `price` in the program (`an_edit_stays_when_the_old_value_is_back`).
+- **A hook for the tests**, `index_waits`, counts the requests that wait for the index: without it nobody can see that a request waits.
 
 ## Tasks
 
@@ -23,6 +26,6 @@ The fourth fault is of the same kind, but has another cause: a value keeps 32 na
 - [x] 2. The mend, in the core and in the model
 - [x] 3. The fourth held fault
 - [ ] 4. 20,000 runs of 200 steps in the core; 2,000 seeds of `web/contract/changes.test.ts`; the demo server
-- [ ] 5. The three tests
+- [x] 5. The three tests
 - [ ] 6. The bench `overlay` before and after
 - [ ] 7. Each guard out once; merge `origin/main`; all checks; one push; the report
