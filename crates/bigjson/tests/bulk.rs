@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bigjson::server::testing::{Clock, Gate, Hooks, PassGate, asked_previews, running_previews};
+use bigjson::server::testing::{
+    Clock, Gate, Hooks, PassGate, asked_previews, placed_previews, running_previews,
+};
 use bigjson_core::limits::{BULK_PREVIEW_RECORDS, CHANGE_TEXT_MAX_CHARS, PREVIEW_RECORDS_MAX};
 use bigjson_core::profile::Profile;
 use bigjson_text::filters;
@@ -318,6 +320,41 @@ fn a_newer_preview_ends_the_older() {
         tab.answer(*last)["samples"].as_array().map(Vec::len),
         Some(3)
     );
+}
+
+/// The count and the records of a preview are of one state, also when a change comes between.
+#[test]
+fn a_preview_over_a_change_is_of_one_state() {
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        preview_gate: Some(gate.clone()),
+        ..hooks()
+    };
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks);
+    let _opened = OpenPassesAtEnd(gate.clone());
+    let view = tab.filter(&file, "n > 0");
+    tab.counted(&view);
+    let action = json!({ "op": "set", "path": "n", "text": "-1" });
+    let first = tab.send("bulk.preview", asked(&view, &action));
+    wait_until("the first one", || gate.waiting() == 1);
+    // It knows its count, and waits for the thread of the first one before it reads a record.
+    let second = tab.send("bulk.preview", asked(&view, &action));
+    assert_eq!(tab.answer(first)["code"], "cancelled");
+    wait_until("the second one", || placed_previews(server.running()) == 2);
+    add(&mut tab, &file, set("0", json!(["n"]), "-5"));
+    add(&mut tab, &file, set("8", json!(["n"]), "20"));
+    gate.open();
+    let answer = tab.answer(second);
+    assert_eq!(answer["count"], 9, "{answer}");
+    let values: Vec<Value> = samples(&answer)
+        .into_iter()
+        .map(|(before, _)| before)
+        .collect();
+    assert_eq!(values, ["1", "2", "3"], "{answer}");
+    // The next one is of the new state.
+    let answer = preview(&mut tab, &view, &action);
+    assert_eq!(answer["count"], 8, "{answer}");
+    assert_eq!(samples(&answer)[0].0, "20", "{answer}");
 }
 
 /// The dialog shows the first records before the count is done, and says that it is not.
