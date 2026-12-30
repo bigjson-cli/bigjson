@@ -723,9 +723,8 @@ impl Job {
         page.forget_peak()?;
         let file = page.open(&path)?;
         let orders = page.member(&file, "orders")?;
-        page.view_all(&file, &orders)?;
-        let done = page.wait_for_index(&file, &orders)?;
-        self.expect_exactly("orders", &done["records"], tally.records);
+        let (records, _) = page.open_list(&file, &orders, page::LONG_WAIT)?;
+        self.expect_exactly("orders", &records, tally.records);
         // One sentence has 59 characters at most, and 20 of them have more than 100.
         let count = page.count(&file, &orders, "len(notes) > 100")?;
         self.expect_exactly("long notes", &count.matched.into(), tally.long_notes);

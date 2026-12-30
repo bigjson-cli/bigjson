@@ -20,7 +20,7 @@ use crate::generate::{self, Amount, Dataset, size};
 use crate::large::write_long;
 use crate::table::{Row, table};
 
-mod edits;
+pub mod edits;
 pub mod page;
 
 use page::{
@@ -429,6 +429,7 @@ impl Bench {
             looks: Looks::new(args.spoil),
         };
         bench.clear()?;
+        edits::delete_copies(&bench.folder)?;
         Ok(bench)
     }
 
@@ -703,13 +704,14 @@ impl Bench {
                 let before = page.read_from_disk();
                 let sent = page.now();
                 let file = page.open(&path)?;
-                let mut container = json!([]);
-                if with_list {
-                    container = page.member(&file, "orders")?;
-                    page.view_all(&file, &container)?;
-                }
-                let done = page.wait_for_index(&file, &container)?;
-                let took = page.driven.came(&done).saturating_sub(sent);
+                let end = if with_list {
+                    let list = page.member(&file, "orders")?;
+                    page.open_list(&file, &list, LONG_WAIT)?.1
+                } else {
+                    let done = page.wait_for_index(&file, &json!([]))?;
+                    page.driven.came(&done)
+                };
+                let took = end.saturating_sub(sent);
                 // The document itself ends before the last line end of the file.
                 let whole = page.wait_for_index(&file, &json!([]))?;
                 let is_whole = whole["bytes"] == bytes - 1;

@@ -8,12 +8,14 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::{ERRORS, Job, Peak, Seen, ms};
 use crate::drive::Failed;
 use crate::generate::{self, Amount, Dataset};
+use crate::measure::edits::{MANY_SAVED, ONE_SAVED};
 use crate::measure::page::{self, Page, Places, cool, failed, filter, size_of};
 
 /// The new value of one `latency_ms`. No event has such a high one.
@@ -42,6 +44,10 @@ const KILLS_SEED: u64 = 4;
 /// The file on the disk without room, at most.
 const SMALL_BYTES_MAX: u64 = 20_000_000;
 
+/// No save is too slow below this: a small file is copied in no time, and the flushes of a
+/// busy disk take as long for it as for a large one.
+const SAVE_TIME_LEAST: Duration = Duration::from_secs(5);
+
 const COPY: &str = "edited.jsonl";
 const SMALL_DISK: &str = "small-disk";
 
@@ -69,21 +75,22 @@ impl Job {
         self.path(COPY)
     }
 
-    /// Makes the copy anew. It takes the place of the one before.
-    fn copy_anew(&self) -> Result<PathBuf, Failed> {
+    /// Makes the copy anew. It takes the place of the one before. Gives the time of `cp`, too.
+    fn copy_anew(&self) -> Result<(PathBuf, Duration), Failed> {
         let copy = self.copy();
-        page::copy_to_disk(&self.file(), &copy)?;
-        Ok(copy)
+        let took = page::copy_to_disk(&self.file(), &copy)?;
+        Ok((copy, took))
     }
 
     fn one_value(&mut self, peak: &mut Peak) -> Seen {
-        let copy = self.copy_anew()?;
+        let (copy, plain) = self.copy_anew()?;
         let mut page = Page::start_plain(&self.program, &self.data())?;
         page.forget_peak()?;
         let file = page.open_indexed(&copy)?;
         let (at, length) = page.change_one(&file, 0.5, ONE_VALUE)?;
         let _ = cool(&copy);
         let took = page.save(&file)?;
+        self.see_time(took, plain, ONE_SAVED);
         let text = format!("latency_ms == {ONE_VALUE}");
         let count = page.count(&file, &json!([]), &text)?;
         self.expect_exactly("records with the new value", &count.matched.into(), 1);
@@ -104,11 +111,12 @@ impl Job {
     }
 
     fn bulk(&mut self, peak: &mut Peak) -> Seen {
-        let copy = self.copy_anew()?;
+        let (copy, plain) = self.copy_anew()?;
         let mut page = Page::start_plain(&self.program, &self.data())?;
         page.forget_peak()?;
         let (file, errors) = self.change_errors(&mut page, &copy)?;
         let took = page.save(&file)?;
+        self.see_time(took, plain, MANY_SAVED);
         self.saved_in = Some(took);
         peak.take(&page);
         page.stop()?;
@@ -123,7 +131,7 @@ impl Job {
     fn killed(&mut self, peak: &mut Peak) -> Seen {
         let took = self.saved_in;
         let took = took.ok_or_else(|| Failed("no save before it has told its time".to_owned()))?;
-        let mut copy = self.copy_anew()?;
+        let (mut copy, mut plain) = self.copy_anew()?;
         let (mut old, mut new, mut left) = (0, 0, 0);
         let mut moments = Vec::new();
         for (round, place) in Places::new(KILLS_SEED).take(KILLS + 1).enumerate() {
@@ -133,7 +141,8 @@ impl Job {
             let (file, errors) = self.change_errors(&mut page, &copy)?;
             let moment = took.mul_f64((round as f64 + place) / KILLS as f64 * KILLS_SHARE);
             if is_answered {
-                page.save(&file)?;
+                let took = page.save(&file)?;
+                self.see_time(took, plain, MANY_SAVED);
             } else {
                 page.driven.send("save", json!({ "file": file["id"] }))?;
                 thread::sleep(moment);
@@ -159,12 +168,13 @@ impl Job {
             let (changed, wrong) = changed_lines(&self.file(), &copy)?;
             self.is_right(&what, wrong);
             self.expect_exactly(&what, &changed.into(), errors);
-            copy = self.copy_anew()?;
+            (copy, plain) = self.copy_anew()?;
         }
         // Whatever is still there, a save that may end takes it away.
         let mut page = Page::start_plain(&self.program, &self.data())?;
         let (file, errors) = self.change_errors(&mut page, &copy)?;
-        page.save(&file)?;
+        let took = page.save(&file)?;
+        self.see_time(took, plain, MANY_SAVED);
         peak.take(&page);
         page.stop()?;
         self.see_leftovers(0);
@@ -210,7 +220,8 @@ impl Job {
 
         // With room the same changes are saved.
         mount(folder, bytes * 3, true)?;
-        page.save(&file)?;
+        let took = page.save(&file)?;
+        self.see_time(took, Duration::ZERO, MANY_SAVED);
         peak.take(&page);
         page.stop()?;
         self.see_names(folder);
@@ -263,6 +274,12 @@ impl Job {
         Ok((file, errors))
     }
 
+    /// A save takes ten times its goal at most. `plain` is what `cp` has taken.
+    fn see_time(&self, took: Duration, plain: Duration, goal: (&str, f64)) {
+        self.looks
+            .is_within("the save", took, longest_save(plain, goal.1));
+    }
+
     fn is_right(&self, what: &str, wrong: Option<String>) {
         let is_right = wrong.is_none();
         let why = wrong.unwrap_or_else(|| "it is as it should be".to_owned());
@@ -271,9 +288,10 @@ impl Job {
 
     /// What unfinished saves have left beside the copy.
     fn leftovers(&self) -> Result<Vec<String>, Failed> {
-        let begins = format!(".{COPY}.bigjson-");
         let names = names_in(&self.folder)?.into_iter();
-        Ok(names.filter(|name| name.starts_with(&begins)).collect())
+        Ok(names
+            .filter(|name| page::is_unfinished(name, COPY))
+            .collect())
     }
 
     fn see_leftovers(&self, most: usize) {
@@ -290,6 +308,10 @@ impl Job {
         let fault = format!("something was left on the small disk: {names:?}");
         self.looks.is_so(is_right, &fault);
     }
+}
+
+fn longest_save(plain: Duration, goal: f64) -> Duration {
+    plain.mul_f64(10.0 * goal).max(SAVE_TIME_LEAST)
 }
 
 fn names_in(folder: &Path) -> Result<Vec<String>, Failed> {
@@ -464,6 +486,14 @@ mod tests {
         fs::write(&one, old).unwrap();
         fs::write(&other, new).unwrap();
         (folder, one, other)
+    }
+
+    #[test]
+    fn a_save_may_take_ten_times_its_goal() {
+        let of = |plain, goal: (&str, f64)| longest_save(Duration::from_secs(plain), goal.1);
+        assert_eq!(of(10, ONE_SAVED), Duration::from_secs(200));
+        assert_eq!(of(10, MANY_SAVED), Duration::from_secs(300));
+        assert_eq!(of(0, MANY_SAVED), SAVE_TIME_LEAST);
     }
 
     #[test]

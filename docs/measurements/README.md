@@ -25,7 +25,7 @@ Their options (`--help` has all of them):
 
 One step of `large`, the save on a disk without room, needs a small disk in memory. Linux gives one to root alone. For any other user the step is left out, and the table says so.
 
-Either command can be ended with `Ctrl+C` or `kill`: on Linux and macOS the bigjson that it has started ends with it. Its files stay until the next run.
+Either command can be ended with `Ctrl+C` or `kill`: on Linux and macOS the bigjson that it has started ends with it. What was not deleted then goes when the same command runs again: all files of `large`, and the copies that `measure` edits. The test files of `measure` stay, as after every run.
 
 `fuzz` needs a toolchain and a tool of its own. It names the two lines that install them when they are not there:
 

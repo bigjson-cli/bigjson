@@ -272,6 +272,7 @@ fn every_look_of_the_large_job_can_fail() {
         (
             "change one value and save",
             &[
+                "the save took",
                 "records with the new value: ",
                 "records of the saved file: ",
                 "the file with one new value: ",
@@ -281,6 +282,7 @@ fn every_look_of_the_large_job_can_fail() {
         (
             "save a bulk change",
             &[
+                "the save took",
                 "records that match still after the change: ",
                 "records with the new level: ",
                 "records with the old level: ",
@@ -292,6 +294,7 @@ fn every_look_of_the_large_job_can_fail() {
         (
             "save it again, killed five times",
             &[
+                "the save took",
                 "a save that was answered is not in the file",
                 "the file after kill 6: it is as it should be",
                 "the file after kill 6: 2", // the number of its records
@@ -306,6 +309,7 @@ fn every_look_of_the_large_job_can_fail() {
                 "the save was not refused for the room: ",
                 "the file has changed without a save",
                 "something was left on the small disk: ",
+                "the save took",
                 "changes after the refusal: ",
                 "the file that was saved at last: ",
                 "records changed at last: ",
@@ -529,6 +533,7 @@ fn every_look_of_the_rows_can_fail() {
                 READS,
                 "there is nothing to change",
                 "records of the filter: ",
+                "pending changes: ",
                 "a record is without the new value",
                 "a record is with the new value",
             ],
@@ -635,6 +640,48 @@ fn a_command_that_is_killed_leaves_no_program() {
         assert!(!command.wait().unwrap().success(), "{signal}: it was over");
         wait_until("the program went on", &|| running().is_empty());
     }
+}
+
+/// The memory for a change must not grow with the number of runs.
+#[test]
+fn one_bulk_change_is_pending_after_each_run() {
+    let Some(program) = program() else {
+        return;
+    };
+    let folder = folder();
+    let mut args = vec!["measure", "--program", &program, "--size", "20MB"];
+    args.extend(["--runs", "2", "--write", "out/table.md"]);
+    args.extend(["--only", "bulk change"]);
+    let ended = xtask(folder.path(), &args);
+    // The command looks at the list of changes itself.
+    assert_eq!(ended.code(), Some(0), "{}{}", ended.out, ended.problems);
+    let table = table(folder.path());
+    let row = table
+        .lines()
+        .find(|line| line.contains("each record of the change, one pending"));
+    if cfg!(target_os = "linux") {
+        assert!(row.expect("a row").contains("| 2 |"), "{table}");
+    }
+}
+
+/// Up to twice the size of the test file, which the next run needs itself.
+#[test]
+fn the_copies_of_a_killed_command_go() {
+    let folder = folder();
+    let files = folder.path().join("target/gen/measure");
+    fs::create_dir_all(&files).unwrap();
+    let old = [
+        ".edited.jsonl.bigjson-0123456789abcdef.tmp",
+        "copied.jsonl",
+        "edited.jsonl",
+    ];
+    for name in old.iter().chain(&["events-7.jsonl", "mine"]) {
+        fs::write(files.join(name), "x").unwrap();
+    }
+    let program = env!("CARGO_BIN_EXE_xtask"); // it prints no link
+    let args = ["measure", "--program", program, "--size", "2MB", "--only"];
+    xtask(folder.path(), &[&args[..], &["fields: level"]].concat());
+    assert_eq!(names(&files), ["events-7.jsonl", "mine"]);
 }
 
 #[test]

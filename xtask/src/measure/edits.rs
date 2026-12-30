@@ -2,11 +2,11 @@
 //! no targets for them: the goals are those of the plan.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::page::{self, Counting, Page, Places, filter, mb, part, size_of};
+use super::page::{self, Counting, Page, Places, failed, filter, mb, part, size_of};
 use super::{
     Bench, JUMP, NoRows, ROUNDS_MAX, Row, Rows, SCROLL, WINDOWS, WINDOWS_BYTES, behind, gb, ms,
     no_memory, peaks, plain, row, too_short, went_on, window_row,
@@ -21,12 +21,29 @@ const ANSWER: (&str, f64) = ("within 1 s", 1000.0);
 
 /// A save takes at most so many times as long as a copy: with one value that is new, and with
 /// one in very many records.
-const ONE_SAVED: (&str, f64) = ("at most 2", 2.0);
-const MANY_SAVED: (&str, f64) = ("at most 3", 3.0);
+pub const ONE_SAVED: (&str, f64) = ("at most 2", 2.0);
+pub const MANY_SAVED: (&str, f64) = ("at most 3", 3.0);
 
 /// What is free on the disk before the copies are made, as a share of the file: one that is
 /// edited, and one that `cp` or a save writes beside it.
 const COPIES_SHARE: f64 = 2.2;
+
+const EDITED: &str = "edited.jsonl";
+const COPIED: &str = "copied.jsonl";
+
+/// Deletes the copies of a command that was killed, and what its save had not finished. They
+/// would take the room that the next ones need.
+pub fn delete_copies(folder: &Path) -> Result<(), Failed> {
+    let why = "the old copies cannot be deleted";
+    for entry in fs::read_dir(folder).map_err(failed(why))?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if [EDITED, COPIED].contains(&&*name) || page::is_unfinished(&name, EDITED) {
+            fs::remove_file(entry.path()).map_err(failed(why))?;
+        }
+    }
+    Ok(())
+}
 
 /// A file that goes when nobody needs it any more, also after a fault.
 struct Passing(PathBuf);
@@ -42,7 +59,6 @@ impl Drop for Passing {
 struct Saves {
     copies: Vec<f64>,
     saves: Vec<f64>,
-    shares: Vec<f64>,
     memory: Vec<f64>,
 }
 
@@ -55,7 +71,7 @@ impl Bench {
         }
         let events = self.events()?;
         has_room(size_of(&events)?, page::free_space(&self.folder))?;
-        let edited = Passing(self.folder.join("edited.jsonl"));
+        let edited = Passing(self.folder.join(EDITED));
         page::copy_to_disk(&events, &edited.0)?;
         Ok(edited)
     }
@@ -69,7 +85,7 @@ impl Bench {
         change: impl FnOnce(&mut Page, &Value) -> Result<(String, u64), Failed>,
     ) -> Result<(), NoRows> {
         Self::prepare(&edited.0, true)?;
-        let copied = Passing(self.folder.join("copied.jsonl"));
+        let copied = Passing(self.folder.join(COPIED));
         let copy = page::copy_to_disk(&edited.0, &copied.0)?;
         drop(copied);
 
@@ -93,7 +109,6 @@ impl Bench {
         page.stop()?;
         saves.copies.push(copy.as_secs_f64());
         saves.saves.push(save.as_secs_f64());
-        saves.shares.push(save.as_secs_f64() / copy.as_secs_f64());
         Ok(())
     }
 
@@ -133,8 +148,8 @@ impl Bench {
         Ok(saves.rows(&what, MANY_SAVED))
     }
 
-    /// The change is added, undone and done again, and windows are read beside it. Nothing is
-    /// saved.
+    /// The change is added, undone and done again, and windows are read beside it. Each run
+    /// takes back that of the run before, so there is never more than one. Nothing is saved.
     pub(super) fn bulk_change(&self) -> Rows {
         let path = self.events()?;
         let (mut page, file) = self.ready(&path)?;
@@ -145,10 +160,16 @@ impl Bench {
         self.looks.is_so(records > 0, fault);
         let before = page.forget_peak()?;
 
+        let mut held = Vec::new();
         let mut answers = [const { Vec::new() }; 3];
         let mut counts = Vec::new();
         for run in 0..self.runs {
             let text = new_service(run);
+            if run > 0 {
+                let next = page.next_count(&counting);
+                page.step("change.undo", &file)?;
+                page.finish(&next)?;
+            }
             for (step, times) in answers.iter_mut().enumerate() {
                 let next = page.next_count(&counting);
                 let took = match step {
@@ -164,8 +185,14 @@ impl Bench {
                 counts.push(count.took.as_secs_f64());
                 self.see_values(&mut page, &counting, &text, is_changed)?;
             }
+            let (list, _) = page.ask("change.list", json!({ "file": file["id"] }))?;
+            let pending = list["changes"].as_array().map_or(0, Vec::len);
+            self.looks.is_known("pending changes", &pending.into(), 1);
+            if let (Some(before), Some(now)) = (before, page.driven.memory()) {
+                let more = now.own.saturating_sub(before.own);
+                held.push(more as f64 / records as f64);
+            }
         }
-        let now = page.driven.memory();
         let mut rows = Vec::new();
         for (word, times) in ["added", "undone", "done again"].iter().zip(answers) {
             let what = format!("A bulk change on {records} records, {word}: the answer");
@@ -204,16 +231,12 @@ impl Bench {
             beside,
             JUMP,
         ));
-        let (Some(before), Some(now), Some(end)) = (before, now, page.driven.memory()) else {
+        let Some(end) = page.driven.memory() else {
             return Err(no_memory());
         };
         rows.extend(peaks("Peak memory during all of that", vec![mb(end.peak)]));
-        let more = now.own.saturating_sub(before.own);
-        rows.push(plain(
-            "What it holds more for each record of the change",
-            "B",
-            vec![more as f64 / records as f64],
-        ));
+        let what = "What it holds more for each record of the change, one pending";
+        rows.push(plain(what, "B", held));
         Ok(rows)
     }
 
@@ -270,6 +293,8 @@ impl Bench {
 
 impl Saves {
     fn rows(self, what: &str, (goal, most): (&str, f64)) -> Vec<Row> {
+        let pairs = self.saves.iter().zip(&self.copies);
+        let shares = pairs.map(|(save, copy)| save / copy).collect();
         let mut rows = vec![
             plain(
                 format!("`cp` of the file and a flush, before the save of {what}"),
@@ -280,7 +305,7 @@ impl Saves {
             row(
                 format!("The same, as a share of that `cp`: {what}"),
                 "",
-                self.shares,
+                shares,
                 goal,
                 |run| run <= most,
             ),
@@ -328,9 +353,8 @@ mod tests {
     #[test]
     fn a_save_may_take_as_long_as_its_goal() {
         let of = |share: f64| Saves {
-            copies: vec![1.0],
-            saves: vec![share],
-            shares: vec![share],
+            copies: vec![1.0, 10.0],
+            saves: vec![1.0, 10.0 * share],
             memory: vec![299.0],
         };
         let met = |share: f64, goal| {
@@ -338,6 +362,7 @@ mod tests {
             rows.iter().map(|row| row.met).collect::<Vec<_>>()
         };
         let all = |share| [None, None, Some(share), Some(true)];
+        assert_eq!(of(2.0).rows("it", ONE_SAVED)[2].runs, [1.0, 2.0]);
         assert_eq!(met(2.0, ONE_SAVED), all(true));
         assert_eq!(met(2.1, ONE_SAVED), all(false));
         assert_eq!(met(3.0, MANY_SAVED), all(true));

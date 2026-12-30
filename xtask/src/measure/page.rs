@@ -155,6 +155,13 @@ pub fn copy_to_disk(from: &Path, to: &Path) -> Result<Duration, Failed> {
     Ok(begun.elapsed())
 }
 
+/// Whether a file has the name that a save gives to one that it has not finished.
+pub fn is_unfinished(name: &str, target: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|name| name.strip_prefix(target))
+        .is_some_and(|rest| rest.starts_with(".bigjson-") && rest.ends_with(".tmp"))
+}
+
 /// What kind of disk has this folder, as far as Linux tells it.
 pub fn disk(folder: &Path) -> &'static str {
     device(folder).map_or("unknown", |path| disk_of(&path.to_string_lossy()))
@@ -364,10 +371,19 @@ impl Page {
 
     /// The last `index.progress` of a container.
     pub fn wait_for_index(&mut self, file: &Value, container: &Value) -> Result<Value, Failed> {
+        self.wait_for_index_within(file, container, LONG_WAIT)
+    }
+
+    fn wait_for_index_within(
+        &mut self,
+        file: &Value,
+        container: &Value,
+        patience: Duration,
+    ) -> Result<Value, Failed> {
         let (file, container) = (file["id"].clone(), container.clone());
         // It can have ended before the answer to `file.open` was read.
         self.driven
-            .after(0, "the end of the index", LONG_WAIT, move |message| {
+            .after(0, "the end of the index", patience, move |message| {
                 message["ev"] == "index.progress"
                     && message["file"] == file
                     && message["container"] == container
@@ -387,6 +403,25 @@ impl Page {
         let fields = json!({ "file": file["id"], "container": container, "spec": null });
         let (answer, _) = self.ask("view.open", fields)?;
         Ok(answer["view"].clone())
+    }
+
+    /// Opens a list in a document, waits until its index is done, and gives the number of its
+    /// records and when that was known. When the index is done before the answer is made, the
+    /// answer says so, and no event follows it.
+    pub fn open_list(
+        &mut self,
+        file: &Value,
+        list: &Value,
+        patience: Duration,
+    ) -> Result<(Value, Duration), Failed> {
+        let fields = json!({ "file": file["id"], "container": list, "spec": null });
+        let (answer, _) = self.ask("view.open", fields)?;
+        let records = &answer["view"]["records"];
+        if records.is_u64() {
+            return Ok((records.clone(), self.driven.came(&answer)));
+        }
+        let done = self.wait_for_index_within(file, list, patience)?;
+        Ok((done["records"].clone(), self.driven.came(&done)))
     }
 
     /// A window of 200 records onwards from `from`, fewer only at the end. One that `from`
@@ -950,6 +985,21 @@ mod tests {
         assert_eq!(latency_in(record), Some((27, 4)));
         assert_eq!(&record[27..31], r#""17""#);
         assert_eq!(latency_in("{}"), None);
+    }
+
+    /// As in the design spec, section 11: `.<name>.bigjson-<random>.tmp`.
+    #[test]
+    fn an_unfinished_file_is_known_by_its_name() {
+        let of = |name| is_unfinished(name, "edited.jsonl");
+        assert!(of(".edited.jsonl.bigjson-0123456789abcdef.tmp"));
+        for other in [
+            "edited.jsonl",
+            ".events.jsonl.bigjson-0123456789abcdef.tmp",
+            ".edited.jsonl.bigjson-0123456789abcdef",
+            ".edited.jsonl.tmp",
+        ] {
+            assert!(!of(other), "{other}");
+        }
     }
 
     #[test]
