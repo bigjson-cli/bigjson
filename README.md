@@ -7,7 +7,7 @@ Rust program.
 ## State
 
 In development. Built: the viewer, the filter, editing, export, also with a query,
-sessions, indexes on fields and stages. The schema check is being built.
+sessions, stages, and indexes on fields. The schema check is being built.
 
 Nothing is published yet: there is nothing to install from npm. To run it, build it
 as under "For contributors".
@@ -188,10 +188,11 @@ kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > fai
 - The export goes to standard output or to `--out`; progress and the closing sentence,
   such as `Exported 1,204 records. Left out 3 broken records.`, go to the error output.
 - The exit code is 0 when the export is written, also when records were left out or
-  `head` stopped reading; 1 when a file cannot be read or written, or after Ctrl+C, which
-  leaves no file; 2 for a wrong option, filter or query, with its line and column.
+  `head` stopped reading; 1 when a file cannot be read or written, when a JSON document
+  breaks off in the middle, or after Ctrl+C, which leaves no file; 2 for a wrong option,
+  filter or query, with its line and column.
 - A JSON document that breaks off in the middle is written up to there. A second sentence
-  says so, and the exit code is still 0.
+  says so, and the exit code is 1.
 - `-` reads piped data to its end before anything is written, so data that never ends
   gives nothing. A single line is read as one JSON document, whose keys or items are
   then the records: for a log, which can have one line only, give `--as jsonl`.
@@ -413,9 +414,10 @@ by itself. It lists the others and asks first, and it builds all indexes anew.
 
 A filter reads the whole file. An index on the fields that it names saves that. It is
 made only when you ask for it: press `I`, or `Index this field` in the card of a
-field while a session is open, or take the offer in the status bar after a slow filter. Indexes are kept in a
-session, and are offered for files, and for lists in a JSON document, from 256 MiB on.
-When indexes answered at least half of a filter, the status bar says `· index`. The
+field while a session is open, or take the offer in the status bar after a slow
+filter. Indexes are kept in a session, and are offered for files, and for lists in a
+JSON document, from 256 MiB on.
+When indexes answered for at least half of the file, the status bar says `· index`. The
 result is always the same as without.
 
 Measured on 10 GB of log lines (29.5 million records) on a cloud machine with 4

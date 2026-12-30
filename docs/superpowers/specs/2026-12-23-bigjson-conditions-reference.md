@@ -821,7 +821,7 @@ The syntax is that of the Rust `regex` crate. Flags:
 
 | Trigger | Message |
 |---|---|
-| a flag other than `i m s x`; the first one is named | `The flag "g" is not supported. Use i, m, s or x` |
+| a flag other than `i m s x`; the first one is named | `The flag "g" is not supported. Use i, m, s or x.` |
 | `(?=` `(?!` `(?<=` `(?<!` | `Look-around such as (?=…) is not supported` |
 | `\1` and the like | `Back-references such as \1 are not supported` |
 | more than 100 regular expressions in one condition: the one that is too many (code `regex`) | `This filter has more than 100 regular expressions` |

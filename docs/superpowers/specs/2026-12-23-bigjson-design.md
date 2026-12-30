@@ -5,7 +5,7 @@ Date: 2026-12-23. Status: Approved by the owner on 2026-12-23. Corrected the sam
 Companion documents:
 
 - [Conditions reference](2026-12-23-bigjson-conditions-reference.md): the filter language in full.
-- [UI reference](2026-12-23-bigjson-ui-reference.md): every screen, control, shortcut, color and wording of the approved preview.
+- [UI reference](2026-12-23-bigjson-ui-reference.md): every screen, control, shortcut and color of the approved preview, in the words of the product.
 
 ## For the owner
 
@@ -331,7 +331,7 @@ The file is watched. Its identity is also checked when the page gets the focus a
 UI                                      server
  | view.window id=7 from X, dir 1 ------> |
  | <------ re=7, 40 records, "pending"    | (finished chunks answer at once)
- |  draws 40 rows and "searching…"        | tests the next chunks first
+ |  draws 40 rows and "Searching…"        | tests the next chunks first
  | <------ view.records re=7, 160 records |
  |  draws the rest                        |
 ```
@@ -787,7 +787,7 @@ The export dialog gets a field for the query, of several lines. It colors the te
 - Ctrl+C ends with code 1 and leaves no file. A signal that comes after the new file has its name ends with code 1 and leaves a complete file; bigjson says so.
 - **Decision:** `export` as the first word is this command. A file of that name is given as `./export`.
 - Progress and the closing sentence ("Exported 1,204 records. Left out 3 broken records.") go to the error output, so that standard output holds only the export. When the reader of standard output stops, as with `| head`, bigjson ends quietly with code 0.
-- Exit code 1: the file cannot be read or written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
+- Exit code 1: the file cannot be read or written, or a JSON document breaks off in the middle; what stands before that place is written. Exit code 2: a wrong option, or a filter or query that does not parse; the message has line and column.
 - The page and the command line write the same bytes for the same file, filter, query and settings.
 
 ### Protocol

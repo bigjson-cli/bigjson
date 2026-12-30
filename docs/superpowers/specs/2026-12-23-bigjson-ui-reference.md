@@ -4,7 +4,7 @@ Since 2026-12-29 the look (colors, fonts, sizes, radii) comes from the [design s
 
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 
-This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. Data in the preview is simulated; section 12 lists what must not be ported as product behavior. `(not confirmed)` marks a behavior that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
+This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. The words are those of the product, from the catalogue in `crates/bigjson-text/texts/`; the preview still has some older ones. Data in the preview is simulated; section 12 lists what must not be ported as product behavior. `(not confirmed)` marks a behavior that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
@@ -1239,7 +1239,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 | `Ctrl Enter` / `⌘Enter` | the export dialog | `Export`, or `Download` with `--read-only`; nothing while the button is disabled | yes |
 | `Enter` | query field | A new line; with the completion list open: accept | **no** |
 | `Tab` | query field | Accept a completion; else to the next control | yes, as for the filter |
-| `Ctrl Space`; `↓` on the last line | query field | Open completion | **no** |
+| `Ctrl Space`; `↓` on the last line | query field | Open completion | yes, as for the filter |
 | `Esc` | query field | Close completion; else close the dialog. The draft stays | **no** |
 
 "Dialog" says whether the shortcuts dialog lists the key, as in section 10. All of the dialog can be used without a pointer.
