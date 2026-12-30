@@ -100,6 +100,7 @@ A dropped file that was copied, and piped data, are copies of bigjson: **Save** 
 | Not enough free space | The message says how much is needed and how much is free. Free some space, or use **Save as…** to another disk |
 | Another program changed the file | A message stands above the records, and Save refuses. Both offer **Export pending changes**, a list of your changes, and **Reload**, which discards them |
 | Lines were added to the end of a JSONL file, and the program still writes | **Save anyway** is asked. What that program adds after the save is lost if it keeps the file open. A message above the records says so when it happens |
+| Another tab saved or read the file again while you made a change | `The file was saved or read again, so nothing was changed. Try again.` |
 | The write fails | `… was not saved`, with the reason. Your file is unchanged and your changes are pending |
 
 **Export pending changes** downloads a JSON file with the changes, so that they are not lost when you have to reload. They cannot be applied to a file that has changed. When the file was changed in place, **Save as…** is not offered, because the old content is gone.
