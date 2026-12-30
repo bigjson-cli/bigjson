@@ -762,6 +762,7 @@ fn view_of(
         // No export takes one that is too long, and a page would send it back for ever.
         let query: Option<String> = place.take("query")?;
         places.push(SessionPlace {
+            search: None,
             file: context.file_of(file)?,
             filter: place.take("filter")?,
             query: query.filter(|query| check_query_length(query).is_ok()),
@@ -780,6 +781,8 @@ fn view_of(
     let active = active.map(|active| context.file_of(active));
     unknown.keep(&["view"], entry.others());
     Ok(SessionView {
+        chosen: Vec::new(),
+        wanted: None,
         active: active.transpose()?,
         places,
     })

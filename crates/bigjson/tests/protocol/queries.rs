@@ -25,6 +25,7 @@ fn an_export_of_phase_2_is_as_before() {
     let text = r#"{"id": 1, "op": "export", "view": 3, "format": "jsonl"}"#;
     let read = export(text);
     let plain = Export {
+        more: Vec::new(),
         view: read.view,
         format: ExportFormat::Jsonl,
         path: None,
@@ -42,6 +43,7 @@ fn an_export_of_phase_2_is_as_before() {
 fn an_export_with_a_query() {
     let read = export(EXPORT_ALL);
     let all = Export {
+        more: Vec::new(),
         view: read.view,
         format: ExportFormat::Csv,
         path: Some("/tmp/a.csv".to_owned()),

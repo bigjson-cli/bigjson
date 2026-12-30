@@ -8,6 +8,7 @@ import {
   CHANGE_TEXT_BYTES,
   CHANGE_TEXT_CHARS,
   CHANGED_PATHS,
+  COMPLETED_FIELDS,
   CONDITION_DEPTH,
   CONDITION_PATTERN_MAX_BYTES,
   DENSITY_PARTS,
@@ -16,6 +17,7 @@ import {
   FIELD_INDEXES,
   FIELD_INDEXES_BYTES,
   FILTER_HISTORY_MAX,
+  FORM_NODES,
   LIMITS,
   ONE_LINE_BYTES,
   PENDING_BYTES,
@@ -104,6 +106,8 @@ it.each([
   ['DRAW_CHECK_MAX_BYTES', DRAW_CHECK_BYTES],
   ['CONDITION_MAX_DEPTH', CONDITION_DEPTH],
   ['CONDITION_PATTERN_MAX_BYTES', CONDITION_PATTERN_MAX_BYTES],
+  ['COMPLETED_FIELDS_MAX', COMPLETED_FIELDS],
+  ['FORM_NODES_MAX', FORM_NODES],
   ['DENSITY_PARTS', DENSITY_PARTS],
   ['PROGRESS_EVENTS_PER_SECOND', PROGRESS_EVENTS_PER_SECOND],
   ['FILTER_HISTORY_MAX', FILTER_HISTORY_MAX],
@@ -157,8 +161,8 @@ it('the limits are those of the program', async () => {
 });
 
 describe('limits equal the Rust file', () => {
-  it('all fourteen are there', () => {
-    expect(Object.keys(ui)).toHaveLength(14);
+  it('all seventeen are there', () => {
+    expect(Object.keys(ui)).toHaveLength(17);
   });
 
   it.each(Object.entries(ui))('%s', (name, value) => {
