@@ -35,6 +35,12 @@ export const CONDITION_DEPTH = 200;
  */
 export const CONDITION_PATTERN_MAX_BYTES = 8 * KIB;
 
+/** Fields that are offered behind a comparison, after the values: COMPLETED_FIELDS_MAX. */
+export const COMPLETED_FIELDS = 50;
+
+/** Nodes of the tree of a filter. A longer one has none: FORM_NODES_MAX. */
+export const FORM_NODES = 500;
+
 /** Longest text of a filter: FILTER_MAX_BYTES in `crates/bigjson/src/prefs.rs`. */
 export const FILTER_BYTES = MIB;
 
