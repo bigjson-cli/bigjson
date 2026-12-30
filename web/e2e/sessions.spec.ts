@@ -68,6 +68,13 @@ async function makeSessions(
 test('comes back to its place', async ({ page, run }) => {
   const first = await run({ files: [orders(), hundredThousand()] });
   await page.goto(first.url);
+  // A filter narrows all files, but not the lists in them: so the place in the list comes first.
+  await file(page, 'orders.json').click();
+  await zoomIntoOrders(page);
+  await goTo(page, '1500');
+  await expect.poll(() => exactTop(page)).toBeGreaterThan(1_400);
+  const inOrders = await exactTop(page);
+
   await file(page, 'events.jsonl').click();
   await expect(record(page, '1')).toBeVisible();
   await applyFilter(page, 'level == "error"');
@@ -75,12 +82,8 @@ test('comes back to its place', async ({ page, run }) => {
   await goTo(page, '50%');
   await expect.poll(() => exactTop(page)).toBeGreaterThan(40_000);
   const top = await exactTop(page);
-
   await file(page, 'orders.json').click();
-  await zoomIntoOrders(page);
-  await goTo(page, '1500');
-  await expect.poll(() => exactTop(page)).toBeGreaterThan(1_400);
-  const inOrders = await exactTop(page);
+  await expect.poll(() => exactTop(page)).toBe(inOrders);
   await file(page, 'events.jsonl').click();
   await expect.poll(() => exactTop(page)).toBe(top);
   await saveAs(page, 'work');
