@@ -920,13 +920,13 @@ const VIEWER: Action[] = [
       const entry = listOf(page).locator('button.use').filter({ hasText: IS_ERROR });
       await use(entry);
       await expect(code(page)).toHaveValue(IS_ERROR);
-      const star = listOf(page).locator('.row').filter({ hasText: IS_ERROR }).locator('.star');
+      const star = listOf(page).locator('.entry').filter({ hasText: IS_ERROR }).locator('.star');
       await tab(star);
       await press('Space');
       await isPressed(star, true);
       await use(listOf(page).getByRole('button', { name: filterBar.clearHistory }));
       // The one that is applied stands there as well.
-      await expect(listOf(page).locator('.row')).toHaveCount(2);
+      await expect(listOf(page).locator('.entry')).toHaveCount(2);
       await use(popup(page).getByRole('button', { name: filterPopup.apply }));
       await settled(page);
       await expect(applied(page)).toHaveText(IS_ERROR);

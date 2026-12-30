@@ -1394,6 +1394,11 @@ export class Session {
     const place = this.#place;
     if (!place) return;
     this.#recent = [...this.#recent.filter((other) => other !== place), place];
+    // What a stage of another file adds to the filter is not for this one. It is asked for again
+    // when that file is shown.
+    for (const other of this.#roots) {
+      if (other.joins !== null && other.file !== place.file) other.opening = null;
+    }
     // A place that waits for a view stays: the filter of the user may be on its way there. So
     // does one with an editor: only a view is told where its record is after a save.
     const idle = this.#recent.filter((other) => other !== place && !other.opening && !other.editor);
@@ -1448,7 +1453,10 @@ export class Session {
     const old = keyOfWanted({ ...NOTHING, search: before?.search ?? '', filter: before?.text ?? '' });
     for (const place of this.#roots) {
       const { windows, opening, editor } = place;
-      if (place === by || (!windows && !opening)) continue;
+      if (place === by) continue;
+      // Its stage was about the filter of before.
+      if ((before?.text ?? '') !== (this.#scope.filter?.text ?? '')) place.joins = null;
+      if (!windows && !opening) continue;
       // Only a view is told where the record of the editor is after a save.
       if (place !== this.#place && !(editor && windows)) this.#drop(place);
       // A newer filter can be on its way here.
@@ -1464,10 +1472,8 @@ export class Session {
 
   /** The view that is on its way, when it has another search or filter than is applied. */
   #newsOf(place: TabPlace): Opening | null {
-    const { opening, joins } = place;
-    // The first view after a session joins its stage with the filter.
-    const isNews =
-      opening !== null && joins === null && keyOfWanted(opening.wanted) !== keyOfWanted(place.applied);
+    const { opening } = place;
+    const isNews = opening !== null && keyOfWanted(opening.wanted) !== keyOfWanted(place.applied);
     return isNews ? opening : null;
   }
 
@@ -1667,7 +1673,11 @@ export class Session {
       this.#tellGone();
     });
     // Nobody has to be told that the filter was not applied: the note says why.
-    if (isLeft) this.#wishes.delete(place.scope);
+    if (isLeft) {
+      this.#wishes.delete(place.scope);
+      // That of the session has no other place any more.
+      if (below === before) void this.#keepFilters([below]);
+    }
     return !isLeft;
   }
 

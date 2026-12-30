@@ -111,3 +111,57 @@ test('twenty stages below each other, and a filter in the bar', async ({ page, r
   // Every fourth from 20 to 996.
   expect(await matches(page)).toBe(245);
 });
+
+for (const width of [1280, 390]) {
+  test(`long entries of Recent stand below each other, ${width} px wide`, async ({ page, run }, testInfo) => {
+    const long = (n: number, words: number) =>
+      Array.from({ length: words }, (_, at) => `n != ${n * 1_000 + at}`).join(' and ');
+    // Of about 60 characters, and one of 400: as stages, and as filters that were used.
+    const texts = [long(2, 5), long(3, 5), long(4, 32), long(5, 5), long(6, 5)];
+    const made = JSON.parse(STATE);
+    made.view.places[0] = {
+      ...{ file: 'FILE', container: [], fraction: 0 },
+      stages: texts.map((text, at) => ({ id: at + 1, text, fraction: 0 })),
+    };
+    made.history = texts.map((text) => ({ text: text.replaceAll('!=', '>='), starred: false }));
+    const { data } = prepare(testInfo, JSON.stringify(made));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto((await run({ args, data })).url);
+    await page.locator('#filter-button').click();
+    const dialog = page.locator('.filter-popup');
+    await dialog.getByRole('tab', { name: popup.recent }).click();
+    const entries = dialog.locator('.list button.use');
+    await expect(entries).toHaveCount(10);
+    // All at one moment: none begins before the one above it ends, and none is larger than its box.
+    const places = await entries.evaluateAll((all) =>
+      all.map((entry) => {
+        const { top, bottom } = entry.getBoundingClientRect();
+        const code = entry.querySelector('code')?.getBoundingClientRect();
+        return { top, bottom, isInside: code !== undefined && code.top >= top && code.bottom <= bottom };
+      }),
+    );
+    for (const [at, { top, isInside }] of places.entries()) {
+      expect(isInside, `entry ${at}`).toBe(true);
+      expect(top, `entry ${at}`).toBeGreaterThanOrEqual(places[at - 1]?.bottom ?? Number.NEGATIVE_INFINITY);
+    }
+    // Who presses near the lower edge means this one.
+    for (const entry of await entries.all()) {
+      await entry.scrollIntoViewIfNeeded();
+      const isHit = await entry.evaluate((button) => {
+        const { left, bottom } = button.getBoundingClientRect();
+        return document.elementFromPoint(left + 20, bottom - 4)?.closest('button') === button;
+      });
+      expect(isHit, (await entry.textContent()) ?? '').toBe(true);
+    }
+    const second = entries.nth(1);
+    const text = (await second.textContent()) ?? '';
+    await second.scrollIntoViewIfNeeded();
+    const { height } = (await second.boundingBox()) ?? { height: 0 };
+    await second.click({ position: { x: 20, y: height - 4 } });
+    await page.locator('#popup-code').click();
+    // The code of the filter stands on several lines.
+    await expect
+      .poll(async () => (await page.locator('.code-area').inputValue()).replace(/\s+/g, ' '))
+      .toBe(text);
+  });
+}
