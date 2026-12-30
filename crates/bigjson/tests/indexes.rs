@@ -1304,7 +1304,7 @@ fn damage_that_is_met_during_growth_is_repaired() {
     gate.open();
     // A long text can be seen before all of it is written.
     let count = tab.count_that(&view, "the count of all lines", |count| {
-        count["done"] == true && count["checked"] == 4 * LOGS_PER_CHUNK
+        count["done"] == true && count["checked"] == 4 * LOGS_PER_CHUNK + 1
     });
     assert_eq!(count["matched"], errors_in(4 * LOGS_PER_CHUNK));
     wait_until("the repair", || chunks() == Some(3));
