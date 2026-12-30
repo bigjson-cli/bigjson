@@ -10,7 +10,7 @@
 
 **Second step**, one more module of its own:
 
-- [ ] 4. `filelist.ts` with `styles/filelist.css`: the list on a host that the tests fake
+- [x] 4. `filelist.ts` with `styles/filelist.css`: the list on a host that the tests fake
 
 **Third step**, after a word of the coordinator: session, files, state of the session, sidebar, title.
 
