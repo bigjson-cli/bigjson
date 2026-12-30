@@ -6,6 +6,7 @@ import { QueryError } from '../src/demo/queries/lexer.ts';
 import { QueryError as FilterError } from '../src/demo/query.ts';
 import { around, h, say, sayAs } from '../src/dom.ts';
 import { openDialog, openMenu, openPopover, toast } from '../src/layers.ts';
+import type { Session } from '../src/session.ts';
 import { data, joined, type Text, told } from '../src/text.ts';
 import * as banners from '../src/texts/banners.ts';
 import * as dropping from '../src/texts/dropping.ts';
@@ -87,6 +88,14 @@ it('other words do not compile', () => {
     new QueryError('Hello');
     // @ts-expect-error a sign between texts that is a word
     joined([banners.reload], ' and ');
+    // @ts-expect-error what an element says
+    say(h('p'), 'Hello');
+    // @ts-expect-error what an attribute says
+    sayAs(h('p'), 'title', 'Hello');
+    // @ts-expect-error a notice
+    (({}) as Session).tell('Hello');
+    // @ts-expect-error a part of a line
+    joined(['Hello'], '');
     // @ts-expect-error a number as a text
     banners.recordsAdded('3');
     // @ts-expect-error no value
