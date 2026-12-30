@@ -123,6 +123,30 @@ it('one function writes the right side', () => {
   const shown = shownRight({ op: 'in', right: quoted }, []);
   expect(texts(rightOf(list, `${shown}, y`, [], quoted))).toEqual(["'x'", '"\\u0061"', '"5"', '"y"']);
 
+  // Two that look the same are still two.
+  const edited = (filter: string, typed: string) => {
+    const { right } = rowIn(filter);
+    return texts(rightOf(list, typed, TEXTS, right));
+  };
+  expect(shownRight(rowIn('a in [1, "1"]'), TEXTS)).toBe('1, 1');
+  expect(edited('a in [1, "1"]', '1, 1, new')).toEqual(['1', '"1"', '"new"']);
+  expect(edited('a in ["1", 1]', '1, 1, new')).toEqual(['"1"', '1', '"new"']);
+  expect(edited('a in [true, "true"]', 'true, true, new')).toEqual(['true', '"true"', '"new"']);
+  expect(edited('a in [1, "1"]', '1')).toEqual(['1']);
+  expect(edited('a in [1, "1"]', '2, 1')).toEqual(['"2"', '"1"']);
+  expect(edited('a in [1, "1"]', '1, new, 1')).toEqual(['1', '"new"', '"1"']);
+  expect(edited('a in ["x", 1, "1", "y"]', '1, z, 1, 1')).toEqual(['1', '"z"', '"1"', '"1"']);
+
+  // The box can show every value as it is written.
+  expect(edited('a in ["1", 1, "y"]', '"1", 1, "y", new')).toEqual(['"1"', '1', '"y"', '"new"']);
+  expect(edited('a in ["1", 1, "y"]', 'new, "1", 1, "y"')).toEqual(['"new"', '"1"', '1', '"y"']);
+  // Two edits before the box is drawn again.
+  expect(edited('a in ["1", 1, "y"]', '2, 1, z')).toEqual(['"2"', '1', '"z"']);
+  // One item became two, and one went while another was changed.
+  expect(edited('a in [1, "1"]', '2, 3, 1')).toEqual(['"2"', '"3"', '"1"']);
+  expect(edited('a in ["x", 1, "1", "y"]', '1, 1, z')).toEqual(['1', '"1"', '"z"']);
+  expect(edited('a in ["x", 1, "y"]', '1, b, c, z')).toEqual(['1', '"b"', '"c"', '"z"']);
+
   const pattern = (typed: string) => {
     const right = rightOf({ op: 'matches', rightIs: 'value' }, typed, []);
     expect(texts(readAgain('matches', right).right)).toEqual(texts(right));
@@ -163,6 +187,32 @@ it('every right side that a filter has can be shown and typed again', () => {
       const again = rightOf(row, shown, seen, row.right);
       expect(texts(again), `${shown} ${seen}`).toEqual(texts(row.right));
     }
+  }
+});
+
+it('values that look alike keep their types through one or two edits', () => {
+  const from = randomFrom(11);
+  const random = (below: number) => Math.floor(from() * below);
+  const alike = ['1', '"1"', 'true', '"true"', 'null', '"null"', '"x"', '2026-12-15', '"2026-12-15"'];
+  for (let round = 0; round < 4_000; round++) {
+    const values = Array.from({ length: 1 + random(6) }, () => alike[random(alike.length)] as string);
+    const { right } = rowIn(`a in [${values.join(', ')}]`);
+    const seen = [TEXTS, BOTH, []][random(3)] as ValueType[];
+    const isWritten = random(2) === 0;
+    const items = right.map((value) =>
+      isWritten ? value.text : shownRight({ op: 'in', right: [value] }, seen),
+    );
+    const expected = texts(right);
+    // One edit adds or changes an item; two of them change one each. No new item looks like another.
+    const edits = 1 + random(2);
+    const isMore = edits === 1 && random(2) === 0;
+    for (let edit = 0; edit < edits; edit++) {
+      const at = random(items.length + (isMore ? 1 : 0));
+      items.splice(at, isMore ? 0 : 1, `new ${edit}`);
+      expected.splice(at, isMore ? 0 : 1, `"new ${edit}"`);
+    }
+    const typed = items.join(', ');
+    expect(texts(rightOf(list, typed, seen, right)), `${values} -> ${typed}`).toEqual(expected);
   }
 });
 

@@ -49,13 +49,54 @@ export function rightOf(
     const isOne = PATTERN.test(text) || before.some((value) => value.is === 'pattern' && value.text === text);
     return [{ is: 'pattern', text: isOne ? text : inSlashes(text) }];
   }
-  // What nobody touched keeps its value.
-  const known = new Map(
-    before.filter(isLiteral).map((value) => [shownRight({ op, right: [value] }, seen), value]),
-  );
-  if (!isOfList(op)) return [known.get(text) ?? oneValue(text, seen)];
-  const items = typed.match(ITEM)?.filter((item) => item.trim() !== '') ?? [];
-  return items.map((item) => known.get(item.trim()) ?? oneValue(item, seen));
+  const known = before
+    .filter(isLiteral)
+    .map((value) => ({ value, look: shownRight({ op, right: [value] }, seen) }));
+  const items = isOfList(op) ? (typed.match(ITEM) ?? []).map((item) => item.trim()).filter(Boolean) : [text];
+  const kept = keptIn(items, known);
+  return items.map((item, at) => kept[at] ?? oneValue(item, seen));
+}
+
+/** A value, and how it looks in the box. */
+interface Known {
+  readonly value: FilterValue;
+  readonly look: string;
+}
+
+/**
+ * What nobody touched keeps its value: `1` and `"1"` can look the same. An edit is mostly in one
+ * place, so the items before and behind it are those of before. The others are found in their own
+ * place when there are as many as before, and else in their order.
+ */
+function keptIn(items: readonly string[], known: readonly Known[]): (FilterValue | undefined)[] {
+  // A box can also show every value as it is written.
+  const isOf = (item: string | undefined, one: Known | undefined): one is Known =>
+    one !== undefined && (item === one.look || item === one.value.text);
+  const kept: (FilterValue | undefined)[] = items.map(() => undefined);
+  let first = 0;
+  while (first < items.length && isOf(items[first], known[first])) {
+    kept[first] = known[first]?.value;
+    first += 1;
+  }
+  let [end, last] = [items.length, known.length];
+  while (end > first && last > first && isOf(items[end - 1], known[last - 1])) {
+    end -= 1;
+    last -= 1;
+    kept[end] = known[last]?.value;
+  }
+  const left: (Known | undefined)[] = known.slice(first, last);
+  const take = (at: number, from: number): void => {
+    kept[at] = left[from]?.value;
+    left[from] = undefined;
+  };
+  if (end === last) {
+    for (let at = first; at < end; at++) if (isOf(items[at], left[at - first])) take(at, at - first);
+  }
+  for (let at = first; at < end; at++) {
+    const found = kept[at] ? -1 : left.findIndex((one) => isOf(items[at], one));
+    if (found >= 0) take(at, found);
+  }
+  return kept;
 }
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */

@@ -1,5 +1,6 @@
 // What the end-to-end tests of editing share: the keys and the menu of a line, the pending bar,
 // and a second connection to the program, as another tab has one.
+import { spawn } from 'node:child_process';
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { Answers } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
@@ -136,3 +137,36 @@ export async function connect(page: Page, program: Program): Promise<Socket> {
     close: () => socket.close(),
   };
 }
+
+export interface Held {
+  release(): Promise<void>;
+}
+
+/**
+ * Holds the next save of this file, until it is let go: the save opens the file for writing before
+ * it writes, and a lease of another process makes that wait. Only Linux has leases.
+ */
+export async function hold(path: string): Promise<Held> {
+  const lines = [
+    'import fcntl,signal,sys',
+    'signal.signal(signal.SIGIO, signal.SIG_IGN)',
+    'f=open(sys.argv[1])',
+    'fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)',
+    'print("held",flush=True)',
+    'sys.stdin.read()',
+  ];
+  const child = spawn('python3', ['-c', lines.join('\n'), path], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.once('data', () => resolve());
+    void ended.then(() => reject(new Error('no lease')));
+  });
+  return {
+    async release() {
+      child.stdin.end();
+      await ended;
+    },
+  };
+}
+
+export const LINUX_ONLY = 'Only Linux has leases, which hold a save.';

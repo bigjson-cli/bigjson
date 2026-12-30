@@ -49,7 +49,7 @@ function open(text = '', format: ExportFormat = 'jsonl') {
   return {
     ...{ field, asked, changed, area, copy },
     list: () => one('[role="listbox"]'),
-    isListed: () => area.getAttribute('aria-expanded') === 'true',
+    isListed: () => area.hasAttribute('aria-activedescendant'),
     message: () => (line.hidden ? '' : line.textContent),
     pieces: () => [...copy.children].map((span) => [span.textContent, span.className]),
     wrong: () => [...copy.querySelectorAll('.wrong')].map((span) => span.textContent).join(''),
@@ -116,8 +116,12 @@ it('the text is coloured by the answer', async () => {
   expect(pieces()).toEqual(parts.map(([part, type]) => [part, type && `t-${type}`]));
   expect(copy.textContent).toBe(area.value);
   expect(changed).toHaveBeenCalledOnce();
-  // What it is for whoever does not see it.
-  expect([area.getAttribute('role'), area.getAttribute('aria-multiline')]).toEqual(['combobox', 'true']);
+  // What it is for whoever does not see it: a `textarea` has a role of its own, and ARIA allows no
+  // `combobox` with several lines, nor `aria-expanded` without one.
+  expect(['role', 'aria-multiline', 'aria-expanded'].filter((name) => area.hasAttribute(name))).toEqual([]);
+  expect(
+    ['aria-haspopup', 'aria-autocomplete', 'aria-controls'].map((name) => area.getAttribute(name)),
+  ).toEqual(['listbox', 'list', 'query-completion']);
   const label = field.el.querySelector('label') as HTMLLabelElement;
   expect([label.textContent, label.htmlFor]).toEqual([filterBar.queryLabel, area.id]);
   expect(area.placeholder).toBe(filterBar.queryPlaceholder);

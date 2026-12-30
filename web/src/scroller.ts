@@ -109,6 +109,14 @@ interface Layout {
 /** How a record is pointed out: with a movement, or without. The rules are in data.css. */
 const LOOKS = ['flash', 'found'] as const;
 
+/** What the scroller looks for. */
+interface Search {
+  since: number;
+  again: () => void;
+  /** What is done when it is found. `null`: no key has asked for it. */
+  held: (() => void)[] | null;
+}
+
 const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
 const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
@@ -239,7 +247,7 @@ export class Scroller {
   #dir: Direction = 1;
   /** The last line goes to the bottom as soon as it is certain which one that is. */
   #toEnd = false;
-  #search: { since: number; again: () => void } | null = null;
+  #search: Search | null = null;
   /** The search that the user has stopped, to be made again. */
   #again: (() => void) | null = null;
   #isDim = false;
@@ -583,11 +591,22 @@ export class Scroller {
     this.moveBy(dir * (this.#height - LINE));
   }
 
-  /** Starts looking for a record. `then` places the anchor. */
-  #seek(from: WindowFrom, dir: Direction, then: (id: RecordId) => void): void {
+  /**
+   * Keeps what a key does until the place is there to which the key before it leads: else the
+   * answer would override it. `false`: nothing is waited for, or for so long that the rows are dim.
+   */
+  hold(run: () => void): boolean {
+    const held = this.#search?.held;
+    if (!held || this.#isDim) return false;
+    held.push(run);
+    return true;
+  }
+
+  /** Starts looking for a record. `then` places the anchor. `held`: see `Search`. */
+  #seek(from: WindowFrom, dir: Direction, then: (id: RecordId) => void, held: Search['held'] = null): void {
     // Another target does not make the rows any fresher.
     const since = this.#search?.since ?? performance.now();
-    const search = { since, again: () => this.#seek(from, dir, then) };
+    const search: Search = { since, again: () => this.#seek(from, dir, then), held };
     this.#search = search;
     this.#again = null;
     if (this.#nothing === 'stopped') this.#nothing = null;
@@ -598,6 +617,9 @@ export class Scroller {
       if (id === null) this.#anchor = null;
       else then(id);
       this.schedule();
+      if (!held?.length) return;
+      this.#frame(); // the keys are about rows that are on the screen, and not out of date
+      for (const run of held) run();
     });
     this.#wakeAfter(search.since);
   }
@@ -620,7 +642,7 @@ export class Scroller {
     this.#toEnd = false;
     this.#isPlaceWaiting = false;
     const isByKey = this.#isByKey;
-    this.#seek(from, dir, (id) => {
+    const found = (id: RecordId) => {
       const lines = this.#source?.lines(id) ?? [];
       const last = lines.length - 1;
       this.#wheel = 0;
@@ -635,7 +657,8 @@ export class Scroller {
       this.#toEnd = to === 'bottom';
       const room = to === 'bottom' ? 0 : LINE;
       this.#place(id, last, this.#height - room - this.#heightOf(lines[last] as Line));
-    });
+    };
+    this.#seek(from, dir, found, isByKey ? [] : null);
     this.schedule();
   }
 

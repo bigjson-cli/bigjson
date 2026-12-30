@@ -116,8 +116,8 @@ export interface Actions {
 }
 
 /**
- * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N`, `T` and
- * `⌘S`. Undo and redo are asked of the session.
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N`, `T`, `⌘S`,
+ * `⌘Z` and `⇧⌘Z`.
  */
 export interface HelpActions {
   openSessions(): void;
@@ -126,6 +126,8 @@ export interface HelpActions {
   focusStages(): void;
   /** `⌘S` / `Ctrl S`, also while typing and without a file. Never where the page offers no editing. */
   save(): void;
+  undo(): void;
+  redo(): void;
   /** `Enter` on the current line stays with the data view, which finds it in the session. */
   editing: Editing;
 }
@@ -152,8 +154,8 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     if (isTyping(event.target) || !session.active) return null;
     // Without editing they do nothing: the browser would take back what was typed into a field before.
     if (!session.canEdit) return key === 'z' || (key === 'y' && !shiftKey) ? () => {} : null;
-    if (key === 'z') return () => void (shiftKey ? session.changes.redo() : session.changes.undo());
-    return key === 'y' && !shiftKey ? () => void session.changes.redo() : null;
+    if (key === 'z') return shiftKey ? actions.redo : actions.undo;
+    return key === 'y' && !shiftKey ? actions.redo : null;
   }
 
   /** What a key does; `null` when it is left to the browser. */

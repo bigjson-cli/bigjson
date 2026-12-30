@@ -2,7 +2,9 @@
 //! its completions.
 //!
 //! It comes with every key press, and the text can be made to cost much. So a
-//! tab has one text at work at most, and a newer one ends the older ones.
+//! tab has one text at work at most, and a newer one ends the older ones. The
+//! lists under the boxes of the popup ask with a small text of their own, without
+//! the tree: they and the filter do not end each other.
 
 use std::sync::Arc;
 
@@ -18,7 +20,8 @@ use crate::files::{Files, Track, convert};
 use crate::prefs::check_length;
 use crate::protocol::{
     Analyze, AnalyzeAnswer, Completion, CompletionKind, ContainerPath, ErrorCode, FileId,
-    FilterError, Token, TokenKind,
+    FilterError, FilterJoin, FilterNode, FilterPart, FilterValue, FilterValueKind, Token,
+    TokenKind,
 };
 use crate::server::work::{Kind, Typed, Work};
 
@@ -42,7 +45,12 @@ pub(super) async fn work_off(
     call: &Call,
     request: Analyze,
 ) -> Result<(), Failure> {
-    let typed = work.typed(tab.id, Kind::Filter, call.id());
+    let kind = if request.tree {
+        Kind::Filter
+    } else {
+        Kind::List
+    };
+    let typed = work.typed(tab.id, kind, call.id());
     let answer = async {
         let answer = analysed(files, work, &typed, call, request).await?;
         tab.answer(call, &answer);
@@ -78,7 +86,7 @@ async fn analysed(
     request: Analyze,
 ) -> Result<AnalyzeAnswer, Failure> {
     check_length(&request.text)?;
-    if !request.more.is_empty() || request.tree {
+    if !request.more.is_empty() {
         return Err(not_yet());
     }
     let track = track(files, work, call, request.file, &request.container).await?;
@@ -88,7 +96,13 @@ async fn analysed(
             let profile = files.latest_profile(&track);
             let cursor = usize::try_from(request.cursor).unwrap_or(usize::MAX);
             let analysis = cond::analyze(&request.text, cursor, track.kind(), profile.as_deref());
-            converted(analysis)
+            let form = (request.tree && analysis.error.is_none())
+                .then(|| cond::form(&request.text))
+                .flatten();
+            AnalyzeAnswer {
+                tree: form.map(|form| node(&request.text, form)),
+                ..converted(analysis)
+            }
         })
         .await
 }
@@ -128,6 +142,54 @@ fn converted(analysis: Analysis) -> AnalyzeAnswer {
         }),
         completions: completions(analysis.completions),
         tree: None,
+    }
+}
+
+/// The places of a form count in UTF-16 units, so the text is cut in them too.
+fn node(text: &str, form: cond::Form) -> FilterNode {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    node_of(&units, form)
+}
+
+fn node_of(units: &[u16], cond::Form { span, not, part }: cond::Form) -> FilterNode {
+    let cut = |span: cond::TextSpan| String::from_utf16_lossy(&units[span.start..span.end]);
+    let part = match part {
+        cond::Part::Level { or, nodes } => FilterPart::Level {
+            join: if or { FilterJoin::Or } else { FilterJoin::And },
+            nodes: nodes.into_iter().map(|node| node_of(units, node)).collect(),
+        },
+        cond::Part::Row { field, op, right } => FilterPart::Row {
+            field: cut(field),
+            op: op.to_owned(),
+            right: right
+                .into_iter()
+                .map(|value| FilterValue {
+                    is: value_kind(value.is),
+                    text: cut(value.span),
+                    plain: value.text,
+                })
+                .collect(),
+        },
+        cond::Part::Code => FilterPart::Code { text: cut(span) },
+    };
+    FilterNode {
+        start: span.start as u64,
+        end: span.end as u64,
+        not,
+        part,
+    }
+}
+
+fn value_kind(kind: cond::OperandKind) -> FilterValueKind {
+    match kind {
+        cond::OperandKind::Text => FilterValueKind::Text,
+        cond::OperandKind::Number => FilterValueKind::Number,
+        cond::OperandKind::Boolean => FilterValueKind::Bool,
+        cond::OperandKind::Null => FilterValueKind::Null,
+        cond::OperandKind::Date => FilterValueKind::Date,
+        cond::OperandKind::Pattern => FilterValueKind::Pattern,
+        cond::OperandKind::Kind => FilterValueKind::Kind,
+        cond::OperandKind::Field => FilterValueKind::Field,
     }
 }
 
@@ -194,6 +256,7 @@ mod tests {
     use std::time::Duration;
 
     use bigjson_core::kind::ContainerKind;
+    use bigjson_core::limits::MESSAGE_MAX_BYTES;
     use bigjson_core::path::{FieldPath, FieldStep};
     use bigjson_core::profile::{Field, Profile, SeenType};
     use serde_json::{Value, json};
@@ -252,6 +315,15 @@ mod tests {
             id: u64,
             text: String,
         ) -> (Arc<Call>, tokio::task::JoinHandle<Result<(), Failure>>) {
+            self.ask_for(id, text, true)
+        }
+
+        fn ask_for(
+            &self,
+            id: u64,
+            text: String,
+            tree: bool,
+        ) -> (Arc<Call>, tokio::task::JoinHandle<Result<(), Failure>>) {
             let call = self.tab.begin(id, Stops::Never).expect("there is room");
             let begun = Arc::clone(&call);
             let request = Analyze {
@@ -259,7 +331,7 @@ mod tests {
                 container: ContainerPath(Vec::new()),
                 text,
                 cursor: 1,
-                tree: false,
+                tree,
                 more: Vec::new(),
             };
             let (files, work) = (self.files.clone(), self.work.clone());
@@ -311,6 +383,36 @@ mod tests {
             for end in ends {
                 let end = timeout(PATIENCE, end).await.expect("it ends");
                 let _ = end.expect("no panic");
+            }
+        });
+    }
+
+    /// The lists under the boxes ask while the filter is looked at.
+    #[test]
+    fn a_list_does_not_replace_the_check() {
+        let runtime = runtime().expect("a runtime");
+        runtime.block_on(async {
+            let place = Place::new();
+            let all = place.work.conditions.available_permits();
+            let all = u32::try_from(all).expect("they are few");
+            let held = place.work.conditions.acquire_many(all).await;
+            let held = held.expect("nobody closes it");
+            let ask = |id, tree| place.ask_for(id, "a".to_owned(), tree).1;
+            let mut ends = vec![ask(1, true), ask(2, false)];
+            // A second one of either kind ends its first, and only that one.
+            for (id, tree, older) in [(3, false, 2), (4, true, 1)] {
+                ends.push(ask(id, tree));
+                let message = place.message().await;
+                assert_eq!(message["code"], "cancelled", "{message}");
+                assert_eq!(message["re"], older, "{message}");
+            }
+            drop(held);
+            let mut answers = [place.message().await, place.message().await];
+            answers.sort_by_key(|answer| answer["re"].as_u64());
+            let trees = answers.map(|answer| (answer["re"].clone(), answer["tree"].is_object()));
+            assert_eq!(trees, [(json!(3), false), (json!(4), true)]);
+            for end in ends {
+                let _ = timeout(PATIENCE, end).await.expect("it ends");
             }
         });
     }
@@ -395,6 +497,55 @@ mod tests {
         let answer = converted(cond::analyze("", 0, ContainerKind::List, Some(&profile)));
         assert!(answer.completions.len() > 10);
         assert!(message_bytes(&answer) < most);
+    }
+
+    /// Nothing is cut out of a tree, so the longest one must fit beside the rest.
+    #[test]
+    fn the_largest_tree_fits_into_a_message() {
+        let most = MIB as usize;
+        let list = |item: &str| {
+            let items = vec![item; (most - 8) / (item.len() + 1)].join(",");
+            format!("a in [{items}]")
+        };
+        let texts = [
+            list("1"),
+            list("\"\""),
+            format!("a == \"{}\"", "\\\"".repeat(most / 2 - 4)),
+            format!("\"{}\" == a", "\\\"".repeat(most / 2 - 4)),
+        ];
+        for text in texts {
+            assert!(text.len() <= most);
+            let worked = std::thread::Builder::new().stack_size(cond::STACK_BYTES);
+            let worked = worked.spawn(move || {
+                let analysis = cond::analyze(&text, 0, ContainerKind::List, None);
+                assert!(analysis.error.is_none(), "{}", &text[..20]);
+                let form = cond::form(&text).expect("it has few nodes");
+                AnalyzeAnswer {
+                    tree: Some(node(&text, form)),
+                    ..converted(analysis)
+                }
+            });
+            let answer = worked.expect("a thread").join().expect("no panic");
+            let bytes = message_bytes(&answer) + COMPLETIONS_MAX_BYTES;
+            assert!(bytes < MESSAGE_MAX_BYTES as usize, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn every_value_is_passed_on() {
+        let kinds = [
+            (cond::OperandKind::Text, "text"),
+            (cond::OperandKind::Number, "number"),
+            (cond::OperandKind::Boolean, "bool"),
+            (cond::OperandKind::Null, "null"),
+            (cond::OperandKind::Date, "date"),
+            (cond::OperandKind::Pattern, "pattern"),
+            (cond::OperandKind::Kind, "kind"),
+            (cond::OperandKind::Field, "field"),
+        ];
+        for (kind, name) in kinds {
+            assert_eq!(json!(value_kind(kind)), name);
+        }
     }
 
     #[test]

@@ -605,9 +605,9 @@ impl Making {
             }
             let renamed = |path: &String| paths.get(path).cloned();
             plan.view = SessionView {
-                chosen: Vec::new(),
-                wanted: None,
                 active: state.view.active.as_ref().and_then(renamed),
+                chosen: state.view.chosen.iter().filter_map(renamed).collect(),
+                wanted: state.view.wanted.clone(),
                 places: (state.view.places.iter())
                     .filter_map(|place| {
                         let file = renamed(&place.file)?;

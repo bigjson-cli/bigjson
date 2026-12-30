@@ -30,12 +30,12 @@ fn open(folder: &Path) -> Store {
 
 fn defaults() -> Prefs {
     Prefs {
-        filter_view: FilterView::Tree,
         theme: None,
         wrap: false,
         colours: true,
         depth: Some(2),
         strip_folded: false,
+        filter_view: FilterView::Tree,
         history: Vec::new(),
         queries: Vec::new(),
     }
@@ -119,17 +119,18 @@ fn a_value_is_there_in_the_next_run() {
         PrefsSet::Colours(false),
         PrefsSet::Depth(None),
         PrefsSet::StripFolded(true),
+        PrefsSet::FilterView(FilterView::Code),
         PrefsSet::HistoryUse("a = 0".to_owned()),
     ] {
         assert_eq!(store.set(change), Ok(()));
     }
     let expected = Prefs {
-        filter_view: FilterView::Tree,
         theme: Some(Theme::Light),
         wrap: true,
         colours: false,
         depth: None,
         strip_folded: true,
+        filter_view: FilterView::Code,
         history: filters(0..1, |_| false),
         queries: Vec::new(),
     };
@@ -196,6 +197,49 @@ fn a_file_that_cannot_be_read_is_not_replaced() {
     assert_eq!(refusal.code, ErrorCode::Internal);
     assert!(store.prefs().wrap);
     assert!(file(folder.path()).is_dir());
+}
+
+/// How the filter popup shows a filter. A settings file of before has no such key.
+#[test]
+fn the_view_of_the_filter_is_a_setting() {
+    let folder = folder();
+    let old = r#"{"wrap": true, "stripFolded": true}"#;
+    fs::write(file(folder.path()), old).expect("a file");
+    // `open` also says that nobody is warned.
+    let store = open(folder.path());
+    assert_eq!(store.prefs().filter_view, FilterView::Tree);
+    for (view, text) in [(FilterView::Code, "code"), (FilterView::Tree, "tree")] {
+        assert_eq!(store.set(PrefsSet::FilterView(view)), Ok(()));
+        assert_eq!(content(folder.path())["filterView"], text);
+        let expected = Prefs {
+            wrap: true,
+            strip_folded: true,
+            filter_view: view,
+            ..defaults()
+        };
+        assert_eq!(open(folder.path()).prefs(), expected);
+    }
+    // One of a later version counts as the first one, and the others stay.
+    let later = r#"{"wrap": true, "filterView": "table"}"#;
+    fs::write(file(folder.path()), later).expect("a file");
+    let expected = Prefs {
+        wrap: true,
+        ..defaults()
+    };
+    assert_eq!(open(folder.path()).prefs(), expected);
+
+    // Over the socket, as the page asks.
+    let server = Place::new().start(&[]);
+    let mut tab = server.tab();
+    let prefs = tab.ask("prefs.get", json!({}));
+    assert_eq!(prefs["filterView"], "tree");
+    tab.ask("prefs.set", json!({ "key": "filterView", "value": "code" }));
+    let wrong = json!({ "key": "filterView", "value": "table" });
+    assert_eq!(tab.refused("prefs.set", wrong), "bad_request");
+    drop(tab);
+    let server = server.stop().start(&[]);
+    let prefs = server.tab().ask("prefs.get", json!({}));
+    assert_eq!(prefs["filterView"], "code");
 }
 
 #[test]
