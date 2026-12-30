@@ -515,6 +515,9 @@ kbd {
   }
 }
 /* data */
+.viewport {
+  touch-action: pan-x pinch-zoom;
+}
 .viewport .flow.waiting {
   opacity: 0.35;
   pointer-events: none;
@@ -810,6 +813,13 @@ mark {
 .thumb:is(:hover, [data-hover]),
 .dragging .thumb {
   background: var(--scroll-thumb-hover);
+}
+@media (pointer: coarse) {
+  .thumb::before {
+    position: absolute;
+    inset: 0 -2px 0 -13px;
+    content: "";
+  }
 }
 .thumb-tip {
   position: absolute;
