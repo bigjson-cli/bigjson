@@ -1,10 +1,4 @@
 copies.stdin_name
-dropping.connection_lost
-dropping.copy_note
-dropping.copy_stopped
-dropping.not_found
-dropping.refused
-dropping.several_fit
 export_dialog.no_space_download
 export_dialog.not_written
 export_dialog.queries_empty
