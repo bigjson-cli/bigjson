@@ -156,6 +156,8 @@ pub enum Step {
     },
     /// Takes back the last step.
     Undo,
+    /// The same, unless the last step is not the one that made the change with this number.
+    UndoOf(u64),
     /// Does it again.
     Redo,
     /// Drops the change with this number, and what was made of a record that it inserted.
@@ -287,6 +289,7 @@ impl Changes {
                 label,
             } => steps.add_bulk(&at, set, action, label, cancel),
             Step::Undo => steps.undo(cancel),
+            Step::UndoOf(seq) => steps.undo_of(seq, cancel),
             Step::Redo => steps.redo(cancel),
             Step::Revert(seq) => steps.revert(seq, cancel),
             Step::Discard => Ok(steps.discard()),
