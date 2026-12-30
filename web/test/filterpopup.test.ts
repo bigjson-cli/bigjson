@@ -8,7 +8,7 @@ import { $, h, keyLabel } from '../src/dom.ts';
 import type { FilterDraft } from '../src/filterdraft.ts';
 import { type FilterPopup, mountFilterPopup, type PopupHost, type PopupPart } from '../src/filterpopup.ts';
 import type { Level, Row } from '../src/filtertext.ts';
-import { openPopover } from '../src/layers.ts';
+import { openPopover, resetLayers } from '../src/layers.ts';
 import type { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -46,6 +46,8 @@ interface Opened {
   lists: Made[];
   draft(): FilterDraft;
 }
+
+const toasts = () => [...document.querySelectorAll('.toast')].map((one) => one.textContent);
 
 const LEFT = 'box-of-the-tree';
 
@@ -544,6 +546,49 @@ it('a refusal of the server stays', async () => {
     op === 'view.open' ? { ev: 'error', re: id, code: 'busy', message: 'Too busy' } : undefined;
   key('Enter', { ctrlKey: true });
   await says('Too busy');
+  // The foot says it, and nobody else.
+  await settle();
+  expect(toasts()).toEqual([]);
+});
+
+it('a reason that the popup does not show any more is told elsewhere', async () => {
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  backend.reply = ({ op, id }) =>
+    op === 'view.open' ? { ev: 'error', re: id, code: 'busy', message: 'Too busy' } : undefined;
+  const set = vi.spyOn(session, 'setFilter');
+  key('Enter', { ctrlKey: true });
+  await until(() => set.mock.calls.length === 1, 'the filter on its way');
+  popup.close();
+  await until(() => toasts().length === 1, 'the toast');
+  expect(toasts()).toEqual(['Too busy']);
+  // Without a popup it is as always.
+  resetLayers();
+  await session.setFilter('n > 6');
+  expect(toasts()).toEqual(['Too busy']);
+});
+
+it('without a connection the tree says that it was lost, as Code does', async () => {
+  const { backend, session, popup, draft } = await page();
+  popup.open();
+  await draft().setTree(level(row('level', '==', '"x"')));
+  backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
+  void draft().setTree(level(row('level', '==', '"y"')));
+  const set = vi.spyOn(session, 'setFilter');
+  Object.assign(session.client, { state: 'reconnecting' });
+  key('Enter', { ctrlKey: true });
+  await says(filterBar.notAppliedLost);
+  expect(inPopup('.error')).not.toBeNull();
+  // It is read when the connection is back, and may be applied.
+  expect(set).not.toHaveBeenCalled();
+  Object.assign(session.client, { state: 'open' });
+  backend.reply = () => undefined;
+  backend.lose();
+  await says(filterPopup.notAppliedYet);
+  expect(apply().disabled).toBe(false);
 });
 
 it('who writes on is not disturbed by an answer', async () => {
@@ -614,6 +659,12 @@ it('the focus goes back to where it was', async () => {
   popup.open();
   key('Escape');
   expect(document.activeElement?.id).toBe('filter-button');
+  // Also when the focus was on nothing at the end.
+  (document.activeElement as HTMLElement).blur();
+  popup.open();
+  (document.activeElement as HTMLElement).blur();
+  key('Escape');
+  expect([popup.isOpen, document.activeElement?.id]).toEqual([false, 'filter-button']);
 });
 
 it('the bar hears that it opens and closes', async () => {
