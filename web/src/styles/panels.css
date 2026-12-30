@@ -128,7 +128,7 @@
   height: 24px;
 }
 .row-actions [aria-disabled="true"] {
-  color: var(--text-faint);
+  opacity: 0.45;
 }
 /* The conditions for a value: a long one is cut, and its tooltip has it whole. */
 .conditions {

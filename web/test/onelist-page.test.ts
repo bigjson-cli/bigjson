@@ -81,7 +81,7 @@ it('the button of a row is off, and a press says why', async () => {
   // One file again: all is as before.
   await show(1);
   await select(1);
-  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual(['false', 'Edit']);
+  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual([null, 'Edit']);
 });
 
 it('the menu of a row has its entries, off, with one reason', async () => {
