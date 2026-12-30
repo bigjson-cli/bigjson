@@ -510,7 +510,7 @@ impl Content {
                 let dropped = entries(&self.state) - entries(&content.state);
                 if dropped > 0 {
                     tracing::warn!(
-                        "The session {} is full. Dropped its {dropped} oldest filters, \
+                        "The session {} is full. Left out {dropped} of its oldest filters, \
                          queries and places",
                         self.state.name
                     );

@@ -11,7 +11,6 @@ import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
 import { buildingText, indexEntry } from '../src/indexpanel.ts';
 import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
-import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as indexPanelTexts from '../src/texts/index_panel.ts';
 import * as layout from '../src/texts/layout.ts';
@@ -790,8 +789,7 @@ describe.each([
     expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     // What stands between the count and the size.
-    const [between] = texts.recordsAndSize(data(''), 0).split('0 B');
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(between);
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' records · ');
   });
 
   it('the field card offers the index', async () => {

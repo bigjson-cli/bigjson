@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// reason: it is a folder
 pub static A_FOLDER: Text = Text::fixed("it is a folder");
 
-/// error: There is no record or value at {place}
-pub fn bad_id(place: impl Display) -> Text { Text::made(format!("There is no record or value at {place}")) }
+/// error: This record is no longer there
+pub static BAD_ID: Text = Text::fixed("This record is no longer there");
 
 /// error: The file cannot be read: {reason:system}
 pub fn cannot_be_read(reason: impl Display) -> Text { Text::made(format!("The file cannot be read: {reason}")) }

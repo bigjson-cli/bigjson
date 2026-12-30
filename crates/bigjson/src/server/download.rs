@@ -92,7 +92,7 @@ struct OwnFile(PathBuf);
 impl Drop for OwnFile {
     fn drop(&mut self) {
         if let Err(error) = fs::remove_file(&self.0) {
-            tracing::warn!("A download could not be deleted: {error}");
+            tracing::warn!("A download cannot be deleted: {error}");
         }
     }
 }

@@ -783,7 +783,7 @@ function openExport(session: Session, place: Place): void {
       return;
     }
     question = openDialog({
-      title: texts.replaceTitle,
+      title: texts.replaceTitle(name),
       body: h('p', {}, texts.exists(name)),
       actions: [
         { label: common.cancel },

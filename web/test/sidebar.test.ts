@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
+import { formatBytes } from '../src/format.ts';
 import type {
   Change,
   Field,
@@ -13,7 +14,6 @@ import type {
   Suggestion,
   SuggestionGroup,
 } from '../src/protocol/index.ts';
-import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
@@ -69,8 +69,14 @@ it('a file row while indexing', async () => {
   progress(size * 0.42, 420_000, false);
   expect(info()).toBe(`JSONL · ${statusBar.indexingPercent(42)}`);
   expect(bar()).toBe('42%');
-  progress(size, 1_000_000, true);
-  expect(info()).toBe(`JSONL · ${sidebarTexts.recordsAndSize(data('1,000,000'), size)}`);
+  for (const [records, said] of [
+    [1, '1 record'],
+    [1_000_000, '1,000,000 records'],
+    [1_240_000_000, '1.2 billion records'],
+  ] as const) {
+    progress(size, records, true);
+    expect(info()).toBe(`JSONL · ${said} · ${formatBytes(size)}`);
+  }
   expect(bar()).toBe('0px');
 });
 

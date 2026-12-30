@@ -7,8 +7,8 @@ import { made, type Text } from '../text.ts';
 /** reason: it is a folder */
 export const aFolder: Text = /* @__PURE__ */ made(`it is a folder`);
 
-/** error: There is no record or value at {place} */
-export const badId = (place: string): Text => made(`There is no record or value at ${place}`);
+/** error: This record is no longer there */
+export const badId: Text = /* @__PURE__ */ made(`This record is no longer there`);
 
 /** error: The file cannot be read: {reason:system} */
 export const cannotBeRead = (reason: string): Text => made(`The file cannot be read: ${reason}`);

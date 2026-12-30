@@ -304,7 +304,7 @@ fn every_refusal_has_its_code() {
     let large = format!("\"{}\"", "x".repeat(CHANGE_TEXT_MAX_BYTES as usize - 2));
     let too_large = format!("{large} ");
     let not_json = editing::not_json(&bigjson_text::json::INCOMPLETE);
-    let bad_id = |place: &str| files::bad_id(place).as_str().to_owned();
+    let bad_id = || files::BAD_ID.as_str().to_owned();
     let cases = [
         (
             set("0", json!(["n"]), "["),
@@ -327,11 +327,11 @@ fn every_refusal_has_its_code() {
             text_of(&editing::IS_BROKEN).to_owned(),
         ),
         // A single change adds no key, unlike a bulk change.
-        (set("0", json!(["x"]), "2"), "bad_id", bad_id("x")),
-        (delete("3"), "bad_id", bad_id("3")),
-        (delete("0+7"), "bad_id", bad_id("0+7")),
-        (delete("x"), "bad_id", bad_id("x")),
-        (insert(Some("-1"), "1"), "bad_id", bad_id("-1")),
+        (set("0", json!(["x"]), "2"), "bad_id", bad_id()),
+        (delete("3"), "bad_id", bad_id()),
+        (delete("0+7"), "bad_id", bad_id()),
+        (delete("x"), "bad_id", bad_id()),
+        (insert(Some("-1"), "1"), "bad_id", bad_id()),
         (
             json!({ "kind": "delete", "container": ["0", "n"], "id": "5" }),
             "container_gone",

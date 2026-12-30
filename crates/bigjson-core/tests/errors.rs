@@ -37,7 +37,7 @@ fn every_error_has_its_code_and_its_sentence() {
                 place: "8421376".to_owned(),
             },
             "bad_id",
-            "There is no record or value at 8421376",
+            "This record is no longer there",
         ),
         (
             Error::ContainerGone,
@@ -129,7 +129,7 @@ fn every_error_has_its_code_and_its_sentence() {
         (
             Error::Fault,
             "internal",
-            "Something went wrong while filtering",
+            "Something went wrong inside bigjson. Try again.",
         ),
     ];
     for (error, code, sentence) in cases {

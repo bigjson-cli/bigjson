@@ -7,7 +7,7 @@ import { $, icon } from './dom.ts';
 import { type Dialog, h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
 import type { FileTab, Place } from './files.ts';
 import { applyFilter, insertPath } from './filterbar.ts';
-import { formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
+import { formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingText, indexEntry } from './indexpanel.ts';
 import { arrowKeys } from './layers.ts';
 import { pickFile } from './openfiles.ts';
@@ -46,8 +46,8 @@ const BADGES: Record<ValueType, Text> = {
 };
 
 /** Billions are written short: the full number does not fit the sidebar. */
-const shortCount = (count: number): Text =>
-  count >= 1e9 ? texts.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
+const recordsAndSize = (count: number, size: number): Text =>
+  count >= 1e9 ? texts.billionsAndSize(+(count / 1e9).toFixed(1), size) : texts.recordsAndSize(count, size);
 
 export type SidebarActions = { openIndexes(): void };
 
@@ -417,10 +417,8 @@ function mountFiles(session: Session, to: SidebarActions): void {
         indexed < 1 ? Math.floor(indexed * 100) : Number(/(\d+)%$/.exec(building ?? '')?.[1] ?? 0);
       row.bar.style.width = share > 0 ? `${share}%` : '0';
       const state =
-        indexed < 1
-          ? statusBar.indexingPercent(share)
-          : (building ?? texts.recordsAndSize(shortCount(found), info.size));
-      say(row.info, data(`${info.kind.toUpperCase()} · ${state}`)); // not a text: the name of a kind of file, and the state of the file
+        indexed < 1 ? statusBar.indexingPercent(share) : (building ?? recordsAndSize(found, info.size));
+      say(row.info, texts.kindAndState(info.kind.toUpperCase(), state));
     }
   }
 

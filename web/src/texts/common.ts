@@ -39,5 +39,8 @@ export const requestStopped: Text = /* @__PURE__ */ made(`The request was stoppe
 /** action: Save */
 export const save: Text = /* @__PURE__ */ made(`Save`);
 
+/** action: Stop */
+export const stop: Text = /* @__PURE__ */ made(`Stop`);
+
 /** action: Try again */
 export const tryAgain: Text = /* @__PURE__ */ made(`Try again`);

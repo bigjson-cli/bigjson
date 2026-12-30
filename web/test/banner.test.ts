@@ -8,14 +8,18 @@ import { $ } from '../src/dom.ts';
 import type { Editing } from '../src/editing.ts';
 import type { FileTab } from '../src/files.ts';
 import type { View } from '../src/protocol/index.ts';
+import * as banners from '../src/texts/banners.ts';
 import * as pending from '../src/texts/pending.ts';
 import type { Windows } from '../src/windows.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 
-const [events] = SAMPLE_FILES as [SampleFile];
+const [events, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 
 afterEach(closePages);
+
+/** The name of the file, which cannot turn the direction of the sentence. */
+const NAME = '\u2068events-2026-12.jsonl\u2069';
 
 const banner = (of: 'disk' | 'connection' | 'since') =>
   document.querySelector(`.banner.${of}:not([hidden])`) as HTMLElement | null;
@@ -27,7 +31,7 @@ it('the banner of a changed file', async () => {
   expect(banner('disk')).toBeNull();
   changed('changed');
   expect(banner('disk')?.textContent).toBe(
-    'This file changed on the disk. Reload it to see the new content.Reload',
+    `${NAME} changed on the disk. Reload it to see the new content.Reload`,
   );
   button('Reload', banner('disk') as HTMLElement).click();
   // Without changes nobody is asked.
@@ -36,7 +40,7 @@ it('the banner of a changed file', async () => {
   expect([others.length, sent?.file, sent && 'drop' in sent]).toEqual([0, 1, false]);
   changed('gone');
   expect(banner('disk')?.textContent).toBe(
-    'This file was deleted. bigjson still shows what it had open.Save as…',
+    `${NAME} was deleted. bigjson still shows what it had open.Save as…`,
   );
   changed('grown', { added: 5 });
   expect(banner('disk')).toBeNull();
@@ -78,12 +82,12 @@ it('a changed file with changes', async () => {
   // Without them it is the banner of before, and with `--read-only` too.
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
   expect(banner('disk')?.textContent).toBe(
-    'This file changed on the disk. Reload it to see the new content.Reload',
+    `${NAME} changed on the disk. Reload it to see the new content.Reload`,
   );
   Object.assign(session.client.hello as object, { readOnly: true });
   pushed(backend, 1, 60);
   expect(banner('disk')?.textContent).toBe(
-    'This file changed on the disk. Reload it to see the new content.Reload',
+    `${NAME} changed on the disk. Reload it to see the new content.Reload`,
   );
 });
 
@@ -91,11 +95,20 @@ it('the banner of a changed file follows its changes', async () => {
   const { backend } = await openPage({ samples: [events] });
   backend.push({ ev: 'file.changed', file: 1, what: 'changed', canSaveAs: false });
   const said = () => banner('disk')?.querySelector('span')?.textContent;
-  expect(said()).toBe('This file changed on the disk. Reload it to see the new content.');
+  expect(said()).toBe(`${NAME} changed on the disk. Reload it to see the new content.`);
   pushed(backend, 1);
   expect(said()).toBe(pending.cannotBeApplied);
   pushed(backend, 0, 6);
-  expect(said()).toBe('This file changed on the disk. Reload it to see the new content.');
+  expect(said()).toBe(`${NAME} changed on the disk. Reload it to see the new content.`);
+});
+
+it('the banner names the file on the screen', async () => {
+  const { backend, session } = await openPage({ samples: [events, users] });
+  for (const file of [1, 2]) backend.push({ ev: 'file.changed', file, what: 'gone', canSaveAs: false });
+  const said = () => banner('disk')?.textContent;
+  expect(said()).toBe(banners.deleted(events.name));
+  session.activate(session.files[1] as FileTab);
+  await until(() => said() === banners.deleted(users.name), 'the other name');
 });
 
 it('the focus goes to the records when the banner goes', async () => {
@@ -223,7 +236,6 @@ it('what is written too late is said of the old file, also when that is not open
 });
 
 // UI reference 15, "Restoring". What the server says of it is in `saved.changed`.
-const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 const pathOf = ({ dir, name }: SampleFile) => dir + name;
 const SINCE = 'This file changed since the session was used. The place can differ.';
 const used = (more: Partial<DemoSession> = {}): DemoSession => ({
@@ -314,7 +326,6 @@ it('a file that grew by no record is not told', async () => {
 
 /** The server tells of a file that grows all the time up to five times a second. */
 it('a file that goes on growing is told in sums', async () => {
-  const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
   const { backend, session } = await openPage({ samples: [events, users] });
   const told: string[] = [];
   session.on('notice', () => told.push(session.notice ?? ''));
@@ -458,7 +469,6 @@ it('an empty list offers a first record', async () => {
 // Spec, section 6: a notice says how many records were added, whichever tab or
 // file is on screen.
 it('a file that is not on screen grew', async () => {
-  const [, , users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
   const { backend, session } = await openPage({ samples: [events, users] });
   backend.push({ ev: 'file.changed', file: 2, what: 'grown', added: 5, canSaveAs: true });
   expect(session.notice).toBe('users.jsonl: 5 records were added');

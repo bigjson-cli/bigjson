@@ -14,5 +14,3 @@
 1 README.md: `stored`: say save (store)
 1 README.md: `takes it out`: say remove (take-out)
 2 README.md: `tree`: say stages (chain)
-1 content.rs: `Dropped its`: say discard (drop-changes)
-1 download.rs: `could not`: say cannot (could-not)

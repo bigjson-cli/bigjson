@@ -237,6 +237,7 @@ it('an existing file asks', async () => {
     await click(exportTexts.doExport);
     const question = dialogs()[1] as HTMLElement;
     expect(question.querySelector('.dialog-body')?.textContent).toBe(exportTexts.exists('matches.jsonl'));
+    expect(question.querySelector('h2')?.textContent).toBe('Replace \u2068matches.jsonl\u2069?');
     expect(names(question)).toEqual([common.cancel, pending.replace]);
     return question;
   };

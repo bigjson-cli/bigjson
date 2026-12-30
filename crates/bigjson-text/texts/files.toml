@@ -23,7 +23,7 @@ text = "This file is {found}. bigjson reads UTF-8 only."
 [bad_id]
 kind = "error"
 code = "bad_id"
-text = "There is no record or value at {place}"
+text = "This record is no longer there"
 
 [list_gone]
 kind = "error"

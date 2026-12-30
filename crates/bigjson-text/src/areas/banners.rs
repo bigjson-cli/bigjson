@@ -8,8 +8,8 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// warning: This file changed on the disk. Reload it to see the new content.
-pub static CHANGED: Text = Text::fixed("This file changed on the disk. Reload it to see the new content.");
+/// warning: {name:apart} changed on the disk. Reload it to see the new content.
+pub fn changed(name: impl Display) -> Text { let name = format!("\u{2068}{name}\u{2069}"); Text::made(format!("{name} changed on the disk. Reload it to see the new content.")) }
 
 /// action: Close
 pub static CLOSE: Text = Text::fixed("Close");
@@ -17,8 +17,8 @@ pub static CLOSE: Text = Text::fixed("Close");
 /// status: Connecting again…
 pub static CONNECTING: Text = Text::fixed("Connecting again…");
 
-/// warning: This file was deleted. bigjson still shows what it had open.
-pub static DELETED: Text = Text::fixed("This file was deleted. bigjson still shows what it had open.");
+/// warning: {name:apart} was deleted. bigjson still shows what it had open.
+pub fn deleted(name: impl Display) -> Text { let name = format!("\u{2068}{name}\u{2069}"); Text::made(format!("{name} was deleted. bigjson still shows what it had open.")) }
 
 /// empty: This file has no records
 pub static FILE_EMPTY: Text = Text::fixed("This file has no records");
