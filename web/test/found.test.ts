@@ -1,16 +1,26 @@
 // @vitest-environment happy-dom
 // What the search finds in a record, and what a closed row says of it at its right.
 import { readFile } from 'node:fs/promises';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
 import { SAMPLE_FILES, type SampleList } from '../src/demo/data.ts';
+import { DemoServer } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
 import type { AppliedFilter } from '../src/files.ts';
 import { FoldState } from '../src/folds.ts';
 import { around, type Found, foundIn } from '../src/found.ts';
+import { buildLayout } from '../src/layout.ts';
 import { buildLines, type Line } from '../src/lines.ts';
 import { Marks, Search } from '../src/marks.ts';
+import { mountPanels } from '../src/panels.ts';
 import type { Highlight, ViewRecord } from '../src/protocol/index.ts';
 import { renderLine, showFound } from '../src/render.ts';
-import { until } from './backend.ts';
+import { Session } from '../src/session.ts';
+import * as common from '../src/texts/common.ts';
+import * as records from '../src/texts/records.ts';
+import { TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { button } from './panels-page.ts';
 import { drawn, fileOf, giveSizes, type Shown, showView } from './view.ts';
 
 /** The parts of a text in which a search is found, as they are written. */
@@ -81,6 +91,12 @@ describe('the search', () => {
     ] as const) {
       expect(partsOf(text, search)).toEqual([]);
     }
+  });
+
+  it('a search that nobody types is not looked for', () => {
+    const most = 'a'.repeat(64 * 1024);
+    expect(partsOf(most, most)).toEqual([most]);
+    expect(partsOf(`${most}a`, `${most}a`)).toEqual([]);
   });
 
   it('a letter is each of its cases, as in an expression', () => {
@@ -243,27 +259,28 @@ describe('the first place', () => {
 const open: Shown[] = [];
 /** The letters have this width, and the marks nothing else: `Range` in happy-dom has no size. */
 const LETTER = 8;
-const GUTTER = 60;
+let gutter = 60;
 let screenWidth = 800;
 
 beforeEach(() => {
   giveSizes();
   screenWidth = 800;
+  gutter = 60;
   const box = (left: number, right: number) => ({ left, right, width: right - left, height: 22, top: 0 });
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => screenWidth);
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => GUTTER);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => gutter);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     // What stands at the right takes 45 percent, and the code what is left.
     const note = this.parentElement?.querySelector(':scope > .found-at');
     const shown = note && this.classList.contains('code') ? 0.55 * screenWidth : screenWidth;
-    return box(GUTTER, shown) as DOMRect;
+    return box(gutter, shown) as DOMRect;
   });
   vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
     const code = this.startContainer.parentElement?.closest('.code') as Element;
     const before = document.createRange();
     before.setStart(code, 0);
     before.setEnd(this.startContainer, this.startOffset);
-    const left = GUTTER + LETTER * before.toString().length;
+    const left = gutter + LETTER * before.toString().length;
     return box(left, left + LETTER * this.toString().length) as DOMRect;
   });
 });
@@ -277,12 +294,12 @@ const icontains = (text: string): Highlight => ({ kind: 'text', text, ignoreCase
 
 /** The records that a search lists. With `filter` all of them, as if the server had given these highlights. */
 async function searched(
-  records: string[],
+  texts: string[],
   search: string,
   more: { filter?: Highlight[]; valid?: boolean; wrap?: boolean; expanded?: boolean } = {},
 ) {
   const { filter, valid = true, wrap = false, expanded = false } = more;
-  const shown = await showView({ samples: [fileOf(records, valid)] });
+  const shown = await showView({ samples: [fileOf(texts, valid)] });
   open.push(shown);
   await drawn(shown);
   const { session, view } = shown;
@@ -383,6 +400,34 @@ describe('in the rows', () => {
     expect(right()).not.toBeNull();
   });
 
+  it('a long place is seen when its start is', async () => {
+    // It begins 76 pixels before the fade, and goes on far behind it.
+    const long = 'n'.repeat(40);
+    const { right } = await searched([`{"a":"${'x'.repeat(70)}${long}"}`], long);
+    expect(right()).toBeNull();
+  });
+
+  it('a broken row has no fade', async () => {
+    const at = (letters: number) => `{"a":"${'x'.repeat(letters)}needle`;
+    const { right } = await searched([at(78), at(80)], 'needle', { valid: false });
+    expect([right(0), right(1)?.textContent]).toEqual([null, '…xxxxxxxxneedle']);
+    expect((await searched([`${at(78)}"}`], 'needle')).right()).not.toBeNull();
+  });
+
+  it('wider numbers in the gutter push the code away', async () => {
+    const { right, rows } = await searched([`{"a":"${'x'.repeat(70)}needle"}`], 'needle');
+    expect(right()).toBeNull();
+    gutter = 120;
+    showFound(rows()[0]?.parentElement as HTMLElement);
+    expect(right()).not.toBeNull();
+  });
+
+  it('a short value asks for no more room than it has', async () => {
+    const { right } = await searched([`{"n":"${wide}","a":"ab"}`], 'ab');
+    const part = right()?.querySelector<HTMLElement>('.part');
+    expect(part?.style.getPropertyValue('--letters')).toBe('2');
+  });
+
   it('a broken record that is open, and a view that is hidden', () => {
     const text = `{"a":"${wide}needle`;
     const record = { id: '1', at: 0, number: 1, bytes: 9_000, valid: false, text, cut: true } as ViewRecord;
@@ -418,6 +463,13 @@ describe('in the rows', () => {
     expect(right()?.textContent).toBe('a.user_id');
     expect(right()?.querySelector('mark')?.textContent).toBe('user');
     expect(right()?.getAttribute('aria-label')).toBe('Found at a.user_id');
+  });
+
+  it('of a search that stands twice in the path the end is marked', async () => {
+    const { right } = await searched([`{"n":"${wide}","user":{"x":1},"user_user":1}`], 'user_user');
+    expect(right()?.querySelector('mark')?.textContent).toBe('user_user');
+    const twice = await searched([`{"n":"${wide}","user_user":1}`], 'user');
+    expect(twice.right()?.querySelector('mark')?.previousSibling?.textContent).toBe('user_');
   });
 
   it('a broken record shows it beside its reason', async () => {
@@ -514,6 +566,31 @@ describe('in the rows', () => {
     const { right } = await searched([`{"a":"${wide}needle"}`], 'needle');
     expect(right()?.classList.contains('why')).toBe(true);
     expect(right()?.querySelector('[data-path], [data-act]')).toBeNull();
+  });
+
+  it('the menu copies the record and not the place', async () => {
+    buildLayout(document.body);
+    const text = `{"a":"${wide}needle"}`;
+    const client = testClient(new TestBackend(new DemoServer({ samples: [fileOf([text])] })));
+    onTestFinished(() => {
+      client.close();
+      document.body.replaceChildren();
+    });
+    const session = new Session(client);
+    session.attach(mountDataView($('viewport'), session));
+    mountPanels(session);
+    await session.start();
+    await session.setSearch('needle', { isNow: true });
+    await until(() => document.querySelector('.found-at') !== null, 'the place');
+    const copied: (string | Promise<string>)[] = [];
+    vi.spyOn(session, 'copyText').mockImplementation(async (what) => void copied.push(what));
+    document.querySelector<HTMLElement>('.found-at mark')?.click();
+    await settle();
+    button(common.more, document.querySelector('.row-actions') as HTMLElement).click();
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    items.find((item) => item.querySelector('.text')?.textContent === records.copyRecord)?.click();
+    // The demo server fills its records up with blanks.
+    expect((await Promise.all(copied)).map((one) => one.trimEnd())).toEqual([text]);
   });
 
   it('what was found is text', async () => {
