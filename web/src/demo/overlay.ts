@@ -792,6 +792,15 @@ export abstract class DemoRows {
     }
   }
 
+  /** Whether a member has this name now. */
+  hasMember(name: string): boolean {
+    for (let index = 0; index < this.container.count; index++) {
+      const { state, record } = this.at(index);
+      if (state !== 'deleted' && record.key === name) return true;
+    }
+    return false;
+  }
+
   row(key: Key): DemoRow | null {
     return typeof key === 'string' ? this.newRow(key) : this.at(key);
   }
@@ -1217,6 +1226,13 @@ class InnerRows extends DemoRows {
     if (changed.length === 0 && !now.splices.some(isNamed)) return plain;
     const edited = { ...recordOf({ text, at: record.at, key }), id: record.id };
     return { ...plain, record: edited, state: 'edited', changed };
+  }
+
+  /** A bulk change can have brought one, too, which is no record here. */
+  override hasMember(name: string): boolean {
+    if (!this.#now?.isTouched) return super.hasMember(name);
+    const range = rangeNow(this.#now.splices, this.#place.from, this.#place.to);
+    return range !== null && valueAt(this.#now.text.slice(range.from, range.to), [name]) !== null;
   }
 
   newsAfter(index: number): readonly RecordId[] {

@@ -370,6 +370,35 @@ describe('each request of changes', () => {
     expect(await tab.ask('record.get', { file: 1, container: [], record })).toMatchObject({ text: expected });
   });
 
+  it('a name that a bulk change has brought is taken', async () => {
+    const { tab } = start([lines(['{"n":1,"o":2}'])]);
+    const container = [await idIn(tab, [], 0)];
+    const id = await idIn(tab, container, 1);
+    const view = await openAndCount(tab, [], 'n == 1');
+    await bulk(tab, view, { op: 'set', path: 'a', text: '3' });
+    for (const [at, path] of [
+      [{ container, id }, []],
+      [{ container: [], id: container[0] as string }, ['o']],
+    ] as const) {
+      await expect(add(tab, { kind: 'rename', ...at, path: [...path], to: 'a' })).rejects.toEqual(
+        refusal('exists', expect.any(String)),
+      );
+    }
+  });
+
+  it('a count hears of what has changed in a list while it was gone', async () => {
+    const { tab, other } = start([documentOf({ rows: LINES })]);
+    const rows = await idIn(tab, [], 0);
+    const view = await openAndCount(other, [rows], 'n >= 0');
+    const [first = ''] = (await read(tab, [rows])).map(({ id }) => id);
+    await add(tab, { kind: 'delete', container: [rows], id: first });
+    await add(tab, { kind: 'delete', container: [], id: rows });
+    const steps = ['change.discard', 'change.undo', 'change.undo'] as const;
+    for (const op of steps) await tab.ask(op, { file: 1 });
+    await settle();
+    await expectAsNew(other, view, [rows], 'n >= 0');
+  });
+
   it('a name that comes back is a change all the same', async () => {
     const { tab } = start([
       { ...lines(), name: 'a.json', kind: 'json', content: [{ key: 'k', value: '{"a":1,"b":2}' }] },

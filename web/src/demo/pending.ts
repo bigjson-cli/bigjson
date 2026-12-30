@@ -614,7 +614,7 @@ export class DemoPending {
         // The id says which one it is. A number of another one does not belong to it.
         if (nth !== undefined && nth !== nthOf(rows, key as number, record.key)) throw badPath([record.key]);
         if (record.key === to) return null;
-        if (hasMember(rows, to)) throw new Refusal('exists', editing.nameTaken);
+        if (rows.hasMember(to)) throw new Refusal('exists', editing.nameTaken);
         const entry = { seq, kind: 'rename', path, before: cut(record.key), after: cut(to) };
         return { entry, effect: effectOn(place, key, { do: 'key', to }, seq), bytes: utf8Length(to) };
       }
@@ -969,14 +969,6 @@ function fieldAt(text: string, steps: readonly Step[]): string | null {
 }
 
 // ------------------------------------------------------------------------ texts
-
-function hasMember(rows: DemoRows, name: string): boolean {
-  for (let index = 0; index < rows.container.count; index++) {
-    const { state, record } = rows.at(index);
-    if (state !== 'deleted' && record.key === name) return true;
-  }
-  return false;
-}
 
 /** Which of the records with a name one is, from 1. */
 function nthOf(rows: DemoRows, at: number, name: string): number {

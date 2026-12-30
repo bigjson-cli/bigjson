@@ -189,6 +189,8 @@ export class Count {
   readonly #news = new Map<Key, { result: number; part: number }>();
   /** What a large change has touched and is still to be tested again. */
   #again: Iterator<number, void>[] = [];
+  /** What has changed while the list was gone. */
+  readonly #missed: KeySet[] = [];
   /** So many records have each result. */
   readonly #sums = new Array<number>(LARGE_MATCH + 1).fill(0);
   readonly #ticks = new Array<number>(DENSITY_PARTS).fill(0);
@@ -257,7 +259,11 @@ export class Count {
    */
   follow(touched: KeySet): () => void {
     const rows = this.#rows();
-    if (rows.isGone) return () => this.#report();
+    if (rows.isGone) {
+      this.#missed.push(touched);
+      return () => this.#report();
+    }
+    for (const one of this.#missed.splice(0)) this.follow(one);
     for (const id of touched.news) {
       const row = rows.newRow(id);
       if (row) this.#testNew(row);
