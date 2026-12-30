@@ -10,6 +10,7 @@ import { type FilterPopup, mountFilterPopup, type PopupHost, type PopupPart } fr
 import type { Level, Row } from '../src/filtertext.ts';
 import { openPopover, resetLayers } from '../src/layers.ts';
 import type { Session } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
@@ -24,7 +25,10 @@ vi.mock('../src/searchbar.ts', async () => {
   return { mountSearchBar: () => $('search-bar').append(h('i', { id: 'count-progress' })) };
 });
 
-afterEach(closePages);
+afterEach(() => {
+  closePages();
+  vi.restoreAllMocks();
+});
 
 const few = (name = 'few.jsonl') => ({
   ...fileOf(Array.from({ length: 100 }, (_, n) => JSON.stringify({ level: n % 2 ? 'error' : 'info', n }))),
@@ -48,6 +52,16 @@ interface Opened {
 }
 
 const toasts = () => [...document.querySelectorAll('.toast')].map((one) => one.textContent);
+
+/** Takes away the toasts, those that wait among them, and leaves the popup open. */
+async function goneToasts(): Promise<string[]> {
+  const said: string[] = [];
+  for (let one = toasts()[0]; one != null; one = toasts()[0]) {
+    said.push(one);
+    await until(() => toasts()[0] !== one, 'the next toast');
+  }
+  return said;
+}
 
 const LEFT = 'box-of-the-tree';
 
@@ -569,6 +583,60 @@ it('a reason that the popup does not show any more is told elsewhere', async () 
   resetLayers();
   await session.setFilter('n > 6');
   expect(toasts()).toEqual(['Too busy']);
+});
+
+it('no other notice is lost while a filter is being applied', async () => {
+  // A toast stands for 3.5 seconds.
+  const later = globalThis.setTimeout;
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, time?: number) =>
+    later(run, time === 3_500 ? 30 : time)) as typeof setTimeout);
+  const opened = await page();
+  const { backend, session, popup } = opened;
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  /** Applies the draft, tells of other things meanwhile, and then lets the answer come. */
+  const during = async (...told: string[]) => {
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    key('Enter', { ctrlKey: true });
+    await until(() => session.place?.applying != null, 'the filter on its way');
+    for (const text of told) session.tell(data(text));
+    expect(toasts()).toEqual([]);
+  };
+  // Refused: the foot has the reason of the filter, and the others are told one after the other.
+  await during('One', 'Two');
+  backend.lose();
+  await says(filterBar.notAppliedLost);
+  expect(await goneToasts()).toEqual(['One', 'Two']);
+  expect(popup.isOpen).toBe(true);
+  // From then on a notice is shown at once.
+  session.tell(data('Three'));
+  expect(await goneToasts()).toEqual(['Three']);
+  await until(() => session.client.state === 'open', 'the connection');
+  // Applied: the popup goes, and what was told meanwhile is shown.
+  await during('Four');
+  backend.reply = () => undefined;
+  backend.release();
+  await until(() => !popup.isOpen, 'the popup to close');
+  expect(await goneToasts()).toEqual(['Four']);
+});
+
+it('Tab stays in the popup', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('n > 5');
+  await says(filterPopup.notAppliedYet);
+  const cross = inPopup<HTMLElement>(`[aria-label="${common.close}"]`);
+  const first = inPopup<HTMLElement>('.popup-head [role="tab"][tabindex="0"]');
+  apply().focus();
+  expect(key('Tab')).toBe(true);
+  expect(document.activeElement).toBe(first);
+  expect(key('Tab', { shiftKey: true })).toBe(true);
+  expect(document.activeElement).toBe(apply());
+  // Between them the browser goes on by itself.
+  cross.focus();
+  expect(key('Tab')).toBe(false);
+  expect(document.activeElement).toBe(cross);
 });
 
 it('without a connection the tree says that it was lost, as Code does', async () => {
