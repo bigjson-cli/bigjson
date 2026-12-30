@@ -20,6 +20,8 @@ export interface Part {
   readonly isEmpty: boolean;
   /** Its count is on its way and has found nothing yet, so `isEmpty` can still come. */
   readonly isCounting: boolean;
+  /** Another text whenever its records can be other ones: after a change, and when it was read again. */
+  readonly reading: string;
   /** `null` until its view is open. */
   readonly source: Source | null;
   /** Why its view could not be opened. The list has one row for it, which says so. */
@@ -48,12 +50,40 @@ interface Wish {
   /** Files are passed over while they are counted, but not this one: the user goes there. */
   readonly first: number;
   readonly found: (id: RowKey | null) => void;
-  /** Who was asked. */
+  /** Who was asked, and what was known of the file then. */
   asked: Source | null;
+  facts: string;
+  /** Some file could not be searched. */
+  hasFailed: boolean;
 }
 
-/** The outermost record of a file, once it is known. Before that, who was asked for it. */
-type Edge = { readonly asked: Source } | { readonly id: RecordId };
+/** The outermost record of a file, once it is known. Before that, who was asked for it, and of which state. */
+type Edge = { readonly asked: Source; readonly facts: string } | { readonly id: RecordId };
+
+/** A place in a file beyond which nothing can be read. A row stands there and says why. */
+interface Gap {
+  readonly source: Source;
+  /** That of the file then. */
+  readonly reading: string;
+  /** The last record before it. */
+  readonly id: RecordId;
+  readonly why: Text;
+  readonly lines: readonly Line[];
+  /** The user has moved since. */
+  isOld: boolean;
+}
+
+/** The ids of the rows of gaps, by the way one goes when one meets them. No record has such a one. */
+// not a text: ids
+const GAPS: Readonly<Record<Direction, RecordId>> = { 1: 'below', [-1]: 'above' };
+const gapOf = (id: RecordId): Direction | null => (id === GAPS[1] ? 1 : id === GAPS[-1] ? -1 : null);
+
+/** A line without a record that says why. */
+function reasonLine(part: Part, id: RecordId, why: Text): readonly Line[] {
+  const line = new Line(rowKey(part, id), ROOT, 'waiting');
+  line.reason = why;
+  return [line];
+}
 
 const WAYS: readonly Direction[] = [1, -1];
 const opposite = (dir: Direction): Direction => (dir === 1 ? -1 : 1);
@@ -67,10 +97,8 @@ class FailedRow implements Source {
   readonly draw: (line: Line) => HTMLElement;
 
   constructor(part: Part, why: Text, draw: (line: Line) => HTMLElement) {
-    const line = new Line(rowKey(part, ''), ROOT, 'waiting');
-    line.reason = why;
     this.why = why;
-    this.#lines = [line];
+    this.#lines = reasonLine(part, '', why);
     this.draw = draw;
   }
 
@@ -83,6 +111,8 @@ class FailedRow implements Source {
   record = (): null => null;
   lines = (): readonly Line[] => this.#lines;
   next = (): 'end' => 'end';
+  failure = (): null => null;
+  retry(): void {}
   fraction = (_id: RecordId, share: number): number => share;
   seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
   stopSeek(): void {}
@@ -92,7 +122,10 @@ class FailedRow implements Source {
   digits = (): number => 0;
 }
 
-/** Asks a source. Gives its answer when it comes at once; otherwise `later` gets it. */
+/**
+ * Asks a source. Gives its answer when it comes at once; otherwise `later` gets it. Only the first
+ * one counts: a second one would be taken for that of the next file.
+ */
 function ask(
   source: Source,
   from: WindowFrom,
@@ -102,15 +135,17 @@ function ask(
   let isNow = true;
   let answer: { id: RecordId | null } | undefined;
   source.seek(from, dir, (id) => {
-    if (isNow) answer = { id };
-    else later(id);
+    if (answer) return;
+    answer = { id };
+    if (!isNow) later(id);
   });
   isNow = false;
   return answer ? answer.id : 'later';
 }
 
 /** When one of these is another one, there can be something where nothing was. */
-const factsOf = ({ bytes, isCounting }: Part) => `${bytes} ${isCounting}`;
+const factsOf = ({ bytes, isEmpty, isCounting, reading }: Part) =>
+  `${bytes} ${isEmpty} ${isCounting} ${reading}`;
 
 export class Joined implements Source {
   readonly #parts: readonly Part[];
@@ -119,8 +154,16 @@ export class Joined implements Source {
   readonly #places: ReadonlyMap<string, number>;
   /** By the way one goes, and the place of the file: the record at which one comes in. */
   readonly #edges: Record<Direction, Map<number, Edge>> = { 1: new Map(), [-1]: new Map() };
-  /** Files in which a search has failed. They are passed over. `isOld`: the user has moved since. */
-  readonly #failed = new Map<Part, { isOld: boolean }>();
+  /**
+   * By the way one goes: files whose first records that way could not be read. They are passed over.
+   * `isOld`: the user has moved since.
+   */
+  readonly #failed: Record<Direction, Map<number, { readonly reading: string; isOld: boolean }>> = {
+    1: new Map(),
+    [-1]: new Map(),
+  };
+  /** By the way one goes when one meets them, and the place of the file. */
+  readonly #gaps: Record<Direction, Map<number, Gap>> = { 1: new Map(), [-1]: new Map() };
   /**
    * Files in which a search has found nothing, with what was known of them then. `isOld`: whoever
    * has its view open asks again. When the view was closed since, it is not opened for that.
@@ -180,29 +223,84 @@ export class Joined implements Source {
     return this.#needed.has(part) || this.#asked.has(part) || this.#parts[this.#wish?.at ?? -1] === part;
   }
 
+  /** The gap that a row stands for, while its file is as it was then. */
+  #gap(at: number, dir: Direction | null): Gap | null {
+    const part = this.#parts[at];
+    const gap = dir && this.#gaps[dir].get(at);
+    if (!part || !gap || gap.source !== this.#source(part) || gap.reading !== part.reading) return null;
+    return gap.source.has(gap.id) ? gap : null;
+  }
+
   has(key: RowKey): boolean {
-    const { source, id } = this.#of(key);
-    return source?.has(id) ?? false;
+    const { at, source, id } = this.#of(key);
+    const gap = gapOf(id);
+    return gap ? this.#gap(at, gap) !== null : (source?.has(id) ?? false);
   }
   record(key: RowKey): ViewRecord | null {
     const { source, id } = this.#of(key);
     return source?.record(id) ?? null;
   }
   lines(key: RowKey): readonly Line[] {
-    const { source, id } = this.#of(key);
-    return source?.lines(id) ?? [];
+    const { at, source, id } = this.#of(key);
+    const gap = gapOf(id);
+    return (gap ? this.#gap(at, gap)?.lines : source?.lines(id)) ?? [];
   }
   draw(line: Line): HTMLElement {
-    return (this.#of(line.id).source as Source).draw(line);
+    const { source, id } = this.#of(line.id);
+    return gapOf(id) ? this.#host.draw(line) : (source as Source).draw(line);
   }
 
   next(key: RowKey, dir: Direction): RowKey | 'pending' | 'end' {
     const { at, source, id } = this.#of(key);
-    const next = source?.next(id, dir) ?? 'pending';
+    if (!source) return 'pending';
+    const part = this.#parts[at] as Part;
+    const way = gapOf(id);
+    if (way) {
+      const gap = this.#gap(at, way);
+      if (!gap) return 'pending';
+      if (dir !== way) return rowKey(part, gap.id);
+      // It may have been read since. Then the row stands between two records until it is left.
+      const beyond = this.#beyond(at, source, gap.id, dir);
+      return gapOf(beyond) || beyond === 'end' ? this.#nextFile(at, dir) : rowKey(part, beyond);
+    }
+    const next = this.#beyond(at, source, id, dir);
     if (next === 'pending') return next;
-    if (next !== 'end') return rowKey(this.#parts[at] as Part, next);
+    if (next !== 'end') return rowKey(part, next);
     // Whoever turns round here comes in at this record. It need not be looked for.
     this.#edges[opposite(dir)].set(at, { id });
+    return this.#nextFile(at, dir);
+  }
+
+  /** What stands beside a record of a file: another one, or the row of a gap. */
+  #beyond(at: number, source: Source, id: RecordId, dir: Direction): RecordId | 'pending' | 'end' {
+    const next = source.next(id, dir);
+    if (next !== 'pending') return next;
+    const known = this.#gap(at, dir);
+    if (known?.isOld) {
+      known.isOld = false;
+      source.retry();
+      source.next(id, dir); // which asks again
+    }
+    const why = source.failure(dir);
+    if (why && (known?.id !== id || known.why !== why)) {
+      const part = this.#parts[at] as Part;
+      const { reading } = part;
+      const lines = reasonLine(part, GAPS[dir], why);
+      this.#gaps[dir].set(at, { source, reading, id, why, lines, isOld: false });
+    }
+    // While it is asked for again, its row stays.
+    return why || known?.id === id ? GAPS[dir] : 'pending';
+  }
+
+  /** What cannot be read has a row in the list. */
+  failure(): null {
+    return null;
+  }
+  retry(): void {
+    for (const source of this.#open) source.retry();
+  }
+
+  #nextFile(at: number, dir: Direction): RowKey | 'pending' | 'end' {
     for (let other = at + dir; this.#parts[other]; other += dir) {
       // Most files may have nothing. So only the next one is opened before that is known.
       if (other !== at + dir && this.#waitsForCount(other)) return 'pending';
@@ -221,7 +319,7 @@ export class Joined implements Source {
   #edge(at: number, dir: Direction): RowKey | 'pending' | 'none' {
     const part = this.#parts[at] as Part;
     if (part.isEmpty || this.#isPassed(part)) return 'none';
-    const failure = this.#failed.get(part);
+    const failure = this.#failed[dir].get(at);
     if (failure && !failure.isOld) return 'none';
     this.#asked.add(part);
     // A source has one search at a time, and that of the user goes first.
@@ -237,44 +335,55 @@ export class Joined implements Source {
       const again = this.#look(at, source, dir);
       return again === 'pending' ? 'none' : again;
     }
-    const known = this.#edges[dir].get(at);
+    // One comes in at the row of a gap, when the records before it are still here.
+    const gap = this.#gap(at, opposite(dir));
+    if (gap && source.next(gap.id, opposite(dir)) !== 'pending') {
+      this.#gaps[opposite(dir)].delete(at); // it has been read since
+    }
+    const known = gap ?? this.#edges[dir].get(at);
     if (!known || ('asked' in known && known.asked !== source)) return this.#look(at, source, dir);
     if ('asked' in known) return 'pending';
     if (!source.has(known.id)) return this.#look(at, source, dir);
-    const beyond = source.next(known.id, opposite(dir));
-    if (beyond === 'end') return rowKey(part, known.id);
+    return this.#enter(at, source, known.id, dir) ?? this.#look(at, source, dir);
+  }
+
+  /** The row at which one comes in when this is the outermost record. `null`: it is not. */
+  #enter(at: number, source: Source, id: RecordId, dir: Direction): RowKey | 'pending' | null {
+    const beyond = this.#beyond(at, source, id, opposite(dir));
     // The server has not said yet that nothing stands before it. Or something does: the file has grown.
-    return beyond === 'pending' ? beyond : this.#look(at, source, dir);
+    if (beyond === 'pending') return beyond;
+    if (beyond !== 'end' && !gapOf(beyond)) return null;
+    return rowKey(this.#parts[at] as Part, beyond === 'end' ? id : beyond);
   }
 
   #look(at: number, source: Source, dir: Direction): RowKey | 'pending' | 'none' {
     if (this.stopped) return 'pending'; // the user has said so
     this.#forgetAsked(at);
     const edges = this.#edges[dir];
-    const edge = { asked: source };
+    const facts = factsOf(this.#parts[at] as Part);
+    const edge = { asked: source, facts };
     edges.set(at, edge);
     const id = ask(source, startOf(dir), dir, (later) => {
-      if (edges.get(at) === edge) this.#setEdge(at, dir, later);
+      if (edges.get(at) === edge) this.#setEdge(at, dir, later, facts);
     });
     if (id === 'later') return 'pending';
-    this.#setEdge(at, dir, id);
-    if (id === null) return 'none';
-    return source.next(id, opposite(dir)) === 'end' ? rowKey(this.#parts[at] as Part, id) : 'pending';
+    this.#setEdge(at, dir, id, facts);
+    return id === null ? 'none' : (this.#enter(at, source, id, dir) ?? 'pending');
   }
 
-  #setEdge(at: number, dir: Direction, id: RecordId | null): void {
-    this.#failed.delete(this.#parts[at] as Part);
+  #setEdge(at: number, dir: Direction, id: RecordId | null, facts: string): void {
+    this.#failed[dir].delete(at);
     if (id === null) {
       this.#edges[dir].delete(at);
-      this.#noteNothing(this.#parts[at] as Part);
+      this.#noteNothing(this.#parts[at] as Part, facts);
       return;
     }
     this.#edges[dir].set(at, { id });
     this.#nothing.delete(this.#parts[at] as Part);
   }
 
-  #noteNothing(part: Part): void {
-    this.#nothing.set(part, { facts: factsOf(part), isOld: false });
+  #noteNothing(part: Part, facts: string): void {
+    this.#nothing.set(part, { facts, isOld: false });
   }
   /** Nothing was found in it the last time, and what is known of it is the same. */
   #wasEmpty(part: Part): boolean {
@@ -295,7 +404,7 @@ export class Joined implements Source {
 
   /**
    * One of the fields of a part is another one, or a source has other records or has ended a search.
-   * It has to be called after each of these: only then the host hears of it.
+   * It has to be called after each of these, and when a window has failed: only then the host hears of it.
    */
   changed(): void {
     this.#measure();
@@ -303,6 +412,13 @@ export class Joined implements Source {
     for (const [part, known] of this.#nothing) {
       const source = this.#source(part);
       if (source && !source.isEmpty) known.isOld = true;
+      // It can be another one now and the same again later, with something in it.
+      if (known.facts !== factsOf(part)) this.#nothing.delete(part);
+    }
+    for (const dir of WAYS) {
+      for (const [at, { reading }] of this.#failed[dir]) {
+        if (reading !== this.#parts[at]?.reading) this.#failed[dir].delete(at);
+      }
     }
     for (const dir of WAYS) {
       for (const [at, edge] of this.#edges[dir]) this.#checkEdge(at, dir, edge);
@@ -319,7 +435,7 @@ export class Joined implements Source {
     else if (!source.seeking) {
       // It has ended without calling anybody.
       this.#edges[dir].delete(at);
-      this.#failed.set(part, { isOld: false });
+      this.#failed[dir].set(at, { reading: part.reading, isOld: false });
     }
   }
 
@@ -331,7 +447,7 @@ export class Joined implements Source {
     if (!asked || asked !== this.#source(part)) this.#go({ ...wish, asked: null });
     else if (asked.stopped) this.#wish = null;
     else if (!asked.seeking) {
-      this.#failed.set(part, { isOld: false });
+      wish.hasFailed = true;
       this.#goOn(wish);
     }
   }
@@ -342,7 +458,18 @@ export class Joined implements Source {
     const { at, source, id } = this.#of(key);
     if (!source) return 0;
     const [start = 0, end = 1] = this.#starts.slice(at, at + 2);
-    return (start + source.fraction(id, share) * (end - start)) / (this.#starts.at(-1) as number);
+    return (start + this.#share(at, source, id, share) * (end - start)) / (this.#starts.at(-1) as number);
+  }
+
+  #share(at: number, source: Source, id: RecordId, share: number): number {
+    const way = gapOf(id);
+    if (!way) return source.fraction(id, share);
+    // Its row stands for all that is missing.
+    const gap = this.#gap(at, way);
+    if (!gap) return way === 1 ? 1 : 0;
+    const from = way === 1 ? source.fraction(gap.id, 1) : 0;
+    const to = way === 1 ? 1 : source.fraction(gap.id, 0);
+    return from + share * (to - from);
   }
 
   /** The file of an id has to be in the list: see `placeBehind`. */
@@ -351,7 +478,9 @@ export class Joined implements Source {
     if ('id' in from) {
       const { at, id } = this.#of(from.id);
       if (at < 0) throw new Error('The file of this row is not in the list.');
-      this.#begin(at, { id }, dir, found);
+      const way = gapOf(id);
+      const near = way && this.#gap(at, way)?.id;
+      this.#begin(at, !way ? { id } : near ? { id: near } : startOf(opposite(way)), dir, found);
       return;
     }
     const offset = from.fraction * (this.#starts.at(-1) as number);
@@ -368,10 +497,10 @@ export class Joined implements Source {
 
   #begin(at: number, from: WindowFrom, dir: Direction, found: (key: RowKey | null) => void): void {
     const before = this.#wish?.asked;
-    this.#failed.clear();
+    for (const dir of WAYS) this.#failed[dir].clear();
     // As with one file, a search takes up what was stopped.
     for (const source of this.#open) if (source.stopped) source.moved();
-    this.#go({ at, from, dir, isBack: false, first: at, found, asked: null });
+    this.#go({ at, from, dir, isBack: false, first: at, found, asked: null, facts: '', hasFailed: false });
     // Not earlier: it tells everybody that it has ended, and they look whether another one runs.
     if (before && before !== this.#wish?.asked) before.stopSeek();
   }
@@ -393,7 +522,7 @@ export class Joined implements Source {
           this.#end(wish, id);
           return;
         }
-        this.#noteNothing(part);
+        this.#noteNothing(part, factsOf(part));
       }
       wish.at += wish.dir;
       wish.from = startOf(wish.dir);
@@ -407,19 +536,20 @@ export class Joined implements Source {
     }
     this.#wish = null;
     // As in a list of one file: nobody is called when a search has failed. `seeking` tells it.
-    if (this.#failed.size === 0) wish.found(null);
+    if (!wish.hasFailed) wish.found(null);
   }
 
   #ask(wish: Wish, source: Source): RecordId | null | 'later' {
     this.#forgetAsked(wish.at);
     wish.asked = source;
+    wish.facts = factsOf(this.#parts[wish.at] as Part);
     return ask(source, wish.from, wish.dir, (later) => {
       if (this.#wish !== wish) return;
       if (later !== null) {
         this.#end(wish, later);
         return;
       }
-      this.#noteNothing(this.#parts[wish.at] as Part);
+      this.#noteNothing(this.#parts[wish.at] as Part, wish.facts);
       this.#goOn(wish);
     });
   }
@@ -452,7 +582,10 @@ export class Joined implements Source {
     return this.#open.some(({ stopped }) => stopped);
   }
   moved(): void {
-    for (const failure of this.#failed.values()) failure.isOld = true;
+    for (const dir of WAYS) {
+      for (const failure of this.#failed[dir].values()) failure.isOld = true;
+      for (const gap of this.#gaps[dir].values()) gap.isOld = true;
+    }
     for (const source of this.#open) source.moved();
     for (const dir of WAYS) {
       for (const [at, edge] of this.#edges[dir]) {
@@ -488,19 +621,38 @@ export class Joined implements Source {
       if (!part || !source || part.isEmpty || this.#wasEmpty(part)) continue;
       this.#asked.add(part);
       shown += 1;
-      const from = at === first.at ? first.id : this.#edgeOf(at, 1);
-      const to = at === last.at ? last.id : this.#edgeOf(at, -1);
+      const from = at === first.at ? this.#recordAt(at, first.id) : this.#edgeOf(at, 1);
+      const to = at === last.at ? this.#recordAt(at, last.id) : this.#edgeOf(at, -1);
       const [one, other] = [from ?? to, to ?? from];
       if (one && other && source.has(one) && source.has(other)) source.look(one, other, dir);
     }
     this.#fetchAhead(dir === 1 ? last.at : first.at, dir, shown);
+    this.#closeGaps(top);
     this.#needed = this.#asked;
     this.#asked = new Set();
   }
+  /** The row of a gap stands for the record before it. */
+  #recordAt(at: number, id: RecordId): RecordId | null {
+    const way = gapOf(id);
+    return way ? (this.#gap(at, way)?.id ?? null) : id;
+  }
   #edgeOf(at: number, dir: Direction): RecordId | null {
+    const gap = this.#gap(at, opposite(dir));
+    if (gap) return gap.id;
     const edge = this.#edges[dir].get(at);
     return edge && 'id' in edge ? edge.id : null;
   }
+  /** Forgets the gaps that have been read since, but not one at the top: the place hangs on it. */
+  #closeGaps(top: RowKey): void {
+    for (const dir of WAYS) {
+      for (const at of this.#gaps[dir].keys()) {
+        const gap = this.#gap(at, dir);
+        const isThere = gap?.source.next(gap.id, dir) === 'pending';
+        if (!isThere && top !== rowKey(this.#parts[at] as Part, GAPS[dir])) this.#gaps[dir].delete(at);
+      }
+    }
+  }
+
   /**
    * Opens the files that come next and looks for their first records, so that nobody waits at a
    * border. While they are counted only the next one: most of them may have nothing. With many
@@ -528,7 +680,7 @@ export class Joined implements Source {
     const byPart = new Map<Source, Set<RecordId>>();
     for (const key of keys) {
       const { source, id } = this.#of(key);
-      if (source) byPart.set(source, (byPart.get(source) ?? new Set()).add(id));
+      if (source && !gapOf(id)) byPart.set(source, (byPart.get(source) ?? new Set()).add(id));
     }
     for (const [source, ids] of byPart) this.#digits = Math.max(this.#digits, source.digits(ids));
     return this.#digits;
