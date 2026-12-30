@@ -56,30 +56,9 @@ pub(crate) enum Start {
     /// In the text of a bulk change, which took the place of the first value, or was put into
     /// the object as a new member.
     Brought {
-        instead: Option<Rc<Start>>,
-        owner: Rc<Start>,
+        instead: Option<Rc<Who>>,
+        owner: Rc<Who>,
     },
-}
-
-impl Start {
-    /// "An edit never goes to another value": two that were there before are two. A text of a
-    /// bulk change can come back as a new member and is still the same.
-    fn can_be(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Own(own), Self::Own(other)) => own == other,
-            (
-                Self::Brought { instead, owner },
-                Self::Brought {
-                    instead: other,
-                    owner: of_other,
-                },
-            ) => match (instead, other) {
-                (Some(own), Some(other)) => own.can_be(other),
-                _ => owner.can_be(of_other),
-            },
-            _ => true,
-        }
-    }
 }
 
 /// The value that a change belongs to: its names, the newest one last.
@@ -87,6 +66,55 @@ impl Start {
 pub(crate) struct Who {
     names: Vec<Name>,
     start: Rc<Start>,
+}
+
+impl Who {
+    /// Whether the value that has this name now, too, can be this one. "An edit never goes to
+    /// another value", but the text of a bulk change can come back as a new member, and is the
+    /// same value there.
+    fn is(&self, now: &Value, name: Name) -> bool {
+        let (Name::Instead { seq, .. } | Name::Member { seq, .. }) = name else {
+            return true;
+        };
+        // What they were before that text came.
+        let before = |names: &[Name]| {
+            let is_of_it = |name: &Name| {
+                matches!(name, Name::Instead { seq: own, .. } | Name::Member { seq: own, .. }
+                    if *own == seq)
+            };
+            names.iter().position(is_of_it).unwrap_or(names.len())
+        };
+        let (own, other) = (before(&self.names), before(&now.names));
+        if own > 0 && other == 0 {
+            return true;
+        }
+        can_be(
+            (&self.names[..own], &self.start),
+            (&now.names[..other], &now.start),
+        )
+    }
+}
+
+/// Whether one value can have had the names of `was`, and those of `now` without some change.
+fn can_be(was: (&[Name], &Start), now: (&[Name], &Start)) -> bool {
+    let whole = |was: &Who, now: &Who| can_be((&was.names, &was.start), (&now.names, &now.start));
+    match (was.1, now.1) {
+        (Start::Own(was), Start::Own(now)) => was == now,
+        // That one is a member that a bulk change has added. The value can only be it when it had
+        // got the text of that change, too.
+        (Start::Own(_), Start::Brought { .. }) => now.0.iter().any(|name| was.0.contains(name)),
+        (Start::Brought { .. }, Start::Own(_)) => true,
+        (
+            Start::Brought { instead, owner },
+            Start::Brought {
+                instead: instead_now,
+                owner: owner_now,
+            },
+        ) => match (instead, instead_now) {
+            (Some(was), Some(now)) => whole(was, now),
+            _ => whole(owner, owner_now),
+        },
+    }
 }
 
 /// The id of a record on the screen.
@@ -339,6 +367,13 @@ impl Value {
         }
     }
 
+    fn who(&self) -> Who {
+        Who {
+            names: self.names.clone(),
+            start: Rc::clone(&self.start),
+        }
+    }
+
     pub(crate) fn first_name(&self) -> Name {
         self.names[0]
     }
@@ -469,10 +504,10 @@ impl Value {
     }
 }
 
-/// Whether a value with this name is in `value`, and the rest of the way to it. With `start`
-/// it is one that can be the value that began there.
-fn go(value: &Value, name: Name, start: Option<&Start>, way: &mut Vec<usize>) -> bool {
-    if value.names.contains(&name) && start.is_none_or(|start| start.can_be(&value.start)) {
+/// Whether a value with this name is in `value`, and the rest of the way to it. With `who`
+/// it is one that can be this value.
+fn go(value: &Value, name: Name, who: Option<&Who>, way: &mut Vec<usize>) -> bool {
+    if value.names.contains(&name) && who.is_none_or(|who| who.is(value, name)) {
         return true;
     }
     for (at, slot) in value.slots().iter().enumerate() {
@@ -480,7 +515,7 @@ fn go(value: &Value, name: Name, start: Option<&Start>, way: &mut Vec<usize>) ->
             continue;
         }
         way.push(at);
-        if go(&slot.value, name, start, way) {
+        if go(&slot.value, name, who, way) {
             return true;
         }
         way.pop();
@@ -623,7 +658,7 @@ impl Model {
         // One that is deleted counts only when no other is there.
         let inside = on.names.iter().rev().filter_map(|name| {
             let mut way = way.clone();
-            go(self.at(&way), *name, Some(&on.start), &mut way).then_some(way)
+            go(self.at(&way), *name, Some(on), &mut way).then_some(way)
         });
         let (gone, there): (Vec<_>, Vec<_>) = inside.partition(|way| self.is_deleted(way));
         match there.into_iter().next() {
@@ -655,11 +690,7 @@ impl Model {
     }
 
     pub(crate) fn who(&self, way: &[usize]) -> Who {
-        let value = self.at(way);
-        Who {
-            names: value.names.clone(),
-            start: Rc::clone(&value.start),
-        }
+        self.at(way).who()
     }
 
     /// Makes a change, and says why it does nothing.
@@ -877,9 +908,9 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
             return;
         }
         let object = marks(owner);
-        let start = Rc::clone(&owner.start);
+        let around = Rc::new(owner.who());
         let brought = |instead| {
-            let owner = Rc::clone(&start);
+            let owner = Rc::clone(&around);
             Some(Rc::new(Start::Brought { instead, owner }))
         };
         let is_object = owner.is_object();
@@ -890,7 +921,7 @@ fn set_all(record: &mut Value, path: &[Step], text: &str, seq: u64) {
             let instead = instead.iter().map(|of| Origin::Instead { seq, of: *of });
             let member = object.iter().map(|of| Origin::Member { seq, of: *of });
             let origins: Vec<Origin> = instead.chain(member.filter(|_| is_object)).collect();
-            let start = brought(Some(Rc::clone(&value.start)));
+            let start = brought(Some(Rc::new(value.who())));
             let new = read_from(text.as_bytes(), 0, &origins, start).expect("it is JSON");
             if new.text() != value.text() {
                 put(value, new);
