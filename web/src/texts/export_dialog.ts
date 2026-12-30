@@ -112,8 +112,8 @@ export const queriesEmpty: Text = /* @__PURE__ */ made(`Queries you use appear h
 /** reader: Recent queries */
 export const recentQueries: Text = /* @__PURE__ */ made(`Recent queries`);
 
-/** question: Replace the file? */
-export const replaceTitle: Text = /* @__PURE__ */ made(`Replace the file?`);
+/** question: Replace {name:apart}? */
+export const replaceTitle = (name: string): Text => made(`Replace ${`\u2068${name}\u2069`}?`);
 
 /** part:  so far */
 export const soFar: Text = /* @__PURE__ */ made(` so far`);

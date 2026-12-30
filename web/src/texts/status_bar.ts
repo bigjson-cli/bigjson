@@ -43,8 +43,8 @@ export const goToRecord: Text = /* @__PURE__ */ made(`Go to record`);
 /** action: Index {field} */
 export const indexField = (field: string): Text => made(`Index ${field}`);
 
-/** action: Index {count:plain} fields */
-export const indexFields = (count: number): Text => made(`Index ${count} fields`);
+/** action: Index {count:number} fields */
+export const indexFields = (count: number): Text => made(`Index ${formatCount(count)} fields`);
 
 /** status: · index */
 export const indexMark: Text = /* @__PURE__ */ made(`· index`);

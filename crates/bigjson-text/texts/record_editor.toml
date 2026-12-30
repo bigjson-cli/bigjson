@@ -18,7 +18,7 @@ text = "Apply"
 [too_large_to_edit]
 kind = "error"
 where = "`Edit` on a record that is too large for the JSON editor"
-text = "This record has {bytes:bytes}, and the limit is {limit:bytes}. Edit single values."
+text = "This record has {bytes:text}, and the limit is {limit:text}. Edit single values."
 
 [rename_key]
 kind = "title"

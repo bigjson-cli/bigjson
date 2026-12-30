@@ -288,7 +288,7 @@ function placeOfGone(rows: DemoRows, id: string, dir: 1 | -1): Cursor | null {
   // Nothing stands before the start but what is new, too.
   if (before === 'start') return dir > 0 ? rows.end(1) : { index: -1, id: null };
   const index = indexOfId(container, before);
-  if (index === null) throw new Refusal('bad_id', files.badId(before));
+  if (index === null) throw new Refusal('bad_id', files.badId);
   return dir > 0 ? { index: index + 1, id: null } : { index, id: null };
 }
 
@@ -298,7 +298,7 @@ function placeOf(rows: DemoRows, from: WindowFrom): Cursor {
   const last = Math.max(0, container.count - 1);
   if ('id' in from) {
     const place = rows.find(from.id);
-    if (!place) throw new Refusal('bad_id', files.badId(from.id));
+    if (!place) throw new Refusal('bad_id', files.badId);
     return place;
   }
   if ('number' in from) return { index: Math.min(last, Math.max(0, from.number - 1)), id: null };

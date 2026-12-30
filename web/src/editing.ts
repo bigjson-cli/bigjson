@@ -9,6 +9,7 @@ import { $ } from './dom.ts';
 import { h, say } from './doors.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
+import { bytesApart } from './format.ts';
 import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import { occurrenceOf } from './lines.ts';
 import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
@@ -410,7 +411,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
         if (error.code !== 'too_large') throw error;
         return ask({});
       });
-      if (answer.bytes > limit()) session.tell(files.tooLarge(answer.bytes, limit()));
+      if (answer.bytes > limit()) session.tell(files.tooLarge(...bytesApart(answer.bytes, limit())));
       else if ('text' in answer && !answer.cut) return answer.text.trim();
     } catch (error) {
       session.tell((error as Error).message);

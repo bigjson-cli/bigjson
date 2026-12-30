@@ -26,8 +26,8 @@ pub static COPIES_OUTSIDE: Text = Text::fixed("Copies outside of sessions");
 /// question: Delete the copies ({size:bytes})?
 pub fn delete_copies_title(size: u64) -> Text { let size = format::bytes(size); Text::made(format!("Delete the copies ({size})?")) }
 
-/// warning: Copies of dropped files are deleted. Your own files stay as they are.
-pub static DELETE_COPIES_WARNING: Text = Text::fixed("Copies of dropped files are deleted. Your own files stay as they are.");
+/// warning: Copies of dropped files and of piped data are deleted. Your own files stay as they are. For piped data there is no other copy.
+pub static DELETE_COPIES_WARNING: Text = Text::fixed("Copies of dropped files and of piped data are deleted. Your own files stay as they are. For piped data there is no other copy.");
 
 /// action: Delete…
 pub static DELETE_SESSION: Text = Text::fixed("Delete…");

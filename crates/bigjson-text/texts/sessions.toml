@@ -30,7 +30,7 @@ text = "{name} in its folder is a link, or of another kind"
 
 [state_too_large]
 kind = "reason"
-text = "its state has more than {max:plain} MiB"
+text = "its state has more than {max:bytes}"
 
 [cannot_be_read]
 kind = "error"
@@ -64,7 +64,7 @@ text = "There is no such session"
 [name_length]
 kind = "error"
 code = "bad_name"
-text = 'A name has 1 to {max:plain} characters, without / and \'
+text = 'A name has 1 to {max:character}, without / and \'
 
 [leads_outside]
 kind = "reason"
@@ -105,7 +105,7 @@ text = "it is not UTF-8: {error:system}"
 
 [too_many_values]
 kind = "reason"
-text = "it has more than {max:plain} values"
+text = "it has more than {max:number} values"
 
 [newer_version]
 kind = "reason"
@@ -121,7 +121,7 @@ text = "its name is not allowed"
 
 [more_files_than]
 kind = "reason"
-text = "it has more than {max:plain} files"
+text = "it has more than {max:file}"
 
 [same_key]
 kind = "reason"
@@ -143,13 +143,13 @@ text = "a file has no path, or two"
 kind = "reason"
 text = "it does not say where a file came from"
 
-[room_in_mib]
+[room_in_bytes]
 kind = "reason"
-text = "a session has room for {max:plain} MiB"
+text = "a session has room for {max:bytes}"
 
 [room_in_values]
 kind = "reason"
-text = "a session has room for {max:plain} values"
+text = "a session has room for {max:number} values"
 
 [stars_too_large]
 kind = "reason"
@@ -157,7 +157,7 @@ text = "its filters and queries with a star take too much room"
 
 [too_many_files]
 kind = "reason"
-text = "a session has at most {max:plain} files"
+text = "a session has at most {max:file}"
 
 [path_not_utf8]
 kind = "reason"
@@ -182,8 +182,8 @@ text = "The session does not remember {name}: {reason:text}"
 [no_room_for_stages]
 kind = "error"
 code = "too_large"
-one = "The session has no room for the stages of {lists:plain} list in {file}. They are gone when you close the file, leave the session or end bigjson."
-other = "The session has no room for the stages of {lists:plain} lists in {file}. They are gone when you close the file, leave the session or end bigjson."
+one = "The session has no room for the stages of {lists:number} list in {file}. They are gone when you close the file, leave the session or end bigjson."
+other = "The session has no room for the stages of {lists:number} lists in {file}. They are gone when you close the file, leave the session or end bigjson."
 
 [not_saved]
 kind = "error"
@@ -204,7 +204,7 @@ text = "The disk does not answer, so bigjson ends without waiting for it. The la
 [same_name]
 kind = "notification"
 where = "the terminal"
-text = "{count:plain} sessions have the name {name}. The one that was used last is open."
+text = "{count:number} sessions have the name {name}. The one that was used last is open."
 
 [page_asks]
 kind = "hint"
@@ -217,8 +217,8 @@ text = "Somebody else made this session, so the page asks for each of them"
 [not_opened]
 kind = "warning"
 where = "the terminal"
-one = "{count:plain} file was not opened. {who:text}."
-other = "{count:plain} files were not opened. {who:text}."
+one = "{count:file} was not opened. {who:text}."
+other = "{count:file} were not opened. {who:text}."
 
 [none_in]
 kind = "empty"
@@ -238,8 +238,7 @@ text = "cannot be read"
 [file_count]
 kind = "part"
 where = "--sessions"
-one = "{count:plain} file"
-other = "{count:plain} files"
+text = "{count:file}"
 
 [used_now]
 kind = "part"
@@ -247,18 +246,15 @@ text = "now"
 
 [minutes_ago]
 kind = "part"
-one = "{count:plain} minute ago"
-other = "{count:plain} minutes ago"
+text = "{count:minute} ago"
 
 [hours_ago]
 kind = "part"
-one = "{count:plain} hour ago"
-other = "{count:plain} hours ago"
+text = "{count:hour} ago"
 
 [days_ago]
 kind = "part"
-one = "{count:plain} day ago"
-other = "{count:plain} days ago"
+text = "{count:day} ago"
 
 [list_not_found]
 kind = "warning"
@@ -279,11 +275,11 @@ text = "Continue without it, and lose what changed?"
 [and_unsaved]
 kind = "warning"
 where = "the question before a switch when the open session cannot be written either"
-text = "{first}, and the {unsaved}. {question:text}"
+text = "{first}, and the session {name} cannot be saved: {reason:system}. {question:text}"
 
 [unsaved_switch]
 kind = "question"
-text = "The {unsaved}. Switch and lose what changed?"
+text = "The session {name} cannot be saved: {reason:system}. Switch and lose what changed?"
 
 [export_running]
 kind = "question"
@@ -300,16 +296,6 @@ text = "The piped data is in no session. Delete it and switch?"
 [data_still_coming]
 kind = "question"
 text = "Piped data is still arriving. Save without it?"
-
-[the_session]
-kind = "label"
-where = "how the sentence of a session that cannot be saved begins"
-text = "The session"
-
-[the_session_named]
-kind = "part"
-where = "in the question before a switch, in the place of `The session`"
-text = "session {name}"
 
 [no_folder_for_copies]
 kind = "error"
@@ -354,4 +340,5 @@ text = "Another session was opened"
 [message_too_large]
 kind = "error"
 code = "too_large"
-text = "This needs a message of {bytes:plain} bytes. The limit is {max:plain} bytes."
+where = "sizes that would read the same are written to the byte"
+text = "This needs a message of {bytes:text}. The limit is {max:text}."

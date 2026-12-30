@@ -44,5 +44,8 @@ pub static REQUEST_STOPPED: Text = Text::fixed("The request was stopped");
 /// action: Save
 pub static SAVE: Text = Text::fixed("Save");
 
+/// action: Stop
+pub static STOP: Text = Text::fixed("Stop");
+
 /// action: Try again
 pub static TRY_AGAIN: Text = Text::fixed("Try again");

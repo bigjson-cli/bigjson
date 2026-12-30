@@ -37,7 +37,7 @@ fn every_error_has_its_code_and_its_sentence() {
                 place: "8421376".to_owned(),
             },
             "bad_id",
-            "There is no record or value at 8421376",
+            "This record is no longer there",
         ),
         (
             Error::ContainerGone,
@@ -51,6 +51,22 @@ fn every_error_has_its_code_and_its_sentence() {
             },
             "too_large",
             "This is too large: 20 B. The limit is 16 B.",
+        ),
+        (
+            Error::TooLarge {
+                bytes: 3_000_000,
+                limit: 1 << 20,
+            },
+            "too_large",
+            "This is too large: 3 MB. The limit is 1 MB.",
+        ),
+        (
+            Error::TooLarge {
+                bytes: (1 << 20) + 1,
+                limit: 1 << 20,
+            },
+            "too_large",
+            "This is too large: 1,048,577 B. The limit is 1,048,576 B.",
         ),
         (
             Error::Changed,
@@ -113,7 +129,7 @@ fn every_error_has_its_code_and_its_sentence() {
         (
             Error::Fault,
             "internal",
-            "Something went wrong while filtering",
+            "Something went wrong inside bigjson. Try again.",
         ),
     ];
     for (error, code, sentence) in cases {

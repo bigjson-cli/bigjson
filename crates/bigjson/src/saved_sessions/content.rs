@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bigjson_core::limits::{
-    FIELD_INDEXES_MAX, MIB, SCHEMA_MAX_BYTES, SESSION_FILES_MAX, SESSION_PLACES_MAX,
+    FIELD_INDEXES_MAX, SCHEMA_MAX_BYTES, SESSION_FILES_MAX, SESSION_PLACES_MAX,
     VIOLATION_KIND_ASKED_MAX_BYTES,
 };
 use bigjson_core::saved::Seal;
@@ -490,7 +490,7 @@ impl Content {
     /// # Errors
     ///
     /// `write_failed`: it is too large without them, too.
-    pub fn fitted(&self, context: Context, max: u64) -> Result<Fitted, Failure> {
+    pub fn fitted(&self, context: Context, max: u64) -> Result<Fitted, NotSaved> {
         let max = usize::try_from(max).unwrap_or(usize::MAX);
         let mut refused = Vec::new();
         let mut content = self.clone();
@@ -499,7 +499,9 @@ impl Content {
         let mut rounds = 0;
         loop {
             rounds += 1;
-            let line = content.line(context).map_err(|error| not_saved(&error))?;
+            let line = content
+                .line(context)
+                .map_err(|error| NotSaved::new(&error))?;
             let bytes = line.len() + SEAL_LINE_BYTES;
             let values = str::from_utf8(&line).map_or(0, values);
             let mut over = Over {
@@ -510,7 +512,7 @@ impl Content {
                 let dropped = entries(&self.state) - entries(&content.state);
                 if dropped > 0 {
                     tracing::warn!(
-                        "The session {} is full. Dropped its {dropped} oldest filters, \
+                        "The session {} is full. Left out {dropped} of its oldest filters, \
                          queries and places",
                         self.state.name
                     );
@@ -524,7 +526,7 @@ impl Content {
                 });
             }
             let room = if over.bytes > 0 {
-                sessions::room_in_mib(max as u64 / MIB)
+                sessions::room_in_bytes(max as u64)
             } else {
                 sessions::room_in_values(VALUES_MAX as u64)
             };
@@ -539,7 +541,7 @@ impl Content {
                 continue;
             }
             if state.files.is_empty() {
-                return Err(not_saved(&sessions::STARS_TOO_LARGE));
+                return Err(NotSaved::new(&sessions::STARS_TOO_LARGE));
             }
             while !over.is_none()
                 && let Some(file) = state.files.pop()
@@ -1132,6 +1134,26 @@ pub(super) fn no_room_for_trees(file: &str, lists: usize) -> Failure {
 }
 
 /// The state cannot be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotSaved {
+    /// What stands behind the colon.
+    pub reason: String,
+}
+
+impl NotSaved {
+    pub(super) fn new(reason: &impl std::fmt::Display) -> Self {
+        let reason = reason.to_string();
+        Self { reason }
+    }
+}
+
+impl std::convert::From<NotSaved> for Failure {
+    fn from(NotSaved { reason }: NotSaved) -> Self {
+        Self::said(ErrorCode::WriteFailed, sessions::not_saved(reason))
+    }
+}
+
+/// The same as the failure that is told.
 pub(super) fn not_saved(reason: &impl std::fmt::Display) -> Failure {
-    Failure::said(ErrorCode::WriteFailed, sessions::not_saved(reason))
+    NotSaved::new(reason).into()
 }

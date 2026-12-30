@@ -94,9 +94,10 @@ other = "{count:number} broken records stay as they are"
 
 [too_large_stay]
 kind = "status"
-where = "set, remove and rename leave records above 64 MiB as they are"
-one = "{count:number} record above 64 MiB stays as it is"
-other = "{count:number} records above 64 MiB stay as they are"
+where = "set, remove and rename leave records above the limit as they are"
+by = "count"
+one = "{count:number} record above {limit:bytes} stays as it is"
+other = "{count:number} records above {limit:bytes} stay as they are"
 
 [same_name_goes]
 kind = "status"

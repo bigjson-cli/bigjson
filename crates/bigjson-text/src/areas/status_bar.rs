@@ -47,8 +47,8 @@ pub static GO_TO_RECORD: Text = Text::fixed("Go to record");
 /// action: Index {field}
 pub fn index_field(field: impl Display) -> Text { Text::made(format!("Index {field}")) }
 
-/// action: Index {count:plain} fields
-pub fn index_fields(count: u64) -> Text { Text::made(format!("Index {count} fields")) }
+/// action: Index {count:number} fields
+pub fn index_fields(count: u64) -> Text { let count = format::number(count); Text::made(format!("Index {count} fields")) }
 
 /// status: · index
 pub static INDEX_MARK: Text = Text::fixed("· index");

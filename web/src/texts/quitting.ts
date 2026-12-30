@@ -22,6 +22,12 @@ export const asked = (lost: Text, question: Text): Text => made(`${lost}. ${ques
 /** status: A change is being made */
 export const changeRuns: Text = /* @__PURE__ */ made(`A change is being made`);
 
+/** status: Piped data is still arriving */
+export const dataComes: Text = /* @__PURE__ */ made(`Piped data is still arriving`);
+
+/** status: The piped data is in no session */
+export const dataInNoSession: Text = /* @__PURE__ */ made(`The piped data is in no session`);
+
 /** part: piped data is still arriving */
 export const dataStillComes: Text = /* @__PURE__ */ made(`piped data is still arriving`);
 
@@ -34,6 +40,9 @@ export const endWithoutChange: Text = /* @__PURE__ */ made(`Press Ctrl+C again t
 /** warning: Press Ctrl+C again to end bigjson without saving them */
 export const endWithoutSaving: Text = /* @__PURE__ */ made(`Press Ctrl+C again to end bigjson without saving them`);
 
+/** status: An export is running */
+export const exportRuns: Text = /* @__PURE__ */ made(`An export is running`);
+
 /** part: {file} has pending changes */
 export const hasChanges = (file: string): Text => made(`${file} has pending changes`);
 
@@ -45,6 +54,9 @@ export const inTerminal = (how: Text, lost: Text): Text => made(`${lost}. ${how}
 
 /** part: {file} is being saved */
 export const isSaved = (file: string): Text => made(`${file} is being saved`);
+
+/** part: it is in no session */
+export const itInNoSession: Text = /* @__PURE__ */ made(`it is in no session`);
 
 /** part: {before}, {next:text} */
 export const listed = (before: string, next: Text): Text => made(`${before}, ${next}`);

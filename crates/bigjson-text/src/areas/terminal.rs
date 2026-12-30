@@ -35,8 +35,8 @@ pub fn fault_at(place: &Text) -> Text { Text::made(format!("Something went wrong
 /// reason: {path} is not a folder but a link or a file, so it is left as it is
 pub fn folder_left_as_is(path: impl Display) -> Text { Text::made(format!("{path} is not a folder but a link or a file, so it is left as it is")) }
 
-/// help: Clear the index cache first, and delete the copies of dropped files
-pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first, and delete the copies of dropped files");
+/// help: Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads
+pub static HELP_CLEAR_CACHE: Text = Text::fixed("Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads");
 
 /// help: Begin a table with the mark that Excel needs to read UTF-8
 pub static HELP_EXCEL: Text = Text::fixed("Begin a table with the mark that Excel needs to read UTF-8");
@@ -131,8 +131,8 @@ pub static HELP_VERBOSE: Text = Text::fixed("Log to the terminal what bigjson do
 /// help: Open more than 100 files from --from-file, --from-dir and --from-pipe
 pub static HELP_YES: Text = Text::fixed("Open more than 100 files from --from-file, --from-dir and --from-pipe");
 
-/// status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.
-pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.");
+/// status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.
+pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.");
 
 /// error: Something went wrong inside bigjson. Try again.
 pub static INSIDE_FAULT: Text = Text::fixed("Something went wrong inside bigjson. Try again.");
@@ -155,14 +155,14 @@ pub static MISSING_NONE: Text = Text::fixed("a value is required for '--missing 
 /// reason: give omit or JSON, such as null
 pub static MISSING_WANTS: Text = Text::fixed("give omit or JSON, such as null");
 
-/// status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all.
-pub fn more_problems(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem. The terminal names them all.")) } else { Text::made(format!("{count} more problems. The terminal names them all.")) } }
+/// status: {count:number} more problem. The terminal names them all. | {count:number} more problems. The terminal names them all.
+pub fn more_problems(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more problem. The terminal names them all.")) } else { Text::made(format!("{count} more problems. The terminal names them all.")) } }
 
-/// status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all.
-pub fn more_problems_at_start(count: u64) -> Text { let is_one = count == 1; if is_one { Text::made(format!("{count} more problem at the start. The terminal names them all.")) } else { Text::made(format!("{count} more problems at the start. The terminal names them all.")) } }
+/// status: {count:number} more problem at the start. The terminal names them all. | {count:number} more problems at the start. The terminal names them all.
+pub fn more_problems_at_start(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more problem at the start. The terminal names them all.")) } else { Text::made(format!("{count} more problems at the start. The terminal names them all.")) } }
 
-/// error: These are {count:plain} files. Add --yes to open more than {max:plain} at once.
-pub fn needs_yes(count: u64, max: u64) -> Text { Text::made(format!("These are {count} files. Add --yes to open more than {max} at once.")) }
+/// error: These are {count:file}. Add --yes to open more than {max:number} at once.
+pub fn needs_yes(count: u64, max: u64) -> Text { let count = format::counted(count, "file", "files"); let max = format::number(max); Text::made(format!("These are {count}. Add --yes to open more than {max} at once.")) }
 
 /// part: nothing in it is used or deleted, and dropped files cannot be copied
 pub static NO_COPIES: Text = Text::fixed("nothing in it is used or deleted, and dropped files cannot be copied");
@@ -230,8 +230,8 @@ pub fn port_in_use(port: u64) -> Text { Text::made(format!("Port {port} is in us
 /// hint: Press Ctrl+C to stop bigjson
 pub static PRESS_TO_STOP: Text = Text::fixed("Press Ctrl+C to stop bigjson");
 
-/// error: bigjson was started with --read-only, so nothing can be changed
-pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so nothing can be changed");
+/// error: bigjson was started with --read-only, so your files cannot be changed
+pub static READ_ONLY: Text = Text::fixed("bigjson was started with --read-only, so your files cannot be changed");
 
 /// reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else
 pub static SECRET_DAMAGED: Text = Text::fixed("it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else");
@@ -242,8 +242,8 @@ pub fn secret_unusable(path: impl Display, reason: impl Display) -> Text { Text:
 /// error: bigjson has stopped
 pub static SERVER_STOPPED: Text = Text::fixed("bigjson has stopped");
 
-/// error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list.
-pub fn too_many_files(max: u64) -> Text { Text::made(format!("These are more than {max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
+/// error: These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list.
+pub fn too_many_files(max: u64) -> Text { let max = format::counted(max, "file", "files"); Text::made(format!("These are more than {max}. That is the most that bigjson opens at once from a manifest, a folder or a list.")) }
 
 /// reason: "keep" has too many items
 pub static TOO_MANY_KEPT_IDS: Text = Text::fixed("\"keep\" has too many items");

@@ -14,8 +14,8 @@ pub fn about(field: impl Display) -> Text { Text::made(format!("About {field}"))
 /// label: All files
 pub static ALL_FILES: Text = Text::fixed("All files");
 
-/// status: {count:plain} billion
-pub fn billion(count: u64) -> Text { Text::made(format!("{count} billion")) }
+/// status: {billions:plain} billion records · {size:bytes}
+pub fn billions_and_size(billions: u64, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{billions} billion records · {size}")) }
 
 /// action: Close and delete
 pub static CLOSE_AND_DELETE: Text = Text::fixed("Close and delete");
@@ -68,8 +68,8 @@ pub fn files_stay(sentence: &Text) -> Text { Text::made(format!("{sentence}. The
 /// action: Find it…
 pub static FIND_IT: Text = Text::fixed("Find it…");
 
-/// hint: Only the first {count:plain} files and folders are shown
-pub fn first_entries(count: u64) -> Text { Text::made(format!("Only the first {count} files and folders are shown")) }
+/// hint: Only the first {count:number} files and folders are shown
+pub fn first_entries(count: u64) -> Text { let count = format::number(count); Text::made(format!("Only the first {count} files and folders are shown")) }
 
 /// reader: Folder
 pub static FOLDER: Text = Text::fixed("Folder");
@@ -95,6 +95,9 @@ pub fn indexes_of_some(count: u64, size: u64) -> Text { let count = format::numb
 /// label: JSON files
 pub static JSON_FILES: Text = Text::fixed("JSON files");
 
+/// status: {kind} · {state:text}
+pub fn kind_and_state(kind: impl Display, state: &Text) -> Text { Text::made(format!("{kind} · {state}")) }
+
 /// hint: {share} look like {kind}
 pub fn look_like(kind: impl Display, share: impl Display) -> Text { Text::made(format!("{share} look like {kind}")) }
 
@@ -113,8 +116,8 @@ pub static NOT_FOUND: Text = Text::fixed("Not found");
 /// status: Not opened: somebody else made this session
 pub static NOT_OPENED: Text = Text::fixed("Not opened: somebody else made this session");
 
-/// action: Open {count:plain} files
-pub fn open_count(count: u64) -> Text { Text::made(format!("Open {count} files")) }
+/// action: Open {count:file}
+pub fn open_count(count: u64) -> Text { let count = format::counted(count, "file", "files"); Text::made(format!("Open {count}")) }
 
 /// action: Open file
 pub static OPEN_FILE: Text = Text::fixed("Open file");
@@ -140,8 +143,8 @@ pub static PARTLY: Text = Text::fixed("Only a part of the fields is listed");
 /// label: Recent
 pub static RECENT: Text = Text::fixed("Recent");
 
-/// status: {count:text} records · {size:bytes}
-pub fn records_and_size(count: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("{count} records · {size}")) }
+/// status: {count:record} · {size:bytes}
+pub fn records_and_size(count: u64, size: u64) -> Text { let count = format::counted(count, "record", "records"); let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
 
 /// action: Reopen as JSON
 pub static REOPEN_JSON: Text = Text::fixed("Reopen as JSON");

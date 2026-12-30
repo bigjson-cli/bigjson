@@ -391,6 +391,7 @@ export class DemoSessions {
       return {
         ...{ id, name, state, usedAt, files: files.length },
         first: files.slice(0, 3).map(({ path }) => nameOf(path)),
+        piped: 0,
         bytes: recordIndexes + fieldIndexes + copies + STATE_BYTES,
       };
     });

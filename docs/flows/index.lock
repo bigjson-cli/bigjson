@@ -25,7 +25,7 @@ index-building.jpg constant SHOWN e5811f6513380417
 index-building.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-building.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-building.jpg constant TOKEN f6ccbe8b3775c2e9
-index-building.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-building.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-building.jpg text editing.wait_for_save 38f06a5db6e34137
 index-building.jpg text editing.would_be_lost 15760ed24760435f
 index-building.jpg text files.cannot_be_read 382a086e0b13815d
@@ -36,6 +36,7 @@ index-building.jpg text files.list_gone 48af09139adeebf7
 index-building.jpg text files.no_permission 9410fec813aa4c86
 index-building.jpg text files.not_found 6d808319a4a0ea93
 index-building.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
+index-building.jpg text indexes.file_not_in_session dd776e5bd0934a3c
 index-building.jpg text indexes.not_built_again 515277845b1d62ad
 index-building.jpg text paths.outside_root 56fa59bf7ddfe287
 index-building.jpg text pending.read_again b4def31c16ec72c6
@@ -75,7 +76,7 @@ index-failed.jpg constant SHOWN e5811f6513380417
 index-failed.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-failed.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-failed.jpg constant TOKEN f6ccbe8b3775c2e9
-index-failed.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-failed.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-failed.jpg text editing.wait_for_save 38f06a5db6e34137
 index-failed.jpg text editing.would_be_lost 15760ed24760435f
 index-failed.jpg text files.cannot_be_read 382a086e0b13815d
@@ -114,7 +115,7 @@ index-no-session.jpg constant SLOW_COUNT 15b6cfbd62e03cdb
 index-no-session.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-no-session.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-no-session.jpg constant TOKEN f6ccbe8b3775c2e9
-index-no-session.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-no-session.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-no-session.jpg text files.changed 6abd9e9ea744330b
 index-no-session.jpg text files.file_not_open e5917183190c359f
 index-no-session.jpg text files.list_gone 48af09139adeebf7
@@ -123,9 +124,9 @@ index-no-session.jpg text index_panel.unknown 114d02585dfaf863
 index-no-session.jpg text indexes.file_is_small a29bcf5e26e2f64e
 index-no-session.jpg text indexes.file_not_in_session dd776e5bd0934a3c
 index-no-session.jpg text indexes.list_in_record 5b0309ccdba779f9
-index-no-session.jpg text indexes.no_room 94ab1022f3c517b1
+index-no-session.jpg text indexes.no_room 9f0ccbb6f1981649
 index-no-session.jpg text indexes.not_in_a_session df40377821631b5c
-index-no-session.jpg text indexes.too_many 2c41eb42c3e8cd56
+index-no-session.jpg text indexes.too_many 659ef51f4ea1bc39
 index-no-session.jpg text session_dialogs.save_as_title e98f3e42584402f5
 index-no-session.jpg text sessions.none_open 36f0a3b89a3832c7
 index-none.jpg constant CLOSED_TOGETHER b4592657a3065544
@@ -149,7 +150,7 @@ index-none.jpg constant SLOW_COUNT 15b6cfbd62e03cdb
 index-none.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-none.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-none.jpg constant TOKEN f6ccbe8b3775c2e9
-index-none.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-none.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-none.jpg text editing.wait_for_save 38f06a5db6e34137
 index-none.jpg text editing.would_be_lost 15760ed24760435f
 index-none.jpg text files.cannot_be_read 382a086e0b13815d
@@ -164,10 +165,10 @@ index-none.jpg text index_panel.unknown 114d02585dfaf863
 index-none.jpg text indexes.file_is_small a29bcf5e26e2f64e
 index-none.jpg text indexes.file_not_in_session dd776e5bd0934a3c
 index-none.jpg text indexes.list_in_record 5b0309ccdba779f9
-index-none.jpg text indexes.no_room 94ab1022f3c517b1
+index-none.jpg text indexes.no_room 9f0ccbb6f1981649
 index-none.jpg text indexes.not_built_again 515277845b1d62ad
 index-none.jpg text indexes.not_in_a_session df40377821631b5c
-index-none.jpg text indexes.too_many 2c41eb42c3e8cd56
+index-none.jpg text indexes.too_many 659ef51f4ea1bc39
 index-none.jpg text paths.outside_root 56fa59bf7ddfe287
 index-none.jpg text pending.read_again b4def31c16ec72c6
 index-none.jpg text session_dialogs.save_as_title e98f3e42584402f5
@@ -199,7 +200,7 @@ index-ready.jpg constant SHOWN e5811f6513380417
 index-ready.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-ready.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-ready.jpg constant TOKEN f6ccbe8b3775c2e9
-index-ready.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-ready.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-ready.jpg text editing.wait_for_save 38f06a5db6e34137
 index-ready.jpg text editing.would_be_lost 15760ed24760435f
 index-ready.jpg text files.cannot_be_read 382a086e0b13815d
@@ -210,6 +211,7 @@ index-ready.jpg text files.list_gone 48af09139adeebf7
 index-ready.jpg text files.no_permission 9410fec813aa4c86
 index-ready.jpg text files.not_found 6d808319a4a0ea93
 index-ready.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
+index-ready.jpg text indexes.file_not_in_session dd776e5bd0934a3c
 index-ready.jpg text indexes.not_built_again 515277845b1d62ad
 index-ready.jpg text paths.outside_root 56fa59bf7ddfe287
 index-ready.jpg text pending.read_again b4def31c16ec72c6
@@ -233,7 +235,7 @@ index-rebuild.jpg constant SESSION_VIEW_INTERVAL 24863013be3ce431
 index-rebuild.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-rebuild.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-rebuild.jpg constant TOKEN f6ccbe8b3775c2e9
-index-rebuild.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-rebuild.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-rebuild.jpg text editing.wait_for_save 38f06a5db6e34137
 index-rebuild.jpg text editing.would_be_lost 15760ed24760435f
 index-rebuild.jpg text files.cannot_be_read 382a086e0b13815d
@@ -241,6 +243,7 @@ index-rebuild.jpg text files.file_not_open e5917183190c359f
 index-rebuild.jpg text files.no_permission 9410fec813aa4c86
 index-rebuild.jpg text files.not_found 6d808319a4a0ea93
 index-rebuild.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
+index-rebuild.jpg text indexes.file_not_in_session dd776e5bd0934a3c
 index-rebuild.jpg text indexes.not_built_again 515277845b1d62ad
 index-rebuild.jpg text paths.outside_root 56fa59bf7ddfe287
 index-rebuild.jpg text pending.read_again b4def31c16ec72c6
@@ -272,7 +275,7 @@ index-stopped.jpg constant SHOWN e5811f6513380417
 index-stopped.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 index-stopped.jpg constant STAGES_INTERVAL 15b6cfbd62e03cdb
 index-stopped.jpg constant TOKEN f6ccbe8b3775c2e9
-index-stopped.jpg function indexpanel#mountIndexes 5933e3e50d093e9e
+index-stopped.jpg function indexpanel#mountIndexes 0694dfe3b8b91027
 index-stopped.jpg text editing.wait_for_save 38f06a5db6e34137
 index-stopped.jpg text editing.would_be_lost 15760ed24760435f
 index-stopped.jpg text files.cannot_be_read 382a086e0b13815d

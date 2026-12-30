@@ -237,6 +237,7 @@ it('an existing file asks', async () => {
     await click(exportTexts.doExport);
     const question = dialogs()[1] as HTMLElement;
     expect(question.querySelector('.dialog-body')?.textContent).toBe(exportTexts.exists('matches.jsonl'));
+    expect(question.querySelector('h2')?.textContent).toBe('Replace \u2068matches.jsonl\u2069?');
     expect(names(question)).toEqual([common.cancel, pending.replace]);
     return question;
   };
@@ -996,8 +997,10 @@ it('a refusal of a query goes to the field', async () => {
 
 it('starting from the fields', async () => {
   const START = queries.startFromFields;
-  const made = { label: START, kind: 'query' as const, detail: '', insert: MAP, from: 0, to: 0 };
-  const other = { label: '$', kind: 'query' as const, detail: '', insert: '$.map(r => ', from: 0, to: 0 };
+  // The page does not look at its words.
+  const made = { label: 'Other words', kind: 'query' as const, detail: '', insert: MAP, from: 0, to: 0 };
+  const begin = '$.map(r => ';
+  const other = { label: begin, kind: 'query' as const, detail: '', insert: begin, from: 0, to: 0 };
   let answer: Partial<QueryAnalyzeAnswer> | null = { completions: [other, made] };
   const empty: unknown[][] = [];
   let holds = false;

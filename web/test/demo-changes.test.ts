@@ -25,6 +25,7 @@ import {
   TOUCHED_IDS,
 } from '../src/demo/limits.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
+import { bytesApart } from '../src/format.ts';
 import type {
   BulkAction,
   Change,
@@ -1482,7 +1483,8 @@ describe('limits are those of the program', () => {
     const { tab } = start([lines()]);
     const ids = (await read(tab)).map(({ id }) => id);
     const at = { container: [], id: ids[0] as string };
-    const TOO_LARGE = (bytes: number, limit: number) => refusal('too_large', files.tooLarge(bytes, limit));
+    const TOO_LARGE = (bytes: number, limit: number) =>
+      refusal('too_large', files.tooLarge(...bytesApart(bytes, limit)));
     const max = LIMITS.rawEdit;
     const kinds: ((text: string) => Single)[] = [
       (text) => ({ kind: 'set', ...at, path: ['n'], text }),
