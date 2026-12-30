@@ -12,6 +12,7 @@ import type {
   SessionPlace,
   SessionStorage,
   SessionView,
+  SessionWanted,
 } from '../protocol/index.ts';
 import * as files from '../texts/files.ts';
 import * as texts from '../texts/sessions.ts';
@@ -89,6 +90,33 @@ interface Stored {
 }
 
 const NO_VIEW: SessionView = { active: null, places: [] };
+/** The files in view, and what narrows them. What is empty is left out, as the program writes it. */
+function wantedOf({
+  chosen = [],
+  wanted,
+}: {
+  chosen?: string[] | undefined;
+  wanted: SessionWanted | undefined;
+}) {
+  const { search, filter } = wanted ?? {};
+  return {
+    ...(chosen.length > 0 && { chosen: [...new Set(chosen)] }),
+    ...(wanted && { wanted: { ...(search && { search }), ...(filter && { filter }) } }),
+  };
+}
+
+/**
+ * As `is_of_one_time` in the program: whether the files in view and what narrows them belong to the
+ * rest of the view. An older bigjson keeps both, and changes the file on the screen and its filter.
+ */
+function ofOneTime(view: SessionView): SessionView {
+  const { active, places, chosen = [], wanted } = view;
+  const whole = places.find(({ file, container }) => file === active && container.length === 0);
+  const isSame = active !== null && chosen.includes(active) && wanted !== undefined;
+  if (isSame && (whole?.filter ?? '') === (wanted.filter ?? '')) return view;
+  return { active, places };
+}
+
 /** Says which list of which file it is. */
 const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -219,9 +247,10 @@ export class DemoSessions {
       }));
       return now ? [{ path: now, run: null, fields: again }] : [];
     });
-    const { active, places } = session.view;
+    const { active, places, chosen, wanted } = session.view;
     session.view = {
       active: active === from ? to : active,
+      ...wantedOf({ chosen: chosen?.map((path) => (path === from ? to : path)), wanted }),
       places: places.flatMap((place) => {
         if (place.file !== from) return place.file === to ? [] : [place];
         const container = follow(place.container);
@@ -238,9 +267,10 @@ export class DemoSessions {
     const session = this.#current;
     if (!session) return;
     session.files = session.files.filter((file) => file.path !== path);
-    const { active, places } = session.view;
+    const { active, places, chosen, wanted } = session.view;
     session.view = {
       active: active === path ? null : active,
+      ...wantedOf({ chosen: chosen?.filter((file) => file !== path), wanted }),
       places: places.filter(({ file }) => file !== path),
     };
   }
@@ -268,6 +298,7 @@ export class DemoSessions {
     const active = view.active !== null && isKnown(view.active) ? view.active : null;
     this.#current.view = {
       active: active ?? (old.active !== null && isMissing(old.active) ? old.active : null),
+      ...wantedOf({ chosen: view.chosen?.filter(isKnown), wanted: view.wanted }),
       places: all.filter((place) => files.some(({ path }) => path === place.file)),
     };
   }
@@ -323,6 +354,7 @@ export class DemoSessions {
     if (!next) return;
     next.usedAt = this.#now();
     next.isCleared = false;
+    next.view = ofOneTime(next.view);
     for (const file of next.files) this.#openFile(file, file.path);
     this.#server.fields.resume();
   }
@@ -368,9 +400,10 @@ export class DemoSessions {
       if (isOpen(path)) {
         this.removed(file.path);
       } else if (this.#openFile(file, path) && path !== file.path) {
-        const { active, places } = session.view;
+        const { active, places, chosen, wanted } = session.view;
         session.view = {
           active: active === file.path ? path : active,
+          ...wantedOf({ chosen: chosen?.map((one) => (one === file.path ? path : one)), wanted }),
           places: places.map((place) => (place.file === file.path ? { ...place, file: path } : place)),
         };
         file.path = path;
