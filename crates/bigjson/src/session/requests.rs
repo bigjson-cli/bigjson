@@ -30,7 +30,6 @@ use super::{
     analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
     switch, tally, windows,
 };
-use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
@@ -81,16 +80,15 @@ impl Reader {
         let intake = Arc::clone(&self.intake);
         // Nobody closes the semaphore.
         let charge = intake.acquire_many_owned(bytes).await.ok();
-        let read_only = self.app.read_only;
         let received = if text.len() > LARGE_BYTES {
-            let read = tokio::task::spawn_blocking(move || message::read(&text, read_only));
+            let read = tokio::task::spawn_blocking(move || message::read(&text));
             read.await.unwrap_or_else(|_| Received {
                 id: None,
                 op: String::new(),
                 request: Err(internal()),
             })
         } else {
-            message::read(&text, read_only)
+            message::read(&text)
         };
         match (received.id, received.request) {
             (Some(id), Ok(request)) => self.start(id, received.op, request, charge),
@@ -370,12 +368,9 @@ impl Context {
         let session = app.files.current();
         let _turn = session.as_ref().map(|it| it.trees_turn());
         let mut hub = app.files.hub();
-        let roots = app.browser.access().roots();
         self.answer(&HelloAnswer {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             run: app.run.clone(),
-            read_only: app.read_only,
-            roots: roots.iter().map(|root| shown_path(root)).collect(),
             limits: limits(),
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
@@ -758,6 +753,7 @@ mod tests {
     use tokio::runtime::{Builder, Runtime};
 
     use super::*;
+    use crate::browse::shown_path;
     use crate::cli::Options;
     use crate::files::pending::{hold_steps, note_step, pretend};
     use crate::folders::Folders;

@@ -670,7 +670,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access.clone());
         let hooks = Hooks {
             no_watcher: true,
@@ -766,7 +766,7 @@ mod tests {
     fn a_copy_stays_only_when_a_session_names_it() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders, access);
         let copies = folder.path().join("copies");
         let make = || {
@@ -804,7 +804,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access.clone());
         let gate = Gate::new();
         let hooks = Hooks {
@@ -867,7 +867,7 @@ mod tests {
     fn nothing_is_made_after_the_end() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access);
         let place = Place::default();
         drop(DeletedAtEnd(place.clone()));
@@ -896,7 +896,7 @@ mod tests {
 
     fn browser(folder: &Path) -> Browser {
         let folders = Folders::under(&folder.join("data"), folder);
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         Browser::new(folders, access)
     }
 

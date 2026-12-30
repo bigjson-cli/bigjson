@@ -9,7 +9,7 @@ import { mountDrop } from './drop.ts';
 import { mountEditing } from './editing.ts';
 import type { FileTab } from './files.ts';
 import { filterLists } from './filterlists.ts';
-import { mountFilterPopup } from './filterpopup.ts';
+import { isToldInPopup, mountFilterPopup } from './filterpopup.ts';
 import { filterTree } from './filtertree.ts';
 import { mountHelp } from './help.ts';
 import { mountIndexes } from './indexpanel.ts';
@@ -37,7 +37,7 @@ export function mountPanels(session: Session): void {
   const { signal } = mounted;
   resetLayers();
   session.on('notice', () => {
-    if (session.notice !== null) toast(session.notice);
+    if (session.notice !== null && !isToldInPopup(session)) toast(session.notice);
   });
   // The top bar stays the first of the panels: the sidebar relies on it when the last file
   // is closed. So these look for what is mounted further down only when they are called.

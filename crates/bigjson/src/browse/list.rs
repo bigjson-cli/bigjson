@@ -11,8 +11,7 @@ use super::paths::{modified_ms, not_a_folder, path_failure, shown_path};
 use super::{Browser, shown_name};
 use crate::failure::Failure;
 use crate::protocol::{
-    ErrorCode, FsComplete, FsCompleteAnswer, FsEntry, FsKind, FsList, FsListAnswer, FsRecentAnswer,
-    RecentFile,
+    FsComplete, FsCompleteAnswer, FsEntry, FsKind, FsList, FsListAnswer, FsRecentAnswer, RecentFile,
 };
 
 /// What the Open dialog shows without "All files".
@@ -58,7 +57,7 @@ impl Browser {
     /// [`Access::resolve`]: super::Access::resolve
     pub fn list(&self, request: &FsList) -> Result<FsListAnswer, Failure> {
         let asked = if request.path.is_empty() {
-            self.first_folder()
+            &self.folders.start
         } else {
             Path::new(&request.path)
         };
@@ -76,25 +75,22 @@ impl Browser {
         found.truncate(FOLDER_ENTRIES_MAX);
 
         Ok(FsListAnswer {
-            parent: folder
-                .parent()
-                .filter(|parent| self.access.allows(parent))
-                .map(shown_path),
+            parent: folder.parent().map(shown_path),
             path: shown_path(&folder),
             entries: found.iter().map(entry_of).collect(),
             cut,
         })
     }
 
-    /// `fs.complete`. Never fails: what cannot be read or is not allowed gives
-    /// no paths. Names with a dot in front are offered when a dot was typed.
+    /// `fs.complete`. Never fails: what cannot be read gives no
+    /// paths. Names with a dot in front are offered when a dot was typed.
     #[must_use]
     pub fn complete(&self, request: &FsComplete) -> FsCompleteAnswer {
         let prefix = &request.prefix;
         let name_at = prefix.rfind(is_separator).map_or(0, |at| at + 1);
         let (typed, name) = prefix.split_at(name_at);
         let typed = if prefix.is_empty() {
-            self.first_folder()
+            &self.folders.start
         } else {
             Path::new(typed)
         };
@@ -131,71 +127,52 @@ impl Browser {
         FsCompleteAnswer { paths }
     }
 
-    /// `fs.recent` for these paths, newest first. Paths that are not allowed
-    /// are left out. A file that is gone stays, with `size` and `mtime` `null`.
+    /// `fs.recent` for these paths, newest first. A file that is gone stays,
+    /// with `size` and `mtime` `null`.
     /// `name` is [`shown_name`].
     #[must_use]
     pub fn recent(&self, paths: &[PathBuf]) -> FsRecentAnswer {
         let files = paths
             .iter()
-            .filter_map(|path| {
-                let facts = match self.access.resolve(path) {
-                    Ok(real) => file_facts(&real),
-                    Err(failure) if failure.code() == ErrorCode::OutsideRoot => return None,
-                    Err(_) => None,
-                };
-                Some(RecentFile {
+            .map(|path| {
+                let real = self.access.resolve(path).ok();
+                let facts = real.and_then(|real| file_facts(&real));
+                RecentFile {
                     path: shown_path(path),
                     name: shown_name(&self.folders, path),
                     size: facts.as_ref().map(Metadata::len),
                     mtime: facts.as_ref().and_then(modified_ms),
-                })
+                }
             })
             .collect();
         FsRecentAnswer { files }
     }
 
-    /// Where browsing starts: the start folder, or the first root when that is
-    /// not allowed.
-    fn first_folder(&self) -> &Path {
-        let start = &self.folders.start;
-        match self.access.roots().first() {
-            Some(root) if !self.access.allows(start) => root,
-            _ => start,
-        }
-    }
-
-    /// What is in a folder, without the links that lead to a place that is not
-    /// allowed.
+    /// What is in a folder.
     pub(super) fn entries(
         &self,
         folder: &Path,
     ) -> io::Result<impl Iterator<Item = io::Result<Found>> + use<'_>> {
-        Ok(fs::read_dir(folder)?
-            .filter_map(|entry| entry.map(|entry| self.found(&entry)).transpose()))
+        Ok(fs::read_dir(folder)?.map(|entry| entry.map(|entry| self.found(&entry))))
     }
 
-    fn found(&self, entry: &DirEntry) -> Option<Found> {
+    fn found(&self, entry: &DirEntry) -> Found {
         let path = entry.path();
         let kind = entry.file_type().ok();
         let is_link = kind.is_some_and(|kind| kind.is_symlink());
         let is_folder = if is_link {
-            match self.access.resolve(&path) {
-                Ok(real) => real.is_dir(),
-                Err(failure) if failure.code() == ErrorCode::OutsideRoot => return None,
-                Err(_) => false,
-            }
+            self.access.resolve(&path).is_ok_and(|real| real.is_dir())
         } else {
             kind.is_some_and(|kind| kind.is_dir())
         };
         let name = entry.file_name();
-        Some(Found {
+        Found {
             name: name.to_string_lossy().into_owned(),
             is_utf8: name.to_str().is_some(),
             path,
             is_folder,
             is_link,
-        })
+        }
     }
 }
 

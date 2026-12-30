@@ -374,6 +374,107 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+/** What has the focus now, by its name. */
+const nameInUse = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const element = document.activeElement;
+    return element?.getAttribute('aria-label') ?? element?.textContent?.trim() ?? '';
+  });
+
+for (const theme of ['dark', 'light'] as const) {
+  for (const width of [1280, 700, 390]) {
+    test(`contrast, names and focus of the bar and the popup, ${theme}, ${width}px`, async ({
+      page,
+      run,
+    }) => {
+      test.setTimeout(180_000);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.setViewportSize({ width, height: 720 });
+      await openPage(page, await run({ files: [events()] }));
+      const { look, close } = eyes(page);
+      const press = (key: string) => page.keyboard.press(key);
+      const walk = walker(page);
+      const filter = page.locator('#filter-button');
+      const rowsOfTree = popup(page).locator('.ft-row');
+
+      // A narrow button shows its icon alone, and keeps its name.
+      await expect(filter).toHaveAccessibleName(viewBar.filterButton);
+      await expect(more(page)).toHaveAccessibleName(viewBar.more);
+      await expect(page.locator('#search')).toHaveAccessibleName(viewBar.searchName);
+      await look('the bar');
+
+      await filter.focus();
+      await press('Enter');
+      await expect(popup(page)).toHaveAccessibleName(layout.filter);
+      await listTab(page, filterPopup.code).click();
+      await code(page).fill(
+        'level == "error" and not (latency_ms > 100) and (service == "api" or any(items, qty > 1) or status in [200, 500])',
+      );
+      await answered(page, ')');
+      await look('the filter as code');
+      await listTab(page, filterPopup.tree).click();
+      await expect(rowsOfTree).toHaveCount(5);
+      await look('the filter as a tree');
+      for (const name of [filterPopup.recent, filterPopup.syntax, filterPopup.suggested]) {
+        await listTab(page, name).click();
+        if (name === filterPopup.syntax) {
+          await listOf(page).or(popup(page).locator('.items .oper')).first().focus();
+          await popup(page).locator('.items .oper').first().focus();
+          await expect(popup(page).locator('.usage')).toBeVisible();
+        }
+        await look(`the list ${name}`);
+      }
+      const value = rowsOfTree.first().locator('[data-part="value"]');
+      await value.click();
+      await expect(page.locator('.ft-list').getByRole('option').first()).toBeVisible();
+      await look('the list of a value');
+      await press('Escape');
+      await rowsOfTree.first().locator('[data-part="field"]').fill('a b');
+      await press('Tab');
+      await expect(popup(page).locator('.popup-state.error')).toBeVisible();
+      await expect(popup(page).locator('.ft-wrong')).toBeVisible();
+      await look('a field that is none');
+      await press('ControlOrMeta+z');
+      await expect(popup(page).locator('.ft-wrong')).toHaveCount(0);
+
+      // Every stop of the popup can be seen, each has a name, and `Esc` goes back to the button.
+      await value.focus();
+      const stops = await walk(20);
+      expect(stops.filter((stop) => stop.endsWith(' ""'))).toEqual([]);
+      for (const name of [filterPopup.apply, filterPopup.suggested, common.close, filterPopup.addFilter]) {
+        expect(stops.join()).toContain(name);
+      }
+      await popup(page).getByRole('button', { name: filterPopup.apply }).focus();
+      await press('Escape');
+      await expect(popup(page)).toHaveCount(0);
+      await expect(filter).toBeFocused();
+
+      // The second line: a draft that is not applied, and an applied filter.
+      await expect(page.locator('#filter-differs')).toBeVisible();
+      await look('changes that are not applied');
+      await press('Enter');
+      await press('ControlOrMeta+Enter');
+      await expect(popup(page)).toHaveCount(0);
+      await expect(applied(page)).toBeVisible();
+      await matches(page);
+      await expect(filter).toBeFocused();
+      await look('the second line');
+      await applied(page).focus();
+      await press('Tab');
+      expect(await nameInUse(page)).toBe(viewBar.removeFilter);
+
+      await more(page).focus();
+      await press('Enter');
+      await look('the menu');
+      expect((await walk(5, 'ArrowDown')).join()).toContain(viewBar.wrapLines);
+      await item(page, /^Bulk edit/).click();
+      await look('the menu, with what can be changed');
+      await close(page.getByRole('menu'));
+      await expect(more(page)).toBeFocused();
+    });
+  }
+}
+
 /** Records for the tests of editing. Every second one is an error, and the last one is broken. */
 const editable = (amount: number): string => {
   const lines = Array.from({ length: amount }, (_, at) => {

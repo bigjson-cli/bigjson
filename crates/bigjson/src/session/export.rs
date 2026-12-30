@@ -12,7 +12,6 @@ use bigjson_core::save::{Counted, To};
 use bigjson_text::{exporting, saving};
 use tokio::sync::OwnedSemaphorePermit;
 
-use super::message::refused_in_read_only;
 use super::requests::{Context, not_yet};
 use super::tab::Holder;
 use crate::browse::shown_path;
@@ -40,9 +39,6 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         return Err(not_yet());
     }
     let app = &context.app;
-    if app.read_only && path.is_some() {
-        return Err(refused_in_read_only());
-    }
     let settings = Settings {
         format,
         query,
@@ -401,7 +397,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()

@@ -30,7 +30,7 @@ impl Place {
     fn new(hooks: Hooks) -> Self {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..hooks

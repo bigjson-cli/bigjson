@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
+import type { TabPlace } from '../src/files.ts';
 import { mountFilterPopup } from '../src/filterpopup.ts';
 import { data } from '../src/text.ts';
 import * as popupTexts from '../src/texts/filter_popup.ts';
@@ -260,4 +261,25 @@ it('with one row wrong and another not finished, the lists say why nothing is ad
   expect(p.draft().wrong).not.toBeNull();
   expect(p.all<HTMLElement>('.lists-note')[0]?.textContent).toBe(popupTexts.mendFirst);
   expect(p.uses()[0]?.getAttribute('aria-disabled')).toBe('true');
+});
+
+it('while the server cannot read the filter, the lists say why nothing is added', async () => {
+  const { backend, session, frame, draft, uses, press, type } = await popup();
+  await until(() => uses().length > 0, 'the suggestions');
+  backend.reply = ({ op, id }) =>
+    op === 'analyze' ? { ev: 'error', re: id, code: 'filter', message: 'Much too long' } : undefined;
+  type('n > 5');
+  await until(() => (session.place as TabPlace | null)?.unread != null, 'the refusal');
+  await settle();
+  const add = vi.spyOn(draft(), 'add');
+  const note = frame().querySelector<HTMLElement>('.lists-note');
+  expect([note?.hidden, note?.textContent]).toEqual([false, popupTexts.mendFirst]);
+  expect(uses().map((button) => button.getAttribute('aria-disabled'))).not.toContain('false');
+  press(uses()[0] as HTMLButtonElement);
+  expect(add).not.toHaveBeenCalled();
+  // Another text can be read.
+  backend.reply = () => undefined;
+  type('n > 50');
+  await until(() => note?.hidden === true, 'the end of it');
+  expect(uses().map((button) => button.getAttribute('aria-disabled'))).not.toContain('true');
 });

@@ -315,50 +315,6 @@ it('a change while saving is not sent', async () => {
   expect(sent()).toEqual(['change.undo']);
 });
 
-it('with `--read-only` nothing is asked for', async () => {
-  const { changes, client, session, backend, one, sent, notices } = await show();
-  Object.assign(client.hello as object, { readOnly: true });
-  one.pending = { ...one.pending, count: 1 };
-  expect(changes.mayEdit({ id: '0' })).toBe(false);
-  expect(await changes.add(set('0'))).toBeNull();
-  await Promise.all([
-    changes.undo(),
-    changes.redo(),
-    changes.discard(),
-    changes.revert(1),
-    changes.restore('0'),
-    changes.addBulk(one.place, { op: 'delete' }),
-  ]);
-  await changes.save(one);
-  expect([sent(), notices]).toEqual([[], []]);
-  // There is no save for which anything would have to be kept.
-  session.toggleFold(lineOf('0'));
-  one.place.windows?.look('0', '0', 1);
-  one.place.windows?.hintNow();
-  expect(backend.requests('view.hint').every(({ keep }) => keep === undefined)).toBe(true);
-  expect(one.place.kept()).toEqual(['0']);
-});
-
-it('with `--read-only`, a connection that comes back is not asked about changes', async () => {
-  const { client, backend, one, sent } = await show();
-  one.place.anchor = { id: '0', line: 0, px: 0 };
-  const [connect] = [backend.connect];
-  backend.connect = () => {
-    const transport = connect.call(backend);
-    const { onMessage } = transport;
-    transport.onMessage = (listener) =>
-      onMessage.call(transport, (message) =>
-        listener('limits' in message ? { ...message, readOnly: true } : message),
-      );
-    return transport;
-  };
-  backend.lose();
-  await until(() => client.state === 'reconnecting', 'the loss');
-  await until(() => client.state === 'open', 'the connection');
-  await settle();
-  expect(sent()).not.toContain('change.list');
-});
-
 it('the line of a change keeps its place once', async () => {
   const { changes, view, answer, updated } = await show();
   const update = vi.spyOn(view, 'update');

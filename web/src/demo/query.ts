@@ -3,14 +3,12 @@
 // preview. It knows the language of the preview, not all of the product's.
 //
 // Where it differs from the engine, `crates/bigjson-core/src/cond/`. The numbers are
-// those of the Conditions reference, section 15; 20 is not there, because the demo has
-// the engine's limit of 200 levels.
+// those of the Conditions reference, section 15; 15 and 20 are not there, because the
+// demo does there what the engine does.
 //
 //  6. Integers above 2^53 are compared as doubles.
 //  7. `is integer` judges the number after rounding: `9007199254740992.5` is one, `1e400` is not.
 // 11. Patterns are read as in queries: what is still different stands in `queries/pattern.ts`.
-// 15. A pattern or a date without quotes that is used as a value is an object or a
-//     boolean, not missing.
 // 17. The text of an item, `text(…)` of a list or an object and of a number are those of
 //     `JSON.stringify`: `1.0` is `1`, and names that look like numbers come first.
 // 18. `$raw` and `$bytes` are those of the made-up file. That agrees with the engine.

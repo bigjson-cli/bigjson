@@ -798,7 +798,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()

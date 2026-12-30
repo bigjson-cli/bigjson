@@ -155,8 +155,7 @@ function showDropped(session: Session, files: File[]): void {
         {},
         h('button.btn', { type: 'button', onclick: () => copy(row) }, dropping.openCopy(row.file.size)),
       ),
-      // What changes there can be go to the copy. Without editing there are none to speak of.
-      session.canEdit ? h('p.form-note', {}, dropping.copyNote) : null,
+      h('p.form-note', {}, dropping.copyNote),
     );
   }
 

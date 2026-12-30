@@ -75,7 +75,6 @@ pub(crate) struct App {
     pub run: String,
     token: Token,
     hosts: Hosts,
-    pub read_only: bool,
     /// The folder of the command line in which the file dialog opens.
     pub open_dialog: Option<String>,
     pub browser: Browser,
@@ -137,7 +136,6 @@ pub async fn start_with(
     let work = Work::new();
     let host = options.host.unwrap_or(addresses::OWN_COMPUTER);
     let port = options.port;
-    let read_only = options.read_only;
     // Held here, so that the copy of standard input also goes when the start
     // fails, or when nobody waits for it any more.
     let pipe = DeletedAtEnd::default();
@@ -178,7 +176,6 @@ pub async fn start_with(
         hosts: Hosts {
             addresses: reachable,
         },
-        read_only,
         open_dialog: prepared.open_dialog,
         browser: prepared.browser,
         store: prepared.store,
@@ -314,8 +311,8 @@ pub enum StartError {
     NoFileOpened(Vec<Failure>),
     NeedsYes(usize),
     TooManyFiles,
-    /// A wrong `--root`, no home folder, an address that is not of this
-    /// computer, a session that cannot be opened.
+    /// No home folder, an address that is not of this computer, a session that
+    /// cannot be opened.
     Other(Failure),
 }
 
@@ -388,7 +385,7 @@ fn prepare(
     let left_alone = folders.left_alone();
     let downloads = Downloads::new(folders.downloads());
     downloads.remove_old(SystemTime::now());
-    let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
+    let access = Access::new(&folders);
     let (store, prefs_failure) = Store::open(&folders.config);
     let browser = Browser::new(folders.clone(), access.clone());
     // Also without a session: what a crash has left in their folder is deleted.

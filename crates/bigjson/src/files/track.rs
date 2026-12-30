@@ -1011,7 +1011,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, "1\n").expect("it is written");
         let folders = crate::folders::Folders::under(&folder.path().join("data"), folder.path());
-        let access = crate::browse::Access::new(&[], &folders).expect("no roots");
+        let access = crate::browse::Access::new(&folders);
         let hooks = crate::server::testing::Hooks {
             no_watcher: true,
             ..Default::default()

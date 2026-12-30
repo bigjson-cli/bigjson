@@ -132,12 +132,6 @@ describe('the bar', () => {
     await until(() => session.active?.pending.saving !== null, 'the other save');
     expect(off()).toEqual([...all, 'pending-discard', 'pending-save']);
     expect(isShown('pending-stop')).toBe(false);
-    closePages();
-
-    const reads = await page();
-    Object.assign(reads.session.client.hello as object, { readOnly: true });
-    pushed(reads.backend, 3);
-    expect(isShown('pending')).toBe(false);
   });
 
   it('discard asks', async () => {
@@ -1111,15 +1105,10 @@ describe('Save', () => {
 
   it('nothing to save', async () => {
     const one = await page();
-    const { session, backend, id } = one;
+    const { session, backend } = one;
     save();
     await settle();
     expect([backend.count('save'), session.notice, dialog()]).toEqual([0, null, undefined]);
-    await change(one, set(id(0)));
-    Object.assign(session.client.hello as object, { readOnly: true });
-    save();
-    await settle();
-    expect([backend.count('save'), session.notice]).toEqual([0, null]);
   });
 });
 

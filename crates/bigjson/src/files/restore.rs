@@ -975,12 +975,8 @@ impl Files {
         why: Failure,
     ) -> Added {
         let full = self.shared.folders.start.join(path);
-        let path = match self.shared.access.resolve(path) {
-            Ok(real) => real,
-            // Its links would tell what is there.
-            Err(failure) if failure.code() == ErrorCode::OutsideRoot => full,
-            Err(_) => canonical(&full),
-        };
+        let real = self.shared.access.resolve(path);
+        let path = real.unwrap_or_else(|_| canonical(&full));
         // It is open all the same, whatever has failed.
         if self.hub().file_at(&path).is_some() {
             return Added::Known;
@@ -1589,7 +1585,7 @@ mod tests {
 
     fn with_hooks(folder: &TempDir, hooks: Hooks) -> Files {
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = match sessions.find("a").expect("it can be read") {
             Some(id) => sessions.open(&id),
@@ -2237,7 +2233,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()

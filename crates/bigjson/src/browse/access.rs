@@ -1,39 +1,30 @@
-//! The check of paths against `--root`.
+//! From a path as it was given to the canonical one.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use bigjson_text::paths;
 
-use super::paths::{not_a_folder, path_failure, shown_path};
+use super::paths::{not_a_folder, path_failure};
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::protocol::ErrorCode;
-
-/// How many broken links are followed to find out where a missing file would
-/// lie. Linux gives up after 40, too.
-const LINKS_MAX: usize = 40;
 
 /// The longest path that is looked at, in bytes. No system opens a longer one:
 /// Linux and macOS stop at 4,096 or before, Windows at 32,767. A message can
 /// hold a path of millions of parts, and each part costs a look at the disk.
 const PATH_MAX_BYTES: usize = if cfg!(windows) { 32_767 } else { 4_096 };
 
-/// Which paths may be used: `--root` (spec, section 12, "File access").
+/// Finds the files and folders that a path leads to, and knows the folders of copies of
+/// sessions (spec, section 12, "File access").
 #[derive(Clone, Debug)]
 pub struct Access {
-    /// Canonical. Empty: every path is allowed.
-    roots: Vec<PathBuf>,
-    /// Canonical. Always allowed. `None` when it is a link: what lies behind it
-    /// is not bigjson's. One that is made later leads elsewhere, and a canonical
-    /// path then no longer starts with this.
-    copies: Option<PathBuf>,
-    /// The same for sessions. They come and go, so clones share this. A path
-    /// that is checked is canonical each time: when a link has taken the place of the
-    /// folder, it leads elsewhere, too.
+    /// Canonical. They come and go, so clones share this. A path that is compared is
+    /// canonical each time: when a link has taken the place of the folder, it leads
+    /// elsewhere.
     of_sessions: Arc<RwLock<OfSessions>>,
     /// Where relative paths start.
     start: PathBuf,
@@ -55,44 +46,16 @@ impl OfSessions {
 }
 
 impl Access {
-    /// Without roots every path is allowed. `folders.copies` is always allowed,
-    /// unless it is a link.
-    /// A relative root is taken from `folders.start`.
-    ///
-    /// # Errors
-    ///
-    /// `not_found` when a root does not exist or is a file, `no_permission`
-    /// when it cannot be read.
-    pub fn new(roots: &[PathBuf], folders: &Folders) -> Result<Self, Failure> {
-        let roots = roots
-            .iter()
-            .map(|root| {
-                let real = fs::canonicalize(folders.start.join(root))
-                    .map_err(|error| path_failure(root, error))?;
-                if !real.is_dir() {
-                    return Err(not_a_folder(root));
-                }
-                fs::read_dir(&real).map_err(|error| path_failure(root, error))?;
-                Ok(real)
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            roots,
-            copies: folders.own_copies().map(Path::to_path_buf),
+    #[must_use]
+    pub fn new(folders: &Folders) -> Self {
+        Self {
             of_sessions: Arc::default(),
             start: folders.start.clone(),
-        })
+        }
     }
 
-    /// The roots, canonical, for `hello`. Empty when every path is allowed.
-    #[must_use]
-    pub fn roots(&self) -> &[PathBuf] {
-        &self.roots
-    }
-
-    /// Another session is open, or none. Its folder of copies is allowed, too. `copies`
-    /// is canonical, and not a link. The one before stays allowed until
-    /// [`keep_copies`](Self::keep_copies).
+    /// Another session is open, or none. `copies` is its folder of copies, canonical, and
+    /// not a link. The one before stays known until [`keep_copies`](Self::keep_copies).
     pub(crate) fn open_copies(&self, copies: Option<PathBuf>) {
         let folders = &mut *self.write_of_sessions();
         let before = std::mem::replace(&mut folders.open, copies);
@@ -102,7 +65,7 @@ impl Access {
             .retain(|earlier| Some(earlier) != folders.open.as_ref());
     }
 
-    /// Of the folders of earlier sessions, only those that `is_used` stay allowed.
+    /// Of the folders of earlier sessions, only those that `is_used` stay known.
     pub(crate) fn keep_copies(&self, is_used: impl Fn(&Path) -> bool) {
         let mut folders = self.write_of_sessions();
         folders.earlier.retain(|folder| is_used(folder));
@@ -131,24 +94,17 @@ impl Access {
         folders.unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The canonical path of an existing file or folder: links are resolved
-    /// first, then the result is checked. A relative path is taken from
-    /// `folders.start`. Open exactly the path that this returns: the one that
-    /// was given can lead elsewhere a moment later.
+    /// The canonical path of an existing file or folder: links are resolved.
+    /// A relative path is taken from `folders.start`. Open exactly the path that
+    /// this returns: the one that was given can lead elsewhere a moment later.
     ///
     /// # Errors
     ///
-    /// `outside_root`, also for a path outside that does not exist, and for one
-    /// that leaves the roots on its way and comes back;
     /// `not_found`, also for a path that is too long for any system;
-    /// `no_permission`; `read_failed` when the system reports
-    /// another error.
+    /// `no_permission`; `read_failed` when the system reports another error.
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, Failure> {
         check_length(path)?;
-        self.real(path).map_err(|refusal| match refusal {
-            Refusal::System(error) => path_failure(path, error),
-            Refusal::Outside => outside(path),
-        })
+        self.real(path).map_err(|error| path_failure(path, error))
     }
 
     /// The full path of a file that is to be written: its folder is resolved as
@@ -162,10 +118,9 @@ impl Access {
     ///
     /// # Errors
     ///
-    /// `outside_root`, also when a link there leads outside, whether or not
-    /// something is there; `not_found` when the path has no name at its end, is
-    /// too long, or its folder does not exist; `no_permission`; `read_failed`
-    /// when the system reports another error about the folder.
+    /// `not_found` when the path has no name at its end, is too long, or its folder
+    /// does not exist; `no_permission`; `read_failed` when the system reports
+    /// another error about the folder.
     pub fn resolve_new(&self, path: &Path) -> Result<PathBuf, Failure> {
         check_length(path)?;
         let (Some(folder), Some(name)) = (path.parent(), plain_name(path)) else {
@@ -174,122 +129,23 @@ impl Access {
                 paths::NO_FILE_NAME.clone(),
             ));
         };
-        let real = self.real(folder).map_err(|refusal| match refusal {
-            Refusal::Outside => outside(path),
-            Refusal::System(error) => match path_failure(folder, error) {
+        let real = self
+            .real(folder)
+            .map_err(|error| match path_failure(folder, error) {
                 failure if failure.code() == ErrorCode::NotFound => not_a_folder(folder),
                 failure => failure,
-            },
-        })?;
+            })?;
         if !real.is_dir() {
             return Err(not_a_folder(folder));
         }
         let new = real.join(name);
-        match fs::canonicalize(&new) {
-            Ok(file) if self.allows(&file) => Ok(file),
-            // Nothing is there, or a link whose end cannot be found.
-            Err(_) if self.roots.is_empty() || self.would_allow(&new) => Ok(new),
-            _ => Err(outside(path)),
-        }
+        // An error: nothing is there, or a link whose end cannot be found.
+        Ok(fs::canonicalize(&new).unwrap_or(new))
     }
 
-    /// The canonical path of something that exists and may be used.
-    fn real(&self, path: &Path) -> Result<PathBuf, Refusal> {
-        if self.roots.is_empty() {
-            fs::canonicalize(self.start.join(path)).map_err(Refusal::System)
-        } else {
-            self.walk(path)
-        }
-    }
-
-    /// Goes along a path step by step, for when there are roots. The system
-    /// alone would only tell where the path ends: `out/x/../../in/a.json` ends
-    /// in the root `in`, but only if there is a folder `out/x`, and that is not
-    /// to be told. So a step out of a root ends the way, and outside there is
-    /// no step up. A link from outside into a root is fine.
-    fn walk(&self, path: &Path) -> Result<PathBuf, Refusal> {
-        let full;
-        let from_start = path.is_relative() && !path.has_root();
-        // `place` is canonical after each step.
-        let (mut place, steps) = if from_start {
-            (self.start.clone(), path.components())
-        } else {
-            full = self.start.join(path);
-            (PathBuf::new(), full.components())
-        };
-        // Steps up from the start folder tell nothing: the folders around it
-        // are there.
-        let mut around_start = from_start;
-        for step in steps {
-            match step {
-                Component::CurDir => {}
-                Component::Prefix(_) | Component::RootDir => place.push(step),
-                Component::ParentDir if around_start => {
-                    place.pop();
-                }
-                Component::ParentDir => {
-                    if !place.is_dir() && self.allows(&place) {
-                        return Err(Refusal::System(io::ErrorKind::NotADirectory.into()));
-                    }
-                    place.pop();
-                    if !self.allows(&place) {
-                        return Err(Refusal::Outside);
-                    }
-                }
-                Component::Normal(name) => {
-                    around_start = false;
-                    let next = place.join(name);
-                    let real = fs::canonicalize(&next).map_err(|error| {
-                        // The error would tell what exists outside, so it is
-                        // given only for a place inside.
-                        if self.would_allow(&next) {
-                            Refusal::System(error)
-                        } else {
-                            Refusal::Outside
-                        }
-                    })?;
-                    if self.allows(&place) && !self.allows(&real) {
-                        return Err(Refusal::Outside);
-                    }
-                    place = real;
-                }
-            }
-        }
-        // For a path that is only a root of the system, such as `C:\`.
-        let place = fs::canonicalize(&place).map_err(|_| Refusal::Outside)?;
-        if self.allows(&place) {
-            Ok(place)
-        } else {
-            Err(Refusal::Outside)
-        }
-    }
-
-    /// Whether a canonical path may be used. The comparison goes part by part:
-    /// `in2` is not in `in`.
-    pub(super) fn allows(&self, real: &Path) -> bool {
-        self.roots.is_empty()
-            || self
-                .copies
-                .as_ref()
-                .is_some_and(|copies| real.starts_with(copies))
-            || self.is_in_session(real)
-            || self.roots.iter().any(|root| real.starts_with(root))
-    }
-
-    fn is_in_session(&self, real: &Path) -> bool {
-        self.of_sessions()
-            .all()
-            .any(|folder| real.starts_with(folder))
-    }
-
-    /// Whether something in this canonical folder may be used, at any depth.
-    pub(super) fn reaches_into(&self, real: &Path) -> bool {
-        self.allows(real) || self.roots.iter().any(|root| root.starts_with(real))
-    }
-
-    /// Whether a path that cannot be resolved lies in an allowed folder.
-    fn would_allow(&self, full: &Path) -> bool {
-        nearest_folder(full, LINKS_MAX).is_some_and(|real| self.allows(&real))
+    /// The canonical path of something that exists.
+    fn real(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(self.start.join(path))
     }
 }
 
@@ -300,13 +156,6 @@ fn check_length(path: &Path) -> Result<(), Failure> {
         return Err(Failure::said(ErrorCode::NotFound, paths::TOO_LONG.clone()));
     }
     Ok(())
-}
-
-fn outside(path: &Path) -> Failure {
-    Failure::said(
-        ErrorCode::OutsideRoot,
-        paths::outside_root(shown_path(path)),
-    )
 }
 
 /// The last step of a path, when it is the name of a file. [`Path::file_name`]
@@ -345,24 +194,26 @@ fn is_device(name: &str) -> bool {
         || has_number("LPT")
 }
 
-/// Why a path cannot be used.
-enum Refusal {
-    Outside,
-    System(io::Error),
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The canonical path of the last part of `path` that can be resolved. A link
-/// that leads to nothing counts as the place that it names. `None` when links
-/// lead in a circle.
-fn nearest_folder(path: &Path, links: usize) -> Option<PathBuf> {
-    for part in path.ancestors() {
-        if let Ok(real) = fs::canonicalize(part) {
-            return Some(real);
-        }
-        if let Ok(target) = fs::read_link(part) {
-            let named = part.parent()?.join(target);
-            return nearest_folder(&named, links.checked_sub(1)?);
-        }
+    #[test]
+    fn the_copies_of_an_earlier_session_are_known_as_long_as_they_are_used() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let access = Access::new(&Folders::under(folder.path(), folder.path()));
+        let [one, two] = ["one", "two"].map(|name| folder.path().join(name));
+        let known = || [&one, &two].map(|it| access.is_copy_of_session(&it.join("a.json")));
+        assert_eq!(known(), [false, false]);
+        access.open_copies(Some(one.clone()));
+        access.open_copies(Some(two.clone()));
+        assert_eq!(access.copies_of_session(), Some(two.clone()));
+        access.keep_copies(|folder| folder == one);
+        assert_eq!(known(), [true, true]);
+        access.keep_copies(|_| false);
+        assert_eq!(known(), [false, true]);
+        access.open_copies(None);
+        access.keep_copies(|_| false);
+        assert_eq!(known(), [false, false]);
     }
-    None
 }

@@ -451,7 +451,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   /** With several files in view nothing is edited, and the user hears why. */
   function mayEditRows(): boolean {
-    if (session.canEdit && !session.canEditRows) session.tell(editing.oneFileToEdit);
+    if (!session.canEditRows) session.tell(editing.oneFileToEdit);
     return session.canEditRows;
   }
 

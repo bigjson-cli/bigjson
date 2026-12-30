@@ -124,7 +124,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
 
   async function save(): Promise<void> {
     const file = session.active;
-    if (!file || !session.canEdit || isCommitting) return;
+    if (!file || isCommitting) return;
     isCommitting = true;
     const isCommitted = await actions.commit().finally(() => {
       isCommitting = false;
@@ -256,9 +256,9 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   stopButton.onclick = stop;
   saveButton.onclick = () => void save();
 
-  /** What a file has that can be shown. Where the page offers no editing there is nothing. */
+  /** What a file has that can be shown. */
   function state() {
-    const file = session.canEdit ? session.active : null;
+    const file = session.active;
     const { count = 0, saving = null } = file?.pending ?? {};
     const canStop = saving !== null && file !== null && own.has(file);
     return { file, count, saving, canStop, said: saving === null ? '' : writing(saving) } as const;

@@ -222,7 +222,7 @@ impl Folders {
     }
 
     /// Exports that wait for their download. The folder lies beside the copies,
-    /// and not among them: those stay for days, and every `--root` allows them.
+    /// and not among them: those stay for days.
     ///
     /// It is named from `index` and not from `copies`: that one is canonical, so
     /// when it is a link, what lies beside it is the user's.

@@ -106,14 +106,6 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   ).toContainText(path);
   await expect(box).toHaveCount(0);
   expect(readFileSync(path, 'utf8')).toMatch(/^("\w+"\n)+$/);
-
-  // With `--read-only` it is the download.
-  const program = await run({ files, args: ['--read-only'], data: testInfo.outputPath('read-only') });
-  await openPage(page, program);
-  await openExport(page);
-  const download = page.waitForEvent('download');
-  await field.press('ControlOrMeta+Enter');
-  expect((await download).suggestedFilename()).toMatch(/events\.export\.jsonl$/);
 });
 
 test('every shortcut', async ({ page, run }) => {

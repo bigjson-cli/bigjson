@@ -929,7 +929,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const value = (event.target as Element).closest<HTMLElement>('[data-path]');
     const line = value && !isOff() ? scroller.lineAt(value) : null;
     // A bracket is no value.
-    if (!line || !value || value.classList.contains('p') || !session.canEdit) return;
+    if (!line || !value || value.classList.contains('p')) return;
     getSelection()?.removeAllRanges();
     session.editors?.editing.edit(refOf(line), JSON.parse(value.dataset.path ?? '[]'));
   });

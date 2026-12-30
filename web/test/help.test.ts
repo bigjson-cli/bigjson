@@ -315,39 +315,6 @@ it('a dialog keeps its keys', async () => {
   expect(calls()).toEqual([1, 1, 2]);
 });
 
-it('read-only has no keys of editing', async () => {
-  const { session, calls } = await editing();
-  vi.spyOn(session, 'readOnly', 'get').mockReturnValue(true);
-  // The browser would save the page.
-  expect(isTaken('s', ctrl)).toBe(true);
-  expect(isTaken('s', ctrl, $('search'))).toBe(true);
-  // The browser would take back what was typed into the filter earlier.
-  const meta = { metaKey: true };
-  const undoKeys = [
-    ['z', ctrl],
-    ['Z', shift],
-    ['y', ctrl],
-    ['z', meta],
-    ['Z', { ...meta, shiftKey: true }],
-    ['y', meta],
-  ] as const;
-  for (const [name, init] of undoKeys) expect(isTaken(name, init)).toBe(true);
-  // An input has an undo of its own.
-  for (const [name, init] of undoKeys) expect(isTaken(name, init, $('search'))).toBe(false);
-  expect(calls()).toEqual([0, 0, 0]);
-  $('show-help').click();
-  expect(groups().map(({ title }) => title)).toEqual([
-    helpDialog.groupFilter,
-    helpDialog.groupMove,
-    helpDialog.groupFold,
-    helpDialog.groupGeneral,
-  ]);
-  closeAll();
-  // Without a file there is nothing that the keys could be about.
-  await session.close(session.files[0] as never);
-  for (const [name, init] of undoKeys) expect(isTaken(name, init)).toBe(false);
-});
-
 it('the keys are gone', async () => {
   const { session, backend } = await openPage({ samples: [orders] });
   await session.setFilter('total > 1');

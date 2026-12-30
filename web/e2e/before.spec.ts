@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestInfo } from '@playwright/test';
 import * as popup from '../src/texts/filter_popup.ts';
+import * as filters from '../src/texts/filters.ts';
 import * as stages from '../src/texts/stages.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { applied, exactTop, expect, matches, search, sessionButton, test } from './page.ts';
@@ -110,6 +111,44 @@ test('twenty stages below each other, and a filter in the bar', async ({ page, r
   await expect(page.locator('.toast').filter({ hasText: viewBar.stagesJoined })).toBeVisible();
   // Every fourth from 20 to 996.
   expect(await matches(page)).toBe(245);
+});
+
+test('stages that are too long for one filter are left in Recent', async ({ page, run }, testInfo) => {
+  // A filter has 100 patterns at most: each stage alone has fewer, and the way to the second has more.
+  const patterns = (from: number) =>
+    Array.from({ length: 60 }, (_, at) => `level matches /${from + at}|./`).join(' and ');
+  const made = JSON.parse(STATE);
+  Object.assign(made.view.places[0], {
+    ...{ filter: 'n > 100', stage: 2 },
+    stages: [
+      { id: 1, name: 'first', text: patterns(1), fraction: 0 },
+      { id: 2, parent: 1, name: 'second', text: patterns(61), fraction: 0 },
+    ],
+  });
+  delete made.view.places[0].anchor;
+  const { data } = prepare(testInfo, JSON.stringify(made));
+  await page.goto((await run({ args, data })).url);
+  await expect(page.locator('.toast').filter({ hasText: viewBar.stagesNotJoined })).toBeVisible();
+  // All records, and the filter that stood in the bar waits as the draft.
+  await expect(applied(page)).toBeHidden();
+  await expect(page.locator('#st-count')).toBeHidden();
+  await expect(page.locator('#filter-differs')).toBeVisible();
+  await page.locator('#filter-differs').click();
+  await page.locator('#popup-code').click();
+  const code = page.locator('.code-area');
+  await expect(code).toHaveValue('n > 100');
+
+  const dialog = page.locator('.filter-popup');
+  await dialog.getByRole('tab', { name: popup.recent }).click();
+  const before = dialog.locator('.list section button.use');
+  await expect(before).toHaveText(['first', 'second']);
+  // The way to the first one fits, and the way to the second says why not.
+  await before.first().click();
+  await expect(code).toHaveValue(patterns(1));
+  await before.last().click();
+  await expect(
+    page.locator('.toast, .popup-state, .lists-note').getByText(filters.tooManyStagePatterns(100)),
+  ).toBeVisible();
 });
 
 for (const width of [1280, 390]) {

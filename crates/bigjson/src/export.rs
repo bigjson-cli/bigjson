@@ -793,7 +793,7 @@ mod tests {
             let content = "1\n".repeat(2 * RECORDS_AT_ONCE);
             std::fs::write(&path, &content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()
@@ -821,7 +821,7 @@ mod tests {
             let path = folder.path().join("a.json");
             std::fs::write(&path, "[1]").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 index_failure: Some(std::io::ErrorKind::TimedOut),

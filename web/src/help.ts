@@ -11,7 +11,7 @@ import * as pending from './texts/pending.ts';
 
 type Group = [Text, [Text, Text][]];
 
-const shortcuts = (canEdit: boolean): Group[] => [
+const shortcuts = (): Group[] => [
   [
     helpDialog.groupFilter,
     [
@@ -45,7 +45,7 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [isMac ? helpDialog.optionClick : helpDialog.altClick, helpDialog.unfoldRecord],
     ],
   ],
-  ...(canEdit ? [editing()] : []),
+  editing(),
   [
     helpDialog.groupGeneral,
     [
@@ -63,7 +63,6 @@ const shortcuts = (canEdit: boolean): Group[] => [
   ],
 ];
 
-/** Only where the page offers editing. */
 const editing = (): Group => [
   helpDialog.edit,
   [
@@ -80,14 +79,14 @@ const editing = (): Group => [
   ],
 ];
 
-function openHelp(canEdit: boolean): void {
+function openHelp(): void {
   openDialog({
     title: helpDialog.title,
     cls: 'wide',
     body: h(
       'div.shortcuts',
       {},
-      ...shortcuts(canEdit).map(([title, keys]) =>
+      ...shortcuts().map(([title, keys]) =>
         h(
           'section',
           {},
@@ -121,7 +120,7 @@ export interface HelpActions {
   openFilter(): void;
   openSessions(): void;
   openIndexes(): void;
-  /** `⌘S` / `Ctrl S`, also while typing and without a file. Never where the page offers no editing. */
+  /** `⌘S` / `Ctrl S`, also while typing and without a file. */
   save(): void;
   undo(): void;
   redo(): void;
@@ -136,8 +135,7 @@ function focusSearch(): void {
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {
-  const showHelp = () => openHelp(session.canEdit);
-  $('show-help').onclick = showHelp;
+  $('show-help').onclick = openHelp;
 
   /** The same for a key with `⌘` or `Ctrl`. */
   function commandOf(event: KeyboardEvent): (() => void) | null {
@@ -146,11 +144,9 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     const key = event.key.toLowerCase();
     if (key === 'o') return actions.openFiles;
     // Otherwise the browser saves the page, also when nothing can be saved here.
-    if (key === 's' && !shiftKey) return session.canEdit ? actions.save : () => {};
+    if (key === 's' && !shiftKey) return actions.save;
     // An input has an undo of its own.
     if (isTyping(event.target) || !session.active) return null;
-    // Without editing they do nothing: the browser would take back what was typed into a field before.
-    if (!session.canEdit) return key === 'z' || (key === 'y' && !shiftKey) ? () => {} : null;
     if (key === 'z') return shiftKey ? actions.redo : actions.undo;
     return key === 'y' && !shiftKey ? actions.redo : null;
   }
@@ -159,7 +155,7 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
   function actionOf(event: KeyboardEvent): (() => void) | null {
     if (event.metaKey || event.ctrlKey) return commandOf(event);
     if (event.altKey || isTyping(event.target)) return null;
-    if (event.key === '?') return showHelp;
+    if (event.key === '?') return openHelp;
     // With Caps Lock, `Shift S` gives a small letter.
     if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;

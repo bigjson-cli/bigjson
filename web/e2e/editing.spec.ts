@@ -1,5 +1,5 @@
 // Editing in the real page on the real program (design spec, section 10): each way by keyboard,
-// the four rules in two tabs, lists that are opened on their own, and what `--read-only` leaves.
+// the four rules in two tabs, and lists that are opened on their own.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
@@ -8,19 +8,15 @@ import { data } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
-import * as helpDialog from '../src/texts/help_dialog.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
-import * as terminal from '../src/texts/terminal.ts';
-import type { Op } from '../src/transport.ts';
 import {
   area,
   bar,
   chooseOfLine,
   clickOfLine,
-  connect,
   current,
   drawer,
   editValue,
@@ -37,7 +33,6 @@ import {
   dialog,
   expect,
   matches,
-  menuEntry,
   openBulkChange,
   openPage,
   record,
@@ -447,98 +442,6 @@ test('names and values are text', async ({ page, run }, testInfo) => {
   // The question names the file.
   await expect(dialog(page, pending.discardTitle)).toContainText(name);
   await clean();
-});
-
-test('read-only has nothing to edit with', async ({ page, run }, testInfo) => {
-  const lines = numbered(2);
-  const path = fileOf(testInfo, lines);
-  const program = await run({ files: [path], args: ['--read-only'] });
-  await openPage(page, program);
-  const actions = page.getByRole('group', { name: records.lineActions });
-  await record(page, '1').locator('.num').click();
-  await expect(actions.getByRole('button', { name: records.copyValue })).toBeVisible();
-  await expect(actions.getByRole('button', { name: editing.edit })).toHaveCount(0);
-  await actions.getByRole('button', { name: common.more }).click();
-  await expect(page.getByRole('menuitem', { name: records.copyRecord })).toBeVisible();
-  for (const name of [
-    editing.editRecord,
-    editing.renameKey,
-    editing.insertAbove,
-    editing.insertBelow,
-    editing.duplicateRecord,
-    editing.deleteRecord,
-    editing.restoreRecord,
-  ]) {
-    await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
-  }
-  await page.keyboard.press('Escape');
-
-  await value(record(page, '1'), ['n']).dblclick();
-  await page.locator('#viewport').focus();
-  for (const key of [
-    ...['ArrowDown', 'Enter', '.', 'Enter'],
-    ...['ControlOrMeta+s', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z', 'ControlOrMeta+y'],
-  ]) {
-    await page.keyboard.press(key);
-  }
-  // The list of keys opens after them, so they have been seen.
-  await page.keyboard.press('?');
-  const help = dialog(page, helpDialog.title);
-  await expect(help.getByText(helpDialog.openFiles, { exact: true })).toBeVisible();
-  await expect(help.getByText(helpDialog.editValue, { exact: true })).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(field(page)).toHaveCount(0);
-  await expect(area(page)).toHaveCount(0);
-  await expect(bar(page)).toHaveCount(0);
-
-  await applyFilter(page, 'level == "error"');
-  expect(await matches(page)).toBe(1);
-  await expect(await menuEntry(page, /^Bulk edit/)).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(count(page)).toBeVisible();
-
-  // Each request by hand. All but the option is right: the ids are those of the view.
-  const socket = await connect(page, program);
-  const { view } = await socket.got('view.open', {
-    file: 1,
-    container: [],
-    spec: { mode: 'filter', text: 'n > 0' },
-  });
-  const { records: seen } = await socket.got('view.window', {
-    view: view.id,
-    ...{ from: { fraction: 0 }, dir: 1, count: 10, inclusive: true },
-  });
-  const id = seen[0]?.id;
-  expect(id).toBeDefined();
-  const at = { container: [], id };
-  const changes: object[] = [
-    { kind: 'set', ...at, path: ['n'], text: '5' },
-    { kind: 'rename', ...at, path: ['n'], to: 'm' },
-    { kind: 'replace', ...at, text: '{}' },
-    { kind: 'insert', container: [], after: id, text: '{}' },
-    { kind: 'insert', container: [], after: null, text: '{}' },
-    { kind: 'duplicate', ...at },
-    { kind: 'delete', ...at },
-    { kind: 'bulk', view: view.id, action: { op: 'delete' } },
-    { kind: 'bulk', view: view.id, action: { op: 'set', path: 'n', text: '5' } },
-  ];
-  const requests: [Op, object][] = [
-    ...changes.map((change): [Op, object] => ['change.add', { change }]),
-    ['change.undo', {}],
-    ['change.redo', {}],
-    ['change.discard', {}],
-    ['change.revert', { seq: 1 }],
-    ['save', {}],
-    ['save', { force: true }],
-    ['save.as', { path: testInfo.outputPath('other.jsonl') }],
-    ['save.as', { path, overwrite: true }],
-  ];
-  for (const [op, fields] of requests) {
-    const { code, message } = await socket.ask(op, { file: 1, ...fields });
-    expect([op, code, message]).toEqual([op, 'read_only', terminal.readOnly]);
-  }
-  socket.close();
-  expect(readFileSync(path, 'utf8')).toBe(`${lines.join('\n')}\n`);
 });
 
 test('a list without a record gets a first one, and a save says what it leaves out', async ({

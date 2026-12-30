@@ -306,7 +306,7 @@ test('each refusal leads to Save as', async ({ page, run }, testInfo) => {
       locker.stdout.once('data', () => resolve());
       locker.once('close', () => reject(new Error('no lock')));
     });
-    const program = await run({ files: [path, open], args: ['--root', testInfo.outputPath('.')] });
+    const program = await run({ files: [path, open] });
     await openPage(page, program);
     await file(page, 'a.jsonl').click();
     await setValue(page, '1', 'n', '10');
@@ -325,7 +325,6 @@ test('each refusal leads to Save as', async ({ page, run }, testInfo) => {
     };
     await refused(path, saving.ownName);
     await refused(open, saving.targetIsOpen('open.jsonl'));
-    await refused('/elsewhere.jsonl', /--root/);
     await refused(join(program.data, 'key'), saving.targetInOwnFolder);
     await refused(lock, saving.locked);
     await refused(join(folder, 'no/such/folder.jsonl'), /folder/);
