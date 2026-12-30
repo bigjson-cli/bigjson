@@ -221,7 +221,7 @@ impl Play {
         let base = Model::new(Value::of_records(is_object, slots.collect()), belongs);
         let first_byte = bytes[first as usize..]
             .iter()
-            .find(|byte| !byte.is_ascii_whitespace());
+            .find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
         let mut places = vec![Open {
             place: Place {
                 path: ContainerPath::File,

@@ -580,14 +580,16 @@ impl Model {
             return self.find(names);
         };
         let (way, is_deleted) = self.find_name(record).ok_or(Not::Gone)?;
-        let inside = names.iter().rev().find_map(|name| {
+        // One that is deleted counts only when no other is there.
+        let inside = names.iter().rev().filter_map(|name| {
             let mut way = way.clone();
             go(self.at(&way), *name, &mut way).then_some(way)
         });
-        match inside {
-            Some(way) if !is_deleted && !self.is_deleted(&way) => Ok(way),
-            Some(_) => Err(Not::Deleted),
-            None => Err(Not::Gone),
+        let (gone, there): (Vec<_>, Vec<_>) = inside.partition(|way| self.is_deleted(way));
+        match there.into_iter().next() {
+            Some(way) if !is_deleted => Ok(way),
+            None if gone.is_empty() => Err(Not::Gone),
+            _ => Err(Not::Deleted),
         }
     }
 
