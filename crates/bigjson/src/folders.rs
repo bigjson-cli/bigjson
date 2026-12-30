@@ -286,7 +286,7 @@ impl Folders {
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
     /// each together with its name file. Returns how many copies; name files
     /// are not counted. A copy that cannot be deleted is skipped, and so is one
-    /// that another bigjson still writes. Nothing is deleted when the folder is a
+    /// that another bigjson still writes or has open. Nothing is deleted when the folder is a
     /// link.
     pub fn remove_old_copies(&self, now: SystemTime) -> usize {
         self.remove_old(now, |_| true)

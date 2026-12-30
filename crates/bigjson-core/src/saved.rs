@@ -11,12 +11,13 @@
 //! The 16 hex digits are the first 8 bytes of the SHA-256 of the container path,
 //! written as in the protocol (`[]` for the file itself).
 
+use std::cell::Cell;
 use std::fs::{self, DirBuilder, DirEntry, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_text::indexes;
 use sha2::{Digest, Sha256};
@@ -492,11 +493,12 @@ impl IndexFolder {
                 temporary = named(&format!(".{:016x}{TEMPORARY_END}", random()));
             }
             // One of a crash, or a link that somebody has put there.
-            match fs::remove_file(&temporary) {
+            match patiently(|| fs::remove_file(&temporary)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             }
-            let written = write_new(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+            let written = write_new(&temporary, bytes)
+                .and_then(|()| patiently(|| fs::rename(&temporary, path)));
             if written.is_err() {
                 let _ = fs::remove_file(&temporary);
             }
@@ -775,6 +777,67 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// How long [`patiently`] tries again.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+thread_local! {
+    /// What is left of the time that all calls in [`with_one_patience`] have together.
+    static PATIENCE_LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+/// Renames or deletes a file. On Windows another program that has it open for a moment is a
+/// reason to try again for a second: a virus scanner looks into each new file.
+///
+/// # Errors
+///
+/// Those of `action`, the last time.
+pub fn patiently<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    patiently_while(is_held, action)
+}
+
+fn patiently_while<T>(
+    is_held: impl Fn(&io::Error) -> bool,
+    action: impl Fn() -> io::Result<T>,
+) -> io::Result<T> {
+    let shared = PATIENCE_LEFT.get();
+    let most = shared.unwrap_or(PATIENCE);
+    let begun = Instant::now();
+    let mut has_waited = false;
+    let done = loop {
+        match action() {
+            Err(error) if is_held(&error) && begun.elapsed() < most => {
+                has_waited = true;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => break done,
+        }
+    };
+    if has_waited && shared.is_some() {
+        PATIENCE_LEFT.set(Some(most.saturating_sub(begun.elapsed())));
+    }
+    done
+}
+
+/// Runs `work`, in which all calls of [`patiently`] on this thread wait for a second
+/// together, and not each of them. For many files, one after another, while somebody waits.
+pub fn with_one_patience<T>(work: impl FnOnce() -> T) -> T {
+    /// Puts back what was there, also after a panic: the thread goes on to other work.
+    struct Before(Option<Duration>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            PATIENCE_LEFT.set(self.0);
+        }
+    }
+    let before = Before(PATIENCE_LEFT.get());
+    PATIENCE_LEFT.set(Some(before.0.unwrap_or(PATIENCE)));
+    work()
+}
+
+/// Access denied, a sharing violation or a lock violation. The first can have other reasons.
+fn is_held(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
 /// Whether a folder has this name, and not a link to one.
 fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|facts| facts.is_dir())
@@ -886,6 +949,80 @@ mod tests {
             assert_eq!(left.believes(stamp, 7), step < 2);
             assert_eq!(fields.join("records.data").exists(), step < 3);
         }
+    }
+
+    /// As a virus scanner does, which allows nobody to replace the file meanwhile.
+    #[test]
+    #[cfg(windows)]
+    fn an_index_that_another_program_reads_for_a_moment_is_replaced() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const READ_BESIDE: u32 = 1;
+
+        let place = tempfile::tempdir().expect("a folder");
+        let folder = IndexFolder::new(place.path().join("a"), Seal::new([1; 32]));
+        let identity = Identity {
+            size: 7,
+            modified: SystemTime::UNIX_EPOCH,
+            head: [1; 32],
+            tail: [2; 32],
+        };
+        folder.set_identity(&identity).expect("it writes");
+        let save = |content: &[u8]| folder.save_index(&ContainerPath::File, content.to_vec());
+        save(b"old").expect("it writes");
+        let path = folder.record_file(&ContainerPath::File);
+        let mut alone = OpenOptions::new();
+        alone.read(true).share_mode(READ_BESIDE);
+        let held = alone.open(&path).expect("it is there");
+        // It is held: without patience nobody can replace it.
+        let other = place.path().join("other");
+        fs::write(&other, b"x").expect("it writes");
+        fs::rename(&other, &path).expect_err("somebody has it open");
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        save(b"new").expect("it waits, and writes");
+        reader.join().expect("it ends");
+        assert!(fs::read(&path).expect("it is there").starts_with(b"new"));
+    }
+
+    /// Each of these files stays open in another program.
+    #[test]
+    fn many_files_wait_for_one_time_together() {
+        let held = || {
+            let tries = Cell::new(0);
+            let done: io::Result<()> = patiently_while(
+                |_| true,
+                || {
+                    tries.set(tries.get() + 1);
+                    Err(io::ErrorKind::PermissionDenied.into())
+                },
+            );
+            done.expect_err("it is held");
+            tries.get()
+        };
+        let tries: Vec<u32> = with_one_patience(|| (0..12).map(|_| held()).collect());
+        // The first one takes all of the time, and the others are still tried.
+        assert!(tries[0] > 1, "{tries:?}");
+        assert_eq!(tries[1..], [1; 11]);
+        // After it each has its own again, also when it has ended with a panic.
+        let panic = std::panic::catch_unwind(|| with_one_patience(|| panic!("on purpose")));
+        assert!(panic.is_err());
+        assert_eq!(PATIENCE_LEFT.get(), None);
+        assert!(held() > 1);
+    }
+
+    /// Only waiting counts, however long the work itself takes.
+    #[test]
+    fn what_is_not_held_takes_nothing_of_the_time() {
+        with_one_patience(|| {
+            let slow = || {
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(())
+            };
+            patiently(slow).expect("it is done");
+            assert_eq!(PATIENCE_LEFT.get(), Some(PATIENCE));
+        });
     }
 
     #[test]

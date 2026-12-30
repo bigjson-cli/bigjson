@@ -24,7 +24,7 @@ use crate::error::Error;
 use crate::limits::{FIELD_INDEX_MAX_SHARE, FIELD_INDEX_MIN_CHUNKS};
 use crate::path::ContainerPath;
 use crate::saved::{
-    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, random, write_new,
+    IndexFolder, Seal, hash_of, make_folder, name_of, not_written, patiently, random, write_new,
 };
 
 /// What the names of the files end with.
@@ -142,7 +142,8 @@ impl Place {
         let mut temporary = path.to_owned().into_os_string();
         temporary.push(format!(".{:016x}{TEMPORARY_END}", random()));
         let temporary = PathBuf::from(temporary);
-        let written = write_new(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+        let written =
+            write_new(&temporary, bytes).and_then(|()| patiently(|| fs::rename(&temporary, path)));
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
         }

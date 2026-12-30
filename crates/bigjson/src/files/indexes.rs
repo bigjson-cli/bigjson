@@ -547,6 +547,21 @@ impl State {
         is_idle && can_run && (self.is_building() || (is_root && self.has(IndexState::Ready)))
     }
 
+    /// What is ready and has got a new part counts as built just now. The file has grown then,
+    /// and the pass was through the new part before anybody looked: a small part takes less
+    /// time than there is between two looks.
+    fn take_up_new_parts(&mut self, list: &[FieldIndex]) {
+        for field in &mut self.fields {
+            let is_other = |index: &&FieldIndex| {
+                index.field == field.path
+                    && (index.bytes, index.built) != (field.bytes, field.built)
+            };
+            if field.state == IndexState::Ready && list.iter().any(|index| is_other(&index)) {
+                field.state = IndexState::Building;
+            }
+        }
+    }
+
     /// Takes in what lies on the disk. `known` are the chunks of the container, when all
     /// are known. A filter can have met damage just before this, so that there are fewer
     /// chunks: that is not for this to forget.
@@ -1597,7 +1612,11 @@ impl Files {
         }
         let now = Instant::now();
         let has_ended = {
-            let state = lock(&indexed.state);
+            let list = opened.indexes.list();
+            let mut state = lock(&indexed.state);
+            if state.epoch == opened.epoch {
+                state.take_up_new_parts(&list);
+            }
             state.is_building()
         };
         if !has_ended {
@@ -2266,6 +2285,61 @@ mod tests {
             files.look_at_indexes(&file, &indexed);
             assert_eq!(turns.available_permits(), BUILDS_MAX, "{state:?}");
         }
+    }
+
+    /// The pass is through the new part of a file before anybody looks how far it is.
+    #[test]
+    fn a_new_part_that_is_indexed_between_two_looks_is_seen() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        // The last chunk is never kept, so one of these is.
+        let lines = "{\"a\":1}\n".repeat(6 << 17);
+        let (_folder, files, file) = in_session(any_size(), &lines);
+        create(&files, &file, &["a"]);
+        let before = wait_for(&file, &[("a", IndexState::Ready)]).remove(0).index;
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        let bytes = || opened.indexes.list()[0].bytes;
+        assert_eq!(bytes(), before.bytes);
+        let until = std::time::Instant::now() + PATIENCE;
+        let wait = |what: &str| {
+            assert!(std::time::Instant::now() < until, "{what}: not in time");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+
+        // Nobody can look now.
+        let all = u32::try_from(LOOKS_MAX).expect("a few");
+        let looks = Arc::clone(&files.fields().looks);
+        let held = loop {
+            match Arc::clone(&looks).try_acquire_many_owned(all) {
+                Ok(held) => break held,
+                Err(_) => wait("the last look"),
+            }
+        };
+        let mut to = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file.path)
+            .expect("the file");
+        std::io::Write::write_all(&mut to, lines.as_bytes()).expect("it is written");
+        files.check(&file);
+        let is_through = || {
+            let state = lock(&indexed.state);
+            let run = state.run.as_ref();
+            run.is_some_and(|run| run.filtered.count().done)
+        };
+        while bytes() <= before.bytes || !is_through() {
+            wait("the new part");
+        }
+        assert_eq!(indexed.fields()[0].index.bytes, before.bytes);
+        drop(held);
+
+        while indexed.fields()[0].index.bytes <= before.bytes {
+            wait("a larger index");
+        }
+        let now = wait_for(&file, &[("a", IndexState::Ready)]).remove(0).index;
+        assert_eq!(now.bytes, bytes());
+        assert!(now.built_at > before.built_at, "{now:?} {before:?}");
+        assert!((now.share - 1.0).abs() < f64::EPSILON, "{now:?}");
     }
 
     /// The pass ends for all fields, and says only why.
