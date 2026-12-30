@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use bigjson::browse::shown_path;
 use bigjson::server::testing::{Clock, Gate, Handles, Hooks, lists_told, session_writes};
 use bigjson_core::limits::{SESSION_VIEW_INTERVAL, SESSION_WRITE_DELAY};
-use bigjson_text::{files, sessions};
+use bigjson_text::sessions;
 use serde_json::{Value, json};
 #[cfg(unix)]
 use support::program::Program;
@@ -998,7 +998,7 @@ fn a_link_that_came_later_leads_nowhere() {
     assert_eq!(missing(&session), [held("b.json")]);
     assert_eq!(
         session["missing"][0]["message"],
-        files::LINK_LEADS_OUT.as_str()
+        bigjson_text::files::LINK_LEADS_OUT.as_str()
     );
     // The next start does not look at it, and knows the reason all the same. That of a file
     // that somebody else named is another one.
@@ -1048,7 +1048,7 @@ fn a_link_that_came_later_leads_nowhere() {
     assert!(
         messages
             .iter()
-            .all(|row| row["message"] == files::MADE_BY_ANOTHER.as_str())
+            .all(|row| row["message"] == bigjson_text::files::MADE_BY_ANOTHER.as_str())
     );
     // Nor does it when the user's bigjson has written it, and both reasons are there then.
     let own = server.write("p/own.json", "[7]");

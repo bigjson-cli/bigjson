@@ -1372,9 +1372,13 @@ fn a_dropped_copy_is_saved_elsewhere() {
     assert_eq!(read(&copy), "1\n2\n");
     page.save_as("b.jsonl", false);
     page.change("4");
-    // Another bigjson clears the copies, and then the file is closed.
-    server.place.folders().clear_cache().expect("it is cleared");
-    assert!(!copy.exists());
+    // Another bigjson clears the copies, and then the file is closed. A program that
+    // another test starts right now has the lock of the copy, too, until its own code begins.
+    wait_until("the end of the copy", || {
+        let folders = server.place.folders();
+        folders.clear_cache().expect("it is cleared");
+        !copy.exists()
+    });
     page.save();
     page.tab.ask("file.close", page.of_file());
     assert_eq!(read(&server.path("b.jsonl")), "4\n2\n");
