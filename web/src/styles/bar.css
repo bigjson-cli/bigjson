@@ -88,7 +88,8 @@
 .search-bar > .btn.on {
   border-color: var(--accent);
   /* On the ground of the page: on that of the bar the word has too little contrast in the light look. */
-  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
+  background: var(--bg);
+  background-image: linear-gradient(var(--accent-soft), var(--accent-soft));
   color: var(--accent);
 }
 
