@@ -368,6 +368,7 @@ describe('what an undo has done is said', () => {
     press('z');
     session.activate(other);
     press('z');
+    await until(() => backend.count('change.undo') === 2, 'both requests');
     const last = backend.requests('change.undo').at(-1)?.id;
     backend.keepsBack = (message) => 're' in message && message.re === last;
     backend.release();
