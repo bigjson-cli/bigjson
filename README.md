@@ -1,12 +1,13 @@
 # bigjson
 
 bigjson opens JSON and JSONL files of any size in a web UI on your own computer.
-Records can be viewed, filtered and exported. It is one Rust program.
+Records can be viewed, filtered, edited one at a time or in bulk, and exported. It
+is one Rust program.
 
 ## State
 
-In development. Built: the viewer, the filter, export, also with a query, sessions,
-field indexes and stages. Editing and the schema check are being built.
+In development. Built: the viewer, the filter, editing, export, also with a query,
+sessions, field indexes and stages. The schema check is being built.
 
 Nothing is published yet: there is nothing to install from npm. To run it, build it
 as under "For contributors".
@@ -264,6 +265,57 @@ was the first.
   `--no-guard`, or `Write texts as they are`, turns this off.
 - `--excel`, or `For Excel`, adds the mark that Excel needs to read letters such as `é`.
 
+## Editing and saving
+
+Double-click a value to change it, or press `Enter` on it. The menu `More` of a record has
+the rest: edit it as JSON, rename a key, insert, duplicate and delete. `Bulk edit` sets,
+removes or renames a field in all records that match the filter, or deletes them.
+`--read-only` turns all of this off.
+
+**Changes are pending until you save.** They are kept in memory, all tabs show them, and
+your file is not touched. The bar below the records says how many there are. `Changes` lists
+them, takes one back or shows its record; `Undo` and `Redo` go through all of them.
+bigjson asks before it closes a file, reads it again, switches the session or ends with
+pending changes. They are gone when bigjson has ended or crashed, also in a session.
+
+**Save** (`Ctrl S`, `⌘ S` on a Mac) writes a new file beside yours, `.<name>.bigjson-….tmp`,
+and gives it the name of your file in one step.
+
+- **What it keeps:** every byte that you did not change, also odd spacing, broken records, line
+  ends and the end of the file without one; the permission bits; a link that leads to the
+  file. The owner stays only when root saves, and access lists and extended attributes are
+  not kept.
+- **It needs room** for a second copy of the file in the same folder for as long as it writes.
+- **There is no backup** of the old file, and `Undo` is empty afterwards.
+- **When bigjson is killed**, or the save fails or is stopped, your file is the old one or the
+  new one, whole. A kill can leave the temporary file behind; the next save of that file
+  deletes it.
+- **A file that another program has changed** is never written over. bigjson says so, and you
+  can export the pending changes as JSON. The same holds for a file that only grew, when you
+  have changed its last record and that had no line end yet.
+
+**When another program continues to write** to the file, such as a server to its log, bigjson
+asks first if the file has grown since you opened it. What was written until the save ends is in the new file. Most programs keep the old
+file open, so everything that they write after that goes into a file that nobody can open any
+more, and is lost. bigjson looks for this right after the save and once more 10 seconds
+later, and shows a warning. What comes later than that is not noticed.
+
+**Save as** writes to another path, and the page continues in the new file. The old file stays
+as it is. The dialog opens by itself, with the reason, when Save cannot do it: the file has a
+second name (a hard link), is write-protected or in a folder that takes no new file, the disk
+is full, or it is a copy that bigjson deletes, such as a dropped file or piped data. After
+`Replace` to the question `Replace it?` the file that was there is gone. For piped data, bigjson
+stops reading when you save it under a name, and deletes its copy: what is added after the
+save has begun is lost.
+
+**Exports** from the page have the pending changes in them, as they were when the export
+began, also when you save meanwhile. An export stops when its file is closed or read again. `bigjson export` on the command line reads the file on
+the disk and knows of no pending changes.
+
+**Windows and macOS.** Nothing of this was run there yet, only compiled. Save is off on
+Windows until somebody has run its tests there: use Save as, which has not been run there
+either.
+
 ## Stages
 
 A stage is a filter on what the filter before it has left. So you can narrow a file
@@ -403,7 +455,8 @@ at most 50 GB.
 | `web/` | The UI, in TypeScript |
 | `npm/` | Launcher, package names and the smoke test of the npm packages |
 | `xtask/` | Developer commands |
-| `design/mockup/` | The approved preview of the UI |
+| `design/` | The design system and every screen; how they stay up to date: [`design/README.md`](design/README.md) |
+| `design/mockup/` | The first approved preview of the UI |
 | `docs/` | The design spec and the plans |
 
 ## For contributors
@@ -444,6 +497,17 @@ npm test
 npm run build
 ```
 
+The design in `design/` is always that of the page. `npm test` compares its style
+sheets, and this compares every screen:
+
+```sh
+npm run design
+```
+
+A change of the look, or of what a screen shows, changes the design in the same pull
+request: `npx vitest run test/design.test.ts -u` and `npm run design -- -u` write it
+again. [`design/README.md`](design/README.md) has the rest.
+
 The program and the page together are tested in `web/`, after `npm run build`
 and `cargo build --release -p bigjson`:
 
@@ -465,8 +529,6 @@ cargo xtask gen --dataset events --size 1GiB
 
 It prints where it wrote the file and what is in it. `cargo xtask gen --help`
 lists the options.
-
-`BIGJSON_EDITING=yes bigjson …` shows the editing in the page, which is not finished: it cannot save yet.
 
 ## Documents
 

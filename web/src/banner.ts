@@ -10,6 +10,7 @@ import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
+import * as editing from './texts/editing.ts';
 import * as pending from './texts/pending.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
@@ -107,23 +108,41 @@ function mountLateBanner(session: Session): void {
   $('viewport').before(banner);
   /** The files whose banner was closed. It comes again after another save. */
   const closed = new Set<FileTab>();
-  /** The file that it speaks of. */
+  /**
+   * The names of the files about which it has to be said, until the user closes it. Neither a save
+   * nor the end of the file takes one away: what was written to it is lost all the same.
+   */
+  const lates = new Map<FileTab, string>();
+  /** The file that it speaks of, and its name there. */
   let of: FileTab | null = null;
+  let said = '';
 
   function hide(): void {
-    if (session.active) closed.add(session.active);
+    if (of) {
+      closed.add(of);
+      lates.delete(of);
+    }
     update();
     session.view.focus();
   }
 
   function update(): void {
-    const { active } = session;
-    for (const file of closed) if (!file.isLate) closed.delete(file);
-    const late = active?.isLate && !closed.has(active) ? active : null;
+    const { active, files } = session;
+    for (const file of files) {
+      if (file.late === null) closed.delete(file);
+      else if (!closed.has(file)) lates.set(file, file.late);
+    }
+    const isShown = (file: FileTab) => file === active || !files.includes(file);
+    const late = active && lates.has(active) ? active : ([...lates.keys()].find(isShown) ?? null);
     // It is said when it comes, and not again with each event.
-    if (late && late !== of) say(text, pending.lateChanges(shownName(late.info.name)));
+    const name = (late && lates.get(late)) ?? '';
+    if (late && (late !== of || name !== said)) say(text, pending.lateChanges(shownName(name)));
     of = late;
+    said = name;
     banner.hidden = !late;
+    if (banner.hidden) return;
+    const place = files.length > 0 ? $('viewport') : $('empty').firstElementChild;
+    if (place && banner.nextElementSibling !== place) place.before(banner);
   }
 
   session.on('changes files', update);
@@ -317,14 +336,22 @@ function mountConnectionBanner(session: Session): void {
 
 function mountNothing(session: Session): void {
   const viewport = $('viewport');
-  const message = h('div.nothing', { hidden: true });
+  const said = h('span');
+  const insert = h(
+    'button.btn',
+    { type: 'button', hidden: true, onclick: () => session.editors?.editing.insertAbove(null) },
+    editing.insertRecord,
+  );
+  const message = h('div.nothing', { hidden: true }, said, insert);
 
   /** The message stands where the records would be, when there are none. */
   function showNothing(): void {
     const { place } = session;
     const reason = place ? session.view.nothing : null;
     const text = place && reason ? reasonText(session, reason) : '';
-    say(message, text);
+    say(said, text);
+    // Without a record there is no line whose menu could offer it.
+    insert.hidden = !session.canEdit || reason !== 'empty' || place?.windows?.view.kind === 'object';
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);

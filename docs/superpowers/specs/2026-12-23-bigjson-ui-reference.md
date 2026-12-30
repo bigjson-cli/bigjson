@@ -1,6 +1,6 @@
 # bigjson UI reference: what the approved preview does
 
-Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
+Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
 
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 
@@ -8,7 +8,7 @@ This document describes the preview as built. It is for the people who port it t
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
-Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query · 20 Stages.
+Contents: 1 Layout · 2 Tokens · 3 Controls · 4 Data view · 5 Filter bar · 6 Schema check · 7 Editing · 8 Files · 9 Status bar · 10 Keyboard · 11 Wording · 12 Simulation · 13 Accessibility · 14 Modules · 15 Sessions · 16 Indexes · 17 Storage · 18 Keyboard, narrow windows, wording and roles of 15 to 17 · 19 Export with a query · 20 Stages · 21 Editing in the product.
 
 ---
 
@@ -490,6 +490,8 @@ Drawer label `Schema`. A switch in the header (`Schema` | `Does not fit`) replac
 ---
 
 ## 7. Editing
+
+**[product]** The dialogs and messages as they are built, and what is different from this section: section 21.
 
 Every edit is a **pending change** laid over the file; the file is untouched until Save. One change log per file, across its containers.
 
@@ -1357,3 +1359,124 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 | What a rename is refused for | `role="alert"` |
 
 **What the demo server shows.** It keeps trees by the rules of the program and answers with the same codes; the filters of a chain are tested one after the other. It knows no `$key`.
+
+---
+
+## 21. Editing in the product **[product]**
+
+What pending changes are and what Save does: [design document](2026-12-23-bigjson-design.md), sections 10 and 11. This section has the dialogs, the questions and the messages as they are built. Where it says nothing, section 7 holds. With `--read-only` there is no control of this section, `Enter`, a double-click and the keys of the group `Edit` do nothing, and the server refuses each change.
+
+### Where section 7 no longer holds
+
+| Section 7 says | As built |
+|---|---|
+| The value becomes an input | The field stands over the row and is no part of it. When its row leaves the screen it keeps the text and the focus, and the first letter brings the row back |
+| `Enter` edits the value of the line | On a closed record it edits the value that `.` or `,` has picked, else it opens the JSON editor. A value of which the line shows several, because a name comes twice, opens the JSON editor |
+| Leaving the field commits a valid value | The same. When the server refuses it then, a toast says why |
+| `More` has no `Rename key…` and no `Insert record above` | Both are there: `Rename key…` for a member, `Insert record above` for the first record of a list |
+| `Delete record` is off in an object | It is on. Off there: insert and duplicate |
+| `Zoom in` only on a lazy list | On every list or object with something in it. `Unfold fully` stands before it for a record |
+| The record stays listed while it is edited, whatever the filter says | A filter that the record does not match hides the JSON editor. Its text stays, and it is back with the list in which the record stands. Save says that this text is not in the file |
+| `Not valid JSON: MESSAGE`, the first line | The whole message on one line, 90 characters |
+| Records above some size open in the editor | Up to 1 MiB. A larger one: `This record has SIZE, and the limit is LIMIT. Edit single values.` |
+| Deleted: struck through at 55% | Struck through in the muted color, for the contrast. The bars also have words for screen readers: `New record`, `Deleted`, `Changed` |
+| A running save blocks some actions and not others | It blocks all of them: `Wait until the save is done` |
+| After a bulk change the count runs again | Only the records of its set are tested again |
+| `Save` and `Discard all` while a save runs | A save of this tab has `Stop` in the place of `Discard all`. One of another tab cannot be stopped here |
+| The toast after Save | `Saved` |
+| The drawer shows all changes | The newest 1,000, and `Show older` |
+| A title is a button for a change of the list on the screen | For each change of a record. It opens the other list first. When the record is not there: `This record is gone, or it does not match the filter` |
+| Titles of changes | Also `Record N · PATH renamed`, `Record N · renamed` and `New record at the start`. A duplicate is a new record. A change whose value is gone has the line `Its value or record is gone. Save leaves this change out.` |
+| `≈` before a projected number; preview values cut at 160 characters | Neither is built. While the count runs the number is that of now, with `, still counting`. Values are cut at 1,000 characters |
+| Three toasts that are never seen | They are: a toast stays when its dialog closes |
+
+### A list without a record
+
+Below `This file has no records.`, and the same for a list, stands the button `Insert record`. It opens the JSON editor on a new record. An object has no such button, because a member needs a name, and a filter without a match has `Clear filter` instead.
+
+### Rename key
+
+A popover beside the line, with the name in a field that is selected as a whole, `Cancel` and `Rename`. `Enter` renames, `Esc` closes. The line stays the current one under its new name. The name that is there already: `This object has this key already`. While the record is read again, `Rename` is off after `Enter`, and the name is sent as soon as the record is there. When the record has changed meanwhile: `The record may have changed, and your text for the new name is lost`, or, without the member, `The value that you were editing is gone. Your text for it is lost.`
+
+### Bulk edit
+
+The button `Bulk edit` stands beside `Export…`, with a filter alone: without one it is off, with the tooltip `Apply a filter first`. The four dialogs, each with `Cancel` and `Add to pending changes`:
+
+| Dialog | Fields | Lines that the others do not have |
+|---|---|---|
+| `Set a field` | `Field`, `Value as JSON` | |
+| `Remove a field` | `Field` | |
+| `Rename a field` | `Field`, `New name` | `Where a record has both fields, the one that had the new name before is removed` |
+| `Delete matching records` | none; the focus is on `Cancel` | |
+
+- In all of them: `Where FILTER`, with the stage as in section 20; `N records affected`, or `N records affected, still counting`; `The record` or `First N records`, and below it the records.
+- In all but the delete: `N broken records stay as they are` and `N records above 64 MiB stay as they are`, when there are such records.
+- `Add to pending changes` says `Still counting` until the count is done, and is off as long as the preview does not show what the fields say. A stopped count: `The count was stopped. Apply the filter again.`
+- Errors at the fields: `The new name is one word, without dots or brackets`, `The value must be JSON: text needs double quotes`, or the sentence of the server about the path.
+- Afterwards the toast `Added to pending changes`.
+
+### Save
+
+`Ctrl S` or `⌘S`, also while typing. A value in a field is committed first; when it is not valid, nothing is saved and its note stays. The text of the JSON editor is never applied by a save:
+
+| | Toast |
+|---|---|
+| Saved | `Saved`; for another file than that on the screen its name stands before it |
+| Saved, or saved under another name, while the JSON editor has a text that was not applied | `Saved, but not the record that you are editing. Apply it and save again.` |
+| The same, and nothing else was pending | `Nothing was saved. First apply the record that you are editing.` |
+| Nothing was pending | none |
+
+**When Save cannot do it** a dialog opens:
+
+| Why | Title | Text | Buttons |
+|---|---|---|---|
+| The file grows | `Save FILE anyway?` | `FILE is still being written to. What is added after the save is lost if that program keeps the file open.` | `Cancel`, `Save anyway` |
+| Another program has changed it | `FILE was not saved` | the reason | `Cancel`, `Save as…` as long as the bytes of before can be read, `Export pending changes`, `Reload` |
+| Writing failed | `FILE was not saved` | the reason of the system, `Your file is unchanged and your changes are still pending` | `Close` |
+| No space, another program holds the file, it cannot be replaced, it is a copy | `Save as` | the reason | those of `Save as` |
+
+**`Save as`** has the field `Path`, `Cancel` and `Save`. While it writes, `Writing a new copy… N%` and `Stop`. An empty path: `Type a path`. A file that is there: `FILE exists. Replace it?`, and the button says `Replace`. Closing the dialog lets the save go on. Afterwards `Saved as FILE`.
+
+For piped data it also says what becomes of it. While data arrives: `What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.` After that: `After the save, bigjson deletes its copy of the piped data`.
+
+**A warning above the records** when another program has written to the old file after a save: `Another program still writes to the old FILE. What it writes is not in the saved file.`, with `Close`. It names the file as it was called when it was saved, and stays until the user closes it, also after another save and when the file is closed.
+
+**The dialogs of a bulk change and of an export** close when another tab saves the file or reads it again: `The file was saved or read again. Open the dialog again.` When the records were opened again for another reason, such as a lost connection: `The records were opened again. Open the dialog again.` An export that runs goes on. When its file is closed or read again, or the connection is lost: `The export was stopped. Start it again.`
+
+### Questions before changes are lost
+
+Each has `Cancel` first. The number of the changes is that of the moment; when another tab makes one meanwhile, the question comes again.
+
+| When | Title | Text | Button |
+|---|---|---|---|
+| `Discard all` | `Discard all changes?` | `This discards N pending changes to FILE. The file on disk stays as it is.` | `Discard all`. It can be undone |
+| Closing a file | `Close FILE?` | `It has N pending changes. They will be lost. The file on disk stays as it is.` The last sentence, here and below, only when no file was deleted on the disk | `Close without saving` |
+| Closing several | `Close N files?` | `N pending changes in N files will be lost`, the names of the first three, `and N more`, `The files on disk stay as they are` | `Close without saving` |
+| `Reload`, `Reopen as …`, building an index again | `Read FILE again?` | `It has N pending changes. They will be lost.` | `Discard changes and reload` |
+| Opening, making or leaving a session | `There are pending changes` | the sentence of the server, such as `FILE has pending changes. Discard them and switch?` | `Discard changes and switch` |
+| The same while a file is saved | `A file is being saved` | `FILE is being saved. Stop the save, discard the changes and switch?` | `Stop the save and switch` |
+| Leaving the page | | the browser asks, in its own words | |
+
+In the terminal the first Ctrl+C asks: `FILE has pending changes. Press Ctrl+C again to end bigjson without saving them.`
+
+### What another tab, a save or a reload does to a text that is not applied
+
+| | Toast |
+|---|---|
+| The record was deleted or taken back | `The record that you were editing is gone, and your text for it is lost` |
+| The value is gone | `The value that you were editing is gone. Your text for it is lost.` |
+| Nobody knows where the record is now | `The file was saved or read again, and your text for a record is lost` |
+| Another list was opened over a field | `Another list was opened, and your text for a record is lost` |
+| bigjson has stopped | `Pending changes are lost` |
+| A menu was opened before the file was read again | `This menu is out of date. Open it again.` |
+
+### Roles
+
+| Element | Roles and attributes |
+|---|---|
+| Dialog | `aria-describedby` names the sentences with which it begins, up to the first field or list |
+| Field of a value | label `New value as JSON`; `aria-invalid`; the note below it is its description and has `role="alert"` |
+| JSON editor | label `Record as JSON`; `Valid JSON` and what is wrong have `role="status"`, a refusal `role="alert"` |
+| Field for a new name | label `New key`; `aria-busy` while it waits for the record |
+| Pending bar | `role="group"`, `Pending changes`; its number has `role="status"` |
+| Lines | the sentence of a line ends with `new record`, `deleted`, `changed` or `no longer matches` |

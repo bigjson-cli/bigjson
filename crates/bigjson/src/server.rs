@@ -4,7 +4,6 @@
 //! It is the security boundary: any page in the user's browser and any program
 //! on the computer can send requests to it. `http` holds the checks.
 
-use std::ffi::OsStr;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
@@ -72,18 +71,6 @@ const WRITERS_STOP_TIME_MAX: Duration = Duration::from_secs(10);
 /// How long it waits for the session to be written. On a disk that hangs that never ends.
 const SESSION_END_TIME_MAX: Duration = Duration::from_secs(10);
 
-/// Whether the page of the program offers editing. `false` for a release in which a save
-/// does not work yet, so the page shows nothing of editing. **To take out when the last
-/// package of phase 3 is merged**, with [`editing_offered`] and its variable.
-const EDITING_OFFERED: bool = false;
-
-/// Switches editing on all the same, with the value `yes`: for contributors and tests.
-const EDITING_VARIABLE: &str = "BIGJSON_EDITING";
-
-fn editing_offered(variable: Option<&OsStr>) -> bool {
-    EDITING_OFFERED || variable.is_some_and(|value| value == "yes")
-}
-
 /// What all requests share.
 pub(crate) struct App {
     /// A random name for this run.
@@ -91,8 +78,6 @@ pub(crate) struct App {
     token: Token,
     hosts: Hosts,
     pub read_only: bool,
-    /// Whether the page offers editing. Requests are answered either way.
-    pub editing: bool,
     /// The folder of the command line in which the file dialog opens.
     pub open_dialog: Option<String>,
     pub browser: Browser,
@@ -196,7 +181,6 @@ pub async fn start_with(
             addresses: reachable,
         },
         read_only,
-        editing: editing_offered(std::env::var_os(EDITING_VARIABLE).as_deref()),
         open_dialog: prepared.open_dialog,
         browser: prepared.browser,
         store: prepared.store,
@@ -863,18 +847,4 @@ fn not_bound(error: io::Error) -> StartError {
         ErrorCode::Internal,
         terminal::address_unusable(error),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_variable_with_yes_switches_editing_on() {
-        assert!(!editing_offered(None));
-        for other in ["", "no", "1", "true", "YES", "yes "] {
-            assert!(!editing_offered(Some(OsStr::new(other))), "{other:?}");
-        }
-        assert!(editing_offered(Some(OsStr::new("yes"))));
-    }
 }

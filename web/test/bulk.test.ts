@@ -274,6 +274,43 @@ it('the result is told after the dialog has closed', async () => {
   );
 });
 
+it('an export that runs goes on when the file is saved, and a dialog without one says why it goes', async () => {
+  const { backend, click, dialogs, session, toast } = await exporting();
+  const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
+  backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
+  await click(exportTexts.doExport);
+  const saved = { ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] };
+  const before = session.place?.windows;
+  backend.push(saved);
+  await until(() => session.place?.windows !== before && session.place?.windows != null, 'the new view');
+  await settle();
+  expect(dialogs()).toHaveLength(1);
+  expect(backend.count('cancel')).toBe(0);
+  const [request] = backend.requests('export');
+  backend.push({ re: request?.id, ...written });
+  await until(() => dialogs().length === 0, 'the end');
+  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl'));
+
+  // What ends it is told, although the records in the dialog are others now.
+  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
+  $('bulk-edit').click();
+  await click(exportTexts.doExport);
+  backend.push(saved);
+  await settle();
+  expect(backend.requests('export')).toHaveLength(2);
+  const second = backend.requests('export')[1];
+  backend.push({ re: second?.id, ev: 'error', code: 'write_failed', message: 'The reason' });
+  await until(() => dialogs().length === 0, 'the end of it');
+  expect(session.notice).toBe('The reason');
+
+  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
+  $('bulk-edit').click();
+  expect(dialogs()).toHaveLength(1);
+  backend.push(saved);
+  await until(() => dialogs().length === 0, 'the end of the dialog');
+  expect(session.notice).toBe(pending.dialogClosed);
+});
+
 it('an export can be stopped', async () => {
   const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
   const cancelled = failure('cancelled', common.requestStopped);
@@ -344,12 +381,15 @@ it('a failed download shows no path', async () => {
   const path = '/internal/downloads/6b1f';
   const answers: [ErrorCode, string, string][] = [
     ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
-    ['write_failed', `${path} cannot be written: full`, exportTexts.notWritten],
     ['exists', `${path} exists`, exportTexts.notWritten],
     ['outside_root', `${path} is outside`, exportTexts.notWritten],
-    ['write_failed', 'C:\\downloads\\6b1f is gone', exportTexts.notWritten],
-    // The program names no path, and says what to do.
-    ['write_failed', '8 downloads are waiting already.', '8 downloads are waiting already.'],
+    // Of these the program names no path, and says why, or what to do.
+    [
+      'write_failed',
+      'The download cannot be written: disk quota exceeded',
+      'The download cannot be written: disk quota exceeded',
+    ],
+    ['busy', '8 downloads are waiting already.', '8 downloads are waiting already.'],
   ];
   for (const [code, message, shown] of answers) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, message) : undefined);
@@ -392,14 +432,51 @@ it('a download is a link', async () => {
 it('the dialog goes with its filter', async () => {
   const { session, dialogs, backend, click } = await exporting();
   backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-  await click(exportTexts.doExport);
-  await session.setFilter('n > 3'); // by another part of the page
+  await session.setFilter('n > 3'); // by another part of the page, or of a stage in another tab
   expect(dialogs()).toEqual([]);
-  expect(backend.count('cancel')).toBe(1);
+  // Nobody has saved or read the file.
+  expect(session.notice).toBe(pending.dialogOutdated);
   $('bulk-edit').click();
   expect(dialogs()).toHaveLength(1);
+  // An export that runs needs no view.
+  await click(exportTexts.doExport);
+  await session.setFilter('n > 4');
+  expect(dialogs()).toHaveLength(1);
+  expect(backend.count('cancel')).toBe(0);
+});
+
+it('the dialog goes with its file', async () => {
+  const { session, dialogs } = await exporting({ others: [{ ...lines(), name: 'b.jsonl' }] });
   await session.close(session.files[0] as never);
   expect(dialogs()).toEqual([]);
+  // Another file is on the screen, and that says enough.
+  expect(session.notice).toBeNull();
+});
+
+it('an export that something else stops is named', async () => {
+  for (const isLost of [false, true]) {
+    const { session, dialogs, backend, click } = await exporting();
+    backend.reply = ({ op }) => {
+      if (op !== 'export') return undefined;
+      return isLost ? 'hold' : failure('not_open', 'This file is not open');
+    };
+    await click(exportTexts.doExport);
+    if (isLost) backend.lose();
+    await until(() => dialogs().length === 0, 'the end');
+    expect(session.notice).toBe(pending.exportStopped);
+    // Also when the connection is there again.
+    await until(() => session.client.state === 'open' && session.place?.windows != null, 'the view');
+    await settle();
+    expect(session.notice).toBe(pending.exportStopped);
+    closePages();
+  }
+});
+
+it('a lost connection is no save', async () => {
+  const { session, dialogs, backend } = await exporting();
+  backend.lose();
+  await until(() => dialogs().length === 0, 'the end of the dialog');
+  expect(session.notice).toBe(pending.dialogOutdated);
 });
 
 it('the question goes with its dialog', async () => {

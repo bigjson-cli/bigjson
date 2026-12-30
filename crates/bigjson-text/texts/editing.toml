@@ -82,6 +82,11 @@ code = "container_gone"
 where = "a zoom into a value that is only in the pending changes"
 text = "This list is not in the file yet. Save to open it."
 
+[menu_outdated]
+kind = "notification"
+where = "an entry of the menu of a line that was opened before the file was read again"
+text = "This menu is out of date. Open it again."
+
 [deleted_in_bulk]
 kind = "error"
 where = "`Restore` on a record that a bulk change has deleted"
@@ -223,6 +228,11 @@ text = "Insert record above"
 kind = "action"
 where = "menu `More` of a record"
 text = "Insert record below"
+
+[insert_record]
+kind = "action"
+where = "below the message that a list is empty"
+text = "Insert record"
 
 [duplicate_record]
 kind = "action"

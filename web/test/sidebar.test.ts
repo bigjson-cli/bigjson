@@ -246,7 +246,7 @@ it('closing asks', async () => {
   button(sidebarTexts.closeNamed('Log-0.jsonl'), $('files')).click();
   expect(title()).toBe(pending.closeFile('Log-0.jsonl'));
   expect(title()?.replace(/[\u2068\u2069]/g, '')).toBe('Close Log-0.jsonl?');
-  expect(said()).toEqual([pending.willBeLost(3), pending.fileStays]);
+  expect(said()).toEqual([pending.lostButNotTheFile(3)]);
   expect(choices()).toEqual([common.cancel, pending.closeWithoutSaving]);
   button(common.cancel, dialog()).click();
   expect([session.files.length, backend.count('file.close')]).toEqual([5, 0]);

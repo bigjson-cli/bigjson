@@ -446,7 +446,9 @@ describe.each([
         files: page.session.files.map(({ info }, n) => (n === 0 ? { ...info, name: 'stdin', input } : info)),
       });
       page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-        op === 'session.open' && !force ? failure('busy', question) : undefined;
+        op === 'session.open' && !force
+          ? failure(heading === NOT_SAVABLE[0] ? 'unsaved' : 'busy', question)
+          : undefined;
       await pick('march import');
       await until(() => dialog() !== undefined, 'the question');
       expect(title()).toBe(heading?.());
@@ -468,7 +470,7 @@ describe.each([
   it('a session that cannot be saved is left only after a question', async () => {
     const sentence = 'The session api errors cannot be saved: No space. Switch and lose what changed?';
     const refuse = ({ op, force }: { op: string; force?: boolean }) =>
-      (op === 'session.open' || op === 'session.create') && !force ? failure('busy', sentence) : undefined;
+      (op === 'session.open' || op === 'session.create') && !force ? failure('unsaved', sentence) : undefined;
     const create = (label: string, choice: number) => async () => {
       await pick(label);
       dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[choice]?.click();
@@ -520,7 +522,7 @@ describe.each([
     const both = 'An export is running, and the session a cannot be saved: No space. Switch, and lose both?';
     const page = await open({ ...three(), exporting: true });
     page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-      op === 'session.open' && !force ? failure('busy', both) : undefined;
+      op === 'session.open' && !force ? failure('unsaved', both) : undefined;
     void switchTo(page.session, null);
     await until(() => title() === texts.notSavable, 'the question');
     expect(dialog()?.querySelector('.dialog-body p')?.textContent).toBe(both);
@@ -567,10 +569,10 @@ describe.each([
       ],
     ];
 
-    it('where no editing is offered, no question is about changes', async () => {
+    it('with `--read-only`, no question is about changes', async () => {
       const { backend, session } = await open(three());
       await changeIn(backend);
-      Object.assign(session.client.hello as object, { editing: false });
+      Object.assign(session.client.hello as object, { readOnly: true });
       const listed = backend.count('change.list');
       await pick(texts.leave);
       await until(() => dialog() !== undefined, 'a question');

@@ -70,6 +70,9 @@ export const renameField: Text = /* @__PURE__ */ made(`Rename a field…`);
 /** title: Rename a field */
 export const renameTitle: Text = /* @__PURE__ */ made(`Rename a field`);
 
+/** status: Where a record has both fields, the one that had the new name before is removed */
+export const sameNameGoes: Text = /* @__PURE__ */ made(`Where a record has both fields, the one that had the new name before is removed`);
+
 /** label: New record */
 export const sampleNew: Text = /* @__PURE__ */ made(`New record`);
 
@@ -81,6 +84,9 @@ export const setField: Text = /* @__PURE__ */ made(`Set a field…`);
 
 /** title: Set a field */
 export const setTitle: Text = /* @__PURE__ */ made(`Set a field`);
+
+/** status: {count:number} record above 64 MiB stays as it is | {count:number} records above 64 MiB stay as they are */
+export const tooLargeStay = (count: number): Text => count === 1 ? made(`${formatCount(count)} record above 64 MiB stays as it is`) : made(`${formatCount(count)} records above 64 MiB stay as they are`);
 
 /** label: Value as JSON */
 export const valueAsJson: Text = /* @__PURE__ */ made(`Value as JSON`);

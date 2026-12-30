@@ -126,6 +126,37 @@ describe('Save as', () => {
     expect([file.pending.count, session.active]).toEqual([0, file]);
   });
 
+  it('says that the text in the JSON editor is not in the new file', async () => {
+    const { session, change, file } = await dialogOf();
+    choose('Cancel');
+    await change(0, 9);
+    session.editors?.editor.insert(null, true);
+    const { place } = session;
+    if (place?.editor) place.editor.text = '{"new":1}';
+    button('Save as…', document.querySelector('.banner.disk') as HTMLElement).click();
+    type('/c.jsonl');
+    choose('Save');
+    await until(() => session.notice !== null, 'the word');
+    expect([session.notice, file.info.name]).toEqual([pending.savedWithoutDraft, 'c.jsonl']);
+    // It is still there, to be applied to the new file.
+    expect(session.place?.editor?.text).toBe('{"new":1}');
+  });
+
+  it('says what becomes of piped data', async () => {
+    const { session, backend, file } = await dialogOf();
+    const tell = (state?: 'arriving' | 'ended') =>
+      backend.push({
+        ev: 'files.updated',
+        files: session.files.map(({ info }) => (info.id === file.info.id ? { ...info, input: state } : info)),
+      });
+    expect(paragraphs()).toEqual([]);
+    // It ends while the dialog is open.
+    tell('arriving');
+    expect(paragraphs()).toEqual([pending.endsReading]);
+    tell('ended');
+    expect(paragraphs()).toEqual([pending.deletesCopy]);
+  });
+
   it('save as that runs', async () => {
     const stepper = new Stepper();
     const { backend, change, file, open } = await dialogOf({ saving: { steps: 2, step: stepper } });
@@ -279,24 +310,47 @@ describe('before changes are lost', () => {
     expect(backend.requests('file.reload')[1]).toMatchObject({ as: 'json', drop: file.pending.rev });
   });
 
+  it('a file that was deleted on the disk is not said to stay', async () => {
+    const { backend, change } = await page({ samples: [lines(), lines('b.jsonl'), lines('c.jsonl')] });
+    await change(0, 7);
+    backend.push({ ev: 'file.changed', file: 1, what: 'gone', canSaveAs: true });
+    button('Close a.jsonl', $('files')).click();
+    expect(paragraphs()).toEqual(['It has 1 pending change. It will be lost.']);
+    choose('Cancel');
+    await change(0, 7, 2);
+    moreOf(2).click();
+    menuItem('Close the others').click();
+    expect(title()).toBe(pending.closeFiles(2));
+    expect(paragraphs()).toEqual(['2 pending changes in 2 files will be lost']);
+  });
+
   it('a change of another tab in between', async () => {
     const { session, backend, change, file } = await page();
     const close = () => button('Close a.jsonl', $('files')).click();
     await change(0, 7);
     close();
-    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    expect(paragraphs()[0]).toBe(
+      'It has 1 pending change. It will be lost. The file on disk stays as it is.',
+    );
     await change(1, 8);
     // The question stays as it was asked, and its yes is for that alone.
-    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    expect(paragraphs()[0]).toBe(
+      'It has 1 pending change. It will be lost. The file on disk stays as it is.',
+    );
     choose('Close without saving');
     await until(() => dialog() !== undefined, 'the next question');
-    expect([title(), paragraphs()[0]]).toEqual([pending.closeFile('a.jsonl'), LOST]);
+    expect([title(), paragraphs()[0]]).toEqual([
+      pending.closeFile('a.jsonl'),
+      `${LOST} The file on disk stays as it is.`,
+    ]);
     expect([session.files.length, file.pending.count]).toEqual([2, 2]);
     // The same once more.
     await change(2, 9);
     choose('Close without saving');
     await until(() => dialog() !== undefined, 'one more');
-    expect(paragraphs()[0]).toBe('It has 3 pending changes. They will be lost.');
+    expect(paragraphs()[0]).toBe(
+      'It has 3 pending changes. They will be lost. The file on disk stays as it is.',
+    );
     const { rev } = file.pending;
     choose('Close without saving');
     await until(() => session.files.length === 1, 'the end');
@@ -316,7 +370,9 @@ describe('before changes are lost', () => {
     expect(dialog()).toBeUndefined();
     await until(() => dialog() !== undefined, 'the question');
     expect(backend.requests('file.close').map((sent) => 'drop' in sent)).toEqual([false]);
-    expect(paragraphs()[0]).toBe('It has 1 pending change. It will be lost.');
+    expect(paragraphs()[0]).toBe(
+      'It has 1 pending change. It will be lost. The file on disk stays as it is.',
+    );
     // The user is asked, and is not told the refusal as well.
     expect(session.notice).toBeNull();
     choose('Cancel');
@@ -433,7 +489,7 @@ describe('before changes are lost', () => {
     expect([session.files.includes(first), session.files.includes(second)]).toEqual([true, false]);
     expect([title(), paragraphs()[0]]).toEqual([
       pending.closeFile('a.jsonl'),
-      'It has 1 pending change. It will be lost.',
+      'It has 1 pending change. It will be lost. The file on disk stays as it is.',
     ]);
     expect(backend.requests('file.close').map((sent) => 'drop' in sent)).toEqual([false, true]);
   });

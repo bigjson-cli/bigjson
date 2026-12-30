@@ -252,6 +252,36 @@ fn an_open_file_is_never_the_target() {
     assert_eq!(names(&server.path("in")), ["a.jsonl"]);
 }
 
+/// Whatever the user says to replacing: without the secret no session opens any more.
+#[test]
+fn a_file_of_bigjson_is_never_the_target() {
+    let (server, mut tab, file) = opened("a.jsonl", numbered_lines(9), hooks());
+    let view = tab.filter(&file, "n > 5");
+    let folders = server.place.folders();
+    for folder in [&folders.data, &folders.copies, &folders.config] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    let key = folders.data.join("key");
+    fs::write(&key, "a secret").expect("it is written");
+    let mut targets = vec![
+        key.clone(),
+        folders.copies.join("b.jsonl"),
+        folders.config.join("prefs.json"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&key, server.path("link")).expect("a link");
+        targets.push(server.path("link"));
+    }
+    for target in targets {
+        let fields = over(&view, "jsonl", target.to_str().expect("a path"));
+        let (code, message) = failure(&mut tab, fields);
+        assert_eq!(code, "write_failed", "{target:?}");
+        assert_eq!(message, saving::TARGET_IN_OWN_FOLDER.as_str(), "{target:?}");
+    }
+    assert_eq!(fs::read(&key).expect("a secret"), b"a secret");
+}
+
 /// No byte would come out of the pipe, and the link would be gone: `/dev/stdout` is one.
 #[cfg(target_os = "linux")]
 #[test]

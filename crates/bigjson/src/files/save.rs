@@ -977,15 +977,6 @@ impl Files {
         }
     }
 
-    /// Names of the files that are being saved now.
-    #[allow(dead_code, reason = "package q calls it")]
-    pub(crate) fn saving_names(&self) -> Vec<String> {
-        let hub = self.hub();
-        let files = hub.files().iter();
-        let saving = files.filter(|file| file.is_saving());
-        saving.map(|file| file.name().to_owned()).collect()
-    }
-
     /// Stops all saves that can still be stopped. Their temporary files are gone when
     /// [`Work::saves_ended`](crate::server::work::Work) returns.
     pub(crate) fn stop_saves(&self) {

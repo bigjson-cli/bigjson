@@ -113,7 +113,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 2. **Architecture.** A local Rust server. `npx bigjson` starts it and opens the browser. Files are read in place.
 3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
 4. **Languages.** The UI is TypeScript; everything else is Rust.
-5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)).
+5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)), which is in [`design/`](../../../design/README.md) with every screen.
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).

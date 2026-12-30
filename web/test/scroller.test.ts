@@ -565,7 +565,13 @@ describe('the row of the JSON editor', () => {
     await until(() => shown.rows().length > 0 || shown.view.nothing === 'empty', 'the view');
     await settle();
     const { session, host, rows } = shown;
-    const editor = { open: () => {}, insert: () => {}, element: () => element, rename: () => {} };
+    const editor = {
+      open: () => {},
+      insert: () => {},
+      element: () => element,
+      rename: () => {},
+      hasDraft: () => false,
+    };
     session.attachEditors({ editor, editing: {} as Editing });
     const area = element.querySelector('textarea') as HTMLTextAreaElement;
     const row = () => host.querySelector<HTMLElement>('.k-editor');
@@ -651,6 +657,40 @@ describe('the row of the JSON editor', () => {
     await session.changes.add({ kind: 'insert', container: [], after: null, text: '{"a":1}' });
     await until(() => shown.texts()[0] === '{"a":1}', 'the record');
     expect(view.nothing).toBeNull();
+  });
+
+  it('above the first record it is on the screen, also when that is known late', async () => {
+    const shown = await withEditor();
+    const { session, backend, row } = shown;
+    session.changes.openEditor(null, '{}', true);
+    await settle();
+    shown.key('End');
+    await until(() => row() === null, 'the end');
+    await settle();
+    // What stands above the first record comes after it.
+    backend.reply = (message) => (message.op === 'view.window' && message.dir === -1 ? 'hold' : undefined);
+    shown.key('Home');
+    await until(() => shown.numbers()[0] === '1', 'the start');
+    await settle();
+    expect(row()).toBeNull();
+    backend.release();
+    await until(() => row() !== null, 'the editor');
+    await settle();
+    expect([shown.y(shown.line(0)), shown.kinds()[0]]).toEqual([0, 'editor']);
+    // Who has scrolled on already keeps the place.
+    shown.key('End');
+    await until(() => row() === null, 'the end');
+    await settle();
+    backend.reply = (message) => (message.op === 'view.window' && message.dir === -1 ? 'hold' : undefined);
+    shown.key('Home');
+    await until(() => shown.numbers()[0] === '1', 'the start');
+    shown.wheel(10);
+    await settle();
+    const first = shown.line(0);
+    backend.release();
+    await settle();
+    await settle();
+    expect([shown.y(first), row()]).toEqual([-10, null]);
   });
 
   it('off the screen it gives the focus to the records, and gets it back', async () => {

@@ -81,9 +81,9 @@ it('a sure match opens', async () => {
   await until(() => dialog() === null, 'the dialog to close');
 });
 
-it('where no editing is offered, the copy is not said to take changes', async () => {
+it('with `--read-only`, the copy is not said to take changes', async () => {
   const { session } = await start([]);
-  Object.assign(session.client.hello as object, { editing: false });
+  Object.assign(session.client.hello as object, { readOnly: true });
   drag('drop', [file()]);
   await until(() => pathField() !== null, 'the field for the path');
   expect(shown()).toContain(dropping.notFound);
