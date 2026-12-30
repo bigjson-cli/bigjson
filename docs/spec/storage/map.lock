@@ -53,6 +53,7 @@ prefs::value 91a871706565ba8a
 saved_sessions::SavedSessions::list 194434c837e89433
 saved_sessions::SavedSessions::names 85799178a9a8ab50
 saved_sessions::SavedSessions::remove_leftovers a48bb3d8ef6c032c
+saved_sessions::session_seal 2d05733c16ca4bb5
 server::download::Downloads::offer_for c91eeb091bdec928
 server::download::Downloads::place 54d4f0416d26c242
 server::download::Downloads::remove_old 922b20c54472e82e
