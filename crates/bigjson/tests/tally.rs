@@ -445,6 +445,31 @@ fn a_step_in_the_middle_of_a_count() {
     assert_eq!(told.ended.len(), 1);
 }
 
+/// Nothing is wrong with a file that is read again or closed while it is counted.
+#[test]
+fn a_file_goes_in_the_middle_of_a_count() {
+    let (large, small) = (chunks_of_lines(12), numbered_lines(3));
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&large, &large, small.as_bytes()], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let one = page.open("n > 1");
+    wait_until("the threads", || gate.waiting() == pass_threads());
+    page.of_file("file.reload", 0);
+    page.of_file("file.close", 1);
+    gate.open();
+    let told = page.told(one);
+    let all = 12 * LINES_PER_CHUNK as u64;
+    let count = &told.counts[&id(&page.files[0])];
+    assert_eq!(
+        (&count["matched"], count.get("failed")),
+        (&json!(all - 1), None)
+    );
+    // Nobody could count it, or a part of it was told before.
+    let closed = told.counts.get(&id(&page.files[1]));
+    assert!(closed.is_none_or(|count| count["failed"] == true || count["done"] == false));
+    assert_eq!(told.counts[&id(&page.files[2])]["matched"], 2);
+}
+
 #[test]
 fn a_file_that_cannot_be_counted() {
     let hooks = Hooks {

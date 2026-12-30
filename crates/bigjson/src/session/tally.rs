@@ -17,7 +17,7 @@ use bigjson_core::limits::{TALLY_FILES_AT_ONCE, TALLY_FILES_MAX, TALLY_INTERVAL}
 use futures_util::FutureExt;
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until};
 
 use super::chain::Chain;
 use super::filter::follow::Reached;
@@ -334,6 +334,7 @@ impl One {
         let (mut news, mut of_files) = (filter.news(), self.news.clone());
         let mut pause = FIRST_LOOK;
         loop {
+            let looked = Instant::now();
             news.mark_unchanged();
             of_files.mark_unchanged();
             track.job().keep_indexing(&self.files);
@@ -362,8 +363,6 @@ impl One {
                 file.look_for_damage(track.job().path());
                 return Ok(known);
             }
-            sleep(pause).await;
-            pause = (pause * 2).min(LOOK_INTERVAL_MAX);
             let due = async {
                 match reached {
                     Reached::Later(due) => sleep_until(due).await,
@@ -375,6 +374,9 @@ impl One {
                 Ok(()) = of_files.changed() => {}
                 () = due => {}
             }
+            // Behind the news: with a wait before them, small files would take twice as long.
+            sleep_until(looked + pause).await;
+            pause = (pause * 2).min(LOOK_INTERVAL_MAX);
         }
     }
 
