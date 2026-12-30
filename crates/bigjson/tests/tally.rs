@@ -522,6 +522,82 @@ fn a_file_goes_in_the_middle_of_a_count() {
     assert_eq!(told.counts[&id(&page.files[2])]["matched"], 2);
 }
 
+/// The page hears of a step once, and not first that the old count begins again.
+#[test]
+fn a_step_is_told_once() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 2]);
+    let one = page.open("n > 1");
+    page.told(one);
+    for n in 10..15 {
+        // The next event may be told at once.
+        std::thread::sleep(Duration::from_millis(150));
+        page.change(0, &format!("{{\"n\":{n}}}"));
+        let told = page.told(one);
+        assert_eq!((told.events, told.counts.len()), (1, 1));
+    }
+}
+
+/// A count that waits for the next event is not told when its file is closed meanwhile.
+#[test]
+fn nothing_is_told_of_a_closed_file() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes(); 8]);
+    let one = page.open("n > 1");
+    page.told(one);
+    for closed in 1..8 {
+        // From this event on there is a pause, and what is counted then waits.
+        page.change(0, &format!("{{\"n\":{}}}", closed + 10));
+        page.only(one, 0);
+        page.change(closed, "{\"n\":9}");
+        std::thread::sleep(Duration::from_millis(30));
+        let fields = json!({ "file": page.files[closed]["id"], "drop": 1 });
+        page.tab.ask("file.close", fields);
+        page.tab.waiting.clear();
+        page.hears_nothing();
+    }
+}
+
+/// The old state of a file that is read again ends its count early. That is no fault to tell.
+#[test]
+fn a_file_that_is_read_again_does_not_fail() {
+    let lines = chunks_of_lines(12);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[&lines], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let one = page.open("n > 1");
+    wait_until("the threads", || gate.waiting() == pass_threads());
+    page.of_file("file.reload", 0);
+    page.hears_nothing();
+    gate.open();
+    let told = page.told(one);
+    assert_eq!(told.counts[&id(&page.files[0])].get("failed"), None);
+}
+
+/// The user looks at a file that was just changed, so it does not wait for those in line.
+#[test]
+fn a_changed_file_goes_first() {
+    const FILES: usize = 20;
+    let lines = numbered_lines(3);
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[lines.as_bytes(); FILES], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    let one = page.open("n > 1");
+    gate.let_through(1);
+    let first = page.counts(one)["counts"][0]["file"].clone();
+    let at = page.files.iter().position(|file| file["id"] == first);
+    page.change(at.expect("one of them"), "{\"n\":9}");
+    // A thread at the gate has another file already, so it takes a few more.
+    let is_it = |count: &Value| count["file"] == first && count["rev"] == 1;
+    let mut is_told = false;
+    while !is_told {
+        gate.let_through(1);
+        let counts = page.counts(one)["counts"].take();
+        is_told = counts.as_array().expect("a list").iter().any(is_it);
+    }
+    assert!(gate.read() <= 2 + pass_threads(), "{}", gate.read());
+}
+
 #[test]
 fn a_file_that_cannot_be_counted() {
     let hooks = Hooks {

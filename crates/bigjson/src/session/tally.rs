@@ -131,9 +131,9 @@ impl Known {
         std::ptr::eq(self.file.as_ptr(), Arc::as_ptr(file))
     }
 
-    fn is_newest(&self, file: &Arc<File>) -> bool {
-        self.is_of(file)
-            && self.pending.rev == file.rev()
+    /// The number goes up also when the file is saved or read again.
+    fn is_newest(&self, file: &File) -> bool {
+        self.pending.rev == file.rev()
             && root(file).is_ok_and(|track| track.extent().span.end == self.end)
     }
 }
@@ -196,12 +196,11 @@ async fn run(
         while let Ok(count) = told.try_recv() {
             add(&mut counts, &mut places, count);
         }
-        let is_done = running.is_empty();
-        let has_news = !counts.is_empty() || (is_done && !is_done_told);
+        let has_news = !counts.is_empty() || (running.is_empty() && !is_done_told);
         tokio::select! {
             biased;
             _ = now.wait_for(|now| !now.is(number)) => break,
-            Some(ended) = running.join_next(), if !is_done => {
+            Some(ended) = running.join_next(), if !running.is_empty() => {
                 // A panic is caught in there, and nothing else ends one.
                 let Ok((at, known)) = ended else { continue };
                 while let Ok(count) = told.try_recv() {
@@ -223,6 +222,13 @@ async fn run(
             }
             () = sleep_until(due), if has_news => {
                 let Some(tab) = tab.upgrade() else { break };
+                // One can have been closed or changed, and the news of it are on their way.
+                let all = 0..places.len();
+                one.look_again(&mut places, all, &mut left, &mut counts);
+                let is_done = running.is_empty() && left.is_empty();
+                if counts.is_empty() && (!is_done || is_done_told) {
+                    continue;
+                }
                 let event = Event::new(ServerEvent::TallyCounts(TallyCounts {
                     tally: TallyId(number),
                     counts: std::mem::take(&mut counts),
@@ -343,15 +349,13 @@ impl One {
             track.job().keep_indexing(&self.files);
             // Before the count, so that a later step or line is seen as one.
             let known = Known::of(file, track, self.files.state_of(file));
-            let reached = filter.catch_up(&self.files, (file, track), false)?;
             let seen = filter.count(ViewId(0))?;
             if let Some(error) = seen.failure {
                 return Err(filter.failure_of(track, error));
             }
-            let is_newest = reached == Reached::Newest && seen.rev == known.pending.rev;
-            let done = seen.count.done && is_newest;
-            // A step that is looked at in a moment does not begin the count again.
-            if done || (seen.count.checked > 0 && !seen.is_quiet) {
+            let done = seen.count.done && seen.rev == known.pending.rev;
+            // The whole count of an older state is old news: that of the newest follows.
+            if done || (seen.count.checked > 0 && !seen.count.done) {
                 let _ = tell.send(FileCount {
                     file: file.id(),
                     rev: seen.rev,
@@ -366,6 +370,7 @@ impl One {
                 file.look_for_damage(track.job().path());
                 return Ok(known);
             }
+            let reached = filter.catch_up(&self.files, (file, track), false)?;
             let due = async {
                 match reached {
                     Reached::Later(due) => sleep_until(due).await,
