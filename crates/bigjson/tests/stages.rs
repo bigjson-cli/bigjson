@@ -453,20 +453,6 @@ fn a_chain_as_text_has_no_search() {
     assert_eq!(answer["text"], "a == 1");
 }
 
-#[test]
-fn read_only_has_stages() {
-    let place = Place::new();
-    place.write("a.jsonl", "1\n");
-    let server = place.start_with(&["--read-only", "a.jsonl"], hooks());
-    let (mut tab, hello) = server.greeted_tab();
-    assert_eq!(hello["readOnly"], true);
-    let file = &hello["files"][0];
-    assert_eq!(add(&mut tab, file, &top(), None, "a == 1"), 1);
-    assert_eq!(texts(&get(&mut tab, file, &top())), ["a == 1"]);
-    let within = json!({ "within": [{ "text": " a == 1 " }] });
-    assert_eq!(tab.ask("stages.text", within)["text"], "a == 1");
-}
-
 // ------------------------------------------------------------------------ in a session
 
 const SESSION: [&str; 2] = ["--session", "a"];

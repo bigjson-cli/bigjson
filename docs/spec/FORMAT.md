@@ -42,7 +42,7 @@ The first lines are `# map: <feature>` and `release bigjson=<full commit>`. Then
 
 bigjson has no accounts, roles, permissions, web addresses for actions, or database. In their places stand:
 
-- **who may:** the options `--read-only` and `--root`, in `options` and in `perm:`.
+- **who may:** whoever has the link may do everything, so `perm:` is `any`.
 - **address:** the name of the request, such as `session.rename`.
 - **tables:** the files of bigjson on the disk, in `collections`; and the answers of requests.
 - **a status without a label** on the screen has `-` in place of `"<label>"`. A code with several messages has one line for each. `open` is a status from which a transition leads on, `closed` one from which none does.
@@ -70,7 +70,7 @@ This shows the form; the map of sessions has the facts.
 
 - The head is `### T-<n> <from>><to> "<button or menu item>"`. A status that begins from nothing is `none>…`, and one that ends is `…>none`. Several beginnings are several blocks, unless every line is the same: then `free,damaged>none`.
 - `actor:` `person`, `command line`, or `system`. A block of the system has `when: <trigger>` in place of `api:`, and no label. A block of the command line has its option as address: `api: --session`.
-- `perm:` `any`, or the options that forbid it, as `not --read-only`.
+- `perm:` `any`. If an option forbids a step, `not --<option>` stands here; there is none now.
 - `fn:` where the request comes in, then the function that does it.
 - `read:` a request whose answer shows what the guards ask, with the fields in `[ ]`. `look:` where a person sees the same thing. One of the two is enough.
 - **Guards** `g1` … `gn` stand in the order in which the server checks them: the first that fails is the message that the user sees. One line is: `g<n> <* or kinds> <error code> | <what must be true> | <data it looks at> | text <area>.<id> | fn <function that decides>`. When the page shows other words than the server, `page <area>.<id>` stands behind `text`. Several messages of one guard are several ids, separated by `; `, behind `text` and behind `page`. A check that only the page makes has the word `page` where the error code stands; a refusal on the command line has `cli` there: the program ends with the message. A guard whose failure tells nothing has `text -`, which only `page` and `cli` can have.

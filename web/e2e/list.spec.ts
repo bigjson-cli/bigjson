@@ -169,6 +169,55 @@ test('Try again reads a file anew that was replaced after the count', async ({ p
   // To its end nothing is missing any more.
   await page.keyboard.press('End');
   await page.keyboard.press('PageUp');
-  await page.keyboard.press('PageUp');
   await expect.poll(texts).toContain('{"n":39999,"of":"b.jsonl"}');
+});
+
+test('expands and closes the records of every file', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const files = NAMES.map((name) => {
+    const path = join(folder, name);
+    const line = (n: number) =>
+      `${JSON.stringify({ n, of: name, a: { b: { c: { d: `deep ${name}` } } } })}\n`;
+    writeFileSync(path, line(1) + line(2));
+    return path;
+  });
+  await page.goto((await run({ files })).url);
+  await page.locator('.all-files .open').click();
+  const viewport = page.locator('#viewport');
+  const rows = viewport.locator('.flow .row');
+  await expect(rows).toHaveCount(6);
+  const all = await rows.locator('.code').allTextContents();
+  const deep = (name: string) => rows.filter({ hasText: new RegExp(`^\\D*"d": "deep ${name}"`) });
+  for (const [at, name] of [
+    [2, 'b.jsonl'],
+    [5, 'c.jsonl'],
+  ] as const) {
+    const record = rows.nth(at);
+    // By mouse: open, closed, and to the last level.
+    await record.locator('.fold').click();
+    await expect(rows.nth(at + 1)).toContainText(/"n": \d/);
+    await expect(rows.nth(at + 2)).toContainText(`"of": "${name}"`);
+    await expect(rows.nth(at + 3)).toContainText('"a": {');
+    await expect(deep(name)).toHaveCount(0);
+    // A value inside of it opens on its own.
+    await rows.filter({ hasText: '"b": {' }).locator('.fold').click();
+    await rows.filter({ hasText: '"c": {' }).locator('.fold').click();
+    await expect(deep(name)).toHaveCount(1);
+    await record.locator('.fold').click();
+    await expect(rows).toHaveCount(6);
+    await record.locator('.fold').click({ modifiers: ['Alt'] });
+    await expect(deep(name)).toHaveCount(1);
+    await record.locator('.fold').click();
+    // By key.
+    await record.locator('.num').click();
+    await page.keyboard.press('ArrowRight');
+    await expect(rows.nth(at + 2)).toContainText(`"of": "${name}"`);
+    await page.keyboard.press('ArrowLeft');
+    await expect(rows).toHaveCount(6);
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(deep(name)).toHaveCount(1);
+    await page.keyboard.press('ArrowLeft');
+    await expect(rows).toHaveCount(6);
+    expect(await rows.locator('.code').allTextContents()).toEqual(all);
+  }
 });
