@@ -353,6 +353,27 @@ fn an_export_and_an_index_end_with_it() {
     }
 }
 
+/// The changes are a reason to ask, and the yes ends the export that has them, too. The program
+/// stands still between the two interrupts, so the export does not end meanwhile.
+#[test]
+fn an_export_with_changes_ends_with_it() {
+    let content = large();
+    let (program, mut tab, file) = started(&content);
+    set_first(&mut tab, &file, "1");
+    let view = tab.view(&file);
+    let target = shown_path(&program.place.path("x.jsonl"));
+    let fields = json!({ "view": view["id"], "format": "jsonl", "path": target });
+    tab.send("export", fields);
+    wait_until("the export", || names(&program.place).len() == 2);
+    program.interrupt();
+    assert_eq!(program.problem(), pending("a.jsonl"));
+    program.signal("STOP");
+    std::thread::sleep(PAUSE);
+    program.interrupt();
+    program.signal("CONT");
+    ends_with(program, &content);
+}
+
 /// Nobody reads what the program says about problems, and the pipe is full.
 #[cfg(target_os = "linux")]
 #[test]

@@ -1836,6 +1836,45 @@ fn an_export_and_changes_are_told_together() {
     tab.ask("session.open", by_force(&Value::Null));
 }
 
+/// The export has the changes in it, or those that a save has written since: then only the
+/// export would be lost. A yes stops it, and nothing of it stays beside the files.
+#[test]
+fn a_yes_stops_an_export_with_changes() {
+    let both = "a.jsonl has pending changes, and an export is running. Switch, and lose both?";
+    let only = sessions::EXPORT_RUNNING.as_str();
+    for (is_saved, question) in [(false, both), (true, only)] {
+        let (server, open, file) = with_waiting_exports(Hooks::default());
+        let names = || {
+            let folder = server.path("a.jsonl");
+            let entries = fs::read_dir(folder.parent().expect("a folder")).expect("the folder");
+            let names = entries.map(|entry| entry.expect("an entry").file_name());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        };
+        let before = names();
+        let (mut tab, mut other) = (server.tab(), server.tab());
+        change(&mut other, &file);
+        let export = begin_export(&server, &mut other, &file);
+        wait_until("its temporary file", || names().len() == before.len() + 1);
+        if is_saved {
+            other.ask("save", json!({ "file": file["id"] }));
+        }
+        let content = fs::read(server.path("a.jsonl")).expect("the file");
+        assert_eq!(content.starts_with(b"7\n"), is_saved);
+        wait_until_asked(&mut tab, question);
+        assert!(!other.waiting.iter().any(|message| message["re"] == export));
+        // The yes is for the question of a switch.
+        let asked = told(&mut tab, "session.open", to(&Value::Null));
+        assert_eq!(asked, busy(question));
+        tab.ask("session.open", by_force(&Value::Null));
+        assert_eq!(other.answer(export)["code"], "cancelled", "{is_saved}");
+        drop(open);
+        wait_until("the end of its file", || names() == before);
+        assert_eq!(fs::read(server.path("a.jsonl")).expect("the file"), content);
+    }
+}
+
 #[test]
 fn a_yes_is_for_the_question_that_was_asked() {
     let (server, _open, file) = with_waiting_exports(Hooks::default());
