@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Profile, profile_within};
+use super::{Listed, Profile, profile_of_lists, profile_within};
 use crate::cancel::Cancel;
 use crate::cond::STACK_BYTES;
 use crate::container::{
@@ -18,6 +18,7 @@ use crate::error::Error;
 use crate::jsonl::Lines;
 use crate::kind::ContainerKind;
 use crate::limits::{LONG_RECORDS_AT_ONCE, MIB, TESTED_ALONE_ABOVE_BYTES};
+use crate::overlay::Untouched;
 use crate::pass::{Candidate, Passes, RecordTest, Verdict};
 use crate::source::ReadAt;
 use crate::truth::Truth;
@@ -315,6 +316,43 @@ fn the_profile_counts_among_the_long_ones() {
     wait_until("the filter", || filtered.count().done);
     assert_eq!(filtered.count().matched, 5);
     assert_eq!(lock(&gate.inside).most, There { long: 4, large: 1 });
+}
+
+/// The profile of several lists has the room of one, and gives it back between them.
+#[test]
+fn long_records() {
+    let (alone, long) = (Arc::new(Mutex::new(())), Arc::new(LongRecords::default()));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let list = |bytes: u64| {
+        let (alone, long) = (Arc::clone(&alone), Arc::clone(&long));
+        let (reads, searched) = (Arc::clone(&reads), Arc::clone(&long));
+        let on_read = move |at, length| {
+            if at == 0 {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            assert_eq!(long.taken(), 1);
+            assert_eq!(alone.try_lock().is_err(), bytes > TESTED_ALONE_ABOVE_BYTES);
+            length
+        };
+        Watched {
+            on_search: Box::new(move || assert_eq!(searched.taken(), 0)),
+            ..Watched::new(lines(line(bytes)), on_read)
+        }
+    };
+    let lists = [list(20 * MIB), list(5 * MIB), list(20 * MIB)];
+    let listed = lists.each_ref().map(|list| Listed {
+        container: list,
+        laid: &Untouched,
+    });
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+        long: &long,
+    };
+    let profile = profile_of_lists(&listed, how).expect("it reads");
+    assert_eq!((profile.sampled, profile.whole), (3, true));
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert_eq!((long.taken(), long.awake()), (0, 0));
 }
 
 #[test]
