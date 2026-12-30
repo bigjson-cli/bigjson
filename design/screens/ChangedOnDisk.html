@@ -456,7 +456,7 @@
 <svg class="i"><use href="#i-more"></use></svg></button></div></div>
     <div class="pending" id="pending" role="group" aria-label="Pending changes">
       <i class="progress" id="pending-progress" hidden style="width: 0%;"></i>
-      <span id="pending-text" role="status">3 pending changes</span>
+      <span id="pending-text" role="status" aria-live="polite">3 pending changes</span>
       <span class="grow"></span>
       <button class="btn" id="pending-review" type="button" aria-expanded="false">Changes</button>
       <button class="btn" id="pending-undo" type="button">Undo</button>
@@ -464,7 +464,7 @@
       <button class="btn" id="pending-discard" type="button">Discard all</button>
       <button class="btn" id="pending-stop" type="button" hidden></button>
       <button class="btn primary" id="pending-save" type="button">Save <kbd>Ctrl S</kbd></button>
-    </div>
+    </div><div class="said" role="status"></div>
   </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" hidden></aside>
