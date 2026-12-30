@@ -77,7 +77,6 @@ export function listChanged(now: Chosen, listed: readonly Listed[], next: FileId
   // A file can have become one object, which stands beside no other.
   const left = (ids: readonly FileId[]): readonly FileId[] => {
     const known = listed.filter(({ id }) => ids.includes(id));
-    if (known.length < 2) return known.map(({ id }) => id);
     const lists = joinable(known);
     return lists.length > 0 ? lists : known.slice(0, 1).map(({ id }) => id);
   };
