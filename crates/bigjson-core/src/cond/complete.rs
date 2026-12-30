@@ -15,7 +15,7 @@ use super::lexer::{
 use super::tree::{Function, ItemField, Kind, RECORD};
 use super::{Completion, CompletionKind, MetaField, TextSpan};
 use crate::kind::ContainerKind;
-use crate::limits::TOP_VALUES_MAX;
+use crate::limits::{COMPLETED_FIELDS_MAX, TOP_VALUES_MAX};
 use crate::path::{FieldPath, FieldStep};
 use crate::profile::{Field, Profile, Scalar, SeenType};
 
@@ -163,7 +163,7 @@ pub(crate) fn complete_within(text: &str, around: &Surroundings<'_>) -> Vec<Comp
         Place::Operator(subject) => cursor.operators(&subject),
         Place::Connector => cursor.connectors(),
         Place::Kind => cursor.kinds(),
-        // What a field is compared with can be another one, which is asked for by name.
+        // Steps behind a name or `$record`: only another field can be meant.
         Place::Value(_)
             if !typed.in_quotes
                 && cursor.typed_root().0 != Root::Here
@@ -171,7 +171,14 @@ pub(crate) fn complete_within(text: &str, around: &Surroundings<'_>) -> Vec<Comp
         {
             cursor.operands(false)
         }
-        Place::Value(value) => cursor.values(&value),
+        Place::Value(value) => {
+            let mut offers = cursor.values(&value);
+            // A text in quotes is none, and a list and a pattern hold none.
+            if !typed.in_quotes && takes_an_operand(before) {
+                offers.extend(cursor.fields_to_compare(&value));
+            }
+            offers
+        }
     }
 }
 
@@ -740,6 +747,26 @@ fn written_behind(start: &str, path: &str) -> String {
     format!("{start}{dot}{path}")
 }
 
+/// How a field fits what is typed. The better one comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    Start,
+    /// A part of it behind a dot.
+    Part,
+}
+
+/// Both are in small letters.
+fn fit(path: &str, typed: &str) -> Option<Fit> {
+    if path.starts_with(typed) {
+        Some(Fit::Start)
+    } else {
+        let mut parts = path.split('.');
+        parts
+            .any(|part| part.starts_with(typed))
+            .then_some(Fit::Part)
+    }
+}
+
 // ------------------------------------------------------------------- the offers
 
 struct Cursor<'a> {
@@ -800,25 +827,17 @@ impl<'a> Cursor<'a> {
             if lower == needle || lower == typed {
                 continue;
             }
-            let detail = about.detail(is_whole);
-            let label = match root {
-                // Without its dot it would be the name.
-                Root::Here if self.is_behind_a_name(path) => written_behind("", &label),
-                // The items of the item: a path does not begin with a bracket.
-                Root::Here if label.starts_with('[') => format!(".{label}"),
-                Root::Here => label,
-                _ => written_behind(start, &label),
-            };
+            let label = self.written(root, start, path, label);
             let offer = self.offer(
                 CompletionKind::Field,
                 &*label,
                 format!("{label}{space}"),
-                detail,
+                about.detail(is_whole),
             );
-            if lower.starts_with(needle) {
-                offers.push(offer);
-            } else if lower.split('.').any(|part| part.starts_with(needle)) {
-                later.push(offer);
+            match fit(&lower, needle) {
+                Some(Fit::Start) => offers.push(offer),
+                Some(Fit::Part) => later.push(offer),
+                None => {}
             }
         }
         offers.append(&mut later);
@@ -848,6 +867,98 @@ impl<'a> Cursor<'a> {
                 .then(|| self.offer(CompletionKind::Record, name, insert, detail))
         }));
         offers
+    }
+
+    /// The fields that a value can be compared with, those of its type first (Conditions
+    /// reference, section 13.3).
+    fn fields_to_compare(&self, expected: &Expected) -> Vec<Completion> {
+        let typed = self.typed.to_lowercase().replace("[*]", "[]");
+        let needle = typed.strip_prefix('.').unwrap_or(&typed);
+        let types = self.types_beside(expected);
+        let left = match &expected.subject {
+            // Where `.` is the record, both are the same.
+            Subject::Path(Root::Record, steps) if self.is_at_the_record() => {
+                Some((Root::Here, steps))
+            }
+            Subject::Path(root, steps) => Some((*root, steps)),
+            _ => None,
+        };
+        // A path that begins with a dot is one of the item.
+        let other = left.map(|(root, _)| root);
+        let other = other.filter(|root| *root != Root::Here && !typed.starts_with('.'));
+
+        let mut offers = Vec::new();
+        for root in [Root::Here].into_iter().chain(other) {
+            let start = match root {
+                Root::Here => "",
+                Root::Record => RECORD,
+                Root::Name(place) => self.around.names[place].name,
+            };
+            let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
+            for Named { path, about } in self.fields(root) {
+                let label = FieldPath(path.to_vec()).to_string();
+                let lower = label.to_lowercase();
+                let is_left = left.is_some_and(|(of, steps)| of == root && steps == path);
+                let Some(fit) = fit(&lower, needle).filter(|_| lower != needle && !is_left) else {
+                    continue;
+                };
+                let seen = about.field().map_or(&[][..], |field| &field.types);
+                let is_alike = seen.iter().any(|(seen, _)| types.contains(seen));
+                let label = self.written(root, start, path, label);
+                let insert = format!("{label} ");
+                let detail = about.detail(is_whole);
+                let offer = self.offer(CompletionKind::Field, label, insert, detail);
+                offers.push(((!is_alike, fit), offer));
+            }
+        }
+        // It keeps the order of those that are equal.
+        offers.sort_by_key(|(rank, _)| *rank);
+        let offers = offers.into_iter().map(|(_, offer)| offer);
+        offers.take(COMPLETED_FIELDS_MAX).collect()
+    }
+
+    /// The types that a value can have that is compared here. None when nothing is known.
+    fn types_beside(&self, expected: &Expected) -> Vec<SeenType> {
+        const NUMBERS: [SeenType; 2] = [SeenType::Integer, SeenType::Number];
+        match &expected.subject {
+            _ if expected.only_texts => vec![SeenType::String],
+            Subject::Meta(MetaField::Line | MetaField::Bytes) | Subject::Item(ItemField::Index) => {
+                NUMBERS.to_vec()
+            }
+            Subject::Meta(MetaField::Valid) => vec![SeenType::Boolean],
+            Subject::Meta(MetaField::Raw | MetaField::Key) | Subject::Item(ItemField::Name) => {
+                vec![SeenType::String]
+            }
+            Subject::Path(root, steps) => {
+                let types = self
+                    .field(*root, steps)
+                    .map_or(&[][..], |field| &field.types);
+                let types = types.iter().map(|(seen, _)| *seen);
+                let mut types: Vec<_> = types.filter(|seen| *seen != SeenType::Null).collect();
+                if types.iter().any(|seen| NUMBERS.contains(seen)) {
+                    types.extend(NUMBERS);
+                }
+                types
+            }
+            Subject::Other => Vec::new(),
+        }
+    }
+
+    /// Whether `.` is the record.
+    fn is_at_the_record(&self) -> bool {
+        self.around.looks == Looks::Record && !self.scope.is_inside
+    }
+
+    /// A path from a root on as it is written. `start` is what stands for the root.
+    fn written(&self, root: Root, start: &str, path: &[FieldStep], label: String) -> String {
+        match root {
+            // Without its dot it would be the name.
+            Root::Here if self.is_behind_a_name(path) => written_behind("", &label),
+            // The items of the item: a path does not begin with a bracket.
+            Root::Here if label.starts_with('[') => format!(".{label}"),
+            Root::Here => label,
+            _ => written_behind(start, &label),
+        }
     }
 
     /// Whether a path of the item begins with a word that is a name here.
@@ -1402,11 +1513,8 @@ mod tests {
             ("level not in [\"x\", ", vec!["\"info\"", "\"error\""]),
             // `in`.
             ("level in ", vec!["\"info\"", "\"error\""]),
-            // A comparison, and a test on text.
-            ("level == ", vec!["\"info\"", "\"error\""]),
-            ("level contains ", vec!["\"info\"", "\"error\""]),
+            // A comparison, and a test on text: `fields_come_behind_the_values`.
             ("level matches ", vec![]),
-            ("code startswith ", vec![]),
             // `)` of a function that gives a value, and of another one.
             (
                 "len(level) ",
@@ -1588,7 +1696,7 @@ mod tests {
         let detail = &offers("any(users, ag")[0].detail;
         assert_eq!(*detail, format!("{} · ≈50%", filters::TYPE_INT));
         assert_eq!(labels("sum(users, a")[0], "age");
-        assert_eq!(labels("any(users, age == "), ["40"]);
+        assert_eq!(labels("any(users, age == "), ["40", ".\"a b\"", "mail"]);
         assert_eq!(labels("any(prices, . == "), ["7"]);
         // `[*]` opens lists only.
         assert!(!labels("any(users[*], ").contains(&"age".to_owned()));
@@ -1705,7 +1813,7 @@ mod tests {
             "json(level).lev",
             "json(level).user.em",
             "json(level)[0].lev",
-            "json(level).level == ",
+            "json(level).level in ",
             "any(json(level).items, pr",
         ] {
             assert_eq!(labels(text), Vec::<String>::new(), "{text}");
@@ -1831,6 +1939,14 @@ mod tests {
                     ". ",
                     "x == $record.p",
                     "x == x.p",
+                    "x == ",
+                    "x != p",
+                    ".x contains ",
+                    "$record.x > ",
+                    "$record.x > a",
+                    "x.x < ",
+                    "x.x == .",
+                    "x in [",
                     "x is ",
                 ]);
                 for typed in typed {
@@ -1980,7 +2096,7 @@ mod tests {
         assert!(!all.contains(&"$name".to_owned()));
         for (text, expected) in [
             ("price > r.la", &["r.latency"][..]),
-            ("r.level == ", &["\"info\"", "\"error\""]),
+            ("r.level in [", &["\"info\"", "\"error\""]),
             ("x.", &["x.n"]),
             ("$record.lev", &["$record.level"]),
             ("lev", &[]),
@@ -2022,8 +2138,11 @@ mod tests {
                 assert_eq!(labels(&odd, &format!("{start}.")), offered);
             }
             let [agent, and] = offered;
-            assert_eq!(labels(&odd, &format!("{agent} == ")), ["\"curl\""]);
-            assert_eq!(labels(&odd, &format!("{and} == ")), ["\"x\""]);
+            // The value, and then the other field.
+            assert_eq!(labels(&odd, &format!("{agent} == "))[0], "\"curl\"");
+            assert_eq!(labels(&odd, &format!("{and} == "))[0], "\"x\"");
+            assert!(labels(&odd, &format!("{agent} == ")).contains(&and));
+            assert!(labels(&odd, &format!("{and} == ")).contains(&agent));
         }
 
         around.looks = Looks::Value;
@@ -2075,6 +2194,257 @@ mod tests {
     }
 
     #[test]
+    fn fields_come_behind_the_values() {
+        let texts = [
+            "level",
+            "latency",
+            "user.email",
+            ".\"user-agent\"",
+            "tags[]",
+        ];
+        let others = [
+            "code",
+            "ok",
+            "user",
+            "tags",
+            "items",
+            "items[].price",
+            "items[].in",
+            "items[].parts",
+            "items[].parts[].size",
+        ];
+        let without = |names: &[&'static str], left: &str| -> Vec<&'static str> {
+            let names = names.iter().copied();
+            names.filter(|name| *name != left).collect()
+        };
+        let of_level = without(&texts, "level");
+        let numbers = ["items[].price", "items[].in", "items[].parts[].size"];
+        for (text, values, fields) in [
+            // Numbers of both kinds, and the texts that were seen there too.
+            (
+                "latency > ",
+                &["-3", "40", "800", "9e3"][..],
+                [
+                    &["level", "code", "user.email", ".\"user-agent\"", "tags[]"][..],
+                    &numbers,
+                    &["ok", "user", "tags", "items", "items[].parts"],
+                ]
+                .concat(),
+            ),
+            (
+                "level == ",
+                &["\"info\"", "\"error\""],
+                [&of_level[..], &others].concat(),
+            ),
+            (
+                "level contains ",
+                &["\"info\"", "\"error\""],
+                [&of_level[..], &others].concat(),
+            ),
+            // A test on text looks for texts, whatever stands at its left.
+            (
+                "code startswith ",
+                &[],
+                [&texts[..], &without(&others, "code")].concat(),
+            ),
+            (
+                "ok == ",
+                &[],
+                vec![
+                    "level",
+                    "latency",
+                    "code",
+                    "user",
+                    "user.email",
+                    ".\"user-agent\"",
+                    "tags",
+                    "tags[]",
+                    "items",
+                    "items[].price",
+                    "items[].in",
+                    "items[].parts",
+                    "items[].parts[].size",
+                ],
+            ),
+            (
+                "$line >= ",
+                &[],
+                [
+                    &["latency", "code"][..],
+                    &numbers,
+                    &[
+                        "level",
+                        "ok",
+                        "user",
+                        "user.email",
+                        ".\"user-agent\"",
+                        "tags",
+                        "tags[]",
+                    ],
+                    &["items", "items[].parts"],
+                ]
+                .concat(),
+            ),
+            // None in a list, for a pattern and for a kind, and in quotes.
+            ("level in ", &["\"info\"", "\"error\""], vec![]),
+            ("level in [", &["\"info\"", "\"error\""], vec![]),
+            ("level not in [\"x\", ", &["\"info\"", "\"error\""], vec![]),
+            ("code in [l", &["null"], vec![]),
+            ("level matches ", &[], vec![]),
+            ("level == \"", &["\"info\"", "\"error\""], vec![]),
+            ("code == \"l", &["null"], vec![]),
+            // With a word typed: the types come first, then those that begin with it.
+            ("level == e", &["\"error\""], vec!["user.email"]),
+            ("code == la", &[], vec!["latency"]),
+            (
+                "code == i",
+                &[],
+                vec![
+                    "items[].price",
+                    "items[].in",
+                    "items[].parts[].size",
+                    "items",
+                    "items[].parts",
+                ],
+            ),
+            ("code == LEV", &[], vec!["level"]),
+            ("code == .us", &[], vec!["user", "user.email"]),
+            (
+                "code == items[*].p",
+                &[],
+                vec!["items[].price", "items[].parts[].size", "items[].parts"],
+            ),
+            ("code == zz", &[], vec![]),
+            ("latency > 4", &[], vec![]),
+            // What stands there whole is not offered.
+            ("code == user", &[], vec!["user.email"]),
+            // Of the items, inside of a call.
+            (
+                "any(items, price > ",
+                &[],
+                vec![".in", "parts[].size", "parts"],
+            ),
+            // From the record on it is the same field.
+            ("$record.level == lev", &[], vec![]),
+        ] {
+            let found = labels(text);
+            let (first, behind) = found.split_at(values.len().min(found.len()));
+            assert_eq!(first, values, "{text}");
+            assert_eq!(behind, fields, "{text}");
+        }
+        assert!(labels("level is ").iter().all(|label| label != "code"));
+        assert_eq!(accepted("code == lat"), "code == latency ");
+        let offer = &at_end("code == lat")[0];
+        assert_eq!(offer.kind, CompletionKind::Field);
+        assert_eq!(offer.detail, format!("{} · ≈>99.9%", filters::TYPE_MIX));
+    }
+
+    /// The fields from where the left side begins come too, behind those of the item.
+    #[test]
+    fn fields_are_offered_from_where_the_left_side_begins() {
+        let shape = |names: &[(&'static str, SeenType)]| {
+            let fields = names
+                .iter()
+                .map(|(name, seen)| field(vec![key(name)], 1.0, &[*seen]));
+            Shape::Records(Box::leak(Box::new(Profile {
+                fields: fields.collect(),
+                ..Profile::default()
+            })))
+        };
+        use SeenType::{Integer, Number, String};
+        let around = Surroundings {
+            looks: Looks::Item,
+            value: shape(&[("name", String), ("qty", Integer), ("r", Integer)]),
+            record: shape(&[("limit", Number), ("owner", String)]),
+            names: vec![KnownName {
+                name: "r",
+                detail: "record",
+                value: shape(&[("total", Integer), ("city", String), ("rate", Number)]),
+            }],
+            container: ContainerKind::List,
+        };
+        for (text, expected) in [
+            ("qty > ", &[".r", "name"][..]),
+            ("r.total > ", &["qty", ".r", "r.rate", "name", "r.city"]),
+            // `r` alone is typed whole.
+            ("r.total > r", &["r.rate"]),
+            ("r.total > .r", &[]),
+            ("$record.owner == ", &["name", "qty", ".r", "$record.limit"]),
+            ("$record.limit < l", &[]),
+            ("r.city == c", &[]),
+            ("r.city == t", &["r.total"]),
+            // Steps behind a name are its own, as before.
+            ("qty > r.t", &["r.total"]),
+        ] {
+            let offers = complete_within(text, &around).into_iter();
+            let labels: Vec<_> = offers.map(|offer| offer.label).collect();
+            assert_eq!(labels, expected, "{text}");
+        }
+    }
+
+    /// Which types count as those of the left side, and what comes first among them.
+    #[test]
+    fn the_same_type_comes_first() {
+        use SeenType::{Array, Boolean, Integer, Null, String};
+        let profile = Profile {
+            fields: vec![
+                field(vec![key("z")], 1.0, &[Null]),
+                field(vec![key("n")], 1.0, &[Integer]),
+                field(vec![key("a"), key("xb")], 1.0, &[Integer]),
+                field(vec![key("xa")], 1.0, &[Integer]),
+                field(vec![key("s")], 1.0, &[Null, String]),
+                field(vec![key("t")], 1.0, &[String]),
+                field(vec![key("ok")], 1.0, &[Boolean]),
+                field(vec![key("l")], 1.0, &[Array]),
+                field(vec![key("l"), FieldStep::Each, key("q")], 1.0, &[Integer]),
+            ],
+            ..Profile::default()
+        };
+        let labels = |text: &str| -> Vec<std::string::String> {
+            let offers = complete(text, ContainerKind::Object, Some(&profile)).into_iter();
+            let fields = offers.filter(|offer| offer.kind == CompletionKind::Field);
+            fields.map(|offer| offer.label).collect()
+        };
+        assert_eq!(labels("n > x"), ["xa", "a.xb"], "the beginning first");
+        assert_eq!(labels("s == ")[..2], ["t", "z"], "null is no type");
+        assert_eq!(labels("$valid == ")[..2], ["ok", "z"]);
+        assert_eq!(labels("$key == ")[..3], ["s", "t", "z"]);
+        assert_eq!(labels("$raw != ")[..3], ["s", "t", "z"]);
+        assert_eq!(labels("any(l, $index < ")[..1], ["q"]);
+        // Inside of a call `$record` is something else than `.`.
+        let both = [
+            "q",
+            "$record.a.xb",
+            "$record.xa",
+            "$record.l[].q",
+            "$record.z",
+        ];
+        assert_eq!(labels("any(l, $record.n > ")[..5], both);
+        assert_eq!(labels("$record.n > ")[..3], ["a.xb", "xa", "l[].q"]);
+    }
+
+    #[test]
+    fn fifty_fields_are_offered_at_most() {
+        let named = |seen: SeenType, start: &str| {
+            let names = (0..60).map(|at| format!("{start}{at}"));
+            let fields = names.map(|name| field(vec![key(&name)], 1.0, &[seen]));
+            fields.collect::<Vec<_>>()
+        };
+        let mut fields = named(SeenType::Boolean, "b");
+        fields.extend(named(SeenType::Integer, "n"));
+        fields[60].values = values(&[(Scalar::Number("7".to_owned()), 1.0)]);
+        let profile = Profile {
+            fields,
+            ..Profile::default()
+        };
+        let offers = complete("n0 > ", ContainerKind::List, Some(&profile));
+        assert_eq!(COMPLETED_FIELDS_MAX, 50);
+        // A value takes no place of a field.
+        assert_eq!(offers.len(), 1 + COMPLETED_FIELDS_MAX);
+        assert_eq!([&*offers[1].label, &*offers[50].label], ["n1", "n50"]);
+    }
+
+    #[test]
     fn the_details_are_those_of_the_reference() {
         let details = |text: &str| -> Vec<String> {
             at_end(text).into_iter().map(|offer| offer.detail).collect()
@@ -2082,10 +2452,10 @@ mod tests {
         assert_eq!(details("lev"), [format!("{} · 100%", filters::TYPE_STR)]);
         assert_eq!(details("lat"), [format!("{} · ≈>99.9%", filters::TYPE_MIX)]);
         assert_eq!(details("cod"), [format!("{} · ≈<0.1%", filters::TYPE_INT)]);
-        assert_eq!(details("code == "), ["≈50%", "≈25%", "≈6.3%"]);
+        assert_eq!(details("code == ")[..3], ["≈50%", "≈25%", "≈6.3%"]);
         assert_eq!(details("any(tags, . == "), ["≈150%"]);
         assert_eq!(
-            details("latency > "),
+            details("latency > ")[..4],
             [
                 &filters::MINIMUM,
                 &filters::MEDIAN,
@@ -2094,16 +2464,16 @@ mod tests {
             ]
             .map(|text| text.as_str())
         );
-        assert_eq!(inserts("latency > "), ["-3", "40", "800", "9e3"]);
+        assert_eq!(inserts("latency > ")[..4], ["-3", "40", "800", "9e3"]);
         assert!(details("latency > 4").is_empty());
         assert_eq!(
-            details("$valid == "),
+            details("$valid == ")[..2],
             [
                 filter_bar::BROKEN_LINES.as_str(),
                 filters::READABLE_RECORDS.as_str()
             ]
         );
-        assert_eq!(labels("$valid == "), ["false", "true"]);
+        assert_eq!(labels("$valid == ")[..2], ["false", "true"]);
         assert_eq!(details("level is em"), ["", ""], "email and empty");
         assert_eq!(details("len"), [filters::LENGTH_OF.as_str()]);
     }

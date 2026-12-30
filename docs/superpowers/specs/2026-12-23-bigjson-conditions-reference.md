@@ -657,7 +657,7 @@ The place is found from the tokens before the typed part. The first line that fi
 | operator | operators that fit the field (13.4) and start with the typed part | operator and a space |
 | connector | nothing while nothing is typed, so that Enter applies the filter. Else `and`, `or` | word and a space |
 | kind | all kinds that start with the typed part | the kind |
-| value | values from the profile | the value as JSON. As a list: `["info"]` |
+| value | values from the profile, **[product]** then fields | the value as JSON. As a list: `["info"]`. A field as at an operand |
 
 Details:
 
@@ -667,6 +667,7 @@ Details:
 - **`$` fields.** They fit with and without the `$`: `l` finds `$line`.
 - **A finished field name.** When the typed part is a whole field and nothing else fits, the operators for it are offered at the cursor with a space on both sides: `level` offers ` == `. The typed text is not replaced.
 - **Values.** Those of the profile, at most 12, most frequent first, whose text contains the typed text. `detail` is the share. After a text operator only text values. After `matches` nothing. For a number field without listed values, and only while nothing is typed: minimum, median, p95 and maximum. After `$valid ==`: `false` ("broken lines"), then `true` ("readable records").
+- **[product] Fields behind a comparison.** After a comparison, `contains`, `icontains`, `startswith` and `endswith` the fields come behind the values, at most 50: none in a list, after `matches` and `is`, and while a text in quotes is typed. They fit the typed text as at an operand. First come those that were seen with a type of the left side, where whole and other numbers are one type and null is none, and text after an operator on text; then all others. In each half those that start with the typed text come first, otherwise the order is that of the profile. The left side itself is left out. They are the fields that can be named at this place without `$record.` or another beginning. When the left side begins with `$record` or with a name of a query, the fields from there come too, behind the others of the same rank.
 - **Inside `any`, `all`, `count`**, after the comma, only the fields of the items are offered, relative to the item: `any(items, pr` offers `price`. For `.` the values of the items are used.
 - **[product]** The same holds inside `sum`, and over an object for the fields of its members. In these places, and only there, the `$` fields begin with `$record.`, `$index` and, over an object, `$name`. `$record.` is put in without a space behind it.
 - **[product]** Behind `$record.` come the fields of the record. Behind `json(…).` comes nothing.
@@ -708,7 +709,7 @@ Texts in `detail`:
 
 - The profile writes `items[].price`. While `items[*].pr` is being typed no field fits; `items[].pr` works. After the finished path both work.
 - In a nested call the scope is only that of the inner one: in `any(items, any(tags, ` the fields of `tags[]` are offered, not those of `items[].tags[]`.
-- After a comparison, field names are not offered: `level == lev` gives nothing.
+- After a comparison, field names are not offered: `level == lev` gives nothing. **[product]** They are, see 13.3.
 
 The product may do better here; it must not do worse.
 
