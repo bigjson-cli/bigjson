@@ -378,9 +378,9 @@ export class Session {
       if (isGone && this.#closings === 0) this.#isUsed = false;
       this.#settle();
       this.#takeFiles(files);
-      // Another tab may have reloaded the file: then the view is gone.
+      // Another tab may have reloaded a file in view: then its view is gone.
       this.#hintChanged();
-      this.#hint();
+      for (const place of this.#shownPlaces) this.#hint(false, place);
     });
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('changes.updated', (event) => this.changes.take(event));
@@ -1007,7 +1007,7 @@ export class Session {
           this.#arrived.add(file);
           return file;
         }
-        const { kind, holds } = known.info;
+        const { kind, holds, size } = known.info;
         const root = known.knownPlace([]);
         // What narrows the lists does not narrow an object, and the other way round.
         const isOther = info.holds !== holds && root !== null;
@@ -1018,6 +1018,11 @@ export class Session {
         if (known.take(info, this.#depth)) {
           isNew = true;
           this.changes.check(known);
+          // Read again by another tab. Without a view of it nothing else tells that.
+          if (known.disk && info.size !== size) {
+            known.disk = null;
+            this.emit('disk');
+          }
           // The end of its index can be told here first.
           if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
@@ -2582,6 +2587,8 @@ export class Session {
         this.emit('disk');
       }
       if (place === this.#place) this.#show();
+      // The sums of the files in view had its records.
+      else this.emit('index');
     });
   }
 

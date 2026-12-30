@@ -68,6 +68,43 @@ test('shows the records of all files as one list', async ({ page, run }, testInf
   await expect(viewport.getByText(records.searching)).toHaveCount(0);
 });
 
+test('a file that is read again in one page has no old news in another one', async ({
+  page,
+  run,
+}, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  // The view of a small second file is there at once; the last one is far away and has none.
+  for (const [counts, at] of [
+    [[3, 5, 3], 1],
+    [[3, 5_000, 40], 2],
+  ] as const) {
+    const files = NAMES.map((name, index) => {
+      const path = join(folder, `${at}-${name}`);
+      writeFileSync(path, textOf(name, counts[index] as number));
+      return path;
+    });
+    const program = await run({ files });
+    const other = await page.context().newPage();
+    for (const one of [page, other]) {
+      await one.goto(program.url);
+      await one.locator('.all-files .open').click();
+      await expect(one.locator('#file-name')).toHaveText(inViewTexts.allTitle(3));
+      await expect(one.locator('#viewport .flow .row').first()).toContainText('"of":"a.jsonl"');
+    }
+    writeFileSync(files[at] as string, textOf('new', 2));
+    // The page looks for changes when somebody comes back to it, too: both are told of this one.
+    for (const one of [page, other]) await expect(one.locator('.banner.disk')).toBeVisible();
+    await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
+    const left = counts.reduce((sum, count) => sum + count, 2) - (counts[at] as number);
+    for (const one of [page, other]) {
+      await expect(one.locator('.banner.disk')).toBeHidden();
+      await expect(one.locator('.statusbar')).toContainText(statusBar.records(left));
+    }
+    await other.close();
+    await program.stop();
+  }
+});
+
 test('counts the matches of the files in view, as the command line does', async ({ page, run }, testInfo) => {
   const folder = testInfo.outputPath('.');
   const files = [900, 1_500, 40].map((count, at) => {
