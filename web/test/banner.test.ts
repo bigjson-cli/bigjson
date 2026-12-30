@@ -169,11 +169,15 @@ it('another program still writes', async () => {
   await session.reload(first);
   tell(1);
   expect(late()).not.toBeNull();
-  // It is gone after a reload, and after a save.
+  // Neither a reload nor a save takes it away: only the user does.
   await session.reload(first);
+  expect(late()).not.toBeNull();
+  const save = { ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] };
+  backend.push(save);
+  expect(late()).not.toBeNull();
+  button('Close', late() as HTMLElement).click();
   expect(late()).toBeNull();
-  tell(1);
-  backend.push({ ev: 'save.progress', file: 1, written: 1, total: 1, done: true, anchors: [] });
+  backend.push(save);
   expect(late()).toBeNull();
 });
 
@@ -194,12 +198,18 @@ it('what is written too late is said of the old file, also when that is not open
   expect(first.info.name).toBe('new.jsonl');
   backend.push({ ev: 'save.late', file: 1 });
   expect(said()).toBe(pending.lateChanges(old));
+  // The next save is one of the new file, and what comes late then is about that.
+  backend.push(step);
+  backend.push({ ...step, written: 1, done: true, anchors: [] });
+  expect(said()).toBe(pending.lateChanges(old));
+  backend.push({ ev: 'save.late', file: 1 });
+  expect(said()).toBe(pending.lateChanges('new.jsonl'));
 
   // The file goes right after it, here or in another tab: the user still has to hear of it.
   backend.push({ ev: 'files.updated', files: [second.info] });
-  expect([session.active, said()]).toEqual([second, pending.lateChanges(old)]);
+  expect([session.active, said()]).toEqual([second, pending.lateChanges('new.jsonl')]);
   backend.push({ ev: 'files.updated', files: [] });
-  expect(said()).toBe(pending.lateChanges(old));
+  expect(said()).toBe(pending.lateChanges('new.jsonl'));
   expect(late()?.closest('[hidden]')).toBeNull();
   const focus = vi.spyOn(view, 'focus');
   button('Close', late() as HTMLElement).click();
