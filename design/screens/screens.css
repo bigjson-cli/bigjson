@@ -2988,7 +2988,8 @@ code.after {
     top: 14px;
   }
   .ft-switch {
-    height: 32px;
+    top: 0;
+    height: 40px;
   }
   .ft-head .seg,
   .ft-head .seg button,
