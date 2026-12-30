@@ -314,7 +314,11 @@ export class Changes {
   async #untilSure(file: TabFile): Promise<void> {
     // Another question can come meanwhile: the user has the file read again while a change waits.
     for (let trust = this.#trusts.get(file); trust; trust = this.#trusts.get(file)) {
-      if (!(await trust)) throw new RequestError('not_open', editing.recordsNotOpen);
+      if (await trust) continue;
+      throw new RequestError(
+        'not_open',
+        this.#isOpen(file) ? editing.nothingChanged : editing.recordsNotOpen,
+      );
     }
   }
 
@@ -454,7 +458,28 @@ export class Changes {
   /** All that changes a file goes this way, so nothing overtakes what waits. */
   async #sent<O extends 'change.add' | Step>(file: TabFile, op: O, fields: Fields<O>): Promise<Answers[O]> {
     if (this.#trusts.has(file)) await this.#untilSure(file);
-    return this.#host.client.request(op, fields);
+    return this.#request(file, op, fields);
+  }
+
+  /**
+   * Another tab can save the file, or have it read again, just before a click here: the server
+   * knows, and this tab hears of it only after the refusal. That of a closed file has the same code.
+   */
+  async #request<O extends 'change.add' | 'container.find' | Step>(
+    file: TabFile,
+    op: O,
+    fields: Fields<O>,
+  ): Promise<Answers[O]> {
+    try {
+      return await this.#host.client.request(op, fields);
+    } catch (error) {
+      if (asError(error).code !== 'not_open') throw error;
+      const isOpen = await this.#page(file).then(
+        () => true,
+        () => false,
+      );
+      throw isOpen ? new RequestError('not_open', editing.nothingChanged) : error;
+    }
   }
 
   /** Notes a request that changes a file, until it is answered. */
@@ -746,7 +771,7 @@ export class Changes {
     const of = { file: place.file.info.id, container: place.path, record: id, path };
     const fields = { ...of, ...(seen !== undefined && { rev: seen }) };
     try {
-      return (await this.#host.client.request('container.find', fields)).container;
+      return (await this.#request(place.file, 'container.find', fields)).container;
     } catch (error) {
       if (asError(error).code === 'container_gone') this.#host.tell(editing.notInTheFile);
       else this.#tellError(error);
