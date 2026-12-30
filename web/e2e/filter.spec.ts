@@ -295,6 +295,47 @@ test('a search stays through a lost connection, a file read again, and another f
   await expect(field).toHaveValue('');
 });
 
+test('an object has no search, and says why', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand(), orders()] }));
+  const field = page.locator('#search');
+  const open = (name: string) => page.locator('#files .file .open').filter({ hasText: name }).click();
+  const isOff = async () => {
+    await expect(field).toHaveValue('');
+    await expect(field).toHaveAttribute('aria-disabled', 'true');
+    await expect(field).toHaveAttribute('placeholder', viewBar.noSearchInObject);
+    await expect(field).toHaveAccessibleDescription(viewBar.noSearchInObject);
+    await expect(page.locator('#search-clear')).toBeHidden();
+    await expect(page.locator('#search-count')).toHaveText('');
+  };
+  await search(page, 'checkout');
+  await matches(page);
+  await open('orders.json');
+  await isOff();
+  // The keyboard reaches the reason, and types nothing.
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('/');
+  await expect(field).toBeFocused();
+  await page.keyboard.type('x');
+  await isOff();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#viewport')).toBeFocused();
+
+  await page.locator('#zoom-into').click();
+  await page.getByRole('menuitem', { name: /^orders/ }).click();
+  await expect(page.locator('#crumbs button')).toHaveCount(2);
+  await expect(field).not.toHaveAttribute('aria-disabled');
+  await search(page, 'a');
+  await matches(page);
+  await page.keyboard.press('Backspace');
+  await isOff();
+  await page.locator('#zoom-into').click();
+  await page.getByRole('menuitem', { name: /^orders/ }).click();
+  await expect(field).toHaveValue('a');
+  await open('events.jsonl');
+  await expect(field).toHaveValue('checkout');
+  await expect(page.locator('#search-count')).toContainText('match');
+});
+
 test('with nothing on, the records stand right below the bar', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   const top = (selector: string) => page.locator(selector).first().boundingBox();

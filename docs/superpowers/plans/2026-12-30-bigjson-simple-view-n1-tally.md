@@ -36,3 +36,20 @@ messages come from `claude/v2-messages`.
 - [x] The tally: `tests/tally.rs` with the tests of the plan but `a_schema_for_each_file`
 - [x] Commit `feat: count many files with one request`
 - [x] 500 files of 1,000 records in less than 1 s; each guard taken out once; all checks
+
+## After the review
+
+| Test | Result |
+|---|---|
+| `memory` | `many_small_files`: a tally that is done holds no pass. `the_limit_holds_over_many_files` (core): what is kept of 200 files stays inside the limit, though nobody asks for the bytes. `the_sum_of_the_bytes_is_always_right` (core): the running sum is that of the passes after 1,500 random steps |
+
+`State::clean` went through all passes under their lock each time one was opened or left. With the results
+of 500 files that held up the windows of the user. Now it looks only at the container concerned and at those
+that are closed, and at all of them when the sum of the bytes is over the limit.
+
+The guards of the tally have tests of their own: `nothing_is_told_of_a_closed_file`,
+`a_file_that_is_read_again_does_not_fail`, `a_step_is_told_once`, `a_changed_file_goes_first`.
+
+**Heavy filters.** A view that changes twice before its tally follows was refused for lack of room: the
+filter of the tally still had some. What only the tally of the same tab still has does not count for its
+views any more (`a_tally_is_no_view`). So for a moment a tab can have three heavy conditions, and not two.

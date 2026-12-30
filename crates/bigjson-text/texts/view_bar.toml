@@ -12,7 +12,7 @@ text = "Search the records"
 
 [no_search_in_object]
 kind = "hint"
-where = "tooltip of the field, which is off there"
+where = "in the empty field, which is off there, and its tooltip"
 text = "An object has no records to search"
 
 [clear_search]
