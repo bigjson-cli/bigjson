@@ -170,7 +170,7 @@ text = "What stands for a value that is not there: omit leaves it out, and any J
 
 [help_no_guard]
 kind = "help"
-text = "Do not put a ' before texts that begin with =, +, - or @. Spreadsheets run such cells of a table as formulas"
+text = "Do not put a ' before texts that begin with =, +, -, @, a tab or a carriage return. Spreadsheets run such cells of a table as formulas"
 
 [help_excel]
 kind = "help"

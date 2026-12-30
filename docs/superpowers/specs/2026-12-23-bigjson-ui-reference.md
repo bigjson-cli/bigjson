@@ -1206,7 +1206,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 - **Format:** `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs`. It changes the ending of `Write to`. An ending that the user has typed and that is none of `.jsonl` `.ndjson` `.json` `.csv` `.tsv` stays.
 - **The name** of the new file and of a download is that of the file without its last ending, then `.filtered` when the view has a filter and `.export` when it has none, then the ending of the format: `events.filtered.csv`, `events.export.jsonl`. So an export never has the name of the file that it was made from.
 - **Values that are not there:** `Leave them out` · `Write null` · `Write this value`, which shows an input for JSON, with the message `The value must be JSON: text needs double quotes`. Shown only with a query or for a table.
-- **`Write texts as they are`**, with the note `Texts that begin with = + - @ can run as formulas in a spreadsheet`, and **`For Excel`** are shown only for tables.
+- **`Write texts as they are`**, with the note `Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet`, and **`For Excel`** are shown only for tables.
 
 | | `Values that are not there` | `Write texts as they are`, `For Excel` |
 |---|---|---|
@@ -1246,7 +1246,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 **Narrow windows.** At 480px and less the two selects stand below their labels; the field and the preview keep their height; the dialog scrolls.
 
-**Words of the dialog**: `Export…` · `Export matching records` · `Export records` · `Where ` · `All records` · `Query` · `Optional: what to make of each record, such as $.map(r => ({id: r.id}))` · `Start from the fields` · `These records have too many fields for this, or too long names. Write a query with those that you want.` · `Clear history` · `Queries you use appear here.` · `Format` · `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs` · `Values that are not there` · `Leave them out` · `Write null` · `Write this value` · `The value must be JSON: text needs double quotes` · `Write texts as they are` · `Texts that begin with = + - @ can run as formulas in a spreadsheet` · `For Excel` · `Preview` · `Write to` · `Cancel` · `Download` · `Export`. An error of the query is `MESSAGE (line N, column N)`, always with both numbers; the messages are in the Queries reference, section 11.
+**Words of the dialog**: `Export…` · `Export matching records` · `Export records` · `Where ` · `All records` · `Query` · `Optional: what to make of each record, such as $.map(r => ({id: r.id}))` · `Start from the fields` · `These records have too many fields for this, or too long names. Write a query with those that you want.` · `Clear history` · `Queries you use appear here.` · `Format` · `JSONL, one record per line` · `JSON array` · `CSV, a table with commas` · `TSV, a table with tabs` · `Values that are not there` · `Leave them out` · `Write null` · `Write this value` · `The value must be JSON: text needs double quotes` · `Write texts as they are` · `Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet` · `For Excel` · `Preview` · `Write to` · `Cancel` · `Download` · `Export`. An error of the query is `MESSAGE (line N, column N)`, always with both numbers; the messages are in the Queries reference, section 11.
 
 **Roles**
 
