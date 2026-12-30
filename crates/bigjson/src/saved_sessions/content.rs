@@ -764,6 +764,7 @@ fn view_of(
             stages: place.take("stages")?.unwrap_or_default(),
             stage: place.take("stage")?,
             container,
+            check: None,
         });
         let container = places.last().map(|place| text_of(&place.container));
         let entry = ["place", &name, &container.unwrap_or_default()];

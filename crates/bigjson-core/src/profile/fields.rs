@@ -16,8 +16,8 @@ use crate::formats::Format;
 use crate::kind::ValueKind;
 use crate::limits::{
     DISTINCT_VALUES_MAX, INFERRED_ENUM_MAX_VALUES, INFERRED_FORMAT_MIN_SHARE,
-    INFERRED_TYPE_MIN_SHARE, KIB, MIB, NUMBERS_PERCENTILE, ONE_LINE_MAX_BYTES,
-    PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
+    INFERRED_TEXT_MAX_CHARS, INFERRED_TYPE_MIN_SHARE, KIB, MIB, NUMBERS_PERCENTILE,
+    ONE_LINE_MAX_BYTES, PROFILE_FORMAT_MIN_SHARE, SAMPLE_RECORD_MAX_VALUES, TOP_VALUES_MAX,
 };
 use crate::path::{FieldPath, FieldStep};
 use crate::scan::machine::{Machine, Step};
@@ -47,9 +47,6 @@ const VALUES_MAX_BYTES: u64 = 32 * MIB;
 /// it, the field that holds the most keeps a pseudo-random half of its numbers,
 /// and so on.
 const NUMBERS_MAX_BYTES: u64 = 32 * MIB;
-
-/// Most characters of a text in an inferred `enum` (Schema reference, section 12).
-const ENUM_TEXT_MAX_CHARS: usize = 200;
 
 /// How many tokens of a record are read between two looks at the cancel signal.
 const TOKENS_BETWEEN_CHECKS: u32 = 4096;
@@ -1094,7 +1091,7 @@ fn inferred_format(node: &Node) -> Option<Format> {
 /// Whether a text is short enough for an `enum`.
 fn fits_an_enum(text: &str) -> bool {
     // A character has at least one byte, so a short text is not counted.
-    text.len() <= ENUM_TEXT_MAX_CHARS || text.chars().count() <= ENUM_TEXT_MAX_CHARS
+    text.len() <= INFERRED_TEXT_MAX_CHARS || text.chars().count() <= INFERRED_TEXT_MAX_CHARS
 }
 
 /// The texts among `values`, in the order in which they were seen. `None` when they are too

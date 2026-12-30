@@ -2101,6 +2101,7 @@ mod tests {
             fraction: 0.5,
             stages: vec![stage(1), stage(2)],
             stage: Some(StageId(2)),
+            check: None,
         }
     }
 

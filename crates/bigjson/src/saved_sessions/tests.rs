@@ -164,6 +164,7 @@ fn place_in(file: &Path) -> SessionPlace {
         fraction: 0.5,
         stages: Vec::new(),
         stage: None,
+        check: None,
     }
 }
 

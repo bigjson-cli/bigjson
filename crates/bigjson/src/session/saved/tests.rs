@@ -82,6 +82,7 @@ fn place_in(file: &str, name: &str) -> SessionPlace {
         fraction: 0.0,
         stages: Vec::new(),
         stage: None,
+        check: None,
     }
 }
 
