@@ -90,7 +90,7 @@ text = "nothing in it is used or deleted, and exports cannot be downloaded"
 
 [about]
 kind = "help"
-text = "View, filter and export very large JSON and JSONL files in the browser"
+text = "View, filter, edit and export very large JSON and JSONL files in the browser"
 
 [after_help]
 kind = "help"

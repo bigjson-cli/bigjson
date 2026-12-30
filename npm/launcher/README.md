@@ -1,7 +1,7 @@
 # bigjson
 
-View, filter and export very large JSON and JSONL files in the browser, on your
-own computer.
+View, filter, edit and export very large JSON and JSONL files in the browser, on
+your own computer.
 
 ```sh
 npx @bigjson/cli big.jsonl

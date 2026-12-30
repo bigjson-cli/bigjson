@@ -6,8 +6,8 @@ import { made, type Text } from '../text.ts';
 /** part: a link */
 export const aLink: Text = /* @__PURE__ */ made(`a link`);
 
-/** help: View, filter and export very large JSON and JSONL files in the browser */
-export const about: Text = /* @__PURE__ */ made(`View, filter and export very large JSON and JSONL files in the browser`);
+/** help: View, filter, edit and export very large JSON and JSONL files in the browser */
+export const about: Text = /* @__PURE__ */ made(`View, filter, edit and export very large JSON and JSONL files in the browser`);
 
 /** error: The address cannot be used: {error:system}. Choose another with --host or --port. */
 export const addressUnusable = (error: string): Text => made(`The address cannot be used: ${error}. Choose another with --host or --port.`);
