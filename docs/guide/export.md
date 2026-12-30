@@ -11,9 +11,9 @@ cargo xtask gen --dataset orders --records 200 --out orders.json
 
 ## In the page
 
-<!-- after v12: how to open the export dialog, and what the entry says when records are filtered -->
+The button **⋮** (**More**) at the end of the bar above the records has **Export…**. With a search or a filter it says how many records are listed, such as **Export 28 records…**, and writes only those.
 
-The dialog **Export records**, or **Export matching records** with a filter, has:
+The dialog **Export records**, or **Export matching records** with a search or a filter, says which search and filter apply, and has:
 
 | Part | What it does |
 |---|---|
@@ -25,7 +25,7 @@ The dialog **Export records**, or **Export matching records** with a filter, has
 | **Preview** | The first outputs, before the export |
 | **Write to** | A path on the computer where bigjson runs |
 
-**Export** writes to that path. **Download** lets your browser save the file. With `--read-only` there is only **Download**. bigjson asks before it replaces a file, and never replaces one that is open in it. **Cancel** stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
+**Export** writes to that path. **Download** lets your browser save the file. bigjson asks before it replaces a file, and never replaces one that is open in it. **Cancel** stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
 
 The dialog says how many records are left out: broken records, and records that a query did not finish.
 

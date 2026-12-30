@@ -4,13 +4,6 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-With `--read-only` there is no editing: the page has no controls for it, and bigjson writes to none of your files.
-
-```sh
-cargo xtask gen --records 1000 --out events.jsonl
-bigjson --read-only events.jsonl
-```
-
 ## Change one value
 
 Double-click a value, or move to its line and press Enter. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
@@ -44,8 +37,9 @@ A bulk change does one thing to every record that the filter lets through:
 | Rename a field | The field gets the new name. A field that has that name already is removed |
 | Delete the records | The record is marked deleted |
 
-<!-- after v12: how to open a bulk change: the menu More, then Bulk edit, and the names of its four entries -->
-<!-- after v12: how to say which records, by the filter and the search -->
+Search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter the entry is off and says `search or filter first`.
+
+The dialog names the search and the filter that choose the records.
 
 A path such as `items[].price` changes the price in every item. The dialog shows how many records the change applies to, and the first three before and after. You can add it only when all of them are counted. Broken records stay as they are for set, remove and rename, and records above 64 MiB stay as well; the dialog says how many.
 
