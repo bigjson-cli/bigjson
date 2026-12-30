@@ -209,19 +209,17 @@ async fn run(
                 }
                 match known {
                     Some(known) => places[at].at = At::Rest(known),
-                    None if places[at].is_counted => places[at].at = At::Gone,
                     None => {
+                        let Place { file, is_counted, .. } = places[at];
                         places[at].at = At::Gone;
-                        let count = failed(places[at].file, 0);
-                        add(&mut counts, &mut places, count);
+                        if is_counted {
+                            counts.retain(|count| count.file != file);
+                        } else {
+                            add(&mut counts, &mut places, failed(file, 0));
+                        }
                     }
                 }
                 one.look_again(&mut places, at..at + 1, &mut left, &mut counts);
-            }
-            Some(count) = told.recv() => add(&mut counts, &mut places, count),
-            Ok(()) = news.changed() => {
-                let all = 0..places.len();
-                one.look_again(&mut places, all, &mut left, &mut counts);
             }
             () = sleep_until(due), if has_news => {
                 let Some(tab) = tab.upgrade() else { break };
@@ -235,6 +233,11 @@ async fn run(
                 }
                 is_done_told = is_done;
                 due = Instant::now() + TALLY_INTERVAL;
+            }
+            Some(count) = told.recv() => add(&mut counts, &mut places, count),
+            Ok(()) = news.changed() => {
+                let all = 0..places.len();
+                one.look_again(&mut places, all, &mut left, &mut counts);
             }
         }
     }
