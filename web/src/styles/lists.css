@@ -102,7 +102,7 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.lists .row {
+.lists .entry {
   display: flex;
   align-items: center;
   gap: 2px;
