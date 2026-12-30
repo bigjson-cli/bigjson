@@ -1,4 +1,4 @@
-// The chain above the filter bar, and the button that makes the filter a stage.
+// The chain of stages, below the bar.
 import { $ } from './dom.ts';
 import { h, openMenu, say, sayAs } from './doors.ts';
 import { formatCount, shownText } from './format.ts';
@@ -72,15 +72,12 @@ function partsOf(session: Session): Part[] {
   }));
 }
 
-/** The chain, the button "Next stage", and `Ctrl Enter` in the bar. */
+/** The chain of stages. */
 export function mountStageBar(session: Session, signal: AbortSignal): void {
   const nav = $('stage-chain');
   const list = h('div.chain-parts');
   const note = h('span.chain-editing', { role: 'status' });
-  const next = $('next-stage') as HTMLButtonElement;
-  const input = $('query') as HTMLInputElement;
   nav.replaceChildren(list, note);
-  sayAs(next, 'title', filterBar.makeStage);
 
   /** What is drawn, without the counts, which are written into it. */
   let drawn = '';
@@ -93,7 +90,6 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     filterBar.middleStages,
   );
   noRepeats(nav);
-  noRepeats(next);
 
   const currentStage = (): Shown => session.place?.stage ?? null;
 
@@ -207,16 +203,6 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     successor?.focus();
   }
 
-  function showNext(): void {
-    const { place } = session;
-    const hadFocus = document.activeElement === next;
-    next.disabled = !place || place.editing !== null || place.draft.trim() === '';
-    // A button that is off cannot keep the focus. The next filter is typed in the bar.
-    if (!hadFocus || !next.disabled) return;
-    if (session.active) input.focus();
-    else focusView(session);
-  }
-
   function showEditing(): void {
     const { place } = session;
     const edited: StageId | null = place?.editing ?? null;
@@ -233,8 +219,6 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     const text = parts.map((part) => (typeof part === 'string' ? part : part.textContent)).join('');
     if (note.textContent !== text) note.replaceChildren(...parts);
   }
-
-  next.onclick = () => void session.stages.next();
 
   // `N` is handled elsewhere, after this. A field takes each repeat.
   document.addEventListener(
@@ -257,28 +241,9 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     { signal },
   );
 
-  // Before the bar, which would apply the filter and nothing else.
-  $('query-box').addEventListener(
-    'keydown',
-    (event) => {
-      if (event.target !== input || event.key !== 'Enter' || event.isComposing) return;
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
-      // With the list of completions open, `Enter` takes one, whatever is held with it.
-      if (input.getAttribute('aria-expanded') === 'true') return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat) return;
-      // As after `Enter`: no list of completions is to come for this text.
-      input.dispatchEvent(new FocusEvent('blur'));
-      void session.stages.next();
-    },
-    { capture: true },
-  );
-
   session.on('stages filter place files', () => {
     draw();
     showEditing();
-    showNext();
   });
   session.on('count index disk', () => draw());
   if (typeof ResizeObserver === 'function') {
@@ -292,5 +257,4 @@ export function mountStageBar(session: Session, signal: AbortSignal): void {
     signal.addEventListener('abort', () => observer.disconnect?.());
   }
   draw();
-  showNext();
 }

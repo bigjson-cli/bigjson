@@ -3,7 +3,7 @@
 import { vi } from 'vitest';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import { resetLayers } from '../src/layers.ts';
+import { closePopover, resetLayers } from '../src/layers.ts';
 import { buildLayout } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
@@ -79,4 +79,20 @@ export function setWidth(width: number): void {
   (window as unknown as { happyDOM: { setViewport(size: { width: number }): void } }).happyDOM.setViewport({
     width,
   });
+}
+
+/** An entry of the menu of the view by the words with which it begins. It opens the menu first. */
+export function menuEntry(name: string): HTMLButtonElement {
+  if (!document.querySelector('.view-menu')) $('view-menu').click();
+  const entries = [...document.querySelectorAll<HTMLButtonElement>('.view-menu button')];
+  const found = entries.find((it) => !it.closest('[hidden]') && it.textContent?.startsWith(name));
+  if (!found) throw new Error(`The menu has no entry ${name}.`);
+  return found;
+}
+
+/** Whether an entry of the menu can be used. The menu is closed again. */
+export function canUse(name: string): boolean {
+  const isOn = menuEntry(name).getAttribute('aria-disabled') !== 'true';
+  closePopover();
+  return isOn;
 }

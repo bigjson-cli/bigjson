@@ -90,10 +90,10 @@ it('the focus goes back', () => {
 
   // Opened from somewhere else, while the first one was there.
   drawers.open(a);
-  $('query').focus();
+  $('field-search').focus();
   drawers.open(b);
   drawers.close(b);
-  expect(document.activeElement).toBe($('query'));
+  expect(document.activeElement).toBe($('field-search'));
   opener.focus();
 
   // The focus had fallen to the page in between: that is no place to go back to.
@@ -124,9 +124,9 @@ it('the focus goes back', () => {
 
   // The user is somewhere else.
   drawers.open(a);
-  $('query').focus();
+  $('field-search').focus();
   drawers.close(a);
-  expect(document.activeElement).toBe($('query'));
+  expect(document.activeElement).toBe($('field-search'));
 });
 
 it('a panel that closes itself when it is left', () => {
@@ -230,9 +230,7 @@ it('the indexes share the drawer', async () => {
   expect($('drawer').contains(a.inside)).toBe(false);
   expect($('drawer').contains(document.activeElement)).toBe(true);
   // Chosen in a menu, which has given the focus back to its button: it stays open.
-  $('bulk-menu').hidden = false;
-  ($('bulk-menu') as HTMLButtonElement).disabled = false; // without a filter it is off
-  $('bulk-menu').focus();
+  $('view-menu').focus();
   indexes.open();
   expect(shown()?.[0]).toBe(title);
   expect($('drawer').contains(document.activeElement)).toBe(true);

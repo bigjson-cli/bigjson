@@ -18,11 +18,11 @@ import { settle } from './connect.ts';
 import { button, closePages, openPage } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
-// The bar of today asks about its own draft, and each question ends the one before. v8 takes it away.
-vi.mock('../src/filterbar.ts', async (original) => ({
-  ...(await original<object>()),
-  mountFilterBar: () => {},
-}));
+// The bar has the popup of the page, and not this one with its stand-ins.
+vi.mock('../src/searchbar.ts', async () => {
+  const { $, h } = await import('../src/dom.ts');
+  return { mountSearchBar: () => $('search-bar').append(h('i', { id: 'count-progress' })) };
+});
 
 afterEach(closePages);
 

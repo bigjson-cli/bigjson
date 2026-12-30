@@ -762,7 +762,6 @@ it('the card offers conditions', async () => {
   ];
   const { session } = await withProfile({ ...profile(fields), suggestions });
   await until(() => rows().length === 3, 'the fields');
-  const set = vi.spyOn(session, 'setFilter').mockResolvedValue(true);
   const use = vi.spyOn(session, 'useCondition').mockResolvedValue(true);
 
   await rest(rows()[0]);
@@ -774,7 +773,7 @@ it('the card offers conditions', async () => {
     ['a > 1', '≈500'],
   ]);
   examples(sidebarTexts.conditions)[1]?.click();
-  expect(set).toHaveBeenLastCalledWith('a is number');
+  expect(use).toHaveBeenLastCalledWith('a is number', false);
   expect(card()).toBeNull();
 
   await rest(rows()[0]);
@@ -796,22 +795,19 @@ it('the card offers conditions', async () => {
   ]);
 });
 
-it('a click puts the path at the caret', async () => {
+it('a click on a field opens the filter with a row for it', async () => {
   const { session } = await withProfile(profile([field('level')]));
   await until(() => rows().length === 1, 'the fields');
-  const input = $('query') as HTMLInputElement;
-  const insertAt = (text: string, caret: number) => {
-    session.draftFilter(text);
-    input.setSelectionRange(caret, caret);
-    rows()[0]?.click();
-    return input.value;
-  };
-  expect(insertAt('', 0)).toBe('level ');
-  expect(document.activeElement).toBe(input);
-  expect(session.place?.draft).toBe('level ');
-  expect(insertAt('a and', 5)).toBe('a and level ');
-  expect(insertAt('len()', 4)).toBe('len(level)');
-  expect(insertAt('== 1', 0)).toBe('level == 1');
+  await rest(rows()[0]);
+  expect(card()).not.toBeNull();
+  rows()[0]?.click();
+  // The card would lie over it.
+  expect(card()).toBeNull();
+  const row = () => session.place?.filterDraft?.tree?.nodes[0];
+  await until(() => row() !== undefined, 'the row');
+  expect(row()).toMatchObject({ field: 'level', op: '==' });
+  expect(document.querySelector('.filter-popup')?.contains(document.activeElement)).toBe(true);
+  expect((document.activeElement as HTMLInputElement).value).toBe('');
 });
 
 it('a part of the fields is said', async () => {
@@ -847,10 +843,10 @@ it('an estimated median has the sign', async () => {
   );
 });
 
-it('using a condition of the card gives the focus to the filter', async () => {
+it('using a condition of the card gives the focus to the records', async () => {
   const { session } = await withProfile(profile([field('a')]));
   await until(() => rows().length === 1, 'the fields');
-  vi.spyOn(session, 'setFilter').mockResolvedValue(true);
+  vi.spyOn(session, 'useCondition').mockResolvedValue(true);
   const [row] = rows() as [HTMLButtonElement];
   vi.useFakeTimers();
   row.focus();
@@ -861,7 +857,7 @@ it('using a condition of the card gives the focus to the filter', async () => {
   expect(chosen.textContent).toContain('exists(a)');
   chosen.click(); // Enter on a button
   expect(card()).toBeNull();
-  expect(document.activeElement).toBe($('query'));
+  expect(document.activeElement).toBe($('viewport'));
   vi.advanceTimersByTime(1_000);
   expect(card()).toBeNull();
 });

@@ -1,10 +1,8 @@
-// The menu `Bulk edit` and its four dialogs. The export dialog is in `bulk.ts`.
+// The four dialogs of `Bulk edit`. The export dialog is in `bulk.ts`.
 import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines, whyClosed } from './bulk.ts';
 import { RequestError } from './client.ts';
-import { $ } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { h, openDialog, say, toast } from './doors.ts';
 import type { Place } from './files.ts';
-import { togglePopover } from './layers.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { noRepeats, shownText } from './stagebar.ts';
@@ -35,49 +33,16 @@ const isOfEach = (path: string): boolean => path.replace(/"(?:[^"\\]|\\.)*"/g, '
 const renamed = (path: string, to: string): string =>
   path.replace(/(?:"(?:[^"\\]|\\.)*"|[^.[\]"]*)$/, () => to);
 
-/** The button `Bulk edit` and its menu. */
-export function mountBulkEdit(session: Session, openExport: () => void): void {
-  const button = $('bulk-menu') as HTMLButtonElement;
-
-  /** Without a filter there is no count. A count that found nothing so far offers nothing. */
-  const canChange = (): boolean => {
-    const { place } = session;
-    return Boolean(place?.windows && place.count?.matched && place.file.pending.saving === null);
+/** The four dialogs, which the menu of the view opens. */
+export function mountBulkEdit(session: Session): { open(kind: Kind): void } {
+  return {
+    open(kind) {
+      const { place } = session;
+      // Without a filter there is no count. A count that found nothing so far offers nothing.
+      if (!session.canEdit || !place?.windows || !place.count?.matched) return;
+      if (place.file.pending.saving === null) openBulk(session, place, kind);
+    },
   };
-
-  function show(): void {
-    const { place } = session;
-    button.hidden = !session.canEdit || !place;
-    button.disabled = !canChange();
-    if (place && !place.filter) sayAs(button, 'title', texts.applyFirst);
-    else button.removeAttribute('title');
-  }
-
-  const dialogOf = (kind: Kind) => () => {
-    const { place } = session;
-    if (place && canChange()) openBulk(session, place, kind);
-  };
-  button.onclick = () =>
-    togglePopover(button, () => {
-      const items: (StrictItem | '-')[] = [
-        { label: texts.setField, run: dialogOf('set') },
-        { label: texts.removeField, run: dialogOf('remove') },
-        { label: texts.renameField, run: dialogOf('rename') },
-        { label: texts.deleteMatches, run: dialogOf('delete') },
-        '-',
-        { label: texts.exportMatches, run: openExport },
-      ];
-      button.setAttribute('aria-expanded', 'true');
-      const menu = openMenu(button, items, {
-        align: 'right',
-        label: texts.bulkEdit,
-        onClose: () => button.setAttribute('aria-expanded', 'false'),
-      });
-      menu.el.querySelectorAll('button')[3]?.classList.add('bad');
-    });
-
-  session.on('filter count place files changes', show);
-  show();
 }
 
 /** What a dialog shows of one record, before and after. */

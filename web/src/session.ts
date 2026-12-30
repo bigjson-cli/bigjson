@@ -134,7 +134,7 @@ export interface DataView {
    */
   show(place: Place): void;
   /** Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. */
-  update(change: () => void, pin?: LineRef): void;
+  update(change: () => void, pin?: LineRef, lower?: number): void;
   goTo(target: GoTarget): void;
   /** Gives the focus to the rows. */
   focus(): void;
@@ -254,7 +254,6 @@ export class Session {
   #view = NO_VIEW;
   #going: { number: number } | null = null;
   #notice: string | null = null;
-  #isStripFolded = false;
   #filterView: FilterView = 'tree';
   /** Views that the server did not know while a save was running. */
   readonly #refused = new WeakSet<Windows>();
@@ -549,9 +548,6 @@ export class Session {
   get canEdit(): boolean {
     return this.client.hello !== null && !this.readOnly;
   }
-  get isStripFolded(): boolean {
-    return this.#isStripFolded;
-  }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {
     return this.#filterView;
@@ -610,7 +606,6 @@ export class Session {
       if (prefs) {
         this.look.wrap = prefs.wrap;
         this.look.colours = prefs.colours;
-        this.#isStripFolded = prefs.stripFolded;
         this.#filterView = prefs.filterView;
         this.#takeHistories(prefs);
         this.#depth = prefs.depth ?? Number.POSITIVE_INFINITY;
@@ -1690,16 +1685,31 @@ export class Session {
       place.draft = '';
       place.refused = null;
     }
-    this.#act(() => {
+    const follow = () => {
       if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
       if (isLeft && !this.draftOf(place).text) void this.draftOf(place).setText(below);
+    };
+    // The line with the filter goes, and the records move up on the screen: the held one is to stay.
+    let lower = 0;
+    const isSeen = isHeld && place === this.#place;
+    if (isSeen) {
+      const top = () => this.#view.elementOf(held)?.getBoundingClientRect().top ?? 0;
+      const was = top();
+      this.#act(() => {
+        follow();
+        this.emit('filter');
+      });
+      lower = was - top();
+    }
+    this.#act(() => {
+      if (!isSeen) follow();
       if (place !== this.#place) return;
       if (isHeld) {
         const change = () => {
           place.anchor = { id: held.id, line: 0, px: 0 };
           this.#view.show(place);
         };
-        this.#view.update(change, held);
+        this.#view.update(change, held, lower);
         this.#view.flash(held.id);
       } else {
         this.#view.show(place);
@@ -2621,12 +2631,6 @@ export class Session {
     document.documentElement.dataset.theme = theme;
     this.emit('look');
     this.#store({ key: 'theme', value: theme });
-  }
-
-  foldStrip(isFolded: boolean): void {
-    this.#isStripFolded = isFolded;
-    this.emit('look');
-    this.#store({ key: 'stripFolded', value: isFolded });
   }
 
   setFilterView(view: FilterView): void {

@@ -113,9 +113,9 @@ it('the focus goes to the records when the banner goes', async () => {
   expect(document.activeElement).toBe($('viewport'));
   // Who is elsewhere stays there.
   changed();
-  $('query').focus();
+  $('search').focus();
   await session.reload(session.active as FileTab);
-  expect([banner('disk'), document.activeElement]).toEqual([null, $('query')]);
+  expect([banner('disk'), document.activeElement]).toEqual([null, $('search')]);
 });
 
 it('a file that is gone', async () => {

@@ -146,9 +146,6 @@
 }
 
 /* --------------------------------------------------------------- the count */
-.filterbar {
-  position: relative;
-}
 .count-progress {
   position: absolute;
   bottom: -1px;

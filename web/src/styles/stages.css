@@ -1,4 +1,4 @@
-/* The chain of stages above the filter bar, and the tree in the sidebar. Package 2z-f.
+/* The chain of stages below the bar, and the tree in the sidebar. Package 2z-f.
    Colours come from tokens.css. */
 
 /* --------------------------------------------------------------- the chain */
@@ -7,8 +7,10 @@
   flex-wrap: wrap;
   align-items: center;
   column-gap: 8px;
+  flex: none;
   min-width: 0;
-  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
   overflow: hidden;
   white-space: nowrap;
   font-size: 12px;

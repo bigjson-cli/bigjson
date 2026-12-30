@@ -12,6 +12,7 @@ import { ofFile } from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import { waitForSave } from '../src/texts/editing.ts';
 import * as pending from '../src/texts/pending.ts';
+import { wasSearched } from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { button, closePages, openPage, text } from './panels-page.ts';
@@ -219,10 +220,10 @@ describe('the bar', () => {
     await until(() => session.active?.pending.saving === null, 'the end');
     expect(document.activeElement).toBe($('pending-review'));
     // Who is elsewhere stays there.
-    $('query').focus();
+    $('search').focus();
     await session.changes.undo();
     await until(() => !isShown('pending'), 'no change');
-    expect(document.activeElement).toBe($('query'));
+    expect(document.activeElement).toBe($('search'));
   });
 });
 
@@ -499,12 +500,12 @@ describe('the drawer', () => {
       [
         {
           ...{ kind: 'bulk', action: { op: 'rename', path: 'a', to: 'b' }, count: 2 },
-          ...filter('n > 3', [{ text: 'm' }, { text: 'k', rest: true }]),
+          ...filter('n > 3', [{ text: 'm' }, { text: 'k', rest: true }, { text: 'Pay', search: true }]),
         },
         pending.bulkRename(2, 'b', 'a'),
         undefined,
         undefined,
-        ['m', 'The rest of k', 'n > 3'],
+        ['m', 'The rest of k', wasSearched('Pay'), 'n > 3'],
       ],
     ];
     await listing(...cases.map(([more], index) => entry(index + 1, more)));
