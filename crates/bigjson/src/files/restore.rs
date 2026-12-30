@@ -29,6 +29,7 @@ use bigjson_text::{files, indexes, sessions};
 
 use super::indexes::{Home, is_container, is_given_up};
 use super::pending::saving;
+use super::track::Track;
 use super::{File, Files, Given, Hub, ReadAgain, Reading, convert, lock};
 use crate::browse::shown_path;
 use crate::failure::Failure;
@@ -1172,7 +1173,12 @@ impl File {
                 break;
             }
         }
-        self.is_unkept.store(false, Ordering::Release);
+        // Dropped at the end: their indexes are saved, or it is up to whoever else holds them.
+        let _held = {
+            let mut held = lock(&self.held_until_kept);
+            self.is_unkept.store(false, Ordering::Release);
+            std::mem::take(&mut *held)
+        };
         self.wake_indexes();
         if let Some(shared) = self.files.upgrade() {
             let files = Files { shared };
@@ -1180,6 +1186,22 @@ impl File {
                 files.records_are_kept(track);
             }
         }
+    }
+
+    /// A container that is opened before the state is on the disk can be closed before that,
+    /// too. Its index would go with it, and nobody could save it.
+    pub(super) fn hold_until_kept(&self, track: &Arc<Track>) {
+        let mut held = lock(&self.held_until_kept);
+        // Asked under the lock: whoever changes the answer takes them all out after that.
+        if self.is_unkept() && !self.indexes_are_homeless() {
+            held.push(Arc::clone(track));
+        }
+    }
+
+    /// Nothing of the file is kept, so nobody waits for that.
+    pub(super) fn hold_no_longer(&self) {
+        let held = std::mem::take(&mut *lock(&self.held_until_kept));
+        drop(held);
     }
 
     /// Its folder takes another state soon: that of another session.
@@ -1976,6 +1998,46 @@ mod tests {
         before.write();
         let key = file.key().expect("a key");
         assert_eq!(next.folder_of(&key).identity(), Some(file.identity()));
+        files.stop();
+    }
+
+    /// A list that nobody shows any more is held as long as its index can still be saved, and
+    /// no longer.
+    #[test]
+    fn a_list_is_held_until_its_file_is_kept() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.json");
+        fs::write(&path, r#"{"orders":[1]}"#).expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let files = with_session(&folder);
+        let file = files.open(&path, None).expect("it opens");
+        wait_indexed(&file);
+        let orders = ContainerPath(vec![PathStep::Key("1".to_owned())]);
+        // Opens it and closes it at once.
+        let look = || Arc::downgrade(&file.track(&orders, &Cancel::new()).expect("a list"));
+        // Its index can end a moment later than that.
+        let is_let_go = |what: &str, list: &std::sync::Weak<Track>| {
+            wait_until(what, || list.strong_count() == 0);
+        };
+        is_let_go("a file that is kept", &look());
+        file.is_kept_later();
+        let list = look();
+        wait_until("the index", || {
+            list.upgrade()
+                .is_some_and(|list| !list.job().is_being_indexed())
+        });
+        assert_eq!(list.strong_count(), 1);
+        file.keep_from_now();
+        is_let_go("kept", &list);
+        is_let_go("a file that is kept again", &look());
+
+        file.is_kept_later();
+        let list = look();
+        assert!(list.upgrade().is_some());
+        file.has_no_home();
+        is_let_go("a file that has no home", &list);
+        is_let_go("a new list in it", &look());
         files.stop();
     }
 

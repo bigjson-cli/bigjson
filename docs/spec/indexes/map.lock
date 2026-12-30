@@ -27,6 +27,7 @@ core::saved::is_held ffe9202d86a9b1be
 core::saved::patiently_while 2dedbd4a4316898b
 core::saved::with_one_patience cfd580b057d6494f
 files::File::track 5b3ec4d709e2f03d
+files::File::track_of e21e11fcd3f59d5a
 files::Files::put_back bbda6c2362107606
 files::Files::read 2747895011ec2a64
 files::Files::read_again_with 38af571b627ecfd1
@@ -35,6 +36,7 @@ files::Files::start_track 075828b960914f79
 files::hub::Hub::file a0673fc13dfa952d
 files::indexes::FieldFolders::open 40435b712ee02758
 files::indexes::File::end_indexes e686ed18c3b13f11
+files::indexes::File::has_no_home 69bb02a969a2acf2
 files::indexes::File::look_for_damage ddb5b1546f0f7d97
 files::indexes::File::pause_indexes e020f8b9a5ba746f
 files::indexes::File::want_indexes 661f1eb62d9b7f0d
@@ -69,7 +71,9 @@ files::indexes::refuse c8ec1a1245244dfe
 files::passes::Files::let_go_of_saved c9e2cfefd0a1a123
 files::pending::File::last_step_now 3fcdc5ce8f58ace9
 files::pending::File::may_be_dropped 5c8490d142c070f3
+files::restore::File::hold_until_kept 67e96cdb7e06a10e
 files::restore::File::home 410b4d1fc73e71ce
+files::restore::File::keep_from_now 8efd5705c722c2eb
 files::restore::File::save_growth 0a20b4dcad91399b
 files::restore::Files::forget c67c8a4e3ed460c0
 files::restore::Files::moves_to 172e3de46aa3961f

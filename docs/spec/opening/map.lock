@@ -41,7 +41,7 @@ files::File::info bc40130e23442335
 files::Files::add 73b0d67c8d10cc63
 files::Files::closed 0f6ef790ac20cce7
 files::Files::copy_of_copy e707fca9da17a45b
-files::Files::file_of dd4cc11ec51b0ad8
+files::Files::file_of 6d5b9415d3905923
 files::Files::open_from a04d1f4fc33f37dc
 files::Files::own_copy_is_complete a769e7cc02121f9d
 files::Files::put_back bbda6c2362107606

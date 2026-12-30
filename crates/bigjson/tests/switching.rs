@@ -968,6 +968,36 @@ fn a_list_that_is_closed_at_once_is_saved_too() {
     assert_eq!(view["records"], NUMBERS);
 }
 
+/// A list that is opened when the session is there already, and closed before its state is on
+/// the disk.
+#[test]
+fn a_list_that_is_opened_before_the_state_is_written_is_saved_too() {
+    let place = Place::new();
+    place.write("b.json", with_orders());
+    let gate = Gate::new();
+    let hooks = Hooks {
+        disk_gate: Some(gate.clone()),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["b.json"], hooks);
+    // Dropped before the server, which waits for its threads.
+    let _open = OpenAtEnd(gate.clone());
+    let hello = indexed(&server);
+    let mut tab = server.tab();
+    tab.ask("session.create", from_open("mine"));
+    wait_until("the state", || gate.waiting() == 1);
+    let view = orders(&mut tab, &hello["files"][0]);
+    orders_indexed(&mut tab, &view);
+    tab.ask("view.close", json!({ "view": view["id"] }));
+    gate.open();
+    drop(tab);
+    let (hooks, _, _open) = no_indexing();
+    let server = server.stop().start_with(&["--session", "mine"], hooks);
+    let (mut tab, hello) = server.greeted_tab();
+    let view = orders(&mut tab, &hello["files"][0]);
+    assert_eq!(view["records"], NUMBERS);
+}
+
 #[test]
 fn an_index_that_runs_is_saved_too() {
     let place = Place::new();
