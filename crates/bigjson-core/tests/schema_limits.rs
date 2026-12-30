@@ -33,9 +33,10 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// Runs something on a thread with three quarters of the stack that a check needs: a pass and a
 /// window have something on it already when they ask.
 fn on_a_thread<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
-    // A build without optimization takes ten times as long, and other tests run beside it.
+    // Only for what never ends: how much work it is, the steps say. A build without optimization
+    // takes ten times as long, a machine can be slow, and other tests run beside it.
     const GIVEN_UP_AFTER: Duration =
-        Duration::from_secs(if cfg!(debug_assertions) { 200 } else { 20 });
+        Duration::from_secs(if cfg!(debug_assertions) { 200 } else { 60 });
     let (done, ended) = mpsc::channel();
     let thread = thread::Builder::new().stack_size(STACK_BYTES / 4 * 3);
     let thread = thread.spawn(move || {

@@ -8,17 +8,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use bigjson_fuzz::{Conditions, Document, Queries, QueryRun, Scan};
+use bigjson_fuzz::{
+    Changed, Conditions, Document, Queries, QueryRun, RawEdit, Save, Scan, Schemas,
+};
 
 type Target = fn(&[u8]);
 
 /// Each target and the fewest seeds that it has to have.
-const TARGETS: [(&str, Target, usize); 5] = [
+const TARGETS: [(&str, Target, usize); 9] = [
     ("scan", bigjson_fuzz::scan, 300),
     ("document", bigjson_fuzz::document, 500),
     ("conditions", bigjson_fuzz::conditions, 700),
     ("queries", bigjson_fuzz::queries, 1_800),
     ("query_run", bigjson_fuzz::query_run, 1_500),
+    ("changes", bigjson_fuzz::changes, 350),
+    ("save", bigjson_fuzz::save, 350),
+    ("raw_edit", bigjson_fuzz::raw_edit, 350),
+    ("schema", bigjson_fuzz::schema, 700),
 ];
 
 /// Runs on a thread with the stack of the main thread, on which the fuzzer runs.
@@ -173,5 +179,99 @@ fn the_oracles_can_fail() {
                 bigjson_fuzz::query_run_with(run, Some(fault));
             });
         }
+        for (sentence, fault) in [
+            ("every record is that of the model", Changed::Record),
+            ("every byte that no change touches", Changed::Byte),
+            ("the same records are deleted", Changed::Mark),
+            ("the new records are those of the model", Changed::New),
+            ("a step is refused when the spec", Changed::Refused),
+            ("the list has the changes of the model", Changed::List),
+            ("the changes that have lost their value", Changed::Rests),
+            ("the new file has the records of the model", Changed::File),
+            ("what stands between the records stays", Changed::Between),
+            ("after undo of everything", Changed::Undone),
+        ] {
+            bigjson_fuzz::changes_with(EDITED, None);
+            fails(sentence, || {
+                bigjson_fuzz::changes_with(EDITED, Some(fault));
+            });
+        }
+        for (sentence, fault) in [
+            ("the new file has the records of the model", Save::Records),
+            ("the new file has the bytes", Save::Bytes),
+            ("nothing else is left in the folder", Save::Left),
+            ("the place of each old record", Save::Places),
+            ("the place of each new record", Save::New),
+            ("the lines are counted on the way", Save::Lines),
+        ] {
+            bigjson_fuzz::save_with(EDITED, None);
+            fails(sentence, || {
+                bigjson_fuzz::save_with(EDITED, Some(fault));
+            });
+        }
+        let raw = b"\0{\"a\": [1, 2]}\0{\"a\":[1,3]}";
+        let same = b"\0{\"a\": [1, 2]}\0{\"a\":[1,2]}";
+        for (sentence, input, fault) in [
+            (
+                "a text is refused when validate refuses it",
+                &raw[..],
+                RawEdit::Refused,
+            ),
+            (
+                "the record has the value that was typed",
+                raw,
+                RawEdit::Value,
+            ),
+            ("a text is spaced like its place", raw, RawEdit::Spacing),
+            ("only another spacing is no change", same, RawEdit::Same),
+        ] {
+            bigjson_fuzz::raw_edit_with(input, None);
+            fails(sentence, || {
+                bigjson_fuzz::raw_edit_with(input, Some(fault));
+            });
+        }
+        let checked = b"{\"format\":\"email\"}\0\"ada@example.com\"";
+        for (sentence, fault) in [
+            ("a schema is read twice", Schemas::Again),
+            ("the same answer twice", Schemas::Twice),
+            ("a reference to the outside is refused", Schemas::Outside),
+            ("a schema and a condition agree", Schemas::Formats),
+        ] {
+            bigjson_fuzz::schema_with(checked, None);
+            fails(sentence, || {
+                bigjson_fuzz::schema_with(checked, Some(fault));
+            });
+        }
+        let broken = b"{\"type\":\"null\"}\0 1";
+        bigjson_fuzz::schema_with(broken, None);
+        fails("a violation has a kind", || {
+            bigjson_fuzz::schema_with(broken, Some(Schemas::Kind));
+        });
     });
+}
+
+/// Two lines; a value is set, a copy of the first line and a record made.
+const EDITED: &[u8] =
+    b"\x04\0{\"n\":1, \"o\":{}}\n[2]\n\0\x00\x00\x01\x02\x06\x00\x00\x00\x05\x08\x00\x01";
+
+/// Run by the next test, in a process of its own.
+#[test]
+#[ignore = "a_save_leaves_nothing_behind runs it"]
+fn one_save() {
+    bigjson_fuzz::save_with(EDITED, None);
+}
+
+#[test]
+fn a_save_leaves_nothing_behind() {
+    let room = Path::new(env!("CARGO_TARGET_TMPDIR")).join("room");
+    fs::create_dir_all(&room).expect("a folder is made");
+    let this = std::env::current_exe().expect("the test has a path");
+    let run = Command::new(this)
+        .args(["--exact", "one_save", "--ignored"])
+        .env("TMPDIR", &room)
+        .output()
+        .expect("the test runs");
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && said.contains("1 passed"), "{said}");
+    assert_eq!(files(&room), Vec::<PathBuf>::new());
 }

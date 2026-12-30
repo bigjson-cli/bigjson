@@ -1,6 +1,7 @@
-//! Every example of the README, run by the program: the filters of the bar and of the table,
-//! the queries, and the command lines of `bigjson export`. A filter has to keep some of the
-//! records below and leave others out, so that an example that looks for nothing fails.
+//! Every example of the README and of the parts of the guide that came out of it, run by the
+//! program: the filters, the queries, and the command lines of `bigjson export`. A filter has
+//! to keep some of the records below and leave others out, so that an example that looks for
+//! nothing fails.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 const PATIENCE: Duration = Duration::from_secs(60);
 
 const README: &str = include_str!("../../../README.md");
+const FILTERS: &str = include_str!("../../../docs/guide/filter.md");
+const EXPORTS: &str = include_str!("../../../docs/guide/export.md");
 
 /// What the examples are about. The last line is broken.
 const EVENTS: &str = concat!(
@@ -99,12 +102,12 @@ fn members_kept(folder: &Path, filter: &str) -> (usize, usize) {
     (ran.out.lines().count(), 2)
 }
 
-/// The part of the README from a heading to the next one of its level or above.
-fn section(heading: &str) -> &'static str {
-    let at = README
+/// The part of a text from a heading to the next one of its level or above.
+fn section(text: &'static str, heading: &str) -> &'static str {
+    let at = text
         .find(&format!("\n{heading}\n"))
         .unwrap_or_else(|| panic!("no {heading}"));
-    let rest = &README[at + heading.len() + 2..];
+    let rest = &text[at + heading.len() + 2..];
     let level = heading.find(' ').unwrap();
     let is_end = |line: &str| {
         line.find(' ')
@@ -148,7 +151,7 @@ fn codes(text: &str) -> Vec<&str> {
 #[test]
 fn each_filter_keeps_some_records_and_not_all() {
     let folder = tempfile::tempdir().unwrap();
-    let language = section("### The filter language");
+    let language = section(FILTERS, "### The filter language");
     let table: Vec<String> = language
         .lines()
         // What stands behind the table is about what is wrong.
@@ -162,8 +165,9 @@ fn each_filter_keeps_some_records_and_not_all() {
         "only {} filters in the table",
         table.len()
     );
-    let bar = blocks(section("## Filter and export"), "text").concat();
+    let mut bar = blocks(FILTERS, "filters").concat();
     assert!(bar.len() >= 4);
+    bar.extend(blocks(README, "filters").concat());
     for filter in table.iter().map(String::as_str).chain(bar) {
         let (some, all) = if filter.starts_with("$key") {
             members_kept(folder.path(), filter)
@@ -177,9 +181,9 @@ fn each_filter_keeps_some_records_and_not_all() {
 #[test]
 fn what_surprises_keeps_nothing_and_what_is_written_for_it_does_not() {
     let folder = tempfile::tempdir().unwrap();
-    let start = README.find("**Two that surprise.**").unwrap();
-    let end = README.find("**What a filter cannot say:**").unwrap();
-    let steps: Vec<&str> = codes(&README[start..end])
+    let start = FILTERS.find("**Two that surprise.**").unwrap();
+    let end = FILTERS.find("**What a filter cannot say:**").unwrap();
+    let steps: Vec<&str> = codes(&FILTERS[start..end])
         .into_iter()
         .filter(|code| code.starts_with(".filter("))
         .collect();
@@ -198,7 +202,10 @@ fn what_surprises_keeps_nothing_and_what_is_written_for_it_does_not() {
 fn each_query_gives_an_output() {
     let folder = tempfile::tempdir().unwrap();
     let mut queries = Vec::new();
-    for block in blocks(README, "js") {
+    for block in [README, FILTERS, EXPORTS]
+        .into_iter()
+        .flat_map(|text| blocks(text, "js"))
+    {
         // Lines that begin with `$` are one query each, or the block is one.
         if block.iter().all(|line| line.starts_with('$')) {
             queries.extend(block.iter().map(|line| (*line).to_owned()));
@@ -216,7 +223,7 @@ fn each_query_gives_an_output() {
 #[test]
 fn a_habit_from_javascript_answers_wrongly_and_what_is_written_for_it_does_not() {
     let folder = tempfile::tempdir().unwrap();
-    let rows: Vec<_> = section("### The filter language")
+    let rows: Vec<_> = section(FILTERS, "### The filter language")
         .lines()
         .skip_while(|line| *line != "| Not | But |")
         .skip(2)
@@ -268,8 +275,8 @@ fn a_filter_in_a_method_is_as_the_readme_and_the_help_say() {
     assert_eq!(items("tags.length > 1"), "0");
     assert_eq!(items("len(tags) > 1"), "1");
     // The item itself is `.`, with the words of the README and of the help.
-    let paragraph = README.find("In a method the item itself is `.`").unwrap();
-    let written = codes(&README[paragraph..]);
+    let paragraph = FILTERS.find("In a method the item itself is `.`").unwrap();
+    let written = codes(&FILTERS[paragraph..]);
     let (right, wrong) = (written[1], written[2]);
     let tags = |some: &str| {
         let args = [
@@ -322,8 +329,18 @@ fn each_command_line_of_an_export_runs() {
         "$.filter(level == \"error\").map(r => ({id: r.id}))\n",
     )
     .unwrap();
-    let lines: Vec<&str> = blocks(section("### On the command line"), "sh").concat();
+    let shell = section(EXPORTS, "### In a shell");
+    let mut lines: Vec<&str> =
+        blocks(shell, "sh not run: a shell is needed for the pipes").concat();
     assert!(lines.len() >= 6, "{lines:?}");
+    // And those of the README.
+    let own = blocks(README, "sh").concat();
+    let own: Vec<&str> = own
+        .into_iter()
+        .filter(|line| line.starts_with("bigjson export "))
+        .collect();
+    assert!(own.len() >= 2, "{own:?}");
+    lines.extend(own);
     for line in lines {
         let mut words = words(line);
         let at = words
@@ -338,7 +355,10 @@ fn each_command_line_of_an_export_runs() {
         }
         let ran = export(path, &words, input);
         assert_eq!(ran.code, Some(0), "{line}: {}", ran.said);
-        let written = match words.iter().position(|word| word == "-o") {
+        let written = match words
+            .iter()
+            .position(|word| word == "-o" || word == "--out")
+        {
             Some(at) => fs::read_to_string(path.join(&words[at + 1])).unwrap(),
             None => ran.out,
         };

@@ -431,8 +431,8 @@ fn a_step_reads_no_chunk_again() {
             count["matched"] == all - 1 && count["done"] == true
         });
     }
-    // One of the two can find that the other has left its state, and then counts once more.
-    assert!(gate.read() <= 2 * CHUNKS, "{}", gate.read());
+    // Whichever of the two is quicker, the other one goes on from there.
+    assert_eq!(gate.read(), CHUNKS);
 }
 
 /// As in the page: a view of each file has the filter of the tally. It can have finished the

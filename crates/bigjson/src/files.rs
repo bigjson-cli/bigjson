@@ -5,7 +5,7 @@
 //! is read. What has to arrive in a fixed order, such as an answer before the
 //! events that follow from it, is put in line under one hold of it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
@@ -53,7 +53,7 @@ use crate::browse::{Access, CopyFor, copy_into, remove_copy, shown_name, shown_p
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
-use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
+use crate::protocol::{self, ContainerPath, ErrorCode, FileId, FileKind, InputState, OpenFile};
 use crate::saved_sessions::{FilePlace, Origin};
 use crate::server::testing::{Handle as FileHandle, Hooks};
 use crate::server::work::Work;
@@ -185,6 +185,8 @@ pub struct File {
     disk: Mutex<Disk>,
     /// How often the file has grown.
     grown: AtomicU64,
+    /// How often it was read again and was another one. The pages find their lists by name then.
+    moved: AtomicU64,
     /// A task waits until its grown index can be saved.
     is_save_due: AtomicBool,
     /// What the pages were told. Changed only under the hub.
@@ -196,6 +198,8 @@ pub struct File {
     session: Mutex<Option<InSession>>,
     /// See [`File::is_unkept`].
     is_unkept: AtomicBool,
+    /// The containers inside it that were opened since then: see [`File::hold_until_kept`].
+    held_until_kept: Mutex<VecDeque<Arc<Track>>>,
     indexes: FileIndexes,
     pending: pending::FilePending,
     /// Of a dropped copy that is open without a session: see [`Folders::hold_copy`].
@@ -417,7 +421,7 @@ impl Files {
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         loop {
-            // Each time: the copies of the session before need not be allowed any more.
+            // Each time: the path can lead elsewhere by now.
             let path = self.shared.access.resolve(path)?;
             let origin = origin.clone();
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
@@ -875,6 +879,10 @@ impl Files {
         if !self.is_open_session(read.session.as_ref()) {
             return Ok(None);
         }
+        if before.pending_now().first_rev >= file.rev() {
+            // It was compared with a state that another reload has replaced meanwhile.
+            file.has_moved();
+        }
         file.goes_on_after(before);
         let gone = hub.replace_file(Arc::clone(file))?;
         if read.is_other_kind {
@@ -998,6 +1006,11 @@ impl Files {
             handle: None,
         };
         let (file, since) = self.read(reading, cancel)?;
+        // The pages know the open state, and the session maybe an older one.
+        let since_open = self.since(old, &file, &real);
+        if since_open == Since::Changed {
+            file.has_moved();
+        }
         let moved = match session {
             Some(current) if file.seat().is_some() => {
                 // A reload of just before can still be bringing its places to the state, and
@@ -1006,7 +1019,7 @@ impl Files {
                 self.moved(current, &file, since, Some(cancel))?
             }
             // Only a session keeps a state of the file to compare it with.
-            _ => Moved::as_a_whole(self.since(old, &file, &real)),
+            _ => Moved::as_a_whole(since_open),
         };
         Ok(ReadAgain {
             file,
@@ -1016,7 +1029,7 @@ impl Files {
         })
     }
 
-    /// What has become of an open file that was read again without a session. When that
+    /// What has become of an open file that was read again. When that
     /// cannot be found out it counts as changed: the new state was read already.
     fn since(&self, old: &File, new: &File, real: &Path) -> Since {
         let before = old.identity();
@@ -1317,6 +1330,7 @@ impl Files {
             inside: Mutex::default(),
             disk: Mutex::new(Disk::new(source)),
             grown: AtomicU64::new(0),
+            moved: AtomicU64::new(0),
             is_save_due: AtomicBool::new(false),
             shown: Mutex::new(Shown {
                 size,
@@ -1327,6 +1341,7 @@ impl Files {
             is_closed: AtomicBool::new(false),
             session: Mutex::new(session),
             is_unkept: AtomicBool::new(is_unkept),
+            held_until_kept: Mutex::default(),
             indexes: FileIndexes::default(),
             pending: pending::FilePending::new(root, kind, rev),
             held_copy: Mutex::new(self.shared.folders.hold_copy(real)),
@@ -1447,6 +1462,7 @@ impl File {
         if self.is_closed() {
             track.job().cancel();
         }
+        self.hold_until_kept(&track);
         if let Some(shared) = self.files.upgrade() {
             track.job().start_index(&Files { shared });
         }
@@ -1501,6 +1517,23 @@ impl File {
         }
     }
 
+    /// It was read again and is another file than the open one.
+    fn has_moved(&self) {
+        self.moved.store(1, Ordering::Release);
+    }
+
+    /// Where the list or object with this name is in the object that a document is. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `container_gone`, also when the file is no such object; those of
+    /// [`Containers::find`](bigjson_core::container::Containers::find).
+    pub(crate) fn named(&self, name: String, cancel: &Cancel) -> Result<ContainerPath, Failure> {
+        let root = self.root.job().container();
+        let path = self.containers.find(root, &[name], cancel)?;
+        Ok(restore::shown_container(path))
+    }
+
     /// The caller holds the hub, so that no event comes in between.
     pub(crate) fn info(&self) -> OpenFile {
         let Shown { size, records } = *lock(&self.shown);
@@ -1523,6 +1556,7 @@ impl File {
                     seat.is_piped.then_some(InputState::Ended)
                 }),
             indexes: self.index_bytes(),
+            moved: Some(self.moved.load(Ordering::Acquire)).filter(|times| *times > 0),
         }
     }
 }

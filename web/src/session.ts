@@ -8,6 +8,7 @@ import { combine } from './conditions.ts';
 import type { Editors } from './editing.ts';
 import {
   type FileTab,
+  hasMoved,
   type LineRef,
   type Opening,
   type Pause,
@@ -248,6 +249,13 @@ const NO_VIEW: DataView = {
   flash: nothing,
 };
 
+/** The files that a session had in view, by their paths, and which of them were shown for it. */
+interface Given {
+  readonly files: ReadonlySet<string>;
+  readonly shown: string;
+}
+const NOT_GIVEN: Given = { files: new Set(), shown: '' };
+
 export class Session {
   readonly client: Client;
   readonly changes: Changes;
@@ -263,6 +271,9 @@ export class Session {
   #orphan: Opening | null = null;
   /** Which files are in view. The active one is among them. */
   #choice: Chosen = NONE;
+  #given = NOT_GIVEN;
+  /** A file of the session that is open was open here. */
+  #hasBegun = false;
   /** What was in view before a list inside of a file was. */
   #zoomedFrom: Chosen | null = null;
   #editors: Editors | null = null;
@@ -326,6 +337,8 @@ export class Session {
   });
   /** The session that this tab has asked for last, until it is open. */
   #asked: SessionId | null = null;
+  /** The questions where a list is after a reload: see `#findAgain`. */
+  readonly #finding = new Map<TabPlace, Promise<void>>();
   /** The newest call of `goToRecord`. */
   #way: symbol | null = null;
   /** The user did something in this tab since the session was opened. Only then it saves. */
@@ -378,9 +391,9 @@ export class Session {
       if (isGone && this.#closings === 0) this.#isUsed = false;
       this.#settle();
       this.#takeFiles(files);
-      // Another tab may have reloaded the file: then the view is gone.
+      // Another tab may have reloaded a file in view: then its view is gone.
       this.#hintChanged();
-      this.#hint();
+      for (const place of this.#shownPlaces) this.#hint(false, place);
     });
     client.on('session.updated', ({ session }) => this.#takeSession(session));
     client.on('changes.updated', (event) => this.changes.take(event));
@@ -571,9 +584,17 @@ export class Session {
   get canEditBulk(): boolean {
     return this.canEdit && !this.isOneOfSeveral;
   }
+  /** Whether an export can be written: it is about one view. Of several files it is still to come. */
+  get canExport(): boolean {
+    return !this.isOneOfSeveral;
+  }
   /** Several files are in view as one list, and `place` is that of the first row. */
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
+  }
+  /** What the menu and the bars speak of: the list on the screen, or that of each file in view. */
+  get placesInView(): readonly Place[] {
+    return this.#shownPlaces;
   }
   /** The matches of all files in view. `null`: nothing narrows them, or they cannot be counted. */
   get countInView(): Sum | null {
@@ -790,7 +811,11 @@ export class Session {
         const isIn = (id: FileId | null | undefined): id is FileId => id != null && files.includes(id);
         const active = this.#active?.info.id;
         this.#active = this.#fileOf((isIn(last) ? last : isIn(active) ? active : files[0]) ?? null);
-        if (files !== before.files) this.emit('files');
+        if (files !== before.files) {
+          // From now on it is the choice of the user, also when they come back to these files.
+          this.#given = NOT_GIVEN;
+          this.emit('files');
+        }
         if (this.#place === shown) return;
         this.stopGoing();
         this.#show();
@@ -951,16 +976,119 @@ export class Session {
   /** The views of a file are gone. Its places stay, unless it is of another kind now. */
   #reloaded(file: TabFile, info: OpenFile): void {
     for (const place of file.places) this.#drop(place);
+    const { holds } = file.info;
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
+    // It can be one object now, which stands beside no other file. The user has asked for it, so it is
+    // shown alone, and a click leads back to the others. The list of the server, which comes next, has
+    // nothing new to say of it.
+    if (info.holds !== holds) {
+      const wasInView = this.#choice.files.includes(info.id);
+      this.#choice = listChanged(this.#choice, this.listed, null);
+      const isOut = wasInView && !this.#choice.files.includes(info.id);
+      if (isOut) this.#choice = viewOnly(this.#choice, info.id);
+    }
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
     this.#common.heard(info.id);
     this.#forgetLate(file);
     this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
-    if (file === this.#active) this.#show();
+    if (!this.#stayInView() && file === this.#active) this.#show();
+    this.#findLists(file);
+  }
+
+  /** The lists that nobody looks at. That on the screen is found when it is opened. */
+  #findLists(file: TabFile): void {
+    for (const place of file.places) {
+      // Without an answer it is asked for again when somebody looks at it.
+      if (place !== this.#place) void this.#findAgain(place).catch(nothing);
+    }
+  }
+
+  /**
+   * Where a list is after a reload of a file that is another one: the server finds it by its name.
+   * Rejects when that cannot be found out.
+   */
+  #findAgain(place: TabPlace): Promise<void> {
+    let finding = this.#finding.get(place);
+    if (!finding) {
+      finding = this.#find(place).finally(() => this.#finding.delete(place));
+      this.#finding.set(place, finding);
+    }
+    return finding;
+  }
+
+  /**
+   * Asks something about a list by where it is. While that is not known it waits, and it asks once
+   * more when the file was read again before the answer: this can be about another list. `null`: the
+   * list is given up, or nobody can say where it is.
+   */
+  async ofList<T>(place: Place, ask: (container: ContainerPath) => Promise<T>): Promise<T | null> {
+    const own = place as TabPlace;
+    const { file } = own;
+    for (;;) {
+      if (own.lost) {
+        const isKnown = await this.#findAgain(own).then(
+          () => file.places.includes(own),
+          () => false,
+        );
+        if (!isKnown) return null;
+      }
+      const { readings } = file;
+      const isOld = () => own.path.length > 0 && file.readings !== readings;
+      try {
+        const answer = await ask(own.path);
+        if (!isOld()) return answer;
+      } catch (error) {
+        if (!isOld()) throw error;
+      }
+      if (!file.places.includes(own)) return null;
+    }
+  }
+
+  async #find(place: TabPlace): Promise<void> {
+    const { file } = place;
+    // The file can be closed meanwhile, or be read again.
+    while (place.lost && file.places.includes(place)) {
+      const { readings } = file;
+      const { name } = place.lost;
+      let id: RecordId | null = null;
+      if (name !== null) {
+        const fields = { file: file.info.id, name };
+        try {
+          const [first] = (await this.client.request('container.named', fields)).container;
+          id = String(first);
+        } catch (error) {
+          if (file.readings === readings && asError(error).code !== 'container_gone') throw error;
+        }
+      }
+      if (file.readings === readings) this.#act(() => this.#found(place, id));
+    }
+  }
+
+  /** `id`: see `TabFile.putBack`. */
+  #found(place: TabPlace, id: RecordId | null): void {
+    const { file } = place;
+    const isOnScreen = place === this.#place;
+    const isThere = file.putBack(place, id, this.#depth);
+    if (file.places.includes(place)) {
+      if (isOnScreen) {
+        this.#loadProfile(place);
+        this.#loadIndexes(place);
+        this.#askForDraft(place);
+      }
+      // The session keeps its own places of the file until all of them are known here.
+      this.#saveSoon();
+      return;
+    }
+    this.#drop(place);
+    this.#saveSoon();
+    if (!isOnScreen) return;
+    this.stopGoing();
+    this.#isPartGone = !isThere;
+    this.#show();
   }
 
   /** The file is another one than that to which somebody has written too late. */
@@ -999,7 +1127,7 @@ export class Session {
           this.#arrived.add(file);
           return file;
         }
-        const { kind, holds } = known.info;
+        const { kind, holds, size } = known.info;
         const root = known.knownPlace([]);
         // What narrows the lists does not narrow an object, and the other way round.
         const isOther = info.holds !== holds && root !== null;
@@ -1007,13 +1135,31 @@ export class Session {
           if (root.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
           this.#drop(root);
         }
+        // Another tab has read it again, and it is another one: nothing is where it was.
+        const isMoved = hasMoved(known.info, info);
+        if (isMoved) {
+          this.changes.dropEditor(known);
+          for (const place of known.places) this.#drop(place);
+          known.readings += 1;
+          known.disk = null;
+          this.emit('disk');
+          this.#common.heard(info.id);
+          this.#forgetLate(known);
+          this.#forgetChange(known);
+        }
         if (known.take(info, this.#depth)) {
           isNew = true;
           this.changes.check(known);
+          // Read again by another tab. Without a view of it nothing else tells that.
+          if (known.disk && info.size !== size) {
+            known.disk = null;
+            this.emit('disk');
+          }
           // The end of its index can be told here first.
           if (known.indexed === 1) this.#openReached(known, 0);
           this.emit('index');
-          if ((info.kind !== kind || isOther) && known === this.#active) this.#show();
+          if ((info.kind !== kind || isOther || isMoved) && known === this.#active) this.#show();
+          if (isMoved) this.#findLists(known);
         }
         return known;
       });
@@ -1036,15 +1182,24 @@ export class Session {
         this.emit('place');
         this.#showAny(before.indexOf(active));
       } else {
-        // It can have become one object, which stands beside no other file.
-        const [first = null] = this.#choice.files;
-        const next = this.#fileOf(first);
-        if (active && next && !this.#choice.files.includes(active.info.id)) this.#activate(next);
+        this.#stayInView();
         this.#showAny();
       }
       // Another file of the list can be on the screen already, and nobody is shown anew.
       if (this.#orphan && this.#place) this.#takeOver(this.#place);
     });
+  }
+
+  /**
+   * A file can have become one object, which stands beside no other: when that on the screen is not in
+   * view any more, the first one of those in view takes its place. Says whether it did.
+   */
+  #stayInView(): boolean {
+    const [first = null] = this.#choice.files;
+    const next = this.#fileOf(first);
+    if (!this.#active || !next || this.#choice.files.includes(this.#active.info.id)) return false;
+    this.#activate(next);
+    return true;
   }
 
   /** Shows the file at a position, or the last one, when none is active. */
@@ -1098,8 +1253,16 @@ export class Session {
       }
       const shown = this.#place;
       // A switch changes all files at once. A session that is made from open files does not.
-      const isSwitch = (isOther || isBack) && this.#files.every((file) => this.#arrived.has(file));
       const isMended = !isOther && missingOf(saved) !== missingOf(before);
+      if (isOther) {
+        this.#given = NOT_GIVEN;
+        this.#hasBegun = false;
+      }
+      // Of a session that somebody else has made no file is open at first, and then all come at once.
+      // When the user has closed all files, what the next one shows is no more that of the session.
+      const isFirst = isMended && !this.#hasBegun;
+      this.#hasBegun ||= this.#files.length > 0;
+      const isSwitch = (isOther || isBack || isFirst) && this.#files.every((file) => this.#arrived.has(file));
       const restored = new Set<TabFile>();
       for (const file of saved && (isSwitch || isMended) ? this.#arrived : []) {
         if (!file.isOwn && this.#restore(file, saved)) restored.add(file);
@@ -1109,7 +1272,9 @@ export class Session {
       const isFree = !active || (isSwitch && !active.isOwn && active !== this.#chosen);
       const wanted = isFree && this.#files.find(({ info }) => info.path === saved?.view.active);
       const first = wanted || active || this.#files[0] || null;
-      this.#takeWanted(saved, isSwitch && !active?.isOwn, restored, first);
+      const isAll = isSwitch && !active?.isOwn;
+      this.#takeWanted(saved, isAll, restored, first);
+      if (!isAll) this.#joinView(this.#arrived, saved);
       if (!this.#isReady) this.#first = first;
       else if (first && first !== active) this.#activate(first);
       else if (first && restored.has(first)) this.#show();
@@ -1167,6 +1332,23 @@ export class Session {
     const isIn = last !== null && files.includes(last);
     this.#zoomedFrom = null;
     this.#choice = listChanged({ ...NONE, files: isIn ? files : [], last }, this.listed, last);
+    this.#given = { files: chosen, shown: String(this.#choice.files) };
+  }
+
+  /** Files that were missing are open now: those that a session had in view come beside the others. */
+  #joinView(files: ReadonlySet<TabFile>, saved: OpenSession | null): void {
+    const { shown } = this.#given;
+    // One that was found at another place has its new path in the state.
+    const given = new Set([...this.#given.files, ...(saved?.view.chosen ?? [])]);
+    const isIn = (path: string | undefined) => path !== undefined && given.has(path);
+    const come = [...files].filter(({ info }) => isIn(info.path));
+    // Whoever has chosen other files stays with them.
+    const isLeft = String(this.#choice.files) !== shown || !isIn(this.#active?.info.path);
+    if (come.length === 0 || isLeft || this.#place?.scope !== this.#scope) return;
+    const ids = [...this.#choice.files, ...come.map(({ info }) => info.id)];
+    this.#choice = listChanged({ ...this.#choice, files: ids }, this.listed, null);
+    this.#given = { files: given, shown: String(this.#choice.files) };
+    this.emit('files');
   }
 
   /** Puts filters into the history that have no other place any more. */
@@ -1548,7 +1730,8 @@ export class Session {
   /** One level up. Nothing at the file itself. */
   up(): void {
     const { place } = this;
-    if (place && place.path.length > 0) this.zoomTo(place.path.slice(0, -1));
+    // That around a lost list is not known.
+    if (place && place.path.length > 0) this.zoomTo(this.#place?.lost ? [] : place.path.slice(0, -1));
   }
 
   /** Brings the place of the active file on screen. */
@@ -1763,6 +1946,19 @@ export class Session {
         this.tell(records.notReadYet);
       }
     }, SLOW_OPENING);
+    if (place.lost) {
+      const isAnswered = await this.#findAgain(place).then(
+        () => true,
+        (error) => {
+          if (isWanted()) this.#openFailed(place, wanted, asError(error));
+          return false;
+        },
+      );
+      if (!isAnswered || !isWanted()) {
+        clearTimeout(slow);
+        return isOpenLater();
+      }
+    }
     const { joins } = place;
     /** The filter of the bar, which is one below the stage that a session has shown. */
     const below = wanted.filter;
@@ -2334,11 +2530,14 @@ export class Session {
     }
   }
 
-  /** Opens the view again, after a fault or a stopped count. */
+  /** Opens the view again, after a fault or a stopped count, or when its file is another one now. */
   tryAgain(): void {
     for (const place of this.#shownPlaces) {
-      if (place.opening) continue; // a newer view is on its way
-      if (place.isBroken || place.count?.cancelled || place.failed) void this.#open(place);
+      const { opening, windows, isBroken, count, failed, file } = place;
+      if (opening) continue; // a newer view is on its way
+      // Its pass has ended with the file of before, and answers nothing more.
+      const isReplaced = windows !== null && file.rewrites !== this.#askedAt.get(windows);
+      if (isBroken || count?.cancelled || failed || isReplaced) void this.#open(place);
     }
   }
 
@@ -2415,12 +2614,15 @@ export class Session {
     if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed.set(whose, newest);
-    const answer = await this.client
-      .request('analyze', { ...this.#whoseFields(place), ...asked })
-      .catch((error) => {
-        if (this.#analyzed.get(whose) === newest) refused(asError(error));
-        return null;
-      });
+    // An old question that is asked once more would end the newest one.
+    const ask = async () =>
+      this.#analyzed.get(whose) === newest
+        ? this.client.request('analyze', { ...this.#whoseFields(place), ...asked })
+        : null;
+    const answer = await this.ofList(place, ask).catch((error) => {
+      if (this.#analyzed.get(whose) === newest) refused(asError(error));
+      return null;
+    });
     return this.#analyzed.get(whose) === newest ? answer : null;
   }
 
@@ -2430,8 +2632,10 @@ export class Session {
     if (!place) return null;
     const newest = Symbol('query.analyze');
     this.#analyzedQuery = newest;
-    const fields = { file: place.file.info.id, container: place.path, text, cursor, format };
-    const answer = await this.client.request('query.analyze', fields).catch(() => null);
+    const fields = { file: place.file.info.id, text, cursor, format };
+    const ask = async (container: ContainerPath) =>
+      this.#analyzedQuery === newest ? this.client.request('query.analyze', { ...fields, container }) : null;
+    const answer = await this.ofList(place, ask).catch(() => null);
     return this.#analyzedQuery === newest ? answer : null;
   }
 
@@ -2571,6 +2775,8 @@ export class Session {
         this.emit('disk');
       }
       if (place === this.#place) this.#show();
+      // The sums of the files in view had its records.
+      else this.emit('index');
     });
   }
 
@@ -2606,6 +2812,8 @@ export class Session {
   #container(): { file: FileId; container: ContainerPath } {
     const place = this.#place;
     if (!place) throw new RequestError('not_open', records.noFileOpen);
+    // Another list can stand there now.
+    if (place.lost) throw new RequestError('container_gone', records.notReadYet);
     return { file: place.file.info.id, container: place.path };
   }
 
@@ -2637,7 +2845,7 @@ export class Session {
   }
 
   async #loadIndexes(place: TabPlace): Promise<void> {
-    if (this.client.state !== 'open') return;
+    if (this.client.state !== 'open' || place.lost) return;
     const request = Symbol('index.list');
     place.indexesRequest = request;
     try {
@@ -2676,7 +2884,7 @@ export class Session {
   }
 
   async #loadProfile(place: TabPlace): Promise<void> {
-    if (this.client.state !== 'open') return;
+    if (this.client.state !== 'open' || place.lost) return;
     const request = Symbol('profile.get');
     place.profileRequest = request;
     try {
@@ -2687,9 +2895,10 @@ export class Session {
       place.profile = profile;
       // The program tells a tab nothing of what it has answered. Another tab can have had the file
       // read again: then this answer is the only news.
-      const isOther = before !== null && !isSameProfile(before, profile);
-      const isNews = isOther || this.#common.refused !== null;
-      if (isNews && place.path.length === 0) this.#common.heard(place.file.info.id);
+      if (this.#common.isWanted && place.path.length === 0) {
+        const isOther = before !== null && !isSameProfile(before, profile);
+        if (isOther || this.#common.refused !== null) this.#common.heard(place.file.info.id);
+      }
       if (place === this.#place) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.
@@ -2700,12 +2909,15 @@ export class Session {
    * A session names a list in a document by an id, which means nothing to the user. Its
    * name stands in the profile of the document.
    */
-  async #loadName({ file, path }: TabPlace): Promise<void> {
+  async #loadName({ file, path, lost }: TabPlace): Promise<void> {
     const [id] = path;
-    if (id === undefined || file.info.kind !== 'json' || file.hasLabel([id])) return;
+    if (lost || id === undefined || file.info.kind !== 'json' || file.hasLabel([id])) return;
     if (this.client.state !== 'open') return;
+    const { readings } = file;
     const fields = { file: file.info.id, container: [] };
     const profile = await this.client.request('profile.get', fields).catch(() => null);
+    // What stands there now can have another name.
+    if (file.readings !== readings) return;
     const member = profile?.members?.find((member) => member.id === id);
     if (!member || file.hasLabel([id])) return;
     file.setLabel([id], member.key);
@@ -2811,11 +3023,13 @@ export class Session {
   }
 
   foldAll(expanded: boolean, depth?: number): void {
-    const { place } = this;
-    if (!place) return;
+    const places = this.#shownPlaces;
+    if (places.length === 0) return;
     this.#view.update(() => {
-      place.folds.setAll(expanded, depth);
-      place.windows?.setWhole(expanded);
+      for (const { folds, windows } of places) {
+        folds.setAll(expanded, depth);
+        windows?.setWhole(expanded);
+      }
     });
     this.emit('look');
     if (depth === undefined) return;

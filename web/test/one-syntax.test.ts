@@ -147,7 +147,6 @@ const DIFFERENCES: Record<number, string[]> = {
     'sum(n, .) == 9007199254740992',
   ],
   7: ['v is integer'],
-  15: ['a == /x/', '2026-12-15 is object'],
   17: ['text(n) == "1.0"', 'text(l) == "[1.0,{\\"a\\":2}]"'],
   22: ['ts < 2026-12-15', 'ts != 2026-03-02'],
   23: ['v is date', 'v is date-time', 'v is date-time'],

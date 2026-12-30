@@ -286,8 +286,8 @@ pub struct TextRange {
 /// - `exists`: the target of an export or of Save as exists.
 /// - `upload`: an upload failed.
 /// - `internal`: something went wrong inside bigjson.
-/// - `outside_root`: a file of a session is not opened, because somebody else made the
-///   session, or because a link leads out of the project.
+/// - `outside_root`: nothing sends it now. A file of a session that waits for a word of
+///   the user has `held` or `link` in `missing`, and no code.
 /// - `saving`: the file is being saved.
 /// - `bad_request`: the message cannot be read, its `op` is not known, or a field
 ///   is missing or has the wrong type. A fault of the page, not of the user. If

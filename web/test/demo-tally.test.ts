@@ -228,6 +228,20 @@ it('two tallies at once: only the newer one is told', async () => {
   expect(lastOf(tab, 1)).toMatchObject({ matched: 9, done: true });
 });
 
+it('an older tally that is worked on later does not end the newer one', async () => {
+  const delay = ({ op, spec }: { op: string; spec?: unknown }) =>
+    op === 'tally.open' && JSON.stringify(spec).includes('n < 9') ? 20 : 0;
+  const tab = open(new DemoServer({ samples: [numbers('a.jsonl', 10)], delay }));
+  const older = tally(tab, [1], 'n < 9');
+  const newer = await tally(tab, [1], 'n < 3');
+  await older;
+  newest = newer;
+  await doneOf(tab);
+  await settle();
+  expect(talliesOf(tab).every(({ tally: id }) => id === newer)).toBe(true);
+  expect(lastOf(tab, 1)).toMatchObject({ matched: 3, done: true });
+});
+
 it('a tally leaves with its tab', async () => {
   const { server, step } = stepped({ samples: [numbers('a.jsonl', 1_000)] });
   const tab = open(server);
