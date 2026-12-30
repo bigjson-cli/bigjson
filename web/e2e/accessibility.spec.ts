@@ -19,6 +19,7 @@ import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as inView from '../src/texts/files_in_view.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
@@ -371,6 +372,74 @@ for (const theme of ['dark', 'light'] as const) {
     // The file was written just now, and the index waits until the disk has it.
     await expect(drawer(page).locator('.idx-row .idx-state')).toHaveText(/^ready · /, { timeout: 90_000 });
     await look('Indexes');
+  });
+}
+
+/** Three files as lists, and one that is one object. The word `rare` is in the last list alone. */
+function severalFiles(info: TestInfo): string[] {
+  const lines = (name: string, amount: number) =>
+    Array.from({ length: amount }, (_, n) => `${JSON.stringify({ of: name, n })}\n`).join('');
+  return [
+    fileOf(info, 'a.jsonl', lines('a', 3)),
+    fileOf(info, 'b.jsonl', lines('b', 4)),
+    fileOf(info, 'c.jsonl', `${lines('c', 5)}{"rare":true}\n`),
+    fileOf(info, 'one.json', '{"whole":true}'),
+  ];
+}
+const listedFile = (page: Page, name: string): Locator =>
+  page.locator('#files .file').filter({ hasText: name });
+const boxOf = (page: Page, name: string): Locator =>
+  page.getByRole('checkbox', { name: inView.inViewName(name) });
+const allFiles = (page: Page): Locator => page.locator('.all-files .open');
+const titleOf = (page: Page): Locator => page.locator('#file-name');
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`axe finds nothing with several files in view, ${theme}`, async ({ page, run }, testInfo) => {
+    test.setTimeout(180_000);
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+    const { look, close } = eyes(page);
+    await openPage(page, await run({ files: severalFiles(testInfo) }));
+    await allFiles(page).click();
+    await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    await expect(rows(page)).toHaveCount(13);
+    await profiled(page);
+    await look('all files');
+    await boxOf(page, 'b.jsonl').click();
+    await expect(titleOf(page)).toHaveText(inView.filesTitle(2));
+    await look('some files');
+    await listedFile(page, 'b.jsonl').getByRole('button', { name: common.more }).click();
+    await expect(item(page, common.close)).toBeVisible();
+    await look('the menu of a file');
+    await close(page.getByRole('menu'));
+
+    await applyFilter(page, 'n < 2');
+    await expect(listedFile(page, 'c.jsonl').locator('.matches')).toHaveText(/^2 match · /);
+    await look('the matches of each file');
+    await more(page).click();
+    await expect(item(page, /^Export/)).toHaveAttribute('aria-disabled', 'true');
+    await look('the menu of the view, with what is off');
+    await close(page.getByRole('menu'));
+    await boxOf(page, 'c.jsonl').click();
+    await applyFilter(page, 'rare');
+    const others = page.locator('#viewport .nothing').getByRole('button');
+    await expect(others).toBeVisible();
+    await look('nothing matches in the files in view');
+
+    for (const width of [700, 390]) {
+      await page.setViewportSize({ width, height: 720 });
+      if (!(await allFiles(page).isVisible())) await button(page, layout.toggleSidebar).click();
+      await expect(allFiles(page)).toBeVisible();
+      await look(`the files, ${width}px wide`, true);
+    }
+
+    // Every stop can be seen, and each has a name.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await allFiles(page).focus();
+    const stops = await walker(page)(30);
+    expect(stops.filter((stop) => stop.endsWith(' ""'))).toEqual([]);
+    for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) {
+      expect(stops.join('\n')).toContain(`"${inView.inViewName(name)}"`);
+    }
   });
 }
 
@@ -1511,6 +1580,88 @@ test('everything has a key: files', async ({ page, run }, testInfo) => {
   const program = await run({ files, cwd: testInfo.outputPath('files') });
   await openPage(page, program);
   await doAll(page, testInfo, FILES);
+});
+
+/** Section 23: the files in view. */
+const FILES_IN_VIEW: Action[] = [
+  [
+    '23',
+    'View all files, and go back',
+    'Tab, Enter',
+    async ({ page, use, press }) => {
+      await use(allFiles(page));
+      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(rows(page)).toHaveCount(13);
+      await press('Enter');
+      await expect(titleOf(page)).toHaveText('a.jsonl');
+      await press('ControlOrMeta+a');
+      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    },
+  ],
+  [
+    '23',
+    'Take a file out of the view, and add it',
+    'Tab, Space; ↑ ↓',
+    async ({ page, use, press }) => {
+      await use(boxOf(page, 'b.jsonl'), 'Space');
+      await expect(boxOf(page, 'b.jsonl')).not.toBeChecked();
+      await expect(titleOf(page)).toHaveText(inView.filesTitle(2));
+      await press('ArrowDown');
+      await expect(boxOf(page, 'c.jsonl')).toBeFocused();
+      await press('ArrowUp');
+      await press('Space');
+      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    },
+  ],
+  [
+    '23',
+    'View one file, and go back',
+    'Tab, Enter',
+    async ({ page, use, press }) => {
+      await use(listedFile(page, 'c.jsonl').locator('.open'));
+      await expect(titleOf(page)).toHaveText('c.jsonl');
+      await press('Enter');
+      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    },
+  ],
+  [
+    '23',
+    'Go from the records of one file to those of the next, and hear which file it is',
+    'Tab, ↓',
+    async ({ page, tab, press }) => {
+      await tab(page.locator('#viewport'));
+      const said = page.locator('#viewport .said');
+      await press('Home');
+      await expect(said).toHaveText(/^a\.jsonl, Record 1/);
+      await press('ArrowDown', 2);
+      await expect(said).toHaveText(/^Record 3/);
+      await press('ArrowDown');
+      await expect(said).toHaveText(/^b\.jsonl, Record 1/);
+      await expect(current(page)).toContainText('"of":"b"');
+    },
+  ],
+  [
+    '23',
+    'Look in all files',
+    'Tab, Enter',
+    async (hands) => {
+      const { page, use, press } = hands;
+      await use(listedFile(page, 'a.jsonl').locator('.open'));
+      await applyKeys(hands, 'rare', 'rare');
+      const others = page.locator('#viewport .nothing').getByRole('button');
+      await use(others);
+      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(rows(page)).toHaveCount(1);
+      await press('Tab');
+    },
+  ],
+];
+
+test('everything has a key: the files in view', async ({ page, run }, testInfo) => {
+  test.setTimeout(120_000);
+  await watchPointer(page);
+  await openPage(page, await run({ files: severalFiles(testInfo) }));
+  await doAll(page, testInfo, FILES_IN_VIEW);
 });
 
 /** Sections 15 and 17: sessions, files that are not there, and the storage. */

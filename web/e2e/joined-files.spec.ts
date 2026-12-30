@@ -146,6 +146,41 @@ test('search and filter over three files equal the command line', async ({ page,
   }
 });
 
+test('one and some files list what the command line lists', async ({ page, run }, testInfo) => {
+  test.setTimeout(120_000);
+  const FILTER = 'n % 200 == 7';
+  const files = write(testInfo);
+  const expected = async (names: readonly Name[]) => {
+    const all: string[] = [];
+    for (const name of names) {
+      const { code, out } = await runExport(testInfo.outputPath('export'), [
+        ...[files[name], '--filter', FILTER, '--no-cache'],
+      ]);
+      expect(code).toBe(0);
+      all.push(...out.toString().split('\n').filter(Boolean));
+    }
+    return all;
+  };
+  await page.goto((await run({ files: NAMES.map((name) => files[name]) })).url);
+  await openAlone(page, 'one.jsonl');
+  await applyFilter(page, FILTER);
+  const box = (name: Name) => page.getByRole('checkbox', { name: inView.inViewName(name) });
+  const lists = async (names: readonly Name[]) => {
+    const all = await expected(names);
+    const total = names.reduce((sum, name) => sum + AMOUNTS[name], 0);
+    await expect(page.locator('#search-count')).toHaveText(viewBar.matched(all.length, all.length / total));
+    expect(await walk(page, all.length)).toEqual(all);
+  };
+  await lists(['one.jsonl']);
+  // The one in the middle stays out.
+  await box('three.jsonl').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
+  await lists(['one.jsonl', 'three.jsonl']);
+  await box('two.jsonl').click();
+  await box('one.jsonl').click();
+  await lists(['two.jsonl', 'three.jsonl']);
+});
+
 test('Go to record and a click on a file lead where they say', async ({ page, run }, testInfo) => {
   const files = write(testInfo);
   await page.goto((await run({ files: NAMES.map((name) => files[name]) })).url);
