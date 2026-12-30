@@ -577,7 +577,7 @@ fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
 
     use super::*;
 
@@ -588,8 +588,8 @@ mod tests {
         let looker = File::create(&path).expect("a file");
         let lock = File::open(&path).expect("it is there");
         looker.try_lock().expect("nobody has it");
-        let looker = RefCell::new(Some(looker));
-        assert!(lock_shared(&lock, || drop(looker.borrow_mut().take())));
+        // Closing alone would leave the lock to a program that starts in this instant.
+        assert!(lock_shared(&lock, || looker.unlock().expect("it was held")));
         // One that is not given back is not waited for.
         let (writer, pauses) = (File::open(&path).expect("it is there"), Cell::new(0));
         lock.unlock().expect("it was held");

@@ -217,6 +217,7 @@ dependencies = [
  "fs4",
  "jsonschema",
  "memchr",
+ "mimalloc",
  "proptest",
  "rayon",
  "regex",
