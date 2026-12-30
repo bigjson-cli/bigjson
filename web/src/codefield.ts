@@ -147,7 +147,6 @@ export function codeField({ draft }: PopupHost): PopupPart {
   /** Another text stands in the draft: a step back, a filter of a list, or the layout. */
   function take(text: string): void {
     completion.close(); // it is for who types
-    asked = null;
     const { value, selectionStart } = area;
     if (text === value) return;
     area.value = text;

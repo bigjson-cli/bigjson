@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The filter as code: colours, the place of an error, the list of completions, new lines, and
 // a text that somebody else has changed. The answers come by hand, in the order of the test.
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { codeField } from '../src/codefield.ts';
 import { FilterDraft } from '../src/filterdraft.ts';
 import type { PopupHost, PopupPart } from '../src/filterpopup.ts';
@@ -182,13 +182,22 @@ it('a caret that moves asks again, and is no step', async () => {
 });
 
 it('a lost answer closes the list', async () => {
-  const { type, request, isListed } = await open();
+  const { type, request, isListed, key, area } = await open();
   type('le');
   (await request(1)).answer({ completions: [field('level', 0, 2)] });
   await until(isListed, 'the list');
   type('lev');
   (await request(2)).answer(null);
   await until(() => !isListed(), 'the list to go');
+  // What is known of the text is about the caret of before.
+  type('leve');
+  (await request(3)).answer({ completions: [field('level', 0, 4)] });
+  await until(isListed, 'the list');
+  key('Escape');
+  area.click();
+  (await request(4)).answer(null);
+  await settle();
+  expect(isListed()).toBe(false);
 });
 
 it('Ctrl Space opens the list, also in an empty field', async () => {
@@ -284,9 +293,12 @@ it('a text of the draft closes the list', async () => {
 
 it('the focus is not taken by a change', async () => {
   const { draft, area } = await open('a == 1 and b == 2');
+  // Safari gives it to a field whose caret is moved.
+  const move = vi.spyOn(area, 'setSelectionRange');
   void draft.layOut();
   await until(() => area.value.includes('\n'), 'the layout');
   expect(document.activeElement).not.toBe(area);
+  expect(move).not.toHaveBeenCalled();
 });
 
 it('line ends of Windows are no edit', async () => {
@@ -341,13 +353,13 @@ it('the list is placed by the copy, which wraps as the field does', async () => 
 });
 
 it('nothing is left when it is closed', async () => {
-  const { part, type, area, request, isListed } = await open();
+  const { part, type, area, asked, request, isListed } = await open();
   type('le');
   part.close();
   (await request(1)).answer({ completions: [field('level', 0, 2)] });
   await settle();
   expect(isListed()).toBe(false);
   area.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  await settle();
+  expect(asked).toHaveLength(1);
   expect(document.getElementById('filter-completion')).toBeNull();
 });
