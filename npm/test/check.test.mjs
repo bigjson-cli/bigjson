@@ -512,7 +512,8 @@ test("a user without any rights gets a network of its own", linux, (t) => {
 		process.getuid() === 0
 			? spawnSync("setpriv", [...nobody, command, ...args], { cwd: "/", encoding: "utf8" })
 			: spawnSync(command, args, { cwd: "/", encoding: "utf8" });
-	if (asNobody("unshare", ["-r", "true"]).status !== 0) {
+	// AppArmor can allow such a user and still take the rights away.
+	if (asNobody("unshare", ["-r", "unshare", "-n", "true"]).status !== 0) {
 		t.skip("this machine gives a user without rights no network of its own");
 		return;
 	}
