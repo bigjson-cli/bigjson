@@ -89,7 +89,7 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 #list code{flex:1;overflow-wrap:anywhere}
 #list span{flex:none;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 
-/* help */
+/* help: operators, and their usage on hover */
 .find{position:relative;margin:2px 8px 6px}
 .find input{width:100%;height:28px;padding:0 28px 0 8px;border:1px solid var(--edge);border-radius:5px;background:var(--input);outline:0}
 .find input:focus{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
@@ -102,27 +102,23 @@ footer{display:flex;gap:12px;align-items:center;min-height:26px;padding:3px 10px
 #help{display:flex;flex-direction:column;min-height:0;flex:0 1 auto}
 #items{position:relative;flex:1;min-height:0;overflow:auto;padding:0 6px 8px;scrollbar-gutter:stable;overscroll-behavior:contain}
 #items h3{position:sticky;top:0;z-index:1;margin:0 -6px;padding:8px 12px 4px;background:var(--raised);color:var(--muted);font-size:12px;font-weight:600}
-.item{display:grid;grid-template-columns:minmax(0,1fr) auto;border-radius:5px}
-.item.on{background:var(--float);box-shadow:inset 0 0 0 1px var(--border)}
-.item>button:first-child{display:grid;grid-template-columns:12px minmax(0,1fr);gap:4px;padding:4px 4px 4px 2px;border-radius:5px;text-align:left}
-.item>button svg{width:12px;height:12px;margin-top:3px;color:var(--faint);transform:rotate(-90deg)}
-.item.on>button:first-child svg{transform:none}
-.item .ib svg{width:16px;height:16px;margin:0;color:inherit;transform:none}
-.item div.words{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px}
-.item>button:is(:hover,[data-hover]){background:var(--active)}
-.item .words code{flex:0 1 auto;max-width:100%;overflow-wrap:anywhere}
-.item .words span{color:var(--muted);font-size:12px}
-.item .ib{align-self:start;margin:1px}
-.eg{grid-column:1/-1;padding:2px 6px 8px 18px;font-size:12px}
-.eg p{margin:0 0 4px;color:var(--muted)}
-.eg dl{display:grid;gap:2px;margin:0}
-.eg dt{margin-top:4px;color:var(--muted)}
-.eg dd{margin:0;padding:3px 6px;border-radius:3px;background:var(--bg);overflow-wrap:anywhere}
-.eg dd code{font-size:12px;line-height:17px}
-.eg p code{margin-right:6px;color:var(--text);font-size:12px}
-.eg dl:empty{display:none}
+.oper{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;align-items:baseline;width:100%;min-height:26px;padding:4px 6px;border-radius:5px;text-align:left}
+.oper:is(:hover,[data-hover]),.oper.on{background:var(--active)}
+.oper:focus-visible{outline-offset:-2px}
+.oper code{color:var(--text);white-space:pre}.oper.wide{grid-template-columns:auto minmax(0,1fr)}
+.oper span{color:var(--muted);font-size:12px}
 .empty{padding:16px 6px;color:var(--muted);font-size:12px}
-@media(pointer:coarse){.find input{height:40px;font-size:16px}.jump button,.item>button:first-child{min-height:40px;align-content:center}}
+#usage{position:fixed;z-index:9;width:360px;max-width:calc(100vw - 16px);padding:10px 12px;border:1px solid var(--strong);border-radius:8px;background:var(--float);box-shadow:var(--shadow);font-size:12px}
+#usage .use{display:block;margin:0 0 8px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+#usage p{margin:0 0 8px;color:var(--muted)}
+#usage p code{color:var(--text)}
+#usage dl{display:grid;gap:2px;margin:0}
+#usage dt{margin-top:4px;color:var(--muted)}#usage dt:first-child{margin-top:0}
+#usage dd{margin:0;padding:3px 6px;border-radius:3px;background:var(--bg);overflow-wrap:anywhere}
+#usage dd code{font-size:12px;line-height:17px}
+#usage .tip{margin:8px 0 0;color:var(--faint)}
+#usage .btn{display:none;width:100%;margin-top:10px}
+@media(pointer:coarse){.find input{height:40px;font-size:16px}.jump button{min-height:36px}.oper{min-height:40px;align-content:center}#usage .btn{display:flex}#usage .tip{display:none}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 /* code */

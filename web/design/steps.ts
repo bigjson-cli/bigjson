@@ -163,6 +163,10 @@ class Demo {
     await this.click(`[data-tab=${tab}]`);
     await this.click(`#t-${view}`);
     await this.leave();
+    if (tab === 'syn') {
+      await this.page.hover('.oper:nth-of-type(8)');
+      await this.wait(400);
+    }
   }
 }
 

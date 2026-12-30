@@ -80,7 +80,7 @@
     "screens": [
       { "name": "FilterTree", "title": "Filter popup: the filter as a tree" },
       { "name": "FilterCode", "title": "Filter popup: the filter as code" },
-      { "name": "FilterHelp", "title": "Filter popup: help with groups, search and examples" }
+      { "name": "FilterHelp", "title": "Filter popup: help, with the usage of an operator" }
     ]
   },
   {

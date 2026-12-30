@@ -114,7 +114,7 @@ A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 10
 |---|---|---|---|
 | Suggested | All suggested filters in their groups with their share, as `More…` shows them today | Adds it with `and` | the same |
 | Recent | The filters used last, starred ones first, each with its star | Replaces the draft | Adds it with `and` |
-| Syntax | The help for the filter language, see below | Opens its example | the same |
+| Syntax | Every operator with a short explanation, see below | Adds its usage with `and` | the same |
 
 - Adding works on the draft, not on the applied filter. When the top level joins with `or`, or has a `not`, it becomes a level of its own first. An empty draft becomes the filter that was added.
 - While the draft has an error, nothing can be added from Suggested and Syntax. Recent works, and the help can be read.
@@ -123,20 +123,22 @@ A test such as `count(tags) >= 2`, `price * qty > 100` or `any(items, price > 10
 
 ### The help in Syntax
 
-It takes the place of today's cheat sheet. The owner asked for better groups, a search, a list that scrolls, and examples, and approved this on 2026-12-30.
+It takes the place of today's cheat sheet. The owner asked for better groups, a search and a list that scrolls, then for "the operator with short explain" and "when hover, I can see the usage".
 
 | Part | What it does |
 |---|---|
-| Search | Keeps the entries that have every typed word in the text, the meaning, the group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”.` |
-| Groups | `Compare`, `Dates`, `Text`, `Missing and types`, `Lists`, `Combine`, `Calculate`, `The record itself`. A button for each scrolls to it. The group at the top of the list is marked. A group without a result is off |
-| List | Scrolls by itself. The name of the group stays at its top |
-| Entry | The filter in colours, and its meaning. A click opens or closes its example, one at a time, and the entry stays where it is on the screen. The first entry is open at the start |
-| Example | A note where one is needed, other words that work the same way, then a record that matches and one that does not. `The record itself` has entries without records |
-| `+` | Adds the filter to the draft |
+| Search | Keeps the operators that have every typed word in their text, their explanation, their usage, their group, or a list of other words such as `regex` for `matches`. `×` or `Esc` clears it. Without a result: `Nothing found for “…”.` |
+| Groups | `Compare`, `Text`, `Dates`, `Missing and types`, `Lists`, `Combine`, `Calculate`, `The record`. A button for each scrolls to it. The group at the top of the list is marked. A group without a result is off |
+| List | One line for each operator, function and special name of the language, with a short explanation. It scrolls by itself, and the name of the group stays at its top |
+| Usage | A card beside the line, shown while the pointer is on the line or on the card, or the line has the focus: a filter that uses the operator, a note where one is needed, a record that matches and one that does not. `is` and `is not` list every type and format. `$line` and `$bytes` have no records |
+| Click, `Enter` | Adds the filter of the usage to the draft |
+| Tap | Shows the card, which then has the button `Add to the filter` |
 
-- `↓` in the search goes to the first entry, `↑` and `↓` go from entry to entry, and `↑` on the first one goes back to the search.
-- The number of entries that were found is announced.
-- The 37 entries with their words and records stand in the preview, in `SYNTAX`. Their words go into the catalogue of texts.
+- `↓` in the search goes to the first line, `↑` and `↓` go from line to line, and `↑` on the first one goes back to the search. `Esc` hides the card first.
+- The card stands left of the list. In a narrow window it stands at the right end of the line, and in a very narrow one below it. It never leaves the window.
+- The number of lines that were found is announced, and the card describes its line.
+- While the draft has an error, the card says so in place of `Click to add it to your filter`.
+- The 45 lines with their words and records stand in the preview, in `SYNTAX`. Their words go into the catalogue of texts.
 
 ## 7. Undo **[filled in]**
 
