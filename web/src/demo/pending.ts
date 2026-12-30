@@ -435,10 +435,9 @@ export class DemoPending {
   ): () => void {
     const changes = this.#mayStep(file);
     if (typeof step === 'object' && 'undo' in step) {
-      // Only the step that has made this change.
-      const [made, ...others] = changes.undo.at(-1)?.added ?? [];
-      const isIt = made?.entry.seq === step.undo && others.length === 0;
-      if (!isIt || changes.undo.at(-1)?.removed.length !== 0) throw refused(editing.noSuchChange);
+      // Only the step that has made this change. One that has reverted changes has made none.
+      const [made] = changes.undo.at(-1)?.added ?? [];
+      if (made?.entry.seq !== step.undo) throw refused(editing.noSuchChange);
       return this.step(file, 'undo');
     }
     if (step === 'undo') {

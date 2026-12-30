@@ -159,11 +159,11 @@ class Cut {
     const [first, ...rest] = this.#tokens.slice(from, to);
     if (!first || !['field', 'dot', 'meta'].includes(first.type)) return false;
     return rest.every(({ type, value }, i) => {
-      if (type === 'field' || type === 'dot' || type === 'string') return true;
+      // A number behind a path stands in brackets, or behind a sign that is refused here.
+      if (type === 'field' || type === 'dot' || type === 'string' || type === 'number') return true;
       if (type === 'punct') return value === '[' || value === ']' || value === '*';
-      // A sign or a number outside of brackets is a calculation.
+      // A sign outside of brackets is a calculation.
       const before = i === 0 ? first.value : rest[i - 1]?.value;
-      if (type === 'number') return before === '[' || before === '-';
       return type === 'op' && (value === '-' || value === '*') && before === '[';
     });
   }
