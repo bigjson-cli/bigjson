@@ -1707,6 +1707,62 @@ describe('a search', () => {
       expect(session.place?.filter).toMatchObject({ text: 'n > 9', search: 'blue' });
     });
 
+    /** The connection goes, and the next one stays on its way until the returned function is called. */
+    const loseForLong = (backend: TestBackend) => {
+      const connect = backend.connect.bind(backend);
+      const listeners: ((state: 'closed') => void)[] = [];
+      const transport = { state: 'connecting' as 'connecting' | 'closed', send: () => {}, close: () => {} };
+      backend.connect = () =>
+        Object.assign(transport, {
+          onMessage: () => () => {},
+          onState: (listener: (state: 'closed') => void) => {
+            listeners.push(listener);
+            return () => {};
+          },
+        });
+      backend.lose();
+      return () => {
+        backend.connect = connect;
+        transport.state = 'closed';
+        for (const listener of listeners) listener('closed');
+      };
+    };
+
+    it('a connection that is not back when the pause ends', async () => {
+      const shown = await open();
+      const { session, client, backend } = shown;
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const filter = session.setFilter('n > 9');
+      const search = session.setSearch('red');
+      const connectAgain = loseForLong(backend);
+      expect(await Promise.all([filter, search])).toEqual([false, false]);
+      expect(session.place).toMatchObject({ search: 'red', opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
+    });
+
+    it('a connection that goes while show in context looks for the line', async () => {
+      const shown = await open();
+      const { session, client, backend, line } = shown;
+      await session.setSearch('green', { isNow });
+      await drawn(shown);
+      backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+      const context = session.showInContext(line(4));
+      await until(() => backend.requests('view.open').at(-1)?.spec === null, 'the new view');
+      await settle();
+      const connectAgain = loseForLong(backend);
+      await context;
+      expect(session.place).toMatchObject({ search: 'green', opening: null });
+      expect(await session.setSearch('red')).toBe(false);
+      expect(session.place).toMatchObject({ opening: null, pause: null });
+      backend.reply = () => undefined;
+      connectAgain();
+      await until(() => client.state === 'open', 'the connection');
+      await until(() => session.place?.filter?.search === 'red', 'the search');
+    });
+
     it('a reload of the file', async () => {
       const shown = await open();
       const { session, file } = shown;

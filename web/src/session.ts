@@ -1324,8 +1324,11 @@ export class Session {
    */
   #open(place: TabPlace, wanted = place.wanted, to: To = {}): Promise<boolean> {
     const { limits } = this.client.hello ?? {};
-    // Done when the connection is back.
-    if (this.client.state !== 'open' || !limits) return Promise.resolve(false);
+    if (this.client.state !== 'open' || !limits) {
+      // Done when the connection is back. Nothing is on its way until then.
+      place.opening = null;
+      return Promise.resolve(false);
+    }
     // It has the search of now, or ends it: nothing is left to wait for.
     const { pause } = place;
     clearTimeout(pause?.timer);
@@ -1402,6 +1405,8 @@ export class Session {
     const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
     if (!isWanted() || client.state !== 'open') {
       windows.close();
+      // Without a connection nobody else ends it.
+      if (isWanted()) place.opening = null;
       return isOpenLater();
     }
     const isFirst = place.windows === null;
@@ -1703,9 +1708,12 @@ export class Session {
     if (isNow) this.#search(place);
     else if (isKey) this.#pause(place);
     if (isKey) this.emit('filter');
+    let awaited: Promise<boolean> | null = null;
     while (place.search === text) {
       const isOpen = place.pause?.isOpen ?? place.opening?.isOpen;
-      if (!isOpen) return isSearchApplied(place);
+      // The same one again has ended already: to wait for it once more would never end.
+      if (!isOpen || isOpen === awaited) return isSearchApplied(place);
+      awaited = isOpen;
       await isOpen;
     }
     return false;
@@ -1737,6 +1745,7 @@ export class Session {
       const isOpen = this.#open(place, wanted, before ?? {});
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
+      if (place === this.#place) this.emit('filter');
     } else if (before) {
       place.opening = null;
       if (place === this.#place) this.emit('filter');
