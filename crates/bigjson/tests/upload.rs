@@ -165,7 +165,7 @@ fn a_name_that_cannot_be_decoded_is_refused() {
             .browser
             .begin_upload(header)
             .expect_err("this is no name");
-        assert_eq!(failure.code, ErrorCode::Upload);
+        assert_eq!(failure.code(), ErrorCode::Upload);
     }
     assert!(!place.folders.copies.exists());
 }
@@ -179,7 +179,7 @@ fn a_copy_that_cannot_be_created_is_reported() {
         .browser
         .begin_upload("a.json")
         .expect_err("no copy can be written");
-    assert_eq!(failure.code, ErrorCode::Upload);
+    assert_eq!(failure.code(), ErrorCode::Upload);
 }
 
 #[cfg(unix)]
@@ -223,14 +223,18 @@ fn nothing_is_copied_behind_a_link() {
         let access = Access::new(folders);
         let browser = Browser::new(folders.clone(), access);
         let failure = browser.begin_upload("a.json").expect_err("it is refused");
-        assert_eq!(failure.code, ErrorCode::Upload);
+        assert_eq!(failure.code(), ErrorCode::Upload);
         // What the system says follows.
         assert!(
             failure
-                .message
+                .message()
                 .starts_with(copies::copy_failed("").as_str())
         );
-        assert!(!failure.message.contains("theirs"), "{}", failure.message);
+        assert!(
+            !failure.message().contains("theirs"),
+            "{}",
+            failure.message()
+        );
         assert_eq!(fs::read_dir(&theirs).expect("the folder").count(), 0);
         let mode = fs::metadata(&theirs).expect("it is there").permissions();
         assert_eq!(mode.mode() & 0o777, 0o755);

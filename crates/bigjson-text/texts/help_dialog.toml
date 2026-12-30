@@ -171,11 +171,6 @@ text = "Indexes of the list on screen"
 kind = "help"
 text = "This list"
 
-[add_condition_with_and]
-kind = "help"
-where = "Shift click on a filter in a list"
-text = 'Add a filter with "and"'
-
 [close_menu]
 kind = "help"
 text = "Close a menu, dialog or card"

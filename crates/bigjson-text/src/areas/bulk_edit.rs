@@ -23,9 +23,6 @@ pub fn affected_so_far(count: u64) -> Text { let count = format::counted(count, 
 /// status: {count:number} broken record stays as it is | {count:number} broken records stay as they are
 pub fn broken_stay(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} broken record stays as it is")) } else { Text::made(format!("{count} broken records stay as they are")) } }
 
-/// action: Bulk edit
-pub static BULK_EDIT: Text = Text::fixed("Bulk edit");
-
 /// error: The count was stopped. Apply the filter again.
 pub static COUNT_STOPPED: Text = Text::fixed("The count was stopped. Apply the filter again.");
 
@@ -47,9 +44,6 @@ pub static MISSING: Text = Text::fixed("(missing)");
 /// label: New name
 pub static NEW_NAME: Text = Text::fixed("New name");
 
-/// error: The value must be JSON: text needs double quotes
-pub static NOT_JSON_VALUE: Text = Text::fixed("The value must be JSON: text needs double quotes");
-
 /// title: The record
 pub static ONE_SAMPLE: Text = Text::fixed("The record");
 
@@ -70,12 +64,6 @@ pub static RENAME_TITLE: Text = Text::fixed("Rename a field");
 
 /// status: Where a record has both fields, the one that had the new name before is removed
 pub static SAME_NAME_GOES: Text = Text::fixed("Where a record has both fields, the one that had the new name before is removed");
-
-/// label: New record
-pub static SAMPLE_NEW: Text = Text::fixed("New record");
-
-/// label: Record {number:number}
-pub fn sample_number(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record {number}")) }
 
 /// action: Set a field…
 pub static SET_FIELD: Text = Text::fixed("Set a field…");

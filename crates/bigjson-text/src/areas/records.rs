@@ -56,9 +56,6 @@ pub fn more_bytes(size: u64) -> Text { let size = format::bytes(size); Text::mad
 /// error: No file is open
 pub static NO_FILE_OPEN: Text = Text::fixed("No file is open");
 
-/// empty: No record matches the filter
-pub static NO_MATCH: Text = Text::fixed("No record matches the filter");
-
 /// error: These records are not open
 pub static NOT_OPEN: Text = Text::fixed("These records are not open");
 
@@ -85,9 +82,6 @@ pub static READING_FILE: Text = Text::fixed("Reading the file…");
 
 /// hint: Record {number} · {share}
 pub fn scroll_tip(number: impl Display, share: impl Display) -> Text { Text::made(format!("Record {number} · {share}")) }
-
-/// action: Continue
-pub static SEARCH_ON: Text = Text::fixed("Continue");
 
 /// status: Search stopped
 pub static SEARCH_STOPPED: Text = Text::fixed("Search stopped");

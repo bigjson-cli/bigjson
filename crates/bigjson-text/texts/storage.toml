@@ -48,10 +48,6 @@ text = "Clearing…"
 kind = "action"
 text = "Delete…"
 
-[open_session]
-kind = "action"
-text = "Open"
-
 [row_indexes]
 kind = "label"
 text = "Indexes {size}"

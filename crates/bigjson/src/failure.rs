@@ -11,35 +11,68 @@ use bigjson_text::{Text, exporting, terminal};
 use crate::browse::shown_path;
 use crate::protocol::{self, TextRange};
 
-/// Why something did not work, ready to be sent as the event `error`.
+/// Why something did not work, ready to be sent as the event `error`. Only [`Failure::said`]
+/// makes one, out of a text of the catalogue.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{message}")]
+#[error("{text}")]
 pub struct Failure {
-    pub code: protocol::ErrorCode,
-    /// A full sentence for the user (spec, section 17).
-    pub message: String,
-    /// What to underline in the text of a filter or a query. Only with the codes
-    /// `filter`, `regex` and `query`.
-    pub span: Option<TextRange>,
-    /// The place in the chain of stages of the filter that is wrong, from 0. `span` counts
-    /// in its text then.
-    pub link: Option<u64>,
+    code: protocol::ErrorCode,
+    text: Text,
+    span: Option<TextRange>,
+    link: Option<u64>,
 }
 
 impl Failure {
-    pub fn new(code: protocol::ErrorCode, message: impl Into<String>) -> Self {
+    /// `text` is a full sentence for the user (spec, section 17).
+    #[must_use]
+    pub const fn said(code: protocol::ErrorCode, text: Text) -> Self {
         Self {
             code,
-            message: message.into(),
+            text,
             span: None,
             link: None,
         }
     }
 
-    /// The door for a text of the catalogue. [`Self::new`] takes any words: it is the old
-    /// door, and goes when nobody uses it any more.
-    pub fn said(code: protocol::ErrorCode, text: Text) -> Self {
-        Self::new(code, text)
+    /// With what to underline in the text of a filter or a query. Only with the codes
+    /// `filter`, `regex` and `query`.
+    #[must_use]
+    pub fn with_span(self, span: Option<TextRange>) -> Self {
+        Self { span, ..self }
+    }
+
+    /// With the place in the chain of stages of the filter that is wrong, from 0. The span
+    /// counts in its text then.
+    #[must_use]
+    pub fn with_link(self, link: Option<u64>) -> Self {
+        Self { link, ..self }
+    }
+
+    #[must_use]
+    pub const fn code(&self) -> protocol::ErrorCode {
+        self.code
+    }
+
+    /// The sentence, for another door.
+    #[must_use]
+    pub const fn text(&self) -> &Text {
+        &self.text
+    }
+
+    /// The words of the sentence, for a message of the protocol.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        self.text.as_str()
+    }
+
+    #[must_use]
+    pub const fn span(&self) -> Option<TextRange> {
+        self.span
+    }
+
+    #[must_use]
+    pub const fn link(&self) -> Option<u64> {
+        self.link
     }
 
     /// For what comes in a later phase.
@@ -96,13 +129,10 @@ impl From<ConditionError> for Failure {
         let span = error.span();
         let (ConditionError::Syntax { message, .. } | ConditionError::Pattern { message, .. }) =
             &error;
-        Self {
-            span: Some(TextRange {
-                start: span.start as u64,
-                end: span.end as u64,
-            }),
-            ..Self::said(from_core(error.code()), message.clone())
-        }
+        Self::said(from_core(error.code()), message.clone()).with_span(Some(TextRange {
+            start: span.start as u64,
+            end: span.end as u64,
+        }))
     }
 }
 
@@ -113,10 +143,7 @@ impl From<QueryError> for Failure {
             start: span.start as u64,
             end: span.end as u64,
         });
-        Self {
-            span,
-            ..Self::said(from_core(error.code()), error.message)
-        }
+        Self::said(from_core(error.code()), error.message).with_span(span)
     }
 }
 
@@ -166,10 +193,10 @@ mod tests {
         let failure = Failure::from(Error::NotFound {
             path: "a.jsonl".into(),
         });
-        assert_eq!(failure.code, protocol::ErrorCode::NotFound);
-        assert_eq!(failure.message, files::not_found("a.jsonl").as_str());
-        assert_eq!(failure.to_string(), failure.message);
-        assert_eq!(failure.span, None);
+        assert_eq!(failure.code(), protocol::ErrorCode::NotFound);
+        assert_eq!(failure.message(), files::not_found("a.jsonl").as_str());
+        assert_eq!(failure.to_string(), failure.message());
+        assert_eq!(failure.span(), None);
     }
 
     #[test]
@@ -183,14 +210,14 @@ mod tests {
             path: path.into(),
             reason: std::io::Error::other("the disk is gone"),
         });
-        assert_eq!(failure.code, protocol::ErrorCode::WriteFailed);
+        assert_eq!(failure.code(), protocol::ErrorCode::WriteFailed);
         assert_eq!(
-            failure.message,
+            failure.message(),
             files::cannot_be_written(shown, "the disk is gone").as_str()
         );
         let failure = Failure::from(Error::NoSpace { path: path.into() });
-        assert_eq!(failure.code, protocol::ErrorCode::NoSpace);
-        assert_eq!(failure.message, files::no_space(shown).as_str());
+        assert_eq!(failure.code(), protocol::ErrorCode::NoSpace);
+        assert_eq!(failure.message(), files::no_space(shown).as_str());
     }
 
     #[test]
@@ -222,7 +249,7 @@ mod tests {
             ),
         ] {
             let failure = Failure::of_download(error);
-            assert_eq!(failure, Failure::new(code, message));
+            assert_eq!(failure, Failure::said(code, message));
         }
     }
 
@@ -240,9 +267,9 @@ mod tests {
                 message: Text::data(&message),
                 span,
             });
-            assert_eq!(failure.code, protocol::ErrorCode::Query);
-            assert_eq!(failure.message, message);
-            assert_eq!(failure.span, range);
+            assert_eq!(failure.code(), protocol::ErrorCode::Query);
+            assert_eq!(failure.message(), message);
+            assert_eq!(failure.span(), range);
         }
     }
 
@@ -255,9 +282,9 @@ mod tests {
             let error = compile(text).err().expect("an error");
             let message = error.to_string();
             let failure = Failure::from(error);
-            assert_eq!(failure.code, code, "{text}");
-            assert_eq!(failure.message, message);
-            assert_eq!(failure.span, Some(TextRange { start, end }), "{text}");
+            assert_eq!(failure.code(), code, "{text}");
+            assert_eq!(failure.message(), message);
+            assert_eq!(failure.span(), Some(TextRange { start, end }), "{text}");
         }
     }
 }

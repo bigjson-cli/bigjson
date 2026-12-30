@@ -471,14 +471,17 @@ const STEPS: Record<string, Steps> = {
     '',
     async (demo) => {
       await demo.page.evaluate(async () => {
-        const [{ h }, { data }, { START_COMMAND }, banners] = await Promise.all(
-          ['dom.ts', 'text.ts', 'banner.ts', 'texts/banners.ts'].map(
+        const [{ h }, { data }, { START_COMMAND }, banners, terminal] = await Promise.all(
+          ['dom.ts', 'text.ts', 'banner.ts', 'texts/banners.ts', 'texts/terminal.ts'].map(
             (file) => import(/* @vite-ignore */ `/src/${file}`),
           ),
         );
         const banner = document.querySelector('.banner.connection') as HTMLElement;
         const command = h('code', {}, data(`${START_COMMAND} events-2026-12.jsonl`));
-        banner.replaceChildren(h('strong', {}, banners.stopped), h('span', {}, banners.startAgain, command));
+        banner.replaceChildren(
+          h('strong', {}, terminal.serverStopped),
+          h('span', {}, banners.startAgain, command),
+        );
         banner.hidden = false;
       });
       await demo.wait(300);

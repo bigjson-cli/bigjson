@@ -1,6 +1,5 @@
 // The one drawer at the right, for several panels: one of them has it at a time.
-import { $ } from './dom.ts';
-import { sayAs } from './doors.ts';
+import { $, sayAs } from './dom.ts';
 import type { Text } from './text.ts';
 
 /** A panel that shows itself in the drawer. */

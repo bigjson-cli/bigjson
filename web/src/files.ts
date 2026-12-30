@@ -20,6 +20,7 @@ import type {
   ViewCount,
 } from './protocol/index.ts';
 import { InScope, Scope } from './scope.ts';
+import type { Text } from './text.ts';
 import * as records from './texts/records.ts';
 import { NOTHING, type Wanted } from './wanted.ts';
 import type { Windows } from './windows.ts';
@@ -315,7 +316,7 @@ export class TabPlace extends InScope implements Place {
   /** The session has named a stage here: the place is named to it, or it keeps that one. */
   hadStage = false;
   /** What became of its stages, until somebody looks at the place. */
-  untold: string | null = null;
+  untold: Text | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
   waiting: Asked | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */

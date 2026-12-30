@@ -12,9 +12,6 @@ use crate::{Text, format};
 pub static ACCEPT_COMPLETION: Text = Text::fixed("Accept a completion");
 
 /// help: Add a filter with "and"
-pub static ADD_CONDITION_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
-
-/// help: Add a filter with "and"
 pub static ADD_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
 
 /// help: All sessions

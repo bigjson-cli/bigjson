@@ -5,8 +5,8 @@
 // the server, and leave the page when they are scrolled away; an element that is taken out of the
 // page loses the focus, and a word that is being typed. So the field stands over the row, and
 // follows it with each frame.
-import { $ } from './dom.ts';
-import { h, say } from './doors.ts';
+import { messageOf } from './client.ts';
+import { $, h, say } from './dom.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { bytesApart } from './format.ts';
@@ -16,7 +16,7 @@ import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import type { RecordEditor } from './recordeditor.ts';
 import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
-import { type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as files from './texts/files.ts';
 import type { Windows } from './windows.ts';
@@ -227,7 +227,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (isMade) close(own);
       else if (field === own) {
         // It was told just now, and stays here for as long as the text does.
-        tellNote(own, told(session.notice ?? ''));
+        tellNote(own, session.notice ?? data('')); // not a text: nothing
         if (own.isAway) session.view.showLine?.(own.line);
       }
       return isMade;
@@ -415,7 +415,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (answer.bytes > limit()) session.tell(files.tooLarge(...bytesApart(answer.bytes, limit())));
       else if ('text' in answer && !answer.cut) return answer.text.trim();
     } catch (error) {
-      session.tell((error as Error).message);
+      session.tell(messageOf(error));
     }
     return null;
   }

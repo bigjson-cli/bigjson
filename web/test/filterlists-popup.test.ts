@@ -5,6 +5,7 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { $, h } from '../src/dom.ts';
 import type { TabPlace } from '../src/files.ts';
 import { mountFilterPopup } from '../src/filterpopup.ts';
+import { data } from '../src/text.ts';
 import * as popupTexts from '../src/texts/filter_popup.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -26,7 +27,7 @@ const few = (): SampleFile => ({
 
 async function popup(applied: string[] = []) {
   const { backend, session } = await openPage({ samples: [few()] });
-  $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, 'Filter'));
+  $('content').prepend(h('button', { type: 'button', id: 'filter-button' }, data('Filter')));
   for (const text of applied) await session.setFilter(text);
   // A change that waits for a save: an undo that leaves the popup would take it back.
   const { view } = await session.client.request('view.open', { file: 1, container: [], spec: null });

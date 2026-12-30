@@ -1,7 +1,7 @@
 // The scrollbar. It speaks in fractions of the container (0 to 1) and knows
 // nothing about records; the data view decides what a fraction means. Behind the
 // thumb it marks the parts in which the filter has found something.
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { Text } from './text.ts';
 
 const MIN_THUMB = 28; // pixels

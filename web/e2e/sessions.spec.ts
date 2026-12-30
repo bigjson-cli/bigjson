@@ -4,6 +4,7 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sessionTexts from '../src/texts/sessions.ts';
@@ -309,7 +310,7 @@ test('the files of a stranger come into view as they were', async ({ page, conte
   await page.goto((await run({ args: IN_SESSION, data: again })).url);
   const open = async (name: string) => {
     await missing(page).filter({ hasText: name }).locator('.missing-open').click();
-    await page.getByRole('menuitem', { name: sidebar.openMissing }).click();
+    await page.getByRole('menuitem', { name: common.open }).click();
     await expect(file(page, name)).toBeVisible();
   };
   await open('a.jsonl');

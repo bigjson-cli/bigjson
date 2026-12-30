@@ -176,7 +176,7 @@ impl Reader {
                 Ok(Err(failure)) => failure,
                 Err(_) => internal(),
             };
-            tracing::debug!("{op}: {:?}", failure.code);
+            tracing::debug!("{op}: {:?}", failure.code());
             context.tab.fail(&context.call, &failure);
         });
     }
@@ -532,7 +532,7 @@ impl Context {
     /// Looks at the disk when reading has shown that the file is another one.
     pub fn note_change<T>(&self, file: &Arc<File>, result: &Result<T, Failure>) {
         if let Err(failure) = result
-            && failure.code == ErrorCode::Changed
+            && failure.code() == ErrorCode::Changed
         {
             self.app.files.check(file);
         }

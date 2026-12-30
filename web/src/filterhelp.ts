@@ -1,8 +1,7 @@
 // The help of the filter popup, under `Syntax`: every operator with a usage, a record that
 // matches it and one that does not.
 import { cut } from './completion.ts';
-import { icon } from './dom.ts';
-import { h, say } from './doors.ts';
+import { h, icon, say } from './dom.ts';
 import type { TabPlace } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
 import type { Session } from './session.ts';

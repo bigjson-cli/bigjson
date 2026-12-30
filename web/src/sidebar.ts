@@ -2,16 +2,15 @@
 // card with the details of a field.
 import { isHeld, mendOnce } from './banner.ts';
 import { listChanged } from './chosen.ts';
-import { RequestError } from './client.ts';
+import { messageOf, RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $ } from './dom.ts';
-import { type Dialog, h, openDialog, type StrictItem, say } from './doors.ts';
+import { $, h, say } from './dom.ts';
 import { type ListedFile, mountFileList } from './filelist.ts';
 import type { FileTab, Place } from './files.ts';
 import { shareWriter, totalOf } from './filterlists.ts';
 import { formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingOf, indexEntry } from './indexpanel.ts';
-import { arrowKeys } from './layers.ts';
+import { arrowKeys, type Dialog, type MenuItem, openDialog } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type { Field, FileId, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
@@ -195,7 +194,7 @@ function reasonOf({ why, message }: MissingFile): Text {
 function mountFiles(session: Session, to: SidebarActions): void {
   const tabOf = (id: FileId) => session.files.find(({ info }) => info.id === id) as FileTab;
   const tryMend = (path: string, how: MendHow) => {
-    mendOnce(session, [path], how).catch((error: Error) => session.tell(error.message));
+    mendOnce(session, [path], how).catch((error) => session.tell(messageOf(error)));
   };
 
   /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
@@ -204,11 +203,11 @@ function mountFiles(session: Session, to: SidebarActions): void {
     throw new RequestError('busy', texts.stillOpening);
   }
 
-  function menuOfMissing(path: string): (StrictItem | '-')[] {
+  function menuOfMissing(path: string): (MenuItem | '-')[] {
     const missing = session.saved?.missing.find((file) => file.path === path);
     return [
       {
-        label: missing && isHeld(missing) ? texts.openMissing : common.tryAgain,
+        label: missing && isHeld(missing) ? common.open : common.tryAgain,
         run: () => tryMend(path, 'open'),
       },
       { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
@@ -217,7 +216,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     ];
   }
 
-  function menuOf(id: FileId, button: HTMLElement): (StrictItem | '-')[] {
+  function menuOf(id: FileId, button: HTMLElement): (MenuItem | '-')[] {
     const file = tabOf(id);
     const isLines = file.info.kind === 'jsonl';
     const others = session.files.filter((other) => other !== file);

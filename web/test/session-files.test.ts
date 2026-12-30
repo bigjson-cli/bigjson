@@ -143,8 +143,8 @@ describe.each([
     expect(labels()).toEqual([common.tryAgain, texts.findIt, texts.takeOutOfSession]);
     press('Escape');
     moreOf('users.jsonl').click();
-    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
-    item(texts.openMissing).click();
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
+    item(common.open).click();
     expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
     await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
     // Find it: the Open dialog picks one file.
@@ -217,7 +217,7 @@ describe.each([
     const { backend } = await open({ sessions: [{ name: 'theirs', files: held, held, state: 'open' }] });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('events-2026-12.jsonl').click();
-    item(texts.openMissing).click();
+    item(common.open).click();
     const all = button('Open them all', banner('held') as HTMLElement);
     all.click();
     // As a press that came before the button was disabled.
@@ -463,7 +463,7 @@ describe.each([
     expect(said()).toBe('This session was made by somebody else. 2 files were not opened.');
     // The menu and the buttons are those of a held file.
     moreOf(events.name).click();
-    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
     button('Show them', banner('held') as HTMLElement).click();
     expect([...(dialog()?.querySelectorAll('.paths li') ?? [])].map((li) => li.textContent)).toEqual(links);
     button('Close', dialog() as HTMLElement).click();

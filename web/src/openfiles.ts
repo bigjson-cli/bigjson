@@ -1,10 +1,9 @@
 // The Open dialog: a file browser served by bigjson.
 
 import { RequestError } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, say } from './doors.ts';
+import { $, h, icon, say } from './dom.ts';
 import { formatBytes } from './format.ts';
-import { arrowKeys } from './layers.ts';
+import { arrowKeys, openDialog } from './layers.ts';
 import type { FsEntry, RecentFile } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';

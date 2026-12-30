@@ -2,13 +2,13 @@
 // What stands in the views and in the lists beside them is made by parts of their own.
 import { codeField } from './codefield.ts';
 import { cut } from './completion.ts';
-import { icon, keyLabel } from './dom.ts';
-import { h, openPopover, type Popover, say, toast } from './doors.ts';
+import { h, icon, keyLabel, say } from './dom.ts';
 import type { TabPlace } from './files.ts';
 import type { DraftState, FilterDraft } from './filterdraft.ts';
 import { filterLists } from './filterlists.ts';
 import { wordsOf } from './filtertext.ts';
 import { filterTree } from './filtertree.ts';
+import { openPopover, type Popover, toast } from './layers.ts';
 import type { ContainerPath } from './protocol/index.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
@@ -141,7 +141,7 @@ function openFrame(
   /** How many filters wait for their view. */
   let sending = 0;
   /** What was told meanwhile, in its order: nobody else shows it. */
-  let kept: string[] = [];
+  let kept: Text[] = [];
   let isClosed = false;
   /** The words of the applied filter, when the session does not know them. */
   let asked: { filter: string; words: string } | null = null;
@@ -451,7 +451,7 @@ function openFrame(
     // Why this filter was not applied was told last, and stands in the foot. The rest is told as always.
     const isOwn = !isDone && isWanted() && !place.refused;
     const notice = (isOwn && notices.pop()) || null;
-    for (const one of notices) toast(told(one));
+    for (const one of notices) toast(one);
     if (!isWanted()) return;
     if (isDone) {
       popover.close(false);

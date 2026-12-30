@@ -88,8 +88,9 @@ pub fn free_lines(code: &str) -> Vec<bool> {
     free
 }
 
-/// Where each value of a call begins. `at` is behind its opening bracket.
-pub fn values(code: &str, at: usize, is_rust: bool) -> Vec<usize> {
+/// Reads a call. `at` is behind its opening bracket. Gives where each string stands that is a
+/// value itself, or one side of `?` and `:`, and none inside of another call; and the end.
+pub fn strings_of_call(code: &str, at: usize, is_rust: bool) -> (Vec<usize>, usize) {
     let mut reader = Reader {
         code,
         at,
@@ -99,36 +100,65 @@ pub fn values(code: &str, at: usize, is_rust: bool) -> Vec<usize> {
         before: '(',
     };
     let mut starts = Vec::new();
-    let mut is_next = true;
     let mut depth = 0_usize;
     while let Some(sign) = reader.rest().chars().next() {
         if reader.comment() {
             continue;
         }
-        if sign.is_whitespace() {
-            reader.at += sign.len_utf8();
-            continue;
-        }
         if depth == 0 && matches!(sign, ')' | ']' | '}') {
             break;
         }
-        if std::mem::take(&mut is_next) {
-            starts.push(reader.at);
-        }
+        let start = reader.at;
         if reader.string(sign, true) {
             reader.before = '"';
+            // Not a pattern, a character or a lifetime.
+            let is_string = matches!(sign, '"' | '`' | 'r') || (sign == '\'' && !is_rust);
+            if depth == 0 && is_string {
+                starts.push(start);
+            }
             continue;
         }
         reader.at += sign.len_utf8();
-        reader.before = sign;
+        if !sign.is_whitespace() {
+            reader.before = sign;
+        }
         match sign {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => is_next = true,
             _ => {}
         }
     }
-    starts
+    (starts, reader.at)
+}
+
+/// The code with a blank in the place of each comment.
+pub fn without_comments(code: &str, is_rust: bool) -> String {
+    let mut reader = Reader {
+        code,
+        at: 0,
+        is_rust,
+        skipped: &[],
+        found: Vec::new(),
+        before: ' ',
+    };
+    let mut out = String::new();
+    while let Some(sign) = reader.rest().chars().next() {
+        let start = reader.at;
+        if reader.comment() {
+            out.push(' ');
+            continue;
+        }
+        if reader.string(sign, true) {
+            reader.before = '"';
+        } else {
+            reader.at += sign.len_utf8();
+            if !sign.is_whitespace() {
+                reader.before = sign;
+            }
+        }
+        out.push_str(&code[start..reader.at]);
+    }
+    out
 }
 
 fn pattern(text: &str) -> Regex {

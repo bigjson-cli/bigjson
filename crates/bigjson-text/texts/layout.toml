@@ -24,11 +24,6 @@ kind = "reader"
 where = "name of the sidebar"
 text = "Files and fields"
 
-[files]
-kind = "title"
-where = "heading in the sidebar"
-text = "Files"
-
 [open_files]
 kind = "reader"
 where = "name and tooltip of the button beside the heading `Files`"

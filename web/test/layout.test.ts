@@ -25,6 +25,7 @@ import { mountSidebar } from '../src/sidebar.ts';
 import { mountStatusBar } from '../src/statusbar.ts';
 import { mountStorage } from '../src/storagepanel.ts';
 import { data } from '../src/text.ts';
+import * as common from '../src/texts/common.ts';
 import * as pending from '../src/texts/pending.ts';
 import { mountTopbar } from '../src/topbar.ts';
 import { mountViewMenu } from '../src/viewmenu.ts';
@@ -168,8 +169,8 @@ describe('the layout', () => {
       ['pending-undo', pending.undo, false],
       ['pending-redo', pending.redo, false],
       ['pending-discard', pending.discardAll, false],
-      ['pending-stop', pending.stopSaving, true],
-      ['pending-save', pending.save, false],
+      ['pending-stop', common.stop, true],
+      ['pending-save', common.save, false],
     ]);
     // The key is that of the system: package i writes it.
     expect(at('pending-save').querySelector('kbd')?.textContent).toBe('');
@@ -258,8 +259,8 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
   const text = '<img src=x onerror=alert(1)>';
   const button = h(
     'button.btn.primary',
-    { onclick, disabled: false, 'aria-label': text, title: null },
-    text,
+    { onclick, disabled: false, 'aria-label': data(text), title: null },
+    data(text),
     null,
   );
   button.click();

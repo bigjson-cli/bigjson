@@ -122,7 +122,7 @@ async fn is_there(
     let track = work.run(&work.records, move || of.track(&path, &cancel).map(drop));
     let track = track.await?;
     if let Err(failure) = &track
-        && failure.code == ErrorCode::Changed
+        && failure.code() == ErrorCode::Changed
     {
         files.check(file);
     }
@@ -244,7 +244,7 @@ async fn look_for_lists(
         let lists = lists.into_iter().filter_map(|list| {
             let is_there = match of.track(&list, &cancel) {
                 Ok(_) => true,
-                Err(failure) if failure.code == ErrorCode::ContainerGone => false,
+                Err(failure) if failure.code() == ErrorCode::ContainerGone => false,
                 // It cannot be read now.
                 Err(_) => return None,
             };
@@ -347,10 +347,8 @@ fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
         is_search: false,
     });
     let links: Vec<_> = links.collect();
-    let text = joined_text(&links).map_err(|ChainError { link, error }| Failure {
-        link: Some(link as u64),
-        ..error.into()
-    })?;
+    let text = joined_text(&links)
+        .map_err(|ChainError { link, error }| Failure::from(error).with_link(Some(link as u64)))?;
     if !is_one_filter(&text, |text| cond::compile(text).is_ok()) {
         let message = stages::TOO_LONG_FOR_ONE_FILTER.clone();
         return Err(Failure::said(ErrorCode::Filter, message));
@@ -587,7 +585,7 @@ mod tests {
             timeout(PATIENCE, change).await.expect("not in time")
         });
         let failure = result.expect_err("the file is closed");
-        assert_eq!(failure.code, ErrorCode::NotOpen);
+        assert_eq!(failure.code(), ErrorCode::NotOpen);
         assert_eq!(files.hub().trees.get(file.id(), &itself()), None);
         // Neither an answer nor an event.
         for tab in [&tab, &other] {
@@ -596,7 +594,7 @@ mod tests {
         // One that is closed before is not compiled at all.
         let wrong = change_tree(files, work, &tab, &call, ask("a =="));
         let failure = place.runtime.block_on(wrong).expect_err("it is closed");
-        assert_eq!(failure.code, ErrorCode::NotOpen);
+        assert_eq!(failure.code(), ErrorCode::NotOpen);
     }
 
     /// The state of a session can be large, so it is asked once for each list at most.
@@ -745,7 +743,7 @@ mod tests {
                 .expect("it is open");
             drop(turn);
             let failure = asked.join().expect("no panic").expect_err("it is closed");
-            assert_eq!(failure.code, ErrorCode::NotOpen);
+            assert_eq!(failure.code(), ErrorCode::NotOpen);
         });
         assert_eq!(place.files.hub().trees.get(file.id(), &itself()), None);
         assert_eq!(tab.load().unsent_bytes, 0);
@@ -911,10 +909,10 @@ mod tests {
             files.reload(file.id(), None).expect("it is read again");
         }
         let done = change_in(files, &tab, &call, &file, &asked);
-        assert_eq!(done.map_err(|failure| failure.code), Ok(false));
+        assert_eq!(done.map_err(|failure| failure.code()), Ok(false));
         let changed = change_tree(files, work, &tab, &call, asked);
         let failure = place.runtime.block_on(changed).expect_err("it has moved");
-        assert_eq!(failure.code, ErrorCode::ContainerGone);
+        assert_eq!(failure.code(), ErrorCode::ContainerGone);
         assert_eq!(files.hub().trees.lists_of(file.id()), 0);
         // As for a view: the document has to be read so far.
         let now = files.get(file.id()).expect("it is open");

@@ -24,6 +24,7 @@ import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
@@ -99,7 +100,7 @@ const pathField = (page: Page) => saveAsDialog(page).getByRole('textbox', { name
 /** Types a path into the dialog that is open. */
 async function writeAs(page: Page, path: string): Promise<void> {
   await pathField(page).fill(path);
-  await saveAsDialog(page).getByRole('button', { name: pending.save, exact: true }).click();
+  await saveAsDialog(page).getByRole('button', { name: common.save, exact: true }).click();
 }
 
 /** What bigjson leaves beside a file while it writes, and after a crash. */
@@ -578,7 +579,7 @@ test('a save can be stopped', async ({ page, run }, testInfo) => {
   const held = await hold(path);
   await save(page);
   await isWriting(page);
-  await bar(page).getByRole('button', { name: pending.stopSaving }).click();
+  await bar(page).getByRole('button', { name: common.stop }).click();
   await held.release();
   await isPending(page, 1);
   expect(readFileSync(path, 'utf8')).toBe(THREE);
@@ -624,7 +625,7 @@ const exportDialog = (page: Page) =>
 const exportPreview = (page: Page) => exportDialog(page).getByRole('region', { name: exportTexts.preview });
 /** The word at the end of an export. */
 const exported = (page: Page, count: number) =>
-  expect(page.locator('.toast').filter({ hasText: exportTexts.exported(count) }));
+  expect(page.locator('.toast').filter({ hasText: exporting.wrote(count) }));
 
 async function openExport(page: Page): Promise<void> {
   await pressExport(page);
@@ -788,7 +789,7 @@ test('what ends an export is said', async ({ page, context, run }, testInfo) => 
   await saved(page);
   await expect(exportDialog(exporter)).toContainText(exportTexts.exporting);
   await expect(exportDialog(exporter)).toHaveCount(0, { timeout: 200_000 });
-  await expect(toast(exporter, exportTexts.exported(200_000))).toBeVisible();
+  await expect(toast(exporter, exporting.wrote(200_000))).toBeVisible();
   expect(python('import sys\nprint(sum(1 for _ in open(sys.argv[1])))', out)).toBe('200000\n');
   rmSync(out);
 

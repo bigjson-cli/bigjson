@@ -53,10 +53,6 @@ text = "The connection was lost during the copy"
 kind = "part"
 text = "stdin"
 
-[stopped]
-kind = "reason"
-text = "bigjson has stopped"
-
 [stdin_not_stored]
 kind = "error"
 code = "write_failed"

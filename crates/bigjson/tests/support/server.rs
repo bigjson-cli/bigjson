@@ -135,7 +135,7 @@ impl Server {
         let running = self.running.take();
         let told = running.map(|running| self.runtime().block_on(running.stop()));
         let told = told.into_iter().flatten();
-        told.map(|failure| failure.message).collect()
+        told.map(|failure| failure.message().to_owned()).collect()
     }
 
     /// The next sentence for the terminal after the start.
@@ -143,7 +143,7 @@ impl Server {
         let running = self.running.as_mut().expect("it runs");
         let notice = async { tokio::time::timeout(PATIENCE, running.notice()).await };
         let runtime = self.runtime.as_ref().expect("it runs until it is dropped");
-        runtime.block_on(notice).expect("a sentence in time")
+        runtime.block_on(notice).expect("a sentence in time").into()
     }
 
     fn runtime(&self) -> &Runtime {

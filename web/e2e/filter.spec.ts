@@ -496,7 +496,7 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(page.locator('#count-progress')).toBeHidden();
   // The search too: no note says that it goes on, and nothing is dim.
   const viewport = page.locator('#viewport');
-  const searchOn = viewport.getByRole('button', { name: records.searchOn });
+  const searchOn = viewport.getByRole('button', { name: common.goAhead });
   await expect(searchOn).toBeVisible();
   await expect(viewport).toContainText(records.searchStopped);
   await expect(viewport.getByText(records.searching)).toBeHidden();
@@ -527,7 +527,7 @@ test('Continue goes to where a stopped jump was going', async ({ page, run }) =>
   await page.getByRole('textbox', { name: 'Go to record' }).fill('40%');
   await page.keyboard.press('Enter');
   await page.locator('#st-cancel').click();
-  const searchOn = page.getByRole('button', { name: records.searchOn });
+  const searchOn = page.getByRole('button', { name: common.goAhead });
   await expect(searchOn).toBeFocused();
   await expect(record(page, '1')).toBeVisible();
   await searchOn.click();

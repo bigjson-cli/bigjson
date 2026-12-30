@@ -8,7 +8,7 @@ use bigjson::browse::Access;
 use bigjson::failure::Failure;
 use bigjson::folders::Folders;
 use bigjson::protocol::ErrorCode;
-use bigjson_text::paths;
+use bigjson_text::{Text, paths};
 use tempfile::TempDir;
 
 /// A folder with `in/a.json` and `out/a.json`. It is the start folder, too.
@@ -46,7 +46,10 @@ fn shown(path: &Path) -> String {
 }
 
 fn not_found(path: &Path) -> Failure {
-    Failure::new(ErrorCode::NotFound, format!("No file at {}", shown(path)))
+    Failure::said(
+        ErrorCode::NotFound,
+        Text::data(format!("No file at {}", shown(path))),
+    )
 }
 
 #[test]
@@ -105,7 +108,7 @@ fn a_path_of_very_many_parts_is_refused_quickly() {
         assert!(began.elapsed() < Duration::from_secs(1), "{step}");
         assert_eq!(
             failure,
-            Failure::new(ErrorCode::NotFound, "The path is too long")
+            Failure::said(ErrorCode::NotFound, Text::data("The path is too long"))
         );
     }
 }
@@ -172,13 +175,13 @@ fn a_name_is_needed() {
         let failure = access
             .resolve_new(Path::new(path))
             .expect_err("there is no name");
-        assert_eq!(failure.code, ErrorCode::NotFound, "{path:?}");
+        assert_eq!(failure.code(), ErrorCode::NotFound, "{path:?}");
     }
     #[cfg(windows)]
     // The second one is a stream beside the content of a file.
     for path in ["in\\", "in/a.json:b"] {
         let failure = access.resolve_new(Path::new(path)).expect_err("no name");
-        assert_eq!(failure.code, ErrorCode::NotFound, "{path:?}");
+        assert_eq!(failure.code(), ErrorCode::NotFound, "{path:?}");
     }
 }
 
@@ -186,9 +189,9 @@ fn a_name_is_needed() {
 fn a_name_that_windows_cannot_have_is_refused() {
     let place = Place::new();
     let access = |name: &str| place.access.resolve_new(&Path::new("in").join(name));
-    let refusal = Failure::new(
+    let refusal = Failure::said(
         ErrorCode::NotFound,
-        "The path does not end with the name of a file",
+        Text::data("The path does not end with the name of a file"),
     );
     for name in [
         "CON",
@@ -228,8 +231,8 @@ fn a_folder_that_is_not_there() {
     for folder in ["in/no", "in/a.json"] {
         let path = Path::new(folder).join("new.jsonl");
         let failure = access.resolve_new(&path).expect_err("no such folder");
-        assert_eq!(failure.code, ErrorCode::NotFound);
-        assert_eq!(failure.message, paths::not_a_folder(folder).as_str());
+        assert_eq!(failure.code(), ErrorCode::NotFound);
+        assert_eq!(failure.message(), paths::not_a_folder(folder).as_str());
     }
     assert!(!place.at("in").join("no").exists());
 }
@@ -242,6 +245,6 @@ fn a_new_path_that_is_too_long() {
     let failure = access.resolve_new(&path).expect_err("no system has it");
     assert_eq!(
         failure,
-        Failure::new(ErrorCode::NotFound, "The path is too long")
+        Failure::said(ErrorCode::NotFound, Text::data("The path is too long"))
     );
 }
