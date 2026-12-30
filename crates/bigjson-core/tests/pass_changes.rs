@@ -203,7 +203,7 @@ fn open_laid(
 /// The numbers of the records of the file that a view lists, and whether each is only kept.
 fn listed(filtered: &Filtered, world: &World) -> Vec<(usize, bool)> {
     let from = RowPlace::File(Place::Offset(0));
-    let search = RowSearch::new(filtered, from, Direction::Forward, true);
+    let search = RowSearch::new(filtered, from, Direction::Forward, true, &Cancel::new());
     let mut search = search.expect("a place in the file");
     let started = Instant::now();
     let mut all = Vec::new();

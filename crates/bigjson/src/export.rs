@@ -541,17 +541,17 @@ impl Taken {
     }
 
     /// Looks for the matches from the first one on. `None` when every record is taken. On a
-    /// thread with the stack of conditions: it can test the new records.
+    /// thread with the stack of conditions: it can test the new records, until `cancel` is set.
     ///
     /// # Errors
     ///
     /// Those of [`RowSearch::new`].
-    pub fn search(&self) -> Result<Option<RowSearch>, Error> {
+    pub fn search(&self, cancel: &Cancel) -> Result<Option<RowSearch>, Error> {
         let Some(matches) = &self.matches else {
             return Ok(None);
         };
         let from = RowPlace::File(Place::Offset(0));
-        RowSearch::new(&matches.held.pass, from, Direction::Forward, true).map(Some)
+        RowSearch::new(&matches.held.pass, from, Direction::Forward, true, cancel).map(Some)
     }
 
     /// The changes of its moment.

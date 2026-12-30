@@ -595,7 +595,7 @@ impl Beginning {
     fn look(&mut self, cancel: &Cancel) -> Result<bool, Error> {
         if let Source::NotYet = self.source {
             // Here, and not before: it can test the new records, which takes this thread.
-            self.source = match self.taken.search()? {
+            self.source = match self.taken.search(cancel)? {
                 Some(search) => Source::Matching(Box::new(search)),
                 None => Source::Every {
                     from: RowPlace::File(Place::Offset(self.taken.track().extent().span.start)),
