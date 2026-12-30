@@ -37,13 +37,22 @@ fn id(file: &Value) -> u64 {
     file["id"].as_u64().expect("a number")
 }
 
-/// The fields of a `tally.open`.
+/// The fields of a `tally.open`. A text that begins with `?` has a search in front of the
+/// filter: `?word?level == 1`.
 fn tally(files: &[Value], text: &str) -> Value {
     let files: Vec<Value> = files
         .iter()
         .map(|file| json!({ "file": file["id"] }))
         .collect();
-    json!({ "files": files, "spec": { "mode": "filter", "text": text } })
+    json!({ "files": files, "spec": spec(text) })
+}
+
+fn spec(text: &str) -> Value {
+    let Some((search, text)) = text.strip_prefix('?').and_then(|text| text.split_once('?')) else {
+        return json!({ "mode": "filter", "text": text });
+    };
+    let within = json!([{ "text": search, "search": true }]);
+    json!({ "mode": "filter", "text": text, "within": within })
 }
 
 impl Page {
@@ -185,20 +194,24 @@ fn a_tally_counts_like_views() {
         "$line % 3 == 1",
         "\"é\"",
         "n >= 0 or not (n >= 0)",
+        "?ERR?",
+        "?é?n > 5",
+        "?broken?not $valid",
     ] {
         // Everything stands in one chunk, so the bytes are the lines with their ends.
         let one = page.open(text);
         let told = page.told(one);
         assert_eq!(told.counts.len(), files.len());
         for (file, content) in files.iter().zip(&contents) {
-            let view = page.tab.filter(file, text);
+            let fields = json!({ "file": file["id"], "container": [], "spec": spec(text) });
+            let view = page.tab.ask("view.open", fields)["view"].take();
             let of_view = page.tab.counted(&view);
             let of_tally = &told.counts[&id(file)];
             assert_eq!(of_tally["matched"], of_view["matched"], "{text}");
             assert_eq!(of_tally["checked"], of_view["checked"], "{text}");
             assert_eq!(of_tally["rev"], 0);
             assert_eq!(of_tally.get("failed"), None);
-            if text == "level == \"error\"" {
+            if ["level == \"error\"", "?ERR?"].contains(&text) {
                 let is_match = |line: &&str| line.contains("error");
                 let mut size: usize = content
                     .split_inclusive('\n')
@@ -514,8 +527,10 @@ fn a_file_that_cannot_be_counted() {
 fn a_tally_of_nothing() {
     let lines = numbered_lines(3);
     let mut page = Page::new(&[lines.as_bytes()]);
-    let blank = tally(&page.files, " \t ");
-    assert_eq!(page.tab.refused("tally.open", blank), "bad_request");
+    for blank in [" \t ", "? \t? "] {
+        let blank = tally(&page.files, blank);
+        assert_eq!(page.tab.refused("tally.open", blank), "bad_request");
+    }
     let too_many = vec![page.files[0].clone(); TALLY_FILES_MAX + 1];
     let too_many = tally(&too_many, "n > 1");
     assert_eq!(page.tab.refused("tally.open", too_many), "bad_request");
