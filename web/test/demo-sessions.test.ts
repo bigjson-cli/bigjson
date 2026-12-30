@@ -933,7 +933,7 @@ describe('the files in view', () => {
     expect((await save(USERS, [inside], 'n > 2'))?.places).toContainEqual({
       ...{ file: USERS, container: [], filter: 'n > 2', fraction: 0 },
     });
-    // A file that is not in view keeps its own, and the stages stay here, too.
+    // A file that is not in view keeps its own, and its stages.
     const apart = { ...view, chosen: [USERS], wanted: { filter: 'n > 9' } };
     await tab.ask('session.save', { view: apart });
     expect((await viewNow(tab))?.places[0]).toEqual({ ...place, stages });

@@ -75,10 +75,7 @@ const MARKUP = `
 
 <div class="main" id="main">
   <aside class="sidebar" aria-label="${text(layout.sidebar)}">
-    <div class="side-head"><h2>${text(layout.files)}</h2><span class="count" id="file-count"></span><span class="grow"></span><button class="icon-btn" id="add-file" aria-label="${text(layout.openFiles)}" title="${text(layout.openFiles)}"><svg class="i"><use href="#i-plus"/></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="${text(layout.findFile)}" aria-label="${text(layout.findFile)}" autocomplete="off" spellcheck="false" hidden>
-    <ul class="files" id="files"></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+    <div id="files"></div>
     <div class="drop-hint">${text(layout.dropHint)}</div>
     <div class="side-head fields-head"><h2>${text(layout.fields)}</h2><span class="count" id="field-count"></span></div>
     <input class="field-search" id="field-search" type="search" placeholder="${text(layout.findField)}" aria-label="${text(layout.findField)}" autocomplete="off" spellcheck="false">

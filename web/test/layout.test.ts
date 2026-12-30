@@ -99,8 +99,8 @@ it('the theme of the system counts without a choice', () => {
 });
 
 describe('the layout', () => {
-  /** The simple view has a bar of its own, whose elements `searchbar.ts` and `viewmenu.ts` make. */
-  const OLD_BARS = '#modes, .schema-bar, .filterbar, .suggest, .toolbar';
+  /** The simple view has a bar of its own, whose elements `searchbar.ts` and `viewmenu.ts` make. The list of files makes its own, too. */
+  const OLD_BARS = '#modes, .schema-bar, .filterbar, .suggest, .toolbar, #add-file, #file-count';
   const LATER = ['modes', 'schema-bar', 'edit-schema'];
 
   it('the page has every element', () => {
@@ -115,7 +115,7 @@ describe('the layout', () => {
     buildLayout(document.body);
     const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
     const added = [
-      ...['empty-command', 'file-search', 'close-listed'],
+      ...['empty-command'],
       ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
       ...['pending-stop', 'search-bar', 'lines', 'i-search', 'i-schema', 'i-dots'],
     ];
@@ -208,7 +208,7 @@ describe('the layout', () => {
     const named = [...document.querySelectorAll('[aria-label]')].filter((element) =>
       element.matches('button, a, input'),
     );
-    expect(named.length).toBeGreaterThan(5);
+    expect(named.length).toBeGreaterThan(3);
     for (const element of named) {
       expect(element.getAttribute('aria-label')).toContain(element.textContent?.trim());
     }
@@ -224,12 +224,13 @@ it('the tag for the theme is there once', () => {
   expect(page.split('<html lang="en">')).toHaveLength(2);
 });
 
-it('both pages link the seventeen style sheets, in the same order', () => {
+it('both pages link the eighteen style sheets, in the same order', () => {
   const names = [
     'tokens',
     'layout',
     'data',
     'panels',
+    'filelist',
     'filter',
     'sessions',
     'indexes',

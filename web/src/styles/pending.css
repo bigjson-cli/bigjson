@@ -120,11 +120,3 @@ code.after {
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
-/* All of it is border, which stays when the system chooses the colors. */
-.file .changed {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border: 3px solid var(--modified);
-  border-radius: 50%;
-}

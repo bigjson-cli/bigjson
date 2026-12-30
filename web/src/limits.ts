@@ -36,3 +36,5 @@ export const UI_FILES_AHEAD = 8;
 export const UI_VIEWS_KEPT = 24;
 /** Steps that the draft of the filter popup can take back. */
 export const UI_FILTER_STEPS = 200;
+/** Files that one tally counts. */
+export const TALLY_FILES_MAX = 500;

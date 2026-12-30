@@ -122,8 +122,7 @@ export class InScope {
   set filter(filter: AppliedFilter | null) {
     const { scope } = this;
     const before = scope.filter;
-    // Without a text and a search it is none.
-    if (!filter || (!filter.text && !filter.search)) scope.filter = null;
+    if (!filter) scope.filter = null;
     // The same again is the answer for one more file.
     else if (before?.text !== filter.text || before.search !== filter.search) {
       const { unindexed: _, ...ofAll } = filter;

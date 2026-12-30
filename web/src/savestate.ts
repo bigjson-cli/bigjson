@@ -49,12 +49,12 @@ function placesOf({ info, place: shown, places }: FileTab, isActive: boolean): S
   const others = places.filter((place) => place !== shown && isMoved(place, isActive)).toReversed();
   // A file that was never looked at would come back just the same.
   if (others.length === 0 && isWhole(shown) && !isMoved(shown, isActive)) return [];
+  // Without the filter of the file an older bigjson has changed the state, and `wanted` counts no
+  // more. So that place is never one too many.
   const all = [shown, ...others];
-  // Without the filter of the file an older bigjson has changed it, and `wanted` counts no more.
-  const isNeeded = (place: Place) => place === shown || (isActive && isWhole(place));
-  const byWorth = [...all.filter(isNeeded), ...all.filter((place) => !isNeeded(place))];
-  const named = new Set(byWorth.slice(0, SESSION_PLACES_MAX));
-  return all.filter((place) => named.has(place)).map((place) => saved(place, info.path, isActive));
+  const whole = isActive ? all.filter(isWhole) : [];
+  const stay = [...new Set([shown, ...whole, ...others])].slice(0, SESSION_PLACES_MAX);
+  return all.filter((place) => stay.includes(place)).map((place) => saved(place, info.path, isActive));
 }
 
 const encoder = new TextEncoder();
@@ -63,7 +63,7 @@ const encoder = new TextEncoder();
 const bytesOf = (place: SessionPlace): number => encoder.encode(JSON.stringify(place)).length + 1;
 
 /**
- * What `session.save` sends: from what the tab knows of its files, and of which of them are in view. When that is more than a
+ * What `session.save` sends: from what the tab knows of its files, and which of them are in view. When that is more than a
  * message takes, the file on the screen comes first, and others are not named at all: of them the
  * session keeps what it has. Of the file on the screen the list that it shows comes first.
  */
@@ -85,11 +85,13 @@ export function viewOf(
   };
   const ofActive = active ? placesOf(active, true) : [];
   const [shown] = ofActive;
-  const isNeeded = (place: SessionPlace) => place === shown || place.container.length === 0;
-  const byWorth = [...ofActive.filter(isNeeded), ...ofActive.filter((place) => !isNeeded(place))];
-  const named = new Set(byWorth.filter((place) => take([place])));
+  // The filter of the file goes before the other lists in it.
+  const isFirst = (place: SessionPlace) => place === shown || place.container.length === 0;
+  const byWorth = [...ofActive.filter(isFirst), ...ofActive.filter((place) => !isFirst(place))];
+  const fit = new Set(byWorth.filter((place) => take([place])));
+  const named = ofActive.filter((place) => fit.has(place));
   const places = files.flatMap((file) => {
-    if (file === active) return ofActive.filter((place) => named.has(place));
+    if (file === active) return named;
     const all = placesOf(file, false);
     return take(all) ? all : [];
   });

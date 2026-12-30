@@ -117,21 +117,6 @@ function ofOneTime(view: SessionView): SessionView {
   return { active, places };
 }
 
-/** As `keep_anchors` in the program: a page does not say where a stage was left, and then that stays. */
-function keepLeft(places: readonly SessionPlace[], before: readonly SessionPlace[]): SessionPlace[] {
-  const known = new Map(before.map((place) => [listOf(place), place.stages]));
-  return places.map((place) => {
-    const old = known.get(listOf(place));
-    if (!place.stages || !old) return place;
-    const stages = place.stages.map((stage) => {
-      const left = old.find(({ id }) => id === stage.id);
-      if (!left || stage.anchor || stage.fraction > 0) return stage;
-      return { ...stage, ...(left.anchor && { anchor: left.anchor }), fraction: left.fraction };
-    });
-    return { ...place, stages };
-  });
-}
-
 /**
  * As `bring_together` in the program, after each change of a view: files move, open and close
  * without a page, and then the file on the screen can be another one. It gets the filter of the
@@ -154,6 +139,21 @@ function broughtTogether(view: SessionView): SessionView {
   // The stage was about the filter of before.
   const { filter: _, stage: __, ...rest } = whole;
   return { ...view, active, places: view.places.with(at, { ...rest, ...said }) };
+}
+
+/** As `keep_anchors` in the program: a page does not say where a stage was left, and then that stays. */
+function keepLeft(places: readonly SessionPlace[], before: readonly SessionPlace[]): SessionPlace[] {
+  const known = new Map(before.map((place) => [listOf(place), place.stages]));
+  return places.map((place) => {
+    const old = known.get(listOf(place));
+    if (!place.stages || !old) return place;
+    const stages = place.stages.map((stage) => {
+      const left = old.find(({ id }) => id === stage.id);
+      if (!left || stage.anchor || stage.fraction > 0) return stage;
+      return { ...stage, ...(left.anchor && { anchor: left.anchor }), fraction: left.fraction };
+    });
+    return { ...place, stages };
+  });
 }
 
 /** Says which list of which file it is. */

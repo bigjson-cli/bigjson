@@ -150,7 +150,7 @@ class Demo {
   }
 
   async openDocument(): Promise<void> {
-    await this.click('#files li:has-text("JSON ·"):not(:has-text("JSONL")) .open', 1500);
+    await this.click('#files li:has-text("orders.json") .open', 1500);
   }
 
   /** A part that is designed and not built yet takes the place of the elements at `selector`. */

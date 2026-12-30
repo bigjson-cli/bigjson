@@ -68,7 +68,7 @@ async function makeSessions(
 test('comes back to its place', async ({ page, run }) => {
   const first = await run({ files: [orders(), hundredThousand()] });
   await page.goto(first.url);
-  // A filter narrows all files, but not the lists in them: so the place in the list comes first.
+  // The document first: a filter of the files in view would hide the list in it.
   await file(page, 'orders.json').click();
   await zoomIntoOrders(page);
   await goTo(page, '1500');

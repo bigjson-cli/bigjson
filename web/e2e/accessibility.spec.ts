@@ -342,6 +342,11 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(box).toHaveCount(0);
 
     // ------------------------------------------------------- a document, narrow
+    // The filter is that of all files, and would hide what is in the document.
+    const unfilter = button(page, viewBar.removeFilter);
+    if (await unfilter.isVisible()) await unfilter.click();
+    const unsearch = button(page, viewBar.clearSearch);
+    if (await unsearch.isVisible()) await unsearch.click();
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
     // The filter narrows this file too, and none of its members has a level.
     await expect(button(page, viewBar.showAll)).toBeVisible();
@@ -349,6 +354,7 @@ for (const theme of ['dark', 'light'] as const) {
     await look('an object, with the menu of its lists');
     await close(page.getByRole('menu'));
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
+    await applyFilter(page, 'level == "error"');
     await expect(applied(page)).toBeVisible();
     await page.setViewportSize({ width: 380, height: 720 });
     await expect(page.locator('#main')).toHaveClass(/no-side/);
@@ -1694,7 +1700,7 @@ test('everything has a key: indexes', async ({ page, run }, testInfo) => {
   copyFileSync(large(), path);
   try {
     await openPage(page, await run({ args: IN_SESSION, files: [path] }));
-    await expect(page.locator('#files .file .info')).toHaveText(/^JSONL · [\d,]+ records/);
+    await expect(page.locator('#files .file .info')).toHaveText(/^[\d,]+ records/);
     await profiled(page);
     await doAll(page, testInfo, INDEXES);
   } finally {

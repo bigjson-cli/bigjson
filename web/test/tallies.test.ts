@@ -1,8 +1,8 @@
 // What the page asks of `tally.open`, and what it says of the counts that come.
-import { readFile } from 'node:fs/promises';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { TALLY_FILES_MAX } from '../src/limits.ts';
 import type { FileCount, FileId } from '../src/protocol/index.ts';
-import { type Countable, KEPT_FILTERS, TALLY_FILES_MAX, Tallies, type TallyHost } from '../src/tallies.ts';
+import { type Countable, KEPT_FILTERS, Tallies, type TallyHost } from '../src/tallies.ts';
 
 const file = (id: FileId, more: Partial<Countable> = {}): Countable => ({
   ...{ id, isList: true, rev: 0, reading: '' },
@@ -256,11 +256,6 @@ describe('more than a tally takes', () => {
     expect(tallies.all).toEqual({ is: 'counting', matched: TALLY_FILES_MAX });
     tallies.look('a', many, [last]);
     expect(host.asked.at(-1)).toEqual([last]);
-  });
-
-  it('is the limit of the program', async () => {
-    const rust = await readFile(new URL('../../crates/bigjson-core/src/limits.rs', import.meta.url), 'utf8');
-    expect(rust).toContain(`pub const TALLY_FILES_MAX: usize = ${TALLY_FILES_MAX};`);
   });
 });
 

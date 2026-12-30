@@ -15,6 +15,7 @@ import type {
 } from '../src/protocol/index.ts';
 import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
+import * as filesInView from '../src/texts/files_in_view.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebarTexts from '../src/texts/sidebar.ts';
@@ -23,6 +24,7 @@ import * as suggested from '../src/texts/suggestions.ts';
 import { type TestBackend, until } from './backend.ts';
 import { connect } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
+import { fileOf } from './view.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
@@ -61,16 +63,16 @@ it('a file row while indexing', async () => {
     samples: [events],
     indexing: { steps: 2, every: 1_000_000 },
   });
-  const info = () => $('files').querySelector('.info')?.textContent;
-  const bar = () => ($('files').querySelector('.progress') as HTMLElement).style.width;
+  const info = () => $('files').querySelector('.file .info')?.textContent;
+  const bar = () => ($('files').querySelector('.file .progress') as HTMLElement).style.width;
   const size = session.active?.info.size ?? 0;
   const progress = (bytes: number, records: number, done: boolean) =>
     backend.push({ ev: 'index.progress', file: 1, container: [], bytes, records, done });
   progress(size * 0.42, 420_000, false);
-  expect(info()).toBe(`JSONL · ${statusBar.indexingPercent(42)}`);
+  expect(info()).toBe(statusBar.indexingPercent(42));
   expect(bar()).toBe('42%');
   progress(size, 1_000_000, true);
-  expect(info()).toBe(`JSONL · ${sidebarTexts.recordsAndSize(data('1,000,000'), size)}`);
+  expect(info()).toBe(sidebarTexts.recordsAndSize(data('1,000,000'), size));
   expect(bar()).toBe('0px');
 });
 
@@ -82,17 +84,17 @@ it('closing by keyboard', async () => {
   expect(x.tabIndex).toBe(0);
   expect(x.disabled).toBe(false);
   // vitest runs in `web/`, and it hands no text of a style sheet to an import.
-  const css = await readFile('src/styles/panels.css', 'utf8');
-  expect(css).toMatch(/\.file \.close/);
+  const css = await readFile('src/styles/filelist.css', 'utf8');
+  expect(css).toMatch(/\.listed \.close/);
   expect(css).not.toMatch(/\.(close|row-button)[^{]*\{[^}]*(display: none|visibility: hidden)/);
   x.focus();
   expect(document.activeElement).toBe(x);
   x.click();
   expect(close.mock.calls.map(([files]) => files)).toEqual([[session.files[0]]]);
   await until(() => session.files.length === 1);
-  expect($('files').querySelectorAll('li')).toHaveLength(1);
+  expect($('files').querySelectorAll('li.file')).toHaveLength(1);
   // The focus does not fall back to the start of the page.
-  expect(document.activeElement).toBe($('files').querySelector('.open'));
+  expect(document.activeElement).toBe($('files').querySelector('.file .open'));
 });
 
 const many = (count: number): SampleFile[] =>
@@ -101,6 +103,8 @@ const listed = () =>
   [...$('files').querySelectorAll<HTMLElement>('li.file:not([hidden]) .name')].map(
     (name) => name.textContent,
   );
+/** Nothing says that no file is found. */
+const isNone = () => $('files').querySelector<HTMLElement>('.side-note')?.hidden ?? true;
 const find = (text: string) => {
   const search = $('file-search') as HTMLInputElement;
   search.value = text;
@@ -117,23 +121,22 @@ it('files are found by name when there are many', async () => {
   const closeListed = $('close-listed');
   expect([search.hidden, closeListed.hidden]).toEqual([false, true]);
   find(' LOG-1 ');
-  // 1 and 10 to 19. The number of files stays the total.
+  // 1 and 10 to 19.
   expect(listed()).toHaveLength(11);
-  expect($('file-count').textContent).toBe('21');
   expect(closeListed.textContent).toBe(sidebarTexts.closeFiles(11));
   find('nothing');
   expect(listed()).toEqual([]);
-  expect($('files').textContent).toContain(sidebarTexts.noFile);
+  expect(isNone()).toBe(false);
   expect(closeListed.hidden).toBe(true);
   find('log-1');
   closeListed.focus();
   closeListed.click();
   await until(() => session.files.length === 10);
-  expect(document.activeElement).toBe($('files').querySelector('.active .open'));
+  expect(document.activeElement).toBe($('files').querySelector('.file.on .open'));
   // Few are left, so all are shown and there is nothing to look for.
   expect(listed()).toEqual([0, 2, 3, 4, 5, 6, 7, 8, 9, 20].map((n) => `Log-${n}.jsonl`));
   expect([search.hidden, search.value, closeListed.hidden]).toEqual([true, '', true]);
-  expect($('files').textContent).not.toContain(sidebarTexts.noFile);
+  expect(isNone()).toBe(true);
 });
 
 it('the focus stays in the list that is found', async () => {
@@ -195,7 +198,7 @@ it('all files but one are closed', async () => {
   await until(() => session.files.length === 1);
   expect(listed()).toEqual(['Log-3.jsonl']);
   expect(session.active?.info.name).toBe('Log-3.jsonl');
-  button(common.more, $('files')).click();
+  button(common.more, $('files').querySelector('.file') as HTMLElement).click();
   expect(inMenu(sidebarTexts.closeOthers)).toBeUndefined();
 });
 
@@ -367,7 +370,9 @@ it('who has gone to another file meanwhile stays there', async () => {
 it('a file with changes has a dot', async () => {
   const { backend, session } = await openPage({ samples: many(2) });
   const dots = () =>
-    [...$('files').querySelectorAll<HTMLElement>('.changed')].map(({ hidden, title }) => !hidden && title);
+    [...$('files').querySelectorAll<HTMLElement>('.file .changed')].map(
+      ({ hidden, title }) => !hidden && title,
+    );
   expect(dots()).toEqual([false, false]);
   pushed(backend, 2, 3);
   expect(dots()).toEqual([false, pending.hasChanges]);
@@ -860,4 +865,139 @@ it('using a condition of the card gives the focus to the records', async () => {
   expect(document.activeElement).toBe($('viewport'));
   vi.advanceTimersByTime(1_000);
   expect(card()).toBeNull();
+});
+
+describe('the files in view', () => {
+  const three = (): SampleFile[] =>
+    ['a', 'b', 'c'].map((name, at) => ({
+      ...fileOf(Array.from({ length: 10 * (at + 1) }, (_, n) => JSON.stringify({ n }))),
+      name: `${name}.jsonl`,
+    }));
+  /** What the rows say, `All files` first. */
+  const says = () =>
+    [...$('files').querySelectorAll<HTMLElement>('.pick')].map((one) =>
+      [...one.querySelectorAll('small')].map(({ textContent }) => textContent),
+    );
+  const matches = () => says().map((lines) => (lines.length > 1 ? lines[0] : null));
+  const boxes = () => [...$('files').querySelectorAll<HTMLElement>('.tickbox')];
+  const name = (at: number) => $('files').querySelectorAll<HTMLElement>('.pick')[at];
+  const title = () => [$('file-name').textContent, $('file-name').parentElement?.title];
+
+  it('every row says its matches, also of files that are not in view', async () => {
+    const { session } = await openPage({ samples: three() });
+    expect(matches()).toEqual([null, null, null, null]);
+    await session.setFilter('n >= 10');
+    await until(() => matches()[0] !== '…', 'the counts');
+    expect(matches().map((line) => line?.split(' · ')[0])).toEqual([
+      '30 match',
+      '0 match',
+      '10 match',
+      '20 match',
+    ]);
+    expect($('files').querySelectorAll('.nil')).toHaveLength(1);
+    await session.setFilter('');
+    expect(matches()).toEqual([null, null, null, null]);
+  });
+
+  it('counts are kept: a filter, another one, the first again', async () => {
+    const { session, backend } = await openPage({ samples: three() });
+    const counted = () => until(() => matches()[0] !== '…', 'the counts');
+    await session.setFilter('n >= 10');
+    await counted();
+    expect(backend.requests('tally.open')).toMatchObject([
+      { files: [{ file: 1 }, { file: 2 }, { file: 3 }], spec: { mode: 'filter', text: 'n >= 10' } },
+    ]);
+    await session.setFilter('n >= 20');
+    await counted();
+    await session.setFilter('n >= 10');
+    expect(matches()[0]).toContain('30 match');
+    // Another choice asks for nothing, nor does a new order of the files in view.
+    boxes()[3]?.click();
+    expect(backend.count('tally.open')).toBe(2);
+    expect(matches()[0]).toContain('30 match');
+  });
+
+  it('the files in view are counted first', async () => {
+    const { session, backend } = await openPage({ samples: three() });
+    session.choose({ files: [2, 3], before: null, last: 3 });
+    await session.setFilter('n >= 10');
+    expect(backend.requests('tally.open')[0]?.files.map(({ file }) => file)).toEqual([2, 3, 1]);
+  });
+
+  it('a file that is changed is counted again', async () => {
+    const { session } = await openPage({ samples: three() });
+    await session.setFilter('n >= 10');
+    await until(() => matches()[0] !== '…', 'the counts');
+    session.activate(session.files[2] as FileTab);
+    await until(() => Boolean(session.place?.windows), 'the view');
+    const change = { kind: 'insert', container: [], after: null, text: '{"n": 11}' };
+    await session.client.request('change.add', { file: 3, change } as never);
+    await until(() => matches()[3]?.startsWith('21 match') === true, 'the new count');
+    expect(
+      matches()
+        .slice(0, 3)
+        .map((line) => line?.split(' · ')[0]),
+    ).toEqual(['31 match', '0 match', '10 match']);
+  });
+
+  it('are counted anew after a lost connection', async () => {
+    const { session, backend, view } = await openPage({ samples: three() });
+    expect(view).toBeDefined();
+    backend.reply = ({ op }) => (op === 'tally.open' ? 'hold' : undefined);
+    await session.setFilter('n >= 10');
+    expect(matches()[0]).toBe('…');
+    backend.lose();
+    backend.reply = () => undefined;
+    await until(() => session.client.state === 'open', 'the connection');
+    await until(() => matches()[0]?.startsWith('30 match') === true, 'the counts');
+  });
+
+  it('the title: one, two and all', async () => {
+    const { session } = await openPage({ samples: three() });
+    expect(title()).toEqual(['a.jsonl', '/a.jsonl']);
+    boxes()[2]?.click();
+    expect(title()).toEqual([filesInView.filesTitle(2), 'a.jsonl\nb.jsonl']);
+    expect([$('file-dir').textContent, $('file-format').hidden]).toEqual(['', true]);
+    expect(document.title).toContain(filesInView.filesTitle(2));
+    name(0)?.click();
+    expect(title()).toEqual([filesInView.allTitle(3), 'a.jsonl\nb.jsonl\nc.jsonl']);
+    name(3)?.click();
+    expect(title()).toEqual(['c.jsonl', '/c.jsonl']);
+    expect($('file-format').hidden).toBe(false);
+    expect(session.chosen.before).toEqual([1, 2, 3]);
+  });
+
+  it('the news of the counts come with the others: the empty screen is there first', async () => {
+    const { session } = await openPage({ samples: [events] });
+    await session.setFilter('level == "error"');
+    const wasEmpty: boolean[] = [];
+    session.on('counts', () => {
+      if (session.files.length === 0) wasEmpty.push(!$('empty').hidden);
+    });
+    button(sidebarTexts.closeNamed(events.name), $('files')).focus();
+    await session.closeAll(session.files);
+    expect(wasEmpty).toEqual([true]);
+    expect(document.activeElement).toBe($('empty-open'));
+  });
+
+  it('one file always stays: it is said', async () => {
+    const { session } = await openPage({ samples: three() });
+    boxes()[1]?.click();
+    expect(session.notice).toBe(filesInView.oneStays);
+    expect(session.chosen.files).toEqual([1]);
+  });
+
+  it('a file that could not be closed brings the choice back', async () => {
+    const { session, backend } = await openPage({ samples: three() });
+    session.choose({ files: [1, 3], before: null, last: 1 });
+    backend.reply = ({ op }) =>
+      op === 'file.close' ? { ev: 'error', code: 'busy', message: 'It has changes.' } : undefined;
+    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
+    expect(inMenu(sidebarTexts.closeOthers)).toBeDefined();
+    inMenu(sidebarTexts.closeOthers)?.click();
+    expect(session.active).toBe(session.files[1]);
+    await until(() => session.notice === 'It has changes.', 'the refusal');
+    await until(() => session.active === session.files[0], 'the file of before');
+    expect(session.chosen.files).toEqual([1, 3]);
+  });
 });

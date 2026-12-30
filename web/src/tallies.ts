@@ -1,10 +1,9 @@
 // How many records of each open file match, also of files that are not in view (design of the
 // simple view, section 7). One tally of the program counts them; what it has told is kept here.
 // No DOM.
+import { TALLY_FILES_MAX } from './limits.ts';
 import type { FileCount, FileId, TallyCounts, TallyId } from './protocol/index.ts';
 
-/** Files that one tally takes. */
-export const TALLY_FILES_MAX = 500;
 /** So many filters keep their counts. While a search is typed, each pause makes another one. */
 export const KEPT_FILTERS = 20;
 

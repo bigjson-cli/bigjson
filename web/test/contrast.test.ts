@@ -291,13 +291,13 @@ describe('small targets are 24 pixels large', () => {
 
 /** What may be below 1, and why: nothing of it is text that is there to be read. */
 const FADED: Record<string, string> = {
+  'filelist.css .listed .row-button': 'hidden until hovered or focused',
   'data.css .viewport .flow.waiting': 'placeholder: rows that the next frame replaces',
   'editing.css .value-input.away': 'its row is off the screen, and it keeps the focus',
   'editing.css .edit-note.away': 'the same',
   'export.css .query-lines:has(.query-area:disabled)': 'disabled',
   'layout.css button:disabled': 'disabled',
   'layers.css from': 'the first moment of a box that fades in',
-  'panels.css .file .row-button': 'hidden until hovered or focused',
 };
 
 it('no text is made transparent', () => {
@@ -400,7 +400,7 @@ describe('what has been changed is told by its color and by something else', () 
     ['editing.css', '.bar.edited', 'background', '--modified'],
     ['editing.css', '.bar.inserted', 'background', '--added'],
     ['editing.css', '.bar.deleted', 'background', '--deleted'],
-    ['pending.css', '.file .changed', 'border', '--modified'],
+    ['filelist.css', '.pick .changed', 'border', '--modified'],
     ['pending.css', 'code.before', 'border-left-color', '--deleted'],
     ['pending.css', 'code.after', 'border-left-color', '--added'],
     ['bulkedit.css', '.bulk-sample code.before', 'border-left-color', '--deleted'],
@@ -450,7 +450,7 @@ describe('what has been changed is told by its color and by something else', () 
   it('the bars stay where the system sets the colors', () => {
     expect(declared('editing.css', '.bar').get('forced-color-adjust')).toBe('none');
     // The dot is all border, which stays by itself.
-    const dot = declared('pending.css', '.file .changed');
+    const dot = declared('filelist.css', '.pick .changed');
     expect([dot.get('width'), dot.get('border')]).toEqual(['6px', '3px solid var(--modified)']);
     expect(dot.has('background')).toBe(false);
   });

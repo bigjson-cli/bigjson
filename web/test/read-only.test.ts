@@ -232,9 +232,9 @@ describe('with `--read-only`', () => {
     expect(actions).not.toBeNull();
     expect(actions?.querySelector<HTMLElement>('.restore')?.hidden).toBe(true);
     expect($('pending').hidden).toBe(true);
-    expect([...document.querySelectorAll<HTMLElement>('#files .changed')].map((dot) => dot.hidden)).toEqual([
-      true,
-    ]);
+    expect(
+      [...document.querySelectorAll<HTMLElement>('#files .file .changed')].map((dot) => dot.hidden),
+    ).toEqual([true]);
     other.transport.close();
   });
 
