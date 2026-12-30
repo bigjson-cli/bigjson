@@ -17,6 +17,11 @@ export interface PopoverOptions {
   label?: string;
   /** `false` leaves the focus where it is. */
   focus?: boolean;
+  /**
+   * Asked for a press outside and for each Esc, before anything else hears of them. `true` keeps the
+   * popover: the list of a box, which may lie beside it, has the event.
+   */
+  isKept?: (event: Event) => boolean;
   onClose?: () => void;
 }
 
@@ -33,7 +38,7 @@ const layerHost = (): Element => [...document.querySelectorAll('dialog[open]')].
 
 export function openPopover(anchor: Element, content: Node, options: PopoverOptions = {}): Popover {
   closePopover();
-  const { focus = true, cls = '', label, width, onClose } = options;
+  const { focus = true, cls = '', label, width, isKept, onClose } = options;
   const before = document.activeElement as HTMLElement | null;
   const el = h('div.popover', { role: 'dialog', 'aria-label': label, tabIndex: -1 }, content);
   if (cls) el.classList.add(...cls.split(' '));
@@ -43,10 +48,11 @@ export function openPopover(anchor: Element, content: Node, options: PopoverOpti
 
   const outside = (event: Event) => {
     const target = event.target as Node;
-    if (!el.contains(target) && !anchor.contains(target)) popover.close(false);
+    if (el.contains(target) || anchor.contains(target) || isKept?.(event)) return;
+    popover.close(false);
   };
   const keys = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || isKept?.(event)) return;
     event.preventDefault();
     event.stopPropagation();
     popover.close(true);
