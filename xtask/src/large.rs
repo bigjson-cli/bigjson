@@ -153,8 +153,8 @@ fn large(args: &Args) -> Result<bool, Failed> {
     Ok(is_right)
 }
 
-/// Says before the work that there is no room for it. Where the system does not tell, the
-/// work will show it.
+/// Says before the work that there is no room for it, or that nobody knows: a job that begins
+/// all the same can fill the disk.
 fn has_room(size: u64, free: Option<u64>) -> Result<(), Failed> {
     let needed = page::part(size, DISK_SHARE);
     match free {
@@ -163,7 +163,11 @@ fn has_room(size: u64, free: Option<u64>) -> Result<(), Failed> {
             mb(needed) / 1e3,
             mb(free) / 1e3
         ))),
-        _ => Ok(()),
+        Some(_) => Ok(()),
+        None => Err(Failed(format!(
+            "this needs {:.1} GB of free disk, and the system does not tell how much there is",
+            mb(needed) / 1e3
+        ))),
     }
 }
 
@@ -974,7 +978,11 @@ mod tests {
     #[test]
     fn a_disk_without_room_is_told_before_the_work() {
         assert!(has_room(10, Some(35)).is_ok());
-        assert!(has_room(10, None).is_ok());
+        let Failed(words) = has_room(10_000_000_000, None).unwrap_err();
+        assert!(
+            words.contains("needs 35.0 GB") && words.contains("does not tell"),
+            "{words}"
+        );
         let Failed(words) = has_room(10_000_000_000, Some(34_900_000_000)).unwrap_err();
         assert!(words.contains("needs 35.0 GB"), "{words}");
         assert!(words.contains("there are 34.9"), "{words}");
