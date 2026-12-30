@@ -1066,6 +1066,13 @@ impl Pass {
         }
     }
 
+    /// Whether something was counted at an earlier moment and is not looked at yet.
+    pub(super) fn is_late(&self) -> bool {
+        let is_late = |slot: &Slot| !matches!(slot, Slot::Done(_)) && slot.counted().is_some();
+        self.failure.is_none()
+            && (!matches!(self.new, NewSlot::Done(_)) || self.slots.iter().any(is_late))
+    }
+
     /// The bytes of the chunks that were counted at an earlier moment.
     pub(super) fn late_bytes(&self) -> u64 {
         let late = self.slots.iter().filter_map(|slot| match slot {

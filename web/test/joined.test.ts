@@ -1087,6 +1087,141 @@ describe('a file that can be read only in part', () => {
     expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
   });
 
+  it('when the far end cannot be read, the records of the near one stay, and a row stands behind them', () => {
+    for (const dir of [1, -1] as const) {
+      const list = listOf([2, 20, 2]);
+      // The records at one end of the file are here. Then it is replaced, and nothing more is read of it.
+      const [near, first, far, back] = dir === 1 ? [TOP, 'f0/0', END, 'f2/1'] : [END, 'f2/1', TOP, 'f0/0'];
+      list.find(near as typeof TOP, dir);
+      const seen: string[] = [first as string];
+      while (!seen.at(-1)?.startsWith('f1')) {
+        const next = list.joined.next(seen.at(-1) as string, dir);
+        if (next === 'pending') list.world.run();
+        else seen.push(next);
+      }
+      list.world.run();
+      file(list, 1).isUnreadable = true;
+      expect(list.find(far as typeof TOP, dir === 1 ? -1 : 1)).toBe(back);
+      const up = list.walk(back as string, dir === 1 ? -1 : 1);
+      const row = dir === 1 ? 'f1/below' : 'f1/above';
+      expect(up).toContain(row);
+      expect(up.filter((key) => key.startsWith('f1')).length).toBeGreaterThan(3);
+      expect(up.at(-1)).toBe(first);
+      // The way back is the same one.
+      expect(list.walk(first as string, dir)).toEqual(up.toReversed());
+      expect(list.joined.lines(row)[0]).toMatchObject({ reason: BROKEN });
+      // It can be read again: all of it is there, from both sides.
+      file(list, 1).isUnreadable = false;
+      list.joined.moved();
+      list.world.run();
+      list.joined.look(first as string, first as string, dir);
+      const all = keysOf(list.files);
+      const isDown = dir === -1;
+      list.walk(back as string, isDown ? 1 : -1);
+      list.joined.look(back as string, back as string, isDown ? 1 : -1);
+      list.joined.changed();
+      expect(list.walk('f0/0', 1)).toEqual(all);
+      expect(list.walk('f2/1', -1)).toEqual(all.toReversed());
+    }
+  });
+
+  /** The first records of the middle file are here, and the end of it is not known. */
+  const begun = (count = 20) => {
+    const list = listOf([2, count, 2]);
+    list.find({ id: 'f1/0' });
+    expect(list.joined.next('f1/0', -1)).toBe('pending');
+    list.world.run();
+    list.joined.next('f1/0', -1);
+    list.world.run();
+    return list;
+  };
+
+  it('a jump beyond the records that are here ends behind the last of them, and is told', () => {
+    const list = begun();
+    file(list, 1).isUnreadable = true;
+    expect(list.find({ fraction: 0.6 })).toBe('f1/below');
+    expect(list.told).toEqual([BROKEN]);
+    expect(list.joined.has('f1/2')).toBe(true);
+    expect(list.joined.next('f1/below', -1)).toMatch(/^f1\/\d+$/);
+  });
+
+  it('only a jump is told, and not what is read ahead', () => {
+    const list = listOf([2, 2, 2], (files) => {
+      (files[1] as FakeFile).isUnreadable = true;
+    });
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    expect(list.told).toEqual([]);
+    expect(list.find({ id: 'f1/0' })).toBe('f1/unread');
+    expect(list.told).toEqual([BROKEN]);
+  });
+
+  it('when all its records are here no row stands behind the last one', () => {
+    const list = begun(3);
+    list.joined.next('f1/2', 1);
+    list.world.run();
+    expect(source(list, 1).next('f1/2'.slice(3), 1)).toBe('end');
+    file(list, 1).isUnreadable = true;
+    expect(list.find({ fraction: 0.5 })).toBe('f1/unread');
+    expect(list.joined.lines('f1/unread')[0]).toMatchObject({ reason: BROKEN });
+  });
+
+  it('it is not taken for one with nothing, also when its view is closed', () => {
+    const list = begun();
+    const middle = file(list, 1);
+    const { ids } = middle;
+    // For a while it has nothing, and nobody is told that it is another file.
+    middle.ids = [];
+    source(list, 1).here = [0, 0];
+    list.find(END, -1);
+    expect(list.walk('f2/1', -1)).toEqual(['f2/1', 'f2/0', 'f0/1', 'f0/0']);
+    middle.ids = ids;
+    source(list, 1).here = [0, 3];
+    source(list, 1).ended = { 1: false, [-1]: true };
+    middle.isUnreadable = true;
+    list.joined.changed();
+    expect(list.walk('f2/1', -1)).toContain('f1/below');
+    middle.isUnreadable = false;
+    middle.close();
+    expect(list.joined.next('f2/0', -1)).toBe('pending');
+    list.world.run();
+    expect(list.walk('f0/0', 1)).toEqual(keysOf(list.files));
+  });
+
+  it('the row for the whole file becomes the one behind its records under the user', () => {
+    const list = listOf([2, 20, 2], (files) => {
+      (files[1] as FakeFile).brokenFrom = 6;
+    });
+    const { joined, world } = list;
+    list.find(END, -1);
+    while (joined.next('f2/0', -1) === 'pending') world.run();
+    expect(joined.next('f2/0', -1)).toBe('f1/unread');
+    joined.look('f1/unread', 'f2/1', -1);
+    // Its first records come, and once more its end does not.
+    list.find({ id: 'f1/0' });
+    joined.next('f1/0', -1);
+    world.run();
+    joined.next('f1/0', -1);
+    joined.moved();
+    joined.next('f1/unread', -1);
+    world.run();
+    joined.next('f1/unread', -1);
+    world.run();
+    // One row, under both names, with the records above it.
+    expect(joined.has('f1/unread')).toBe(true);
+    expect(joined.has('f1/below')).toBe(true);
+    expect(joined.lines('f1/unread')).toBe(joined.lines('f1/below'));
+    expect(joined.next('f1/unread', -1)).toMatch(/^f1\/\d+$/);
+    // It is the first one on the screen, and stays there when the rest is read.
+    joined.look('f1/unread', 'f2/1', 1);
+    file(list, 1).brokenFrom = Number.POSITIVE_INFINITY;
+    joined.moved();
+    const last = (joined.next('f1/unread', -1) as string).slice(3);
+    source(list, 1).next(last, 1);
+    world.run();
+    expect(joined.has('f1/unread')).toBe(true);
+  });
+
   it('a search into the part that fails ends at the row that says why', () => {
     const list = partly([4, 9, 4], 6, 1);
     list.find(TOP);
