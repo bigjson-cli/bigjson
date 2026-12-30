@@ -125,7 +125,7 @@ The value has to fit the schema that it leads to. Keywords beside `$ref` count a
 
 ### 3.5 `$dynamicRef`
 
-It works like `$ref`, with one exception. When its fragment is the name of a `$dynamicAnchor` in the resource that the address names, then the **outermost** resource on the way that has a `$dynamicAnchor` of this name is taken, and the schema with that anchor in it. "On the way" are the resources that the check has entered to reach this place and not left, from the first one on: the whole text, and each resource that a reference or a keyword led into. An ordinary `$anchor` of the same name does not count.
+It works like `$ref`, with one exception. When its fragment is the name of a `$dynamicAnchor` in the resource that the address names, then the **outermost** resource on the way that has a `$dynamicAnchor` of this name is taken, and the schema with that anchor in it. "On the way" are the resources that the check has entered to reach this place and not left, from the first one on: the whole text, and each resource that a reference or a keyword led into. An ordinary `$anchor` of the same name does not count. When the resource that the address names has an `$anchor` and a `$dynamicAnchor` of one name, `$dynamicRef` takes the dynamic one.
 
 `$dynamicAnchor` is also an `$anchor`: `$ref` finds it, and stays there.
 
@@ -454,9 +454,19 @@ The expression that goes over a limit is the one that is named: counted in the o
 | Its text | 64 MiB, as for a filter |
 | Its values | 4,000,000: every text, number, `true`, `false`, `null`, array and object, the record included. Names are none |
 | Its work | 10,000,000 steps, and 10 more for each of its values |
+| Its searches with regular expressions | 100,000,000 units, beside the steps |
 | Schemas inside one another | 1,000 |
 
-- **A step** is each of these: a schema that looks at a value; 1 KiB of text gone through; an entry of an `enum`; a name in `required`; a name on either side of `dependentRequired`; a name in `dependentSchemas`; a regular expression that is tried on a name; 1 KiB of a number, each time that it is read. **An item under `uniqueItems` is 20 steps**, because it is kept while the array is looked at, so an array of about 1,000,000 items or more is untested there. **A text under the format `regex` is 1,000,000 steps**, because it is compiled (section 5), so a record with more than 10 of them is untested.
+- **A step** is each of these: a schema that looks at a value; 1 KiB of text gone through; an entry of an `enum`; a name in `required`; a name on either side of `dependentRequired`; a name in `dependentSchemas`; a regular expression that is tried on a name. **An item under `uniqueItems` is 20 steps**, because it is kept while the array is looked at, so an array of about 1,000,000 items or more is untested there. **A text under the format `regex` is 1,000,000 steps**, because it is compiled (section 5), so a record with more than 10 of them is untested.
+- **These count, too:**
+  - A text that is gone through is at least one step, a name of the record as well.
+  - 64 bytes of a number are one step, each time that it is read, and so are 64 bytes of an array under `uniqueItems`. A shorter number belongs to the step of the schema that looks at it.
+  - 8 powers of ten that `multipleOf` divides are one step.
+  - 8 items of an array are one step when they are counted for `minItems`, `maxItems` or `uniqueItems`.
+  - 8 resources that a `$dynamicRef` asks on the way are one step.
+  - Each value inside an array or an object of `enum` or `const` that is compared is one step.
+  - 64 bytes of a text under any other format than `regex` are one step more.
+- **Searches** have an allowance of their own: what `pattern` and `patternProperties` search in one record takes at most 100,000,000 units, and the record is untested when they are used up. A unit is about 1,024 looks at a part of the expression. The first 65,536 units of a record are counted by the most that a search can take, the length of the text times the size of the expression; behind that the work is counted as it is done. The same record takes the same units each time. Usual expressions never come near it. Where several records have steps together, 10 units are one step.
 - **Nesting:** each schema that is applied counts until it is done, one that has only a `$ref` too. `{"items": {"$ref": "#"}}` needs two for each level, so it can check an array that is 500 deep and not one that is 501 deep. Where the schema does not go, a record can be nested in any way.
 - A schema can multiply the work: 28 levels of `anyOf` with two references each are 2^28 looks at one value. Such a record is untested soon, and the next one is checked from 0 again.
 

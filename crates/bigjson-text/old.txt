@@ -195,5 +195,6 @@ terminal.open_to_network
 terminal.press_to_stop
 terminal.secret_damaged
 terminal.server_stopped
+terminal.too_many_kept_ids
 top_bar.go_on_with
 units.member

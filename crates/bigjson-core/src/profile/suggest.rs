@@ -143,6 +143,7 @@ impl Suggestions {
             .filter(|(seen, _)| *seen != SeenType::Null)
             .collect();
         for &&(seen, count) in real.iter().skip(1) {
+            // not a text: a suggested filter, which is syntax
             let text = format!("{path} is {}", kind(seen));
             self.push(SuggestionGroup::Types, text, float(count), Some(path));
         }
@@ -151,6 +152,7 @@ impl Suggestions {
             &real.iter().map(|&&found| found).collect::<Vec<_>>()[..],
         ) && fit < *texts
         {
+            // not a text: a suggested filter, which is syntax
             let text = format!("not ({path} is {})", format.name());
             let matches = float(records - fit);
             self.push(SuggestionGroup::Formats, text, matches, Some(path));
