@@ -612,7 +612,7 @@ A bulk change is an action plus its frozen set: the records that matched the app
 
 When a name occurs more than once in an object, set changes the last member with it, remove takes out all of them, and rename renames all of them, each in its place. **Decision:** a rename of a single member on the screen is another matter: only the member that was clicked gets the new name.
 
-A path with `[]`, such as `items[].price`, applies to each item. An added member takes the spacing of the member before it. These rules are the preview's. Set, remove and rename leave broken records as they are; delete works on them.
+A path with `[]`, such as `items[].price`, applies to each item. An added member takes the spacing of the member before it. These rules are the preview's. Set, remove and rename leave broken records as they are; delete works on them. Where a value has the text already that set would give it, nothing is changed, and a later edit there belongs to the old value.
 
 ### Undo and redo
 
@@ -914,6 +914,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `change.undo`, `change.redo`, `change.discard` | `file` | empty | 3 |
 | `change.revert` | `file`, `seq`, `rev?` | empty | 3 |
 | `container.find` | `file`, `container`, `record`, `path` (as the record looks now), `rev?` | `container` (the path in the file) | 3 |
+| `container.named` | `file`, `name` | `container` (where the array or object with this name is, in the object that a document is) | 3 |
 | `change.list` | `file` | `changes`, `undoable`, `redoable` | 3 |
 | `changes.export` | `file` | `download` | 3 |
 | `bulk.preview` | `view`, `action` | `count`, `complete`, `tooLarge?` (records above 64 MiB, which stay as they are), `samples` (`id`, `number`, `before`, `after`) | 3 |
@@ -928,6 +929,7 @@ Details:
 - **`view`** in a request: a view belongs to the tab that opened it. A request that names a view of another tab gets `not_open`.
 - **`file.open`** for a file that is already open answers with that file and ignores `as`. `file.reload` changes the kind.
 - **After `file.reload`** the file keeps its id. Its views are gone in every tab: a request to one gets `not_open`. `files.updated` follows. A page that gets `not_open` for the view on screen opens it again at the same fraction.
+- **A list that is on the screen while its file is read again.** When the file is another one now, a record id leads elsewhere, and so does the path of a list. `moved` of the file in `files.updated` counts how often that was so, and the page asks with `container.named` where a list with a name is now. When nothing has that name any more, the page shows the document instead. Inside of a list an item has only its position, so a list below an item is given up for the list around that item. A save does not count: it tells the new ids. **Known limit:** a list that a session brought back and that nobody has looked at yet is given up without that question.
 - **`name`** of an open file and of a recent file is the last part of the path. For a copy (section 14) it is the text in its name file, if that is there and not empty.
 - **`profile.get`** answers with the profile that is there. If none is there yet, it waits for the first one. The page sends it when it shows a container, and again on `profile.ready` for the container on screen.
 - **`analyze`.** A newer one ends the older ones of the same tab with the error `cancelled`.
