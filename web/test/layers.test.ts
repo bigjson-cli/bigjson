@@ -73,6 +73,36 @@ it('a press outside closes, the button that opened it toggles', () => {
   expect(popovers()).toHaveLength(0);
 });
 
+it('a press on what belongs to a popover does not close it', () => {
+  // The list of a box lies beside the popover, not in it.
+  const item = h('button', {}, 'item');
+  const list = h('div', {}, item);
+  document.body.append(list);
+  openPopover(anchor, h('input'), { isKept: ({ target }) => list.contains(target as Node) });
+  item.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(popovers()).toHaveLength(1);
+  document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  expect(popovers()).toHaveLength(0);
+});
+
+it('escape closes what lies above a popover first', () => {
+  let isListOpen = true;
+  const input = h('input', {
+    onkeydown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape') isListOpen = false;
+    },
+  });
+  anchor.focus();
+  openPopover(anchor, input, { isKept: (event) => event.type === 'keydown' && isListOpen });
+  press('Escape');
+  expect(isListOpen).toBe(false);
+  expect(popovers()).toHaveLength(1);
+  expect(document.activeElement).toBe(input);
+  press('Escape');
+  expect(popovers()).toHaveLength(0);
+  expect(document.activeElement).toBe(anchor);
+});
+
 it('arrows go round in a menu', () => {
   const run = vi.fn();
   openMenu(anchor, [

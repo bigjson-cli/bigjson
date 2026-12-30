@@ -1,4 +1,5 @@
 import * as texts from '../../texts/stages.ts';
+import * as terminal from '../../texts/terminal.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import { checkChain, conditionOf, joinedText, noFilter } from '../stages.ts';
 import { follow } from './view.ts';
@@ -27,6 +28,10 @@ export default {
   'stages.text': ({ within }) => {
     checkChain(within);
     if (within.length === 0) throw noFilter();
+    if (within.some(({ search }) => search)) {
+      // not a text: no page of ours asks for it
+      throw new Refusal('bad_request', terminal.messageUnreadable('a search is no filter'));
+    }
     const text = joinedText(within);
     try {
       conditionOf(text, []);

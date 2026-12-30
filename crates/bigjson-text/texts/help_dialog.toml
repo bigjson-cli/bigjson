@@ -80,6 +80,18 @@ kind = "title"
 where = "a group"
 text = "General"
 
+[go_to_search]
+kind = "help"
+text = "Go to the search"
+
+[open_filter]
+kind = "help"
+text = "Open the filter"
+
+[search_to_records]
+kind = "help"
+text = "Go to the records"
+
 [focus_filter]
 kind = "help"
 text = "Focus the filter"
