@@ -9,7 +9,6 @@ import { demo, type Name, program, RECORDS, Refused, type Server, type Tab } fro
  * take the name out here, and the tests of it run.
  */
 const NOT_YET: readonly ('tally' | 'profile' | 'analyze' | 'export')[] = [
-  'tally',
   'profile',
   'analyze',
   'export',
