@@ -8,7 +8,7 @@ How to read this document:
 
 - **Sections 2 to 13 describe the preview** in `design/mockup/js/`, as its code behaves. The product does the same, except where a line is marked **[product]** or section 14 says otherwise.
 - **Section 14 is normative for the product** and wins over every other section. Section 15 lists all differences in one table.
-- "(observed)" marks behaviour that was found by running the code and that looks like an accident. The product keeps it unless section 14 changes it.
+- "(observed)" marks behavior that was found by running the code and that looks like an accident. The product keeps it unless section 14 changes it.
 - "Record" is one line of a JSONL file, one item of an array, or one member of an object. "Text" is a JSON string. "Missing" means that a path leads to nothing.
 
 ## 1. Overview
@@ -228,7 +228,7 @@ So `not a == 1 and b or c` is `((not (a == 1)) and b) or c`. The right side of a
 
 **No conversion.** `"5"` never equals `5`, `1` never equals `true`, and `5 < "6"` is false. The one exception is a date literal, which reads text as a date (5.3).
 
-**Equality** (`==`, `in`, `contains` on arrays, `unique`): same type and same value. Numbers by value (`1 == 1.0`, `-0 == 0`), text character by character without Unicode normalisation, arrays item by item in order, objects by the same keys with equal values.
+**Equality** (`==`, `in`, `contains` on arrays, `unique`): same type and same value. Numbers by value (`1 == 1.0`, `-0 == 0`), text character by character without Unicode normalization, arrays item by item in order, objects by the same keys with equal values.
 
 **More than one value.** A path with `[*]` gives a list of separate values, called a *fan* here. Section 7.3 says how each operator treats it.
 
@@ -794,7 +794,7 @@ A string or a regular expression in parentheses that stands alone as a condition
 - `is integer` looks at the number as written, before any rounding: `1.0`, `1e2` and `1e400` are integers, `9007199254740992.5` is not. The same rule decides whether a written number is a 64-bit integer: `1.0` is the integer 1.
 - **[filled in]** A number too large for a double (`1e400`) is compared as infinity. A calculated double without fractional part is an integer.
 - These rules hold wherever values are compared: `==`, order, `in`, `contains`, `unique`, and inside arrays and objects.
-- Text is compared by Unicode code point, without normalisation. `icontains`, `lower()` and `upper()` use the default Unicode case mapping, independent of language.
+- Text is compared by Unicode code point, without normalization. `icontains`, `lower()` and `upper()` use the default Unicode case mapping, independent of language.
 - `len` counts code points. When a key occurs twice, the last one counts, and `len` of the object counts it once.
 - On a valid record `x != v` is true when `x` is missing.
 
@@ -994,7 +994,7 @@ These are `Number`, `String` and `JSON.parse` of the Queries reference, 9.
 | 32 | steps behind the `)` of `json` | error | a path from the value of the JSON | 14.13 |
 | 33 | `.[0]`, `.[*]` | errors | an item, or every item, of the record or the item | 14.14 |
 
-Decided rules on which the two already agree: `len` in code points, items and members; `1 == 1.0`; `1.0` and `1e2` are integers; no normalisation; default Unicode case mapping; `matches` searches anywhere; the last of two equal keys counts; `x != v` is true when `x` is missing.
+Decided rules on which the two already agree: `len` in code points, items and members; `1 == 1.0`; `1.0` and `1e2` are integers; no normalization; default Unicode case mapping; `matches` searches anywhere; the last of two equal keys counts; `x != v` is true when `x` is missing.
 
 ## 16. Appendix: JSON Schema and validator.js
 

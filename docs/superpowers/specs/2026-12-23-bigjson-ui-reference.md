@@ -1,10 +1,10 @@
 # bigjson UI reference: what the approved preview does
 
-Since 2026-12-29 the look (colours, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behaviour.
+Since 2026-12-29 the look (colors, fonts, sizes, radii) comes from the [design system](https://claude.ai/artifact/PyHhyjR1LNxfrgBbT8yS8q) and the [screens](https://claude.ai/artifact/BkpAq8uHuNcy2LQ3dNJ2pE). Both are the owner's and may ask for a sign-in. The same design is in the repository, in [`design/`](../../../design/README.md), and is always up to date. `web/src/styles/tokens.css` holds the values. The mock-up stays the reference for layout and behavior.
 
 Date: 2026-12-23. Source: `design/mockup/` (`index.html`, `css/`, the non-test modules in `js/`).
 
-This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. Data in the preview is simulated; section 12 lists what must not be ported as product behaviour. `(not confirmed)` marks a behaviour that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
+This document describes the preview as built. It is for the people who port it to TypeScript and the people who test the port. Data in the preview is simulated; section 12 lists what must not be ported as product behavior. `(not confirmed)` marks a behavior that depends on the browser and was not settled by reading the code. **[product]** marks what the preview does not have and the product adds.
 
 Run: `node design/mockup/serve.mjs`, then open `http://localhost:4173`. Tests: `npm test` in `design/mockup` (222 tests pass).
 
@@ -30,7 +30,7 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 | Scrollbar | 14px wide track with a left border | Thumb inset 2px each side, radius 4px, at least 28px high. Density canvas 3px wide at the right edge |
 | Pending bar | 36px, top border, raised background | Hidden when nothing is pending. 2px progress line on its top edge while saving |
 | Status bar | 26px, 12px muted text, no wrapping, overflow hidden | Section 9 |
-| Empty state | Replaces the content when no file is open | Centred dashed box, padding 48px 64px, radius 8px, gap 12px |
+| Empty state | Replaces the content when no file is open | Centered dashed box, padding 48px 64px, radius 8px, gap 12px |
 | Drawer | 380px (never more than 100%), absolute at the right of the main area, above the content | Header 44px, body padding 8px and scrolls, optional footer 44px |
 | Popovers and menus | Fixed; radius 8px; padding 6px; max width viewport − 16px; max height the smaller of 560px and viewport − 16px | 4px from their anchor, 8px from window edges; flip above the anchor when there is no room below |
 | Menus | Min width 200px; items min 26px high | |
@@ -39,7 +39,7 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 | Dialogs | 480px (`wide` and file browser 560px), max width the smaller of 560px and viewport − 32px, max height viewport − 64px | Modal, backdrop black 40% |
 | Open-files dialog body | Box 300px high, columns 150px (Recent) and rest | |
 | Bulk preview | Max height 260px, scrolls | |
-| Toast | Fixed, bottom 40px, centred, above everything | One at a time, 3.5s |
+| Toast | Fixed, bottom 40px, centered, above everything | One at a time, 3.5s |
 | Drop overlay | Covers the window, dashed accent frame inset 12px | Does not take pointer events |
 
 Stacking order (low to high): data notes (2), scrollbar (3), row actions (4), inline-edit note (5), drawer (15), narrow sidebar (20), popovers (40), drop overlay (60), toast (70). Dialogs are native modal dialogs.
@@ -70,7 +70,7 @@ The values are in `web/src/styles/tokens.css`, which has both themes. A change o
 | `--border*` | lines between parts, stronger lines, and the edge of a field |
 | `--text*` | words: normal, muted and faint |
 | `--accent*`, `--focus` | the accent, its hover, the words on it, its soft tint, and the focus outline |
-| `--syn-*` | the colours of keys and values in data |
+| `--syn-*` | the colors of keys and values in data |
 | `--added`, `--modified`, `--deleted` | the marks of pending changes |
 | `--danger`, `--warn` | errors and warnings |
 | `--mark-*` | found text and its line |
@@ -146,7 +146,7 @@ Toggle buttons (`Colors`, `Wrap`) show a 6px dot before the label: hollow when o
 | `Find a field` | Filters the field list by a case-insensitive substring of the path. The field count stays the total. The text stays when the file changes | Search input |
 | Field row | In a list: puts the path into the filter input at the caret, adding a space on either side where needed. In an object container: jumps to that key and makes its line current | Hover or keyboard focus opens the field card (list only) |
 
-Field row: path (data font), type badge (`str`, `num`, `int`, `bool`, `arr`, `obj`, `null`, or `mix` in the warning colour when more than one type besides null was seen), and, only when the field is not in every record, its share (`≈3.1%`). A field holding both whole and fraction numbers is `num`. Empty list: `No matching field`, or `Reading a sample…` before the profile arrives.
+Field row: path (data font), type badge (`str`, `num`, `int`, `bool`, `arr`, `obj`, `null`, or `mix` in the warning color when more than one type besides null was seen), and, only when the field is not in every record, its share (`≈3.1%`). A field holding both whole and fraction numbers is `num`. Empty list: `No matching field`, or `Reading a sample…` before the profile arrives.
 
 In schema mode the filter input is hidden. A click on a field still writes the path into the hidden filter text, with no visible effect until you return to the filter (not confirmed: depends on how the browser treats a hidden input).
 
@@ -191,7 +191,7 @@ A click on a card button applies its filter; Shift click adds it with `and`.
 | Collapse all | Closes every record to one line | |
 | Expand all | Opens every record **to the selected depth** | |
 | Depth `1` `2` `3` `All` | Opens every record to that depth | The button for the current depth is pressed. At start `2` is pressed while records are collapsed |
-| `Colors` | Syntax colours on or off | Pressed at start |
+| `Colors` | Syntax colors on or off | Pressed at start |
 | `Wrap` | Wraps long lines | Not pressed at start |
 
 ### Data view and drawers, dialogs
@@ -270,11 +270,11 @@ After any change, the current line follows to the same line or its nearest ances
 - Strings over 400 characters on an expanded line are cut: `… +N KB` and a `Show more` button. A record stays shown in full after `Show more`, also after depth changes.
 - A collapsed record is cut at about 700 characters (6,000 with `Wrap`), ending in `…`.
 
-### Wrap and colours
+### Wrap and colors
 
 - `Wrap`: lines break anywhere, continuation lines indented 2ch further, no fade on collapsed records. Heights are measured once per line.
-- Colours: keys, strings, numbers, booleans, null (italic), punctuation, raw text (muted).
-- `Colors` off: values and keys use the text colour, punctuation muted. Marks stay.
+- Colors: keys, strings, numbers, booleans, null (italic), punctuation, raw text (muted).
+- `Colors` off: values and keys use the text color, punctuation muted. Marks stay.
 - Filter marks: text searched by the applied filter (`contains` / `icontains` with a string, `matches`, a bare `"text"` or `/regex/`) is highlighted inside values and raw lines, on their JSON text. Keys are not marked. `icontains` marks ignore case. No marks in schema mode.
 
 ### Current line and pointer
@@ -445,7 +445,7 @@ The first time, the schema is inferred from the field profile. Until the profile
 
 ### Schema bar
 
-| Part | Behaviour |
+| Part | Behavior |
 |---|---|
 | Name | `Inferred schema · N fields` or `Edited schema · N fields` |
 | `Does not fit` / `Fits` | Which records are listed; `Does not fit` at first. Neither is pressed while one kind is chosen. Pressing one clears the kind |
@@ -456,7 +456,7 @@ The first time, the schema is inferred from the field profile. Until the profile
 ### Reasons beside records
 
 - A record that does not fit has a red dot in the gutter on its first line.
-- The reason is at the right of a line, in the danger colour, at most 45% of the width, cut with an ellipsis:
+- The reason is at the right of a line, in the danger color, at most 45% of the width, cut with an ellipsis:
   - collapsed record: `path: message` of the first reason;
   - collapsed container: the first reason inside it;
   - other lines: messages of the reasons at exactly that line, joined with `; ` (a missing required key is reported on its owner's line);
@@ -792,7 +792,7 @@ Sizes use decimal units `B KB MB GB TB` (1,000 steps); counts use `en-US` groupi
 
 ---
 
-## 12. What is simulated (do not port as product behaviour)
+## 12. What is simulated (do not port as product behavior)
 
 `Preview · sample data` in the status bar marks the preview. No file is read or written. Copying to the clipboard and storing the theme are real.
 
@@ -809,7 +809,7 @@ All four are listed at start; the first is active. Records are generated from th
 
 Sample e-mail addresses use `example.com`, `example.org`, `mail.example.net`, `shop.example`.
 
-### Simulated behaviour and timings
+### Simulated behavior and timings
 
 | Thing | In the preview |
 |---|---|
@@ -830,11 +830,11 @@ Sample e-mail addresses use `example.com`, `example.org`, `mail.example.net`, `s
 | Schema keywords | the list in the drawer |
 | Bulk preview search | 250ms, 3 records |
 
-### Internal tuning (implementation values, not behaviour to specify)
+### Internal tuning (implementation values, not behavior to specify)
 
 Search slice 12ms per frame; counting reports about every 120ms, checks for newer requests every 40ms; 400 row elements pooled; 3,000 records of lines cached; blocks of 512 records, at most 40,000 cached. New records have fractional ids.
 
-Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; schema apply 300ms; field card 350/80/200ms; row actions return 140ms; flash 900ms; toast 3.5s.
+Interface timings that are behavior: stale dimming 150ms; error delay 800ms; schema apply 300ms; field card 350/80/200ms; row actions return 140ms; flash 900ms; toast 3.5s.
 
 ---
 
@@ -847,7 +847,7 @@ Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; sc
 | Icon buttons | `aria-label` (and `title`) |
 | Mode, show, depth, drawer switches | `role="group"` with a label (`Mode`, `Which records`, `Expand levels`, `Drawer view`); buttons use `aria-pressed` |
 | Toggles, stars, kind rows | `aria-pressed` |
-| Filter input | label `Filter`, `role="combobox"`, `aria-controls="completion"`, `aria-expanded`, `aria-activedescendant`, `aria-describedby="filter-error"`; coloured copy `aria-hidden` |
+| Filter input | label `Filter`, `role="combobox"`, `aria-controls="completion"`, `aria-expanded`, `aria-activedescendant`, `aria-describedby="filter-error"`; colored copy `aria-hidden` |
 | Completion | `role="listbox"`; rows `role="option"` with `aria-selected` |
 | Filter error | `role="alert"` |
 | Breadcrumb | `nav`, label `Place in the file` |
@@ -858,7 +858,7 @@ Interface timings that are behaviour: stale dimming 150ms; error delay 800ms; sc
 | Pending text, toast, schema status | `role="status"` |
 | Popovers, field card | `role="dialog"` with a label; menus inside use `role="menu"` / `menuitem` |
 | Dialogs | native modal `dialog` with `aria-label`; the browser keeps the focus inside |
-| Drawer | `aside` labelled with its title; not modal |
+| Drawer | `aside` labeled with its title; not modal |
 | File browser | list `role="listbox"`, `aria-multiselectable`, rows `option` with `aria-selected`; breadcrumb label `Folder` |
 | Bulk error line | `role="alert"` |
 
@@ -879,17 +879,17 @@ All in `design/mockup/js/`. "Logic" means no DOM or UI code.
 | `app.js` | Entry point; wires panels; top bar, breadcrumb, view bar, nothing-matches message, theme, sidebar | UI |
 | `session.js` | Page state and all actions; topics for panels; talks to the worker and the scroller | Controller (no direct DOM; uses `Worker` and `Scroller`) |
 | `files.js` | Per-file and per-container state, line and error caches, simulated indexing | Logic |
-| `view.js` | Visible records of a container under a filter and edits; neighbour search with time and count limits | Logic |
+| `view.js` | Visible records of a container under a filter and edits; neighbor search with time and count limits | Logic |
 | `lines.js` | Record to display lines; which are expanded | Logic |
 | `scroller.js` | Virtual scroller: anchor, drawing, current line, line keys | UI |
 | `scrollbar.js` | Custom scrollbar and density marks | UI |
-| `render.js` | Display line to element; syntax colours, marks, reasons | UI |
+| `render.js` | Display line to element; syntax colors, marks, reasons | UI |
 | `rowactions.js` | Clicks and keys in the data view; row action group and menus | UI |
 | `editing.js` | Inline edit, JSON editor, insert, duplicate, delete, restore | UI |
 | `changes.js` | Change log, overlay, undo/redo, bulk effect, change wording | Logic |
 | `pending.js` | Pending bar, discard confirmation, Changes drawer | UI |
 | `bulk.js` | Bulk edit and export dialogs | UI |
-| `filterbar.js` | Filter input colouring, errors, summary, history, cheat sheet | UI |
+| `filterbar.js` | Filter input coloring, errors, summary, history, cheat sheet | UI |
 | `completion.js` | Completion list | UI |
 | `query.js` | Compiles a filter to a test; public entry of the language | Logic |
 | `query-parse.js` | Tokenizer, parser, path reading and writing, error messages | Logic |
@@ -929,7 +929,7 @@ In the top bar, after the wordmark and before the divider.
 [=] bigjson  [ No session v ] |  ~/logs/ events.jsonl  JSONL          Open…  ?  o
 ```
 
-- Shows the name of the open session, or `No session` in the muted colour. At most 180px wide, cut with an ellipsis; the tooltip has the full name.
+- Shows the name of the open session, or `No session` in the muted color. At most 180px wide, cut with an ellipsis; the tooltip has the full name.
 - A click opens a menu. With a session: `Rename…`, `Duplicate…`, `Leave the session`, divider, the five other sessions that were used last, divider, `New session…`, `All sessions…`, `Storage…`. Without one: `Save as session…` (only when a file is open), divider, the five sessions, divider, and the same three.
 - In the menu, a session that is open elsewhere is disabled, with the hint `open elsewhere`.
 
@@ -992,7 +992,7 @@ An error stands below the field at once when `Enter` or the button is pressed: `
 
 ### Files that are not there
 
-They stay in the file list, below the open ones, in the muted colour. They cannot be made active.
+They stay in the file list, below the open ones, in the muted color. They cannot be made active.
 
 ```text
   Files 3
@@ -1074,7 +1074,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | `building` | `building N% · SIZE` with a 2px progress bar; `More` has `Stop` |
 | `ready` | `ready · SIZE · TIME` |
 | `stopped` | `stopped at N% · SIZE. The built part is used.` |
-| `failed` | the message in the danger colour, for example `There is not enough space for the index` |
+| `failed` | the message in the danger color, for example `There is not enough space for the index` |
 
 - `More` on a field: `Stop` (only while it builds), `Continue` (only when it is stopped or has failed), divider, `Delete` (danger, without a question: it can be built again).
 - `Rebuild all…`, only with a session, reads the file again and builds all its indexes anew. It asks first: title `Rebuild the indexes of FILE?`, text `bigjson reads the whole file again. Do this when the file was changed and its records or counts look wrong.`, buttons `Cancel`, `Rebuild`. The place on the screen stays, as after a reload.
@@ -1150,7 +1150,7 @@ They stand in the shortcuts dialog under `General`, after `Open files`. Every ot
 | Session button | `aria-haspopup="menu"`, `aria-expanded` |
 | List in `Sessions` | `role="listbox"`, rows `role="option"` with `aria-selected`; the state of a row is a part of its text |
 | A file that is not there | a button with the name and the reason; not `aria-disabled`, because it opens a menu |
-| Progress of an index | `role="progressbar"` with `aria-valuenow`, labelled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
+| Progress of an index | `role="progressbar"` with `aria-valuenow`, labeled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
 | Errors in the dialogs | `role="alert"` |
 
 **What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Indexes are built in the steps of the option `indexing`, and never change a result. Sizes are made up, and stable.
@@ -1197,7 +1197,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 ### The query
 
-- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colours, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
+- **Query.** A field of 6 lines that grows up to 14, in the font of the data. Its placeholder is `Optional: what to make of each record, such as $.filter(level == "error").map(r => r.id)`. It starts with the draft of this container, else with the query of its last export. Colors, errors and the completion list are those of the filter bar (section 5); the language is that of the [Queries reference](2026-12-25-bigjson-queries-reference.md). An error at the end of the text waits 800 ms, as there. `Enter` starts a new line; `Tab` accepts a completion and otherwise leaves the field; `Ctrl Space` opens the list, and `↓` only on the last line; `Esc` closes the list and otherwise the dialog, whose draft stays. `Ctrl Enter` / `⌘ Enter` presses `Export`, or `Download` with `--read-only`.
 - **`Start from the fields`** is enabled as soon as the profile of the container on the screen knows a field of the record itself. A click asks the server for the query: `query.analyze` with an empty text. The empty text is asked for only here and when `Ctrl Space` is pressed in an empty field, which shows its offers. When the answer is there, its completion `query` is put into the field. Meanwhile the button is disabled. A key that the user presses in the field before the answer wins: nothing is put in then. When the answer has no such completion, the field says `These records have too many fields for this, or too long names. Write a query with those that you want.`
 - **The clock** opens the queries that were used, as the history of filters does: click puts one into the field, the star keeps it, `Clear history`. Empty: `Queries you use appear here`
 
@@ -1252,7 +1252,7 @@ The dialog that the button `Export…` opens. What a query is and what the forma
 
 | Element | Roles and attributes |
 |---|---|
-| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the coloured copy is `aria-hidden` |
+| Query field | `textarea` with `role="combobox"`, `aria-multiline="true"`, label `Query`; the colored copy is `aria-hidden` |
 | Error of the query | `role="alert"` |
 | Preview | `role="region"`, label `Preview`; it can be focused |
 | Line below the preview | `role="status"` |
@@ -1354,7 +1354,7 @@ The tree is the same in all tabs, and each has its own stage on the screen. A st
 | Chain | `nav` with the label `Stages`; the last part has `aria-current="true"`; `›` is `aria-hidden` |
 | `…` in the chain | `aria-haspopup="menu"` |
 | Line while a stage is edited | `role="status"` |
-| Tree | `role="tree"`, labelled by its heading; rows `role="treeitem"` with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` where there are rows in it, `aria-current="true"` on the stage on the screen, and a label such as `errors, 62 records` or `errors, count not known`. One row is in the tab order; `More` is not |
+| Tree | `role="tree"`, labeled by its heading; rows `role="treeitem"` with `aria-level`, `aria-posinset`, `aria-setsize`, `aria-expanded` where there are rows in it, `aria-current="true"` on the stage on the screen, and a label such as `errors, 62 records` or `errors, count not known`. One row is in the tab order; `More` is not |
 | What a rename is refused for | `role="alert"` |
 
 **What the demo server shows.** It keeps trees by the rules of the program and answers with the same codes; the filters of a chain are tested one after the other. It knows no `$key`.

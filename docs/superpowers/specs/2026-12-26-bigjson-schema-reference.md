@@ -605,4 +605,4 @@ No case rests on a row of this table without `"demo": false`.
 | Follows `$schema`, and knows `dependencies` | Reads 2020-12 without it |
 | `\d`, `\w` and `.` (section 7), and four formats (section 5) | As there |
 
-A schema above 1 MiB, records above 64 MiB, more than 4,000,000 values, more than 1,000 kinds, records with pending changes, object containers, cancelling and an inferred schema above 1 MiB do not fit this form. They need tests of their own.
+A schema above 1 MiB, records above 64 MiB, more than 4,000,000 values, more than 1,000 kinds, records with pending changes, object containers, canceling and an inferred schema above 1 MiB do not fit this form. They need tests of their own.

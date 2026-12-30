@@ -5,7 +5,7 @@ Date: 2026-12-23. Status: Approved by the owner on 2026-12-23. Corrected the sam
 Companion documents:
 
 - [Conditions reference](2026-12-23-bigjson-conditions-reference.md): the filter language in full.
-- [UI reference](2026-12-23-bigjson-ui-reference.md): every screen, control, shortcut, colour and wording of the approved preview.
+- [UI reference](2026-12-23-bigjson-ui-reference.md): every screen, control, shortcut, color and wording of the approved preview.
 
 ## For the owner
 
@@ -22,7 +22,7 @@ Companion documents:
 | | Question | Default |
 |---|---|---|
 | a | npm names | `bigjson`, platform packages under `@bigjson`. Nobody has checked that they are free, and npm may refuse the plain name (from memory: `big-json` exists, and names that differ only by punctuation are refused). Fallback: a name under your npm scope, which still installs the command `bigjson`. |
-| b | Licence | MIT |
+| b | License | MIT |
 | c | Platforms | macOS (Apple and Intel chips), Linux (x64 and arm64), Windows (x64) |
 | d | Will the GitHub repository be public by the first release? | No default; needed before the first release is published. If it stays private: each build minute costs 0.006 US dollars on Linux, 0.010 on Windows and 0.062 on macOS (checked on 2026-12-23), so pull requests are tested on Linux only ([section 18](#18-testing)); and npm does not support its "provenance" proof of where a package was built. A public repository pays nothing for builds. |
 
@@ -65,7 +65,7 @@ Smaller limits are in [section 20](#20-limits).
 
 - Files are read piece by piece, not "memory-mapped". A memory map crashes the program when another program shortens the file, and on Windows it would block Save.
 - No SolidJS and no CodeMirror. The approved preview works without them, so it is carried over as it is, with fewer parts from outside.
-- The server analyses the filter text (colours, errors, completions), so the language is written once.
+- The server analyzes the filter text (colors, errors, completions), so the language is written once.
 
 **Changed after your approval:** corrections found while phase 0 was planned in detail, and while phases 1 and 2 were planned and built. On 2026-12-24 the owner added more ways to give files on the command line ([section 13](#13-command-line)). [Section 23](#23-changed-after-approval) lists each one.
 
@@ -82,7 +82,7 @@ The rest of this document is for implementers.
 | zoom | To make a container inside a record the one on screen |
 | collapse | To close a record or a value to one line; expand opens it |
 | anchor | The place on screen: a record, a line in it, and the pixels of that line already scrolled past |
-| window | A run of neighbouring visible records that the server sends to the UI |
+| window | A run of neighboring visible records that the server sends to the UI |
 | spec | What a view shows: everything, a filter, or a schema check |
 | session | A named set of files with their filters, places and indexes, kept on the disk (section 14a) |
 | record index | Where each record starts (section 6) |
@@ -115,7 +115,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 2. **Architecture.** A local Rust server. `npx @bigjson/cli` starts it and opens the browser. Files are read in place.
 3. **Filter.** A short typed language called Conditions. A Schema check mode, delivered after the filter.
 4. **Languages.** The UI is TypeScript; everything else is Rust.
-5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behaviour; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)), which is in [`design/`](../../../design/README.md) with every screen.
+5. **Preview.** The UI preview in `design/mockup/` is approved. It is the reference for layout and behavior; since 2026-12-29 the look comes from the owner's design system ([UI reference](2026-12-23-bigjson-ui-reference.md)), which is in [`design/`](../../../design/README.md) with every screen.
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
@@ -166,11 +166,11 @@ Modules of `bigjson-core`:
 | `source` | Reads bytes at an offset; takes and compares identities; refuses a file that is not UTF-8 and finds where the first record starts (steps 1 and 2 of opening, section 6) | "read n bytes at offset", "identity now", "where does the first record start" | `error`, `kind`, `span` |
 | `scan` | JSON scanner over bytes in memory. Its validation is also the kind `json` of the filter language. | validate a value; pick named fields with their byte spans; list the children of a container | `kind`, `path`, `span` |
 | `container` | The trait for a list of records. `jsonl` and `doc` implement it. | "which records are near this place", "how far is the index" | `cancel`, `error`, `kind`, `record`, `scan`, `source`, `span` |
-| `jsonl` | Line index and its cache | record number ↔ byte offset; neighbours of a record | `cancel`, `container`, `error`, `kind`, `source` |
+| `jsonl` | Line index and its cache | record number ↔ byte offset; neighbors of a record | `cancel`, `container`, `error`, `kind`, `source` |
 | `saved` | The seal, and the folder of a file's indexes in a session | "is this mine", "for which state of the file is this" | `error`, `source` |
 | `column` | The values of one field in one chunk, and their summary | "add this value", "read these bytes" | `cond` for how values compare, `kind` |
 | `fields` | Field indexes on the disk: building, following growth, answering a chunk | "index these fields", "what do the indexes say about this chunk" | `column`, `cond`, `container`, `pass`, `saved` |
-| `query` | Reads, analyses and runs a query ([section 11a](#11a-export-with-a-query)) | "read this text", "what does it make of this record", "which columns" | `scan`, `cond`, `kind` |
+| `query` | Reads, analyzes and runs a query ([section 11a](#11a-export-with-a-query)) | "read this text", "what does it make of this record", "which columns" | `scan`, `cond`, `kind` |
 | `table` | The bytes of a format: JSONL, JSON, CSV, TSV | "write this output" | |
 | `doc` | Decides the kind of a file (steps 3 to 5 of opening; step 4 needs the scanner). Containers inside a JSON value, zoom. The text of records for both kinds of file, and the outline of a large record. | the same questions as `jsonl`, for a container path; "draw this record", "read this value" | `cancel`, `container`, `error`, `kind`, `path`, `scan`, `source` |
 | `formats` | Format tests such as email or uuid | "is this text an email" | none |
@@ -187,7 +187,7 @@ Modules of `crates/bigjson`: `cli`, `server` (HTTP routes and access checks), `p
 
 Intended crates: clap, axum (with its WebSocket support), tokio, serde, serde_json (with raw values), rayon, memchr, regex, jsonschema, notify, rust-embed, directories, open, ts-rs, sha2, mimalloc (the musl allocator is slow with many threads; a benchmark must confirm this), proptest, criterion. Names and versions were checked on 2026-12-23. See section 22.
 
-Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its licence is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
+Added for phase 1: `if-addrs` 0.16.0, used by `crates/bigjson` to list the computer's network addresses for `--host 0.0.0.0` and `--host ::`. Checked on 2026-12-23: it is the newest version, its license is MIT OR BSD-3-Clause, and it builds with Rust 1.96.0 on macOS arm64. Linux and Windows are not checked.
 
 Added for phase 2: `regex-automata` 0.4.19, a part of `regex`, used by `bigjson-core` so that a search with a regular expression can be stopped.
 
@@ -278,7 +278,7 @@ For files of 256 MiB or more the index is saved in the user's cache folder, keye
 
 - In the one-line text, white space outside strings is removed, so that a pretty-printed record fits one line. A broken record keeps its white space, with each line break shown as one space: it is not JSON, so nothing tells its strings from the rest.
 - An outline is itself at most 1 MiB. This counts its texts, not the stubs. If the record has too many small members, the outline is cut after a whole item or member, and its last line offers "Zoom in to see all".
-- Opening a record above 1 MiB as an outline reads the whole record once, because a stub needs its size and its number of children. For a very large record that takes time; it can be cancelled.
+- Opening a record above 1 MiB as an outline reads the whole record once, because a stub needs its size and its number of children. For a very large record that takes time; it can be canceled.
 - A text value above 256 KiB is a stub too. If it is above 1 MiB it cannot be zoomed into, so opening it shows its first 4 KiB, its size and "Copy value".
 - A record above 1 MiB is not checked for validity just to draw it, whatever the container: a line of a JSONL file, an item of an array, a member of an object. Its `valid` is `null` until it is opened or a pass has tested it.
 - A broken record above 1 MiB opens like a large text value: its first 4 KiB and its size.
@@ -286,7 +286,7 @@ For files of 256 MiB or more the index is saved in the user's cache folder, keye
 - A member name above 4 KiB is cut in a row and ends with `…`.
 - The size of a record can be unknown for a while. In `{"orders":[ … ]}` the member `orders` is on screen, and can be zoomed into, before the index has found its end.
 
-Text is shown exactly as written: number digits, key order, duplicate keys, escapes. The UI colours, collapses and expands the text itself and never turns a record into JavaScript values for display. Collapse and expand are described in the UI reference.
+Text is shown exactly as written: number digits, key order, duplicate keys, escapes. The UI colors, collapses and expands the text itself and never turns a record into JavaScript values for display. Collapse and expand are described in the UI reference.
 
 ### Broken records
 
@@ -349,7 +349,7 @@ The [Conditions reference](2026-12-23-bigjson-conditions-reference.md) defines i
 - Dates must exist in the calendar.
 - A `-` that touches a name is an error, so `user-agent` is never silently a subtraction.
 
-There is one implementation, in Rust. The lexer, parser and evaluator serve the pass. The analysis for the editor gives tokens for colouring, the error with its span, and completions that use the field profile. **Decision:** positions in filter text are counted in UTF-16 units, as JavaScript does. The column shown to the user is the position plus 1.
+There is one implementation, in Rust. The lexer, parser and evaluator serve the pass. The analysis for the editor gives tokens for coloring, the error with its span, and completions that use the field profile. **Decision:** positions in filter text are counted in UTF-16 units, as JavaScript does. The column shown to the user is the position plus 1.
 
 ### Testing one record
 
@@ -397,7 +397,7 @@ UI                                      server                     pass threads
 
 A kept result holds the matches, and for each chunk its density and a few numbers. Its memory, without the filter itself, is at most 1 bit per record, 256 KiB, and about 200 bytes for each 4 MiB of the container. Over chunks with pending changes it is up to 4 bits per record. The current result and up to 2 earlier ones of the same container are kept, within 256 MB (256,000,000 bytes) for all files together. **Decisions:** earlier results are dropped first, oldest first; results in use are always kept, even if they alone pass that size. An earlier result is reused only if no change was made since. Passes of several tabs take turns, chunk by chunk.
 
-There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be cancelled. Cancelling a count stops the pass; windows then test only the chunks they need.
+There are no search or count limits. A search for the next match runs until it finds one or reaches the end of the file. It shows how many records were checked and can be canceled. Canceling a count stops the pass; windows then test only the chunks they need.
 
 ### Field profile and suggestions
 
@@ -594,7 +594,7 @@ Rules:
 A raw edit must be valid JSON to be accepted. Number digits and escapes stay as typed; only the spacing is rewritten:
 
 - In JSONL, one line. A space follows `:` and `,` if the first one outside a string in the old record had it. Otherwise compact.
-- In a pretty-printed document, indented like its neighbours.
+- In a pretty-printed document, indented like its neighbors.
 - An inserted record takes the spacing of the record before it, or after it at the start. In an empty container it is compact.
 
 The same applies to a new value that contains line breaks. If only the spacing of the text was changed, no change is recorded.
@@ -658,7 +658,7 @@ While a save runs, the file can be read and scrolled, and changes to it are refu
 
 - A new record takes the line end of the record before it.
 - A file without a final newline stays that way, also when its last record is deleted or a record is added after it.
-- In a document, a deleted item takes one comma and the white space beside it with it. An inserted item takes the separator used between its neighbours.
+- In a document, a deleted item takes one comma and the white space beside it with it. An inserted item takes the separator used between its neighbors.
 - In a document that ends in a syntax error, everything after the last good record is copied unchanged.
 
 ### Save as and export
@@ -764,7 +764,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 ### In the page
 
-The export dialog gets a field for the query, of several lines. It colours the text, completes field names from the profile after `r.` and in a condition, and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
+The export dialog gets a field for the query, of several lines. It colors the text, completes field names from the profile after `r.` and in a condition, and the methods after a value, and shows an error with line and column. Below it, a **preview** shows the first outputs as they will be written, and follows the typing. Recent queries are kept and can be starred, as filters are; in a session they belong to it. **Decision (owner):** the query exported last from a list is remembered with that list, as its filter is; a query for `orders` says nothing about the rest of its file. In a session it is kept with the place. The button that opens the dialog is there for every list, not only for a filtered one. Without a filter the new file is suggested as `events.export.jsonl`, with one as `events.filtered.jsonl`, each with the ending of its format; the same for a download. The UI reference gets a section for the dialog.
 
 ### On the command line
 
@@ -806,7 +806,7 @@ bigjson binds `127.0.0.1` on the first free port from 4190 up (**decision:** to 
 - There is no redirect, for this reason: a `SameSite=Strict` cookie is not sent on a redirect that ends a navigation started from another site. A link clicked in a web-based terminal or chat would end on the 401 page.
 - **Decision:** `<port>` in the cookie's name is the port in the request's `Host`. Cookies are shared by all ports of a host name, so a forwarded server and a local one would otherwise overwrite each other's cookie.
 - Every WebSocket upgrade and every request needs the cookie, except static files and the link with the token. **Decision:** static files live under `/assets/`. `/` without the cookie answers 401 with a plain page: "Open the link that bigjson printed in the terminal"
-- `Host` is accepted when its name is `127.0.0.1`, `localhost` or `[::1]`, with any port, so that a forwarded port works. This is the defence against DNS rebinding: a foreign web page that makes its own name point to this computer still fails, because its name is none of these.
+- `Host` is accepted when its name is `127.0.0.1`, `localhost` or `[::1]`, with any port, so that a forwarded port works. This is the defense against DNS rebinding: a foreign web page that makes its own name point to this computer still fails, because its name is none of these.
 - `Origin` must be `http://` plus the request's own `Host` value, for the WebSocket and for every request that is not GET.
 - Tokens are compared in constant time.
 - `--host <addr>` binds another address. bigjson prints a warning: anyone on the network with the token can reach the files, and the connection is not encrypted. Accepted `Host` names are then the three above and that address. **Decision:** with `0.0.0.0`, the IPv4 addresses of the computer's network interfaces are accepted beside the three, and one link is printed for each. With `::` it is their IPv6 addresses, without the link-local ones (`fe80::/10`), written in brackets. For any other `--host`, only the link with that address is printed.
@@ -1053,7 +1053,7 @@ An entry in `change.list` has `rests: true` when the target of the change is gon
 
 The server stores preferences, history and recent files in the user's configuration folder, in one JSON file that only the user can read. They are not in the browser, because the port changes between runs, and with it the browser's storage.
 
-Stored: theme, wrap, colours, default depth, whether the suggestion strip is collapsed, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once.
+Stored: theme, wrap, colors, default depth, whether the suggestion strip is collapsed, recent files, and the filter history with its stars. The history is one list for all files, as in the preview. **Decisions:** 20 recent files; 200 filters, starred ones not counted. The file is read again before each write, and replaced by rename. If it cannot be read, bigjson uses defaults and says so once.
 
 The history changes in steps, so that two tabs do not overwrite each other's filters. A used filter comes first; if it was there already, it moves and keeps its star, and the oldest ones without a star are dropped when there are too many. A star is set or taken away without moving the filter; for a text that is not in the list this does nothing. "Clear history" drops every filter without a star.
 
@@ -1213,7 +1213,7 @@ Not remembered: pending changes, text in the filter input that was not applied, 
 
 - Open files are shared by all browser tabs, and so is the session. Of several browser tabs, the one that showed something last decides what is remembered as "on the screen".
 - A new session starts with the starred filters of the history that was in use before it.
-- Theme, wrap, colours, depth and the recent files belong to the user, not to a session.
+- Theme, wrap, colors, depth and the recent files belong to the user, not to a session.
 
 ### On the disk
 
@@ -1356,7 +1356,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Subject | Preview | Product |
 |---|---|---|
 | Record numbers | Always exact | Estimates marked `≈` until indexed |
-| Search and count | Stop after 2,000,000 and 1,000,000 records | No such limits; each can be cancelled |
+| Search and count | Stop after 2,000,000 and 1,000,000 records | No such limits; each can be canceled |
 | Object containers | Filter disabled | Filter works, with `$key`; members can be deleted and renamed |
 | Regular expressions | JavaScript's | Rust `regex` crate |
 | Conditions | No arithmetic; integers rounded above 2^53; days such as 31 February accepted by `is date` | Arithmetic; integers exact in 64 bits; dates must exist; a `-` touching a name is an error. Full list: Conditions reference, section 15 |
@@ -1367,7 +1367,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | One-line text | At most 700 characters, 6,000 with Wrap | The same, but never more than the 4 KiB sent |
 | Record text | Rewritten from parsed values | Exactly as written in the file |
 | Drawing | HTML strings with escaping | Text nodes only |
-| Filter colours, errors, completions | In the page | From the server. New text stays uncoloured until the answer comes; answers to older text are dropped. |
+| Filter colors, errors, completions | In the page | From the server. New text stays uncolored until the answer comes; answers to older text are dropped. |
 | Label "Preview · sample data" and "Preview only" notes | Shown | Gone |
 | Single JSON document | Can be scrolled anywhere | Not past its indexed part |
 | Percentages (thumb, "Go to 60%") | Share of records | Share of bytes |
@@ -1382,7 +1382,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Menu for a file | None | A button `More` in the file's row in the sidebar, before its `×`. The menu has "Reopen as JSON" for a JSONL file and "Reopen as JSONL" for a document. |
 | Zoom | Only into marked lists | "Zoom in" in the More menu for any array or object that is not empty |
 | Rename a key, insert at the start | Not offered | "Rename key…" in the More menu; "Insert record above" on the first record |
-| Filter history, theme, wrap, colours, depth, collapsed suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
+| Filter history, theme, wrap, colors, depth, collapsed suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
 | Drop, no match | "Copy it in instead" | "Open a copy" |
 | Keyboard | "Show more", "Expand a record fully" and picking a value in a closed record need a pointer | Everything has a key or a menu entry; the UI reference, section 13, lists the gaps to close (phase 5 at the latest) |
 | Changes during a save | Insert, duplicate, delete, restore, bulk edit and revert still work | Every change to that file is refused until the save ends |
@@ -1550,7 +1550,7 @@ At its end: nothing for users yet. A contributor can build, test and generate te
 | 0c `web/` skeleton, `transport` interface, demo transport | `web/` without `protocol/` | 0b |
 | 0d Test-file generator | `xtask/` | 0a |
 | 0e Conditions cases file, placed where the Rust tests load it | `crates/bigjson-core/tests/conditions/` | |
-| 0f CI, licence, README | `.github/`, `LICENSE`, `README.md` | |
+| 0f CI, license, README | `.github/`, `LICENSE`, `README.md` | |
 
 0c needs 0b because the `web/` skeleton imports the generated protocol types. The modules of `crates/bigjson` get their interfaces in phase 1.
 
@@ -1563,7 +1563,7 @@ Acceptance:
 
 ### Phase 1: Viewer (release 0.1), read-only
 
-At its end the user can start bigjson with `npx`, open files of any size in all three ways, scroll, collapse, expand, zoom, go to a place, see the field list, and switch theme, wrap and colours. There are no controls for filtering or editing.
+At its end the user can start bigjson with `npx`, open files of any size in all three ways, scroll, collapse, expand, zoom, go to a place, see the field list, and switch theme, wrap and colors. There are no controls for filtering or editing.
 
 | Package | Files | Needs |
 |---|---|---|
@@ -1612,7 +1612,7 @@ Acceptance:
 
 1. Every case of the Conditions cases file passes.
 2. While a count runs, scrolling stays within the target for windows.
-3. A filter with one match at the end of a 10 GB file finds it, shows progress and can be cancelled.
+3. A filter with one match at the end of a 10 GB file finds it, shows progress and can be canceled.
 4. The number of lines exported as JSONL equals the count. Exported as a JSON array, items plus records left out equal the count.
 
 ### Phase 2x: Sessions and field indexes (release 0.2x)
@@ -1760,7 +1760,7 @@ Acceptance:
 
 | Phase | To settle |
 |---|---|
-| 3 | An inserted record in `change.list` can be recognised only by the `+` in its id. |
+| 3 | An inserted record in `change.list` can be recognized only by the `+` in its id. |
 | 3 | The error code for renaming a key to a name that exists. |
 | 3 | Section 8 takes the profile again after a bulk change, an undo of one, and Save. `profile.ready` tells the page of a new profile after the file has grown; nothing says yet that it also does so in these three cases. |
 | 3 | The copy of standard input is deleted when bigjson ends, so Save on it keeps nothing. To settle: whether Save leads to Save as there, and whether the question before quitting names such a copy when it was changed and saved. |
@@ -1852,10 +1852,10 @@ The checked versions are listed in the phase 0 index, `docs/superpowers/plans/20
 - `jsonschema` fetches outside references by default. Phase 4 must turn off its default features `resolve-http`, `resolve-file` and TLS.
 - GitHub Actions: the runner names for each target, and the price of a minute in a private repository. A macOS minute costs about ten times a Linux minute, a Windows minute less than twice.
 - npm: how trusted publishing is set up, and that provenance is not supported for a private source repository.
-- The colours of the preview, measured against WCAG AA (a contrast of 4.5 for text) with the values of `design/mockup/css/tokens.css`:
-  - On the main background every text colour reaches 4.5, except that of punctuation: 4.3 in the dark theme and 4.2 in the light one.
-  - On the highlight background (`--bg-active`: the active file, a pressed button, a hovered stub) the faint text has 3.6 in the dark theme and 3.9 in the light one. In the light theme three syntax colours are below 4.5 there: 4.1 for booleans, 3.9 for `null`, 3.3 for punctuation.
-  - So the accessibility pass of phase 5 (package 5d) has to change colours, which the preview does not have yet. Phase 1 carries the preview's colours over unchanged.
+- The colors of the preview, measured against WCAG AA (a contrast of 4.5 for text) with the values of `design/mockup/css/tokens.css`:
+  - On the main background every text color reaches 4.5, except that of punctuation: 4.3 in the dark theme and 4.2 in the light one.
+  - On the highlight background (`--bg-active`: the active file, a pressed button, a hovered stub) the faint text has 3.6 in the dark theme and 3.9 in the light one. In the light theme three syntax colors are below 4.5 there: 4.1 for booleans, 3.9 for `null`, 3.3 for punctuation.
+  - So the accessibility pass of phase 5 (package 5d) has to change colors, which the preview does not have yet. Phase 1 carries the preview's colors over unchanged.
 
 ### Still open
 
@@ -1865,7 +1865,7 @@ These points come from memory or have not been tried. Check each before use, and
 - Linux and Windows: the Rust code of the plans was compiled and tested on macOS only.
 - That `jsonschema` can run with the linear-time `regex` engine.
 - The lock of a session (`File::try_lock` of the standard library) was tried on Linux only: that it ends with the program on macOS and Windows, and what network drives answer.
-- The Windows call and flags for replacing a file, and its behaviour when another program holds the file open.
+- The Windows call and flags for replacing a file, and its behavior when another program holds the file open.
 - The Spotlight query for a file by name and size.
 - Whether `'self'` in `connect-src` covers WebSocket in every supported browser. If it does, the `ws://` entry can go.
 - That the `SameSite=Strict` cookie set by the answer to `/?t=...` is sent with the WebSocket request and on reload in every supported browser, also when the link was opened from another web page.
@@ -1890,7 +1890,7 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 6 | White space outside strings is removed from one-line text | A broken record keeps it, with line breaks as spaces | It is not JSON, so nothing tells its strings from the rest |
 | 6, 12 | Nothing about opening a broken record above 1 MiB | It shows its first 4 KiB and its size | An outline needs a valid record |
 | 6 | An outline is at most 1 MiB | Only its texts count, and it is cut after a whole item or member | It was not said what counts |
-| 6 | Nothing about the cost of an outline | It reads the whole record once and can be cancelled | A stub needs its size and number of children |
+| 6 | Nothing about the cost of an outline | It reads the whole record once and can be canceled | A stub needs its size and number of children |
 | 6 | Nothing about very long member names | Above 4 KiB they are cut and end with `…` | Gap |
 | 6, 12 | A record always has a size | The size can be unknown for a while (`bytes` is `null`) | A member can be on screen before its end is found |
 | 6 | One reason for broken records, "empty line" | Seven fixed reasons | Gap |
@@ -1923,7 +1923,7 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | First page, question d | macOS and Windows minutes count several times over, from memory | The checked prices, and what follows for pull requests. The question stays open. | They were checked |
 | First page, 3, 19 | Package 1h waits for questions a and d | Only publishing waits for them | Packing the packages needs no account, and the name is kept in one place |
 | 5, 20 | An earlier duplicate can only be changed by editing the whole record | The same for any member that a path does not name, up to 1 MiB; in a larger record it cannot be changed | In an object above 64 MiB a path names the first member, and a raw edit stops at 1 MiB |
-| 12 | `cancel` did not name `record.get` | It stops the reading | Section 6 says that opening a very large record can be cancelled |
+| 12 | `cancel` did not name `record.get` | It stops the reading | Section 6 says that opening a very large record can be canceled |
 | 12 | Nothing about `null` for `records` of a file, or for `size` and `mtime` in `fs.list` and `fs.recent` | They may be `null` | They can be unknown |
 | 12 | Nothing about `number` of an inserted record in `change.list` | It is that of the record it follows | An inserted record has no number of its own |
 | 15 | No row about exact shares | They are shown without `≈`; the preview always shows it | Follows from the change in section 8 |
@@ -1963,7 +1963,7 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4 | No modules `failure` and `folders` in `crates/bigjson` | They are listed | The phase 1 plan needs them |
 | 13 | No way for tests to move the cache, the copies and the preferences | The variable `BIGJSON_DATA_DIR` | Tests must not touch the user's own folders |
 | 19 | 1f is one package, and 1c needs only 1b | A sentence below the table: 1f is built in two parts, and 1c waits for 1a too | The phase 1 plan refines the table |
-| 22 | Nothing about the contrast of the preview's colours | The measured values, and that package 5d has to change colours | They were measured on 2026-12-23 |
+| 22 | Nothing about the contrast of the preview's colors | The measured values, and that package 5d has to change colors | They were measured on 2026-12-23 |
 | 5, 20 | Nothing about paths to members with very long names or names that are not UTF-8 | A limit: a name that is not UTF-8 anywhere on a path, or a name above 4 KiB in a container that is not the file itself, can end in `container_gone` | A path names a member by its name, and the page knows only the name it was sent |
 | 19 | The open points did not name the profile taken again after a change | A fifth point, for phase 3 | No message announces the new profile |
 | 4 | `if-addrs` was not among the intended crates | It is, with what was checked | The standard library cannot list network addresses |
@@ -2016,5 +2016,5 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 4, 11a, 12, 14a, 17, 18, 20 | Section 11a left open what the plan of phase 2y decided | The modules `query` and `table`; where the last query is kept; names of new files; the guard in detail; `--no-guard`, `--excel`; the preview's `end`; the history of queries; the code `query`; the limits | The owner took every default of the plan on 2026-12-25 |
 | 8, 20 | Nothing about long records that are held at the same time, about records with very many values in the profile, and about the length of a default in a query | At most 4 records above 4 MiB for the filters and the profile together, and for each export; the first 100,000 values of a record; 256 KiB | Phase 5 measured what these cost without a limit, and the owner took its plan on 2026-12-26 |
 | 8, 10, 12, 18 | A rename always renames all members with the name; nothing about changes whose target is gone, about the draft of a new record, or about an edit that crosses a reload; one target for indexing and one for filters that indexes answer; 1 bit per record for kept results | Only the clicked member; a mark; the draft stays; `rev`, `nth` and `rests`; targets by kind; up to 4 bits over chunks with changes | The owner took the advice on the open decisions of the hand-off on 2026-12-29 |
-| 2, 15 | The preview is the reference for the look | The look (colours, fonts) comes from the owner's design system; the preview stays the reference for layout and behaviour | On 2026-12-29 the owner chose a new look |
+| 2, 15 | The preview is the reference for the look | The look (colors, fonts) comes from the owner's design system; the preview stays the reference for layout and behavior | On 2026-12-29 the owner chose a new look |
 | Words used here, 8, 12 to 15, 17 | Messages and help in the words of the phases that built them; "fold" and "unfold" | The words of the dictionary, `crates/bigjson-text/words.toml`; "collapse" and "expand" | One thing has one word on the page, in the terminal and here. The owner decided on collapse and expand on 2026-12-30 |

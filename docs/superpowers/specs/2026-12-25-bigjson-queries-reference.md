@@ -77,9 +77,9 @@ A `.` with a digit behind it is a `.` when the token before it ends a value, and
 | `"\u{1F600}"`, `'\x41'` | the texts `😀` and `A` |
 | `"a\qb"` | an error: `\q` is no escape |
 
-### 2.2 Colours
+### 2.2 Colors
 
-Inside of a condition the colours are those of Conditions. Its `(` and `)` are those of a call, `punct`.
+Inside of a condition the colors are those of Conditions. Its `(` and `)` are those of a call, `punct`.
 
 The kind of a token follows from the tokens around it alone, also in a text that cannot be read. The first row that fits counts:
 
@@ -714,7 +714,7 @@ The condition of a step never sets `whole`: it is tested on the text of the reco
 
 ## 15. Completion
 
-Input: the text, the cursor, and the field profile of the container. Output: `from`, `to` and a list of `{ label, insert, kind, detail }`. The span `from`–`to` is replaced by `insert`. It never fails: unfinished text is analysed too.
+Input: the text, the cursor, and the field profile of the container. Output: `from`, `to` and a list of `{ label, insert, kind, detail }`. The span `from`–`to` is replaced by `insert`. It never fails: unfinished text is analyzed too.
 
 Only the text before the cursor counts. The typed part is the word that touches the cursor, or what stands since the last quote inside a text; it is replaced and filters the list, without regard to case: first what begins with it, then what holds it after a `_`, a `-` or a change from a small to a capital letter. An offer that equals the typed part is left out. At most 100 offers.
 
@@ -849,7 +849,7 @@ A case with `js: true` has the format `jsonl`, the setting `omit`, no `$line`, `
 | `error` | 0 | 350 | 350 |
 | Total | 259 | 820 | 1079 |
 
-10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, cancelling and tables without a query do not fit this form; they need tests of their own.
+10 cases have broken records, and 10 have a record that breaks a limit. The last two cases are texts above 256 KiB. Object containers, records with pending changes, records above 64 MiB, canceling and tables without a query do not fit this form; they need tests of their own.
 
 Besides, both programs run every case of the Conditions reference as `$.filter(` + the condition + `)`, by its section 17.1, which has the rule for the place of an error and what is left out; and random conditions on random records, as the filter, as the step and as the method.
 
