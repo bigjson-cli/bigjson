@@ -30,7 +30,8 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 - What is found is marked. When a row is cut before it, the right of the row shows the first place: its path, and the value with the mark. The text there takes 45% of the row at most.
 - It is not part of the filter, and the filter popup does not show it.
 - **[filled in]** In a large file the count climbs while the file is read, as it does for a filter today. A new key stops the search before it.
-- **[filled in]** The program gets the search as a condition of its own: a text search that ignores the case, joined to the filter with `and`. Text that JSON writes with an escape, such as a line break, is found by what the reader sees.
+- **[filled in]** The program gets the search as a condition of its own: a text search that ignores the case, joined to the filter with `and`. It looks in the text as it is written, and in the same text with every escape of JSON read. So `é` finds `\u00e9`, and what stands on the screen is found as it stands there.
+- **Limit:** the page has the first 4 KiB of a record. When the first match lies behind them, the record is listed and counted, and the right of its row shows nothing.
 
 ## 4. Search, filter and schema together
 
@@ -91,13 +92,13 @@ Both stand side by side where there is room, else one below the other. The reaso
 - They stand one file after the other, in the order of the list, with a thin line between two files and no line with a name.
 - The status bar names the file and the record under the mouse, else that of the first row: `orders.json · record 12`.
 - The title says `2 files` or `All 5 files`. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field.
-- When nothing matches in the files in view, the list says `No record matches in orders.json.` or `No record matches in these 2 files.` If other files have matches, a button offers them: `Look in all files, 44 match`.
+- When nothing matches in the files in view, the list says `No record matches in orders.json` or `No record matches in these 2 files`. If other files have matches, a button offers them: `Look in all files, 44 match`.
 - In the schema panel a choice at the top names the file whose schema is shown.
 
 **What the program needs**
 
 - **[filled in]** One filter and one search for the whole view, where today each list of each file has its own. A list over several files.
-- **[filled in]** The files in view are counted first, the others after them, in the background and one by one. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
+- **[filled in]** The files in view are counted first, the others after them, in the background and up to 8 at a time. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
 - **[filled in]** A file that is one object has no records. It is viewed on its own, and its box is off with the reason.
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
