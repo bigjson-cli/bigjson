@@ -98,5 +98,5 @@ npm run pictures
 ```
 
 Two runs on one computer write the same bytes: the time that the count took is shown as
-`0.0 s`, and the files keep to 256 colors of the page. `BIGJSON_CHROMIUM` names another
-browser, as above, and `BIGJSON_BIN` another program.
+`0.0 s`. `BIGJSON_CHROMIUM` names another browser, as above, and `BIGJSON_BIN`
+another program.
