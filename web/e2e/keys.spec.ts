@@ -213,6 +213,20 @@ test('every shortcut', async ({ page, run }) => {
     await expect(top(page)).toHaveText('1');
   });
 
+  await test.step('a key right after Home is not lost', async () => {
+    await press('End');
+    await expect(record(page, '2,000')).toBeVisible();
+    // Both before the program can have answered.
+    await page.locator('#viewport').evaluate((view) => {
+      for (const key of ['Home', 'ArrowDown']) {
+        view.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      }
+    });
+    await expect(current(page)).toContainText('700001');
+    await press('Home');
+    await expect(current(page)).toContainText('700000');
+  });
+
   await test.step('G goes to a record, Esc closes', async () => {
     await press('g');
     await expect(dialog('Go to')).toBeVisible();

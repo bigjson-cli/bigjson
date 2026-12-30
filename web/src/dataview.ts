@@ -796,8 +796,32 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.sayValue(JSON.parse(value.dataset.path ?? '[]'), text);
   }
 
+  /** What stands in a row has keys of its own, and so has the page with `Ctrl`, `Alt` or `⌘`. */
+  const isForRecords = ({ target, metaKey, ctrlKey, altKey }: KeyboardEvent): boolean =>
+    target === host && !metaKey && !ctrlKey && !altKey;
+
+  /** These lead to a place of their own, whatever was looked for before. */
+  const JUMPS = ['Home', 'End'];
+  host.addEventListener(
+    'keydown',
+    (event) => {
+      const { key, shiftKey, repeat } = event;
+      if (!isForRecords(event)) return;
+      if (JUMPS.includes(key) || !(Object.hasOwn(keys, key) || key === '.' || key === ',')) return;
+      const again = () => {
+        if (document.activeElement !== host) return;
+        const init = { key, shiftKey, repeat, bubbles: true, cancelable: true };
+        host.dispatchEvent(new KeyboardEvent('keydown', init));
+      };
+      if (!scroller.hold(again)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation(); // `rowactions.ts` hears of it when it comes again
+    },
+    true,
+  );
+
   host.addEventListener('keydown', (event) => {
-    if (event.target !== host || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!isForRecords(event)) return;
     // `rowactions.ts` picks the value, and gets the key after this.
     if ((event.key === '.' || event.key === ',') && !isOff()) requestAnimationFrame(tellPicked);
     const run = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
