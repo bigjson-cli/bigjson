@@ -530,7 +530,8 @@ fn the_result_that_was_used_last_stays() {
 
 #[test]
 fn kept_results_stay_within_their_limit() {
-    let passes = Passes::with_limit(1_000);
+    const LIMIT: u64 = 2_000;
+    let passes = Passes::with_limit(LIMIT);
     let _workers = workers(&passes, 1);
     // Each on a file of its own, so that only the limit counts.
     let files: Vec<_> = (0..12)
@@ -543,12 +544,12 @@ fn kept_results_stay_within_their_limit() {
     };
     let used = run(0);
     let each = passes.kept_bytes();
-    assert!((100..500).contains(&each), "{each}");
+    assert!((100..LIMIT / 2).contains(&each), "{each}");
     for at in 1..12 {
         drop(run(at));
-        assert!(passes.kept_bytes() <= 1_000);
+        assert!(passes.kept_bytes() <= LIMIT);
     }
-    let fit = 1_000 / each;
+    let fit = LIMIT / each;
     assert_eq!(passes.kept_bytes(), fit * each);
     // The one in use and the newest ones are there, and no other.
     let is_kept = |at: usize| {
@@ -567,7 +568,39 @@ fn kept_results_stay_within_their_limit() {
     assert_eq!(passes.kept_bytes(), 12 * each);
     assert!(all.iter().all(|filtered| filtered.count().done));
     drop((all, used));
-    assert!(passes.kept_bytes() <= 1_000);
+    assert!(passes.kept_bytes() <= LIMIT);
+}
+
+#[test]
+fn kinds_take_part_in_the_limit_of_memory() {
+    const CHUNKS: u64 = 20;
+    const KINDS: u32 = 1_000;
+    // Each on a file of its own, so that only the limit counts.
+    let files: Vec<_> = (0..4).map(|_| lines(numbered(CHUNKS, |_| false))).collect();
+    let bytes_of = |passes: &Arc<Passes>, kinds| {
+        let _workers = workers(passes, 2);
+        let filtered = open(passes, &files[0], "a", Arc::new(ManyKinds(kinds)));
+        wait_until_done(&filtered);
+        passes.kept_bytes()
+    };
+    let without = bytes_of(&Passes::new(), 0);
+    let with = bytes_of(&Passes::new(), KINDS);
+    assert_eq!(with - without, 8 * u64::from(KINDS) * CHUNKS);
+
+    // Two have room, and the third pushes out the oldest one.
+    let passes = Passes::with_limit(2 * with + without);
+    let _workers = workers(&passes, 2);
+    for file in &files {
+        wait_until_done(&open(&passes, file, "a", Arc::new(ManyKinds(KINDS))));
+    }
+    assert_eq!(passes.kept_bytes(), 2 * with);
+    let state = passes.state();
+    let is_kept = |file: &Arc<crate::jsonl::Lines>| {
+        let mut passes = state.passes.values();
+        passes.any(|pass| pass.is_for(&dynamic(file)))
+    };
+    let kept: Vec<bool> = files.iter().map(is_kept).collect();
+    assert_eq!(kept, [false, false, true, true]);
 }
 
 #[test]

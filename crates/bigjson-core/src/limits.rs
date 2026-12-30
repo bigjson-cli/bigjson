@@ -248,6 +248,10 @@ pub const SCHEMA_CHECK_MAX_DEPTH: usize = 1_000;
 /// Longest name of a kind that is counted separately, in bytes (Schema reference, "Kinds").
 pub const VIOLATION_KIND_MAX_BYTES: usize = 256;
 
+/// Longest kind that a request or a state may name: the longest name of a kind, and its
+/// keyword behind it.
+pub const VIOLATION_KIND_ASKED_MAX_BYTES: usize = 512;
+
 /// Most kinds that are noted for one record. The others count as "other kinds".
 pub const KINDS_PER_RECORD_MAX: usize = VIOLATION_KINDS_MAX;
 
@@ -261,12 +265,22 @@ pub const VIOLATION_PATH_MAX_BYTES: usize = 4 * 1_024;
 /// Most violations listed for one record (spec section 12, "Requests").
 pub const VIOLATIONS_PER_RECORD_MAX: usize = 20;
 
+/// Most bytes of records that a window reads again to say why they break the schema
+/// (spec section 12, "Rules for windows").
+pub const EXPLAINED_MAX_BYTES: u64 = 32 * MIB;
+
+/// Most steps of that work for all rows of a window together.
+pub const EXPLAINED_MAX_STEPS: u64 = 100_000_000;
+
 /// Least share of the sampled values that have a type for an inferred schema
 /// to name that type alone (spec section 9).
 pub const INFERRED_TYPE_MIN_SHARE: f64 = 0.99;
 
 /// Most distinct sampled texts for an inferred `enum` (spec section 9).
 pub const INFERRED_ENUM_MAX_VALUES: usize = 12;
+
+/// Longest text in an inferred `enum`, in characters (Schema reference, section 12).
+pub const INFERRED_TEXT_MAX_CHARS: usize = 200;
 
 /// Least share of the sampled values that fit a format for an inferred
 /// `format` (spec section 9).

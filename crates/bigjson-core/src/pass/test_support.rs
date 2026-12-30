@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::{Answered, Candidate, Filtered, News, Passes, RecordTest, Verdict};
+use super::{Answered, Candidate, Filtered, News, Notes, Passes, RecordTest, Verdict};
 use crate::cancel::Cancel;
 use crate::cond::{self, Condition, Content, Subject};
 use crate::container::{
@@ -269,6 +269,29 @@ impl<F: Fn(&Candidate<'_>, &Cancel) -> Result<Verdict, Error> + Send + Sync> Rec
 
     fn needs_number(&self) -> bool {
         self.needs_number
+    }
+}
+
+/// Each record has so many kinds.
+pub(crate) struct ManyKinds(pub(crate) u32);
+
+impl RecordTest for ManyKinds {
+    fn test(&self, _: &Candidate<'_>, _: &Cancel) -> Result<Verdict, Error> {
+        verdict(false)
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        (0..self.0).rev().for_each(|kind| notes.add_kind(3 * kind));
+        self.test(record, cancel)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
     }
 }
 

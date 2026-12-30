@@ -226,6 +226,9 @@ function showBrowser(session: Session, closed: () => void, pick?: { from: string
           : [h('span', {}, data(separator)), button];
       }),
     );
+    // Of a long path the folder itself is shown, and not the way to it.
+    const last = crumbs.lastElementChild;
+    if (last) crumbs.scrollLeft += last.getBoundingClientRect().left - crumbs.getBoundingClientRect().left;
     list.replaceChildren(...entries.map(rowOf));
     if (cut) list.append(h('p.browser-note', {}, texts.firstEntries(entries.length)));
     showButton();
