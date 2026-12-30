@@ -148,6 +148,16 @@ impl Place {
         }
     }
 
+    /// Whether this path is written as one in the project. Where its links lead is not
+    /// looked at.
+    pub fn is_written_inside(&self, path: &Path) -> bool {
+        let relative = self.project().and_then(|project| below(project, path));
+        relative.is_some_and(|relative| {
+            let mut parts = relative.components();
+            parts.all(|part| matches!(part, Component::Normal(_)))
+        })
+    }
+
     /// Whether the file at this path lies in the project, also when links lead to it.
     /// Nothing outside of the project is looked at to find out.
     pub fn is_inside(&self, path: &Path, read_link: &ReadLink) -> bool {

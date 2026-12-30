@@ -3,12 +3,13 @@
 import { codeField } from './codefield.ts';
 import { cut } from './completion.ts';
 import { icon, keyLabel } from './dom.ts';
-import { h, openPopover, type Popover, say } from './doors.ts';
+import { h, openPopover, type Popover, say, toast } from './doors.ts';
 import type { TabPlace } from './files.ts';
 import type { DraftState, FilterDraft } from './filterdraft.ts';
 import { filterLists } from './filterlists.ts';
 import { wordsOf } from './filtertext.ts';
 import { filterTree } from './filtertree.ts';
+import type { ContainerPath } from './protocol/index.ts';
 import { lineAndColumn } from './queryfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -58,7 +59,8 @@ export interface PopupHost {
 
 /** Who makes what stands in the popup. */
 export interface PopupParts {
-  tree(popup: PopupHost, options: { field?: string }): PopupPart;
+  /** `field`: a new row for it, with the focus in its value. `onRow` is called when it is there. */
+  tree(popup: PopupHost, options: { field?: string; onRow?: () => void }): PopupPart;
   /** The right side: its tabs and the list of the chosen one. */
   lists(popup: PopupHost): PopupPart;
 }
@@ -75,12 +77,25 @@ interface Refusal {
   readonly message: string;
   /** In this text. */
   readonly at: number | null;
+  /** There was no connection: it counts until the server has read the text. */
+  readonly isLost?: boolean;
 }
+
+interface Frame {
+  readonly popover: Popover;
+  close(): void;
+  show(options: { field?: string }): void;
+}
+
+/** Those whose popup applies a filter now, and says in its foot why that did not go. */
+const telling = new WeakSet<Session>();
+/** Whether the popup looks after a notice of the session: then nobody else shows it. */
+export const isToldInPopup = (session: Session): boolean => telling.has(session);
 
 const PARTS: PopupParts = { tree: filterTree, lists: filterLists };
 
 export function mountFilterPopup(session: Session, parts = PARTS): FilterPopup {
-  let opened: { popover: Popover; close(): void; show(options: { field?: string }): void } | null = null;
+  let opened: Frame | null = null;
 
   function open(options: { field?: string } = {}): void {
     if (!session.place) return;
@@ -109,18 +124,24 @@ function openFrame(
   parts: PopupParts,
   options: { field?: string },
   gone: () => void,
-): { popover: Popover; close(): void; show(options: { field?: string }): void } {
+): Frame {
   const place = session.place as TabPlace;
   const draft = session.draftOf(place);
   const button = document.getElementById(BUTTON);
 
   let view: View = 'tree';
   let part: PopupPart | null = null;
+  /** A field that was clicked and has no row yet: the text has an error, and is mended in Code first. */
+  let wanted: string | undefined;
   /** The text that Code lays out when it is known, unless somebody types before. */
   let toLayOut: string | null = null;
   let refusal: Refusal | null = null;
   /** The newest `Apply` that is on its way. */
   let applying: { readonly text: string } | null = null;
+  /** How many filters wait for their view. */
+  let sending = 0;
+  /** What was told meanwhile, in its order: nobody else shows it. */
+  let kept: string[] = [];
   let isClosed = false;
   /** The words of the applied filter, when the session does not know them. */
   let asked: { filter: string; words: string } | null = null;
@@ -141,7 +162,7 @@ function openFrame(
   const tidy = h('button.btn', { type: 'button', title: filterPopup.tidyHint }, filterPopup.tidyUp);
   const cross = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': common.close, title: common.close, onclick: () => close() },
+    { type: 'button', 'aria-label': common.close, title: common.close, onclick: () => popover.close() },
     icon('close'),
   );
   const views = h('div.seg', { role: 'tablist', 'aria-label': filterPopup.view }, tabs.code, tabs.tree);
@@ -192,7 +213,14 @@ function openFrame(
     view = next;
     if (session.filterView !== view) session.setFilterView(view);
     part?.close();
-    part = view === 'code' ? codeField(popup) : parts.tree(popup, field === undefined ? {} : { field });
+    if (field !== undefined) wanted = field;
+    const onRow = () => {
+      wanted = undefined;
+    };
+    part =
+      view === 'code'
+        ? codeField(popup)
+        : parts.tree(popup, wanted === undefined ? {} : { field: wanted, onRow });
     edit.replaceChildren(part.host);
     edit.setAttribute('aria-labelledby', tabs[view].id);
     for (const of of ['code', 'tree'] as const) {
@@ -259,9 +287,10 @@ function openFrame(
   async function askWords(filter: string): Promise<void> {
     if (isAsking) return;
     isAsking = true;
-    const { file, path } = session.place ?? place;
-    const fields = { file: file.info.id, container: path, text: filter, cursor: 0 };
-    const answer = await session.client.request('analyze', fields).catch(() => null);
+    const list = session.place ?? place;
+    const fields = { file: list.file.info.id, text: filter, cursor: 0 };
+    const ask = (container: ContainerPath) => session.client.request('analyze', { ...fields, container });
+    const answer = await session.ofList(list, ask).catch(() => null);
     isAsking = false;
     if (!answer || isClosed) return;
     asked = { filter, words: wordsOf(filter, answer.tokens) };
@@ -396,9 +425,12 @@ function openFrame(
       isImpatient = true;
       const now = stateNow().is;
       // Whether the text says what the tree shows, only its answer tells.
-      if (now === 'asking' && draft.tree)
+      if (now === 'asking' && draft.tree) {
+        if (session.client.state !== 'open') {
+          refusal = { text: mine.text, message: filterBar.notAppliedLost, at: null, isLost: true };
+        }
         tell(sentenceOf(stateNow()) ?? { text: filterPopup.reading, tone: '' });
-      else if (now === 'wrong' || now === 'unfinished') showState();
+      } else if (now === 'wrong' || now === 'unfinished') showState();
       else await send(mine.text, isWanted);
     } finally {
       if (applying === mine) applying = null;
@@ -409,12 +441,17 @@ function openFrame(
     // The same words in another layout are the same filter: no other view, and no second entry in Recent.
     const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
-    let notice: string | null = null;
-    const stop = session.on('notice', () => {
-      notice = session.notice;
-    });
+    sending += 1;
+    telling.add(session);
     const isDone = await session.setFilter(wanted);
-    stop();
+    sending -= 1;
+    if (sending === 0 && !isClosed) telling.delete(session);
+    const notices = kept;
+    kept = [];
+    // Why this filter was not applied was told last, and stands in the foot. The rest is told as always.
+    const isOwn = !isDone && isWanted() && !place.refused;
+    const notice = (isOwn && notices.pop()) || null;
+    for (const one of notices) toast(told(one));
     if (!isWanted()) return;
     if (isDone) {
       popover.close(false);
@@ -446,16 +483,32 @@ function openFrame(
     return true;
   }
 
+  /** `Tab` stays in the popup: what comes behind it lies below it, where nobody sees the focus. */
+  function goRound(event: KeyboardEvent): void {
+    // not a text: a selector of elements
+    const all = [...el.querySelectorAll<HTMLElement>('button, input, textarea, [tabindex]')];
+    const stops = all.filter(
+      (one) => one.tabIndex >= 0 && !one.matches(':disabled') && (one.checkVisibility?.() ?? true),
+    );
+    const [from, to] = event.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
+    const active = document.activeElement;
+    if (active !== from && !(event.shiftKey && active === el)) return;
+    event.preventDefault();
+    to?.focus();
+  }
+
   /** What nobody in the popup has taken. */
   function take(event: KeyboardEvent): void {
     event.stopPropagation(); // the keys of the page rest
     if (event.defaultPrevented || event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      popover.close();
     } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) void apply();
+    } else if (event.key === 'Tab' && !isCommand(event) && !event.altKey) {
+      goRound(event);
     } else if (event.key.toLowerCase() === 's' && isCommand(event)) {
       event.preventDefault(); // the browser would save the page
     }
@@ -505,7 +558,7 @@ function openFrame(
       popover.close(false);
       return;
     }
-    if (refusal && refusal.text !== draft.text) refusal = null;
+    if (refusal && (refusal.text !== draft.text || (refusal.isLost && draft.answer))) refusal = null;
     showState(); // before the layout: the words of the applied filter are known now
     layOutOnce();
     part?.changed();
@@ -515,31 +568,33 @@ function openFrame(
     waiting = [];
   }
 
-  const stop = session.on('filter place', changed);
+  const stops = [
+    session.on('filter place', changed),
+    session.on('notice', () => {
+      if (sending > 0 && session.notice !== null) kept.push(session.notice);
+    }),
+  ];
   window.addEventListener('resize', position);
-
-  function close(): void {
-    popover.close();
-    // It was opened by nothing that can have the focus.
-    if (document.activeElement === document.body) document.getElementById(BUTTON)?.focus();
-  }
 
   function closed(): void {
     isClosed = true;
+    telling.delete(session);
     clearTimeout(timer);
     window.removeEventListener('resize', position);
     window.removeEventListener('keydown', takeLost, { capture: true });
-    stop();
+    for (const stop of stops) stop();
     part?.close();
     side.close();
     gone();
+    // It was opened by nothing that can have the focus.
+    if (document.activeElement === document.body) document.getElementById(BUTTON)?.focus();
   }
 
   position();
   const show = ({ field }: { field?: string }) =>
     field === undefined ? part?.focus() : showView('tree', { field });
   showView(options.field === undefined ? session.filterView : 'tree', options);
-  return { popover, close, show };
+  return { popover, close: () => popover.close(), show };
 }
 
 /** What is missing in a row. */

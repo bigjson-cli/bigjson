@@ -805,6 +805,8 @@ fn a_reload_keeps_the_tree() {
     // The answer of a reload comes just before the session knows where its lists are.
     hello_that(&mut tab, "the places of the new file", |hello| {
         hello["session"]["view"]["places"] == json!(expected)
+            // And the pages look for theirs.
+            && hello["files"][0]["moved"] == 1
     });
     drop(tab);
     let place = server.stop();

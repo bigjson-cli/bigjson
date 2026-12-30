@@ -219,7 +219,10 @@ impl Error {
             Self::Exists { path } => files::exists(path.display()),
             Self::NoSpace { path } => files::no_space(path.display()),
             Self::Write { path, reason } => files::cannot_be_written(path.display(), reason),
-            Self::TooLittleSpace { needed, free } => saving::too_little_space(*free, *needed),
+            Self::TooLittleSpace { needed, free } => {
+                let (needed, free) = format::bytes_apart(*needed, *free);
+                saving::too_little_space(&free, &needed)
+            }
             Self::CannotReplace { reason } => reason.clone(),
             Self::Locked => saving::LOCKED.clone(),
             Self::IndexRefused { reason } => reason.clone(),

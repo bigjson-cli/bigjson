@@ -1,5 +1,9 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
 /* Rows of data and the scrollbar. */
+/* A finger that goes up or down is for touch.ts. The browser keeps zooming and everything sideways. */
+.viewport {
+  touch-action: pan-x pinch-zoom;
+}
 .viewport .flow.waiting {
   opacity: 0.35;
   pointer-events: none;
@@ -231,6 +235,11 @@
 .found-at ~ .why {
   max-width: 20%;
 }
+/* Behind a text that is cut at the edge of the view: how much is missing, and the button for it. */
+.behind {
+  flex: none;
+  white-space: nowrap;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);
@@ -321,6 +330,14 @@ mark {
 .thumb:hover,
 .dragging .thumb {
   background: var(--scroll-thumb-hover);
+}
+/* For a finger the thumb is 24px wide, and looks as it does. */
+@media (pointer: coarse) {
+  .thumb::before {
+    position: absolute;
+    inset: 0 -2px 0 -13px;
+    content: "";
+  }
 }
 .thumb-tip {
   position: absolute;

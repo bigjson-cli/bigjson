@@ -14,7 +14,8 @@
     "test": "vitest run",
     "contract": "vitest run --config vitest.contract.config.ts",
     "e2e": "playwright test",
-    "design": "playwright test --config playwright.design.config.ts"
+    "design": "playwright test --config playwright.design.config.ts",
+    "pictures": "node design/pictures.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

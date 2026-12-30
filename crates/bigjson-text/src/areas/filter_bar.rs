@@ -56,14 +56,14 @@ pub fn matches(count: u64, share: f64) -> Text { let count = format::counted(cou
 /// error: The filter was not applied: the connection to bigjson was lost
 pub static NOT_APPLIED_LOST: Text = Text::fixed("The filter was not applied: the connection to bigjson was lost");
 
-/// error: The filter was not applied, because the records were opened again. Press Enter to apply it.
-pub static NOT_APPLIED_REOPENED: Text = Text::fixed("The filter was not applied, because the records were opened again. Press Enter to apply it.");
+/// error: The filter was not applied, because the records were opened again. Apply it again.
+pub static NOT_APPLIED_REOPENED: Text = Text::fixed("The filter was not applied, because the records were opened again. Apply it again.");
 
 /// error: The filter was not removed: the connection to bigjson was lost
 pub static NOT_REMOVED_LOST: Text = Text::fixed("The filter was not removed: the connection to bigjson was lost");
 
-/// error: The filter was not removed, because the records were opened again. Press Enter to remove it.
-pub static NOT_REMOVED_REOPENED: Text = Text::fixed("The filter was not removed, because the records were opened again. Press Enter to remove it.");
+/// error: The filter was not removed, because the records were opened again. Remove it again.
+pub static NOT_REMOVED_REOPENED: Text = Text::fixed("The filter was not removed, because the records were opened again. Remove it again.");
 
 /// placeholder: Filter records, such as level == "error" and latency_ms > 500
 pub static PLACEHOLDER: Text = Text::fixed("Filter records, such as level == \"error\" and latency_ms > 500");

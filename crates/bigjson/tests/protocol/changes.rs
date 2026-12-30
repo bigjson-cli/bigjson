@@ -2,8 +2,8 @@
 
 use bigjson::protocol::{
     BulkPreview, BulkWhere, ChangeAdd, ChangeDiscard, ChangeList, ChangeListAnswer, ChangeRedo,
-    ChangeRevert, ChangeUndo, ChangesExport, ClientRequest, ContainerFind, Export, ExportTarget,
-    FileId, PathStep, Save, SaveAs, SaveProgress, SchemaShow, ServerEvent,
+    ChangeRevert, ChangeUndo, ChangesExport, ClientRequest, ContainerFind, ContainerNamed, Export,
+    ExportTarget, FileId, PathStep, Save, SaveAs, SaveProgress, SchemaShow, ServerEvent,
 };
 use serde_json::{Value, json};
 
@@ -63,6 +63,7 @@ fn the_requests_are_those_of_the_spec() {
         "changes.export",
         "bulk.preview",
         "container.find",
+        "container.named",
         "save",
         "save.as",
         "schema.infer",
@@ -253,4 +254,16 @@ fn container_find_goes_round() {
     assert_eq!(find.path.0, [PathStep::Key("items".to_owned())]);
     let found = answer::<ContainerFind>(r#"{"re": 7, "container": ["120", "lines"]}"#);
     assert_eq!(found.container.0.len(), 2);
+}
+
+/// The file was read again: the page asks where the list with this name is now.
+#[test]
+fn container_named_goes_round() {
+    let asked = request(r#"{"id": 7, "op": "container.named", "file": 1, "name": "orders"}"#);
+    let ClientRequest::ContainerNamed(named) = asked else {
+        panic!("not a container.named");
+    };
+    assert_eq!((named.file, named.name.as_str()), (FileId(1), "orders"));
+    let found = answer::<ContainerNamed>(r#"{"re": 7, "container": ["57"]}"#);
+    assert_eq!(found.container.0, [PathStep::Key("57".to_owned())]);
 }

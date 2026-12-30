@@ -412,6 +412,9 @@ kbd {
   }
 }
 /* data */
+.viewport {
+  touch-action: pan-x pinch-zoom;
+}
 .viewport .flow.waiting {
   opacity: 0.35;
   pointer-events: none;
@@ -632,6 +635,10 @@ kbd {
 .found-at ~ .why {
   max-width: 20%;
 }
+.behind {
+  flex: none;
+  white-space: nowrap;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);
@@ -707,6 +714,13 @@ mark {
 .thumb:hover,
 .dragging .thumb {
   background: var(--scroll-thumb-hover);
+}
+@media (pointer: coarse) {
+  .thumb::before {
+    position: absolute;
+    inset: 0 -2px 0 -13px;
+    content: "";
+  }
 }
 .thumb-tip {
   position: absolute;
@@ -2526,10 +2540,10 @@ code.after {
     flex: 0 1 auto;
   }
   .ft-two input {
-    padding-left: 26px;
+    padding-left: 32px;
   }
   .ft-switch {
-    width: 18px;
+    width: 24px;
   }
   .ft-switch .long {
     display: none;
@@ -2538,7 +2552,7 @@ code.after {
     display: inline;
   }
   .ft-row .icon-btn {
-    width: 22px;
+    width: 24px;
   }
 }
 @media (max-width: 520px) {
@@ -2904,6 +2918,9 @@ code.after {
   .lists,
   .lists-body {
     height: auto;
+  }
+  .lists-body {
+    min-height: calc(100vh - 262px);
   }
   .lists .list {
     overflow: visible;
@@ -3373,6 +3390,7 @@ select.text-input {
   max-height: calc(100vh - 64px);
   padding: 0;
   overflow: auto;
+  overflow-wrap: anywhere;
   border: 1px solid var(--border);
   border-radius: var(--radius-float);
   background: var(--bg-float);
@@ -3394,6 +3412,7 @@ select.text-input {
   padding: 10px 10px 6px 16px;
 }
 .dialog h2 {
+  min-width: 0;
   margin: 0;
   font-size: 14px;
   font-weight: 600;

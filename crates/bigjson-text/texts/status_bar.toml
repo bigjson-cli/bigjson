@@ -96,6 +96,16 @@ text = "A record number, a percentage, first or last"
 kind = "hint"
 text = "A record number up to {count:number}, a percentage, first or last"
 
+[go_hint_in_files]
+kind = "hint"
+where = "the same with several files in view: a number is one of the file of the first row, the others are places in all of them"
+text = "A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files"
+
+[go_hint_in_files_unread]
+kind = "hint"
+where = "the same, while the records of that file are not counted"
+text = "A record number in {file:data}, or a percentage, first or last of these {files:number} files"
+
 [go_bad]
 kind = "error"
 text = "Enter a number, a percentage, first or last"

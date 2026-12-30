@@ -376,7 +376,7 @@ class Builder {
         if (line.depth >= DEEPEST) {
           line.kind = 'lazy';
           line.action = 'zoom';
-        } else if (this.#source.folds.isOpen(line.id, line.path)) {
+        } else if (this.#source.folds.isOpen(this.#record.id, line.path)) {
           line.isOpen = true;
           frames.push({ line, names: new Set() });
         } else {

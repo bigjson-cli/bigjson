@@ -10,7 +10,7 @@ cargo xtask gen --records 1000 --out events.jsonl
 
 **Nothing leaves your computer.** bigjson has no accounts, no telemetry and no update check, and makes no connection to anywhere. The page talks only to the bigjson that served it.
 
-With `--host`, you let other computers on a network reach it. See below.
+With `--host`, you let other computers on a network reach it. Use [SSH](#through-ssh-recommended) instead when you can.
 
 ## Through SSH (recommended)
 
@@ -34,7 +34,12 @@ bigjson takes the first free port from 4191 to 4290 on `127.0.0.1`, or the port 
 
 ## `--host`
 
-`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. **Whoever has the link can then open and change every file that you can**, and the connection is not encrypted, so others on the network can read along. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer. Use SSH instead when you can.
+The safer way to reach bigjson from another computer is the SSH tunnel above: bigjson then listens on `127.0.0.1` alone.
+
+`--host <ADDR>` binds that address instead of `127.0.0.1`. It takes an IP address, not a name. With `--host 0.0.0.0` bigjson prints a link for each network address of the computer.
+
+- **Nothing but the key in the link keeps other computers out. There is no password.** Whoever has the link can list every folder, open every file that you can read, and change or write files wherever you can write. No option limits that.
+- **The link is `http://`, and not encrypted.** Whoever can read the traffic of the network can read the key and the records.
 
 ```sh not run: opens a port to the network
 bigjson --host 0.0.0.0 --no-open events.jsonl

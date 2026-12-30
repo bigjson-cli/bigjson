@@ -26,6 +26,12 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | A query has no sorting, grouping or totals over all records | |
 | The work of a query on one record is limited | The export says how many records it left out |
 
+## Several files in view
+
+| Limit | What to do |
+|---|---|
+| No editing, no bulk change and no export | Show one file |
+
 ## Editing and saving
 
 | Limit | What to do |
@@ -33,7 +39,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Pending changes live in memory only, and are lost if bigjson is killed or crashes | Save often |
 | Save writes a whole new file beside the old one | Keep that much disk space free |
 | Access-control lists and extended attributes are not kept by Save. The owner of a file that belongs to somebody else is kept only for root | |
-| At most 100,000 pending changes and 1,000 bulk changes in a file, and 512 MiB of memory for those of all files | Save, or discard some |
+| At most 100,000 pending changes and 1,000 bulk changes in a file (a bulk change counts as one change), and 512 MiB of memory for those of all files | Save, or discard some |
 | A file with several hard links, in a folder that accepts no new file, or a copy of bigjson cannot be saved in place | **Save as…** |
 | On Windows bigjson cannot save in place yet | **Save as…** |
 | Save as is not possible after the file was changed in place by another program | Export the pending changes, then **Reload** |
@@ -56,6 +62,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 |---|---|
 | A session is open in one bigjson at a time, has at most 500 files and 20 places for each file | |
 | Indexes on fields: lists of 256 MiB or more, at most 16 fields in a list, 50 GB for all in one folder of sessions | |
+| While the lists have a search or a filter, a session does not keep the filter of a file that is one object | Apply it again: it is in **Recent** |
 | A session is not encrypted | It holds paths, filters and values of the files |
 | The copy of piped data is deleted when bigjson ends | Use a session, or **Save as…** |
 | Piped data that never ends fills the disk, and the reading then stops with a message | |
@@ -67,5 +74,5 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Limit | What to do |
 |---|---|
 | English only, one user | |
-| No encryption with `--host` | Forward the port through SSH: see [a file on a server](remote.md) |
+| No password and no encryption with `--host` | Forward the port through SSH: see [a file on a server](remote.md) |
 | On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` |

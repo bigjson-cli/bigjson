@@ -85,8 +85,10 @@ orders.json
 bigjson --from-pipe=paths < list.txt
 ```
 
-```sh not run: find needs a shell
+```sh not run: find, ls and git need a shell
 find . -name '*.jsonl' -print0 | bigjson --from-pipe=paths0
+ls -t logs/*.jsonl | bigjson --from-pipe=paths
+git ls-files -z '*.json' | bigjson --from-pipe=paths0
 ```
 
 `--from-file`, `--from-dir` and `--from-pipe` open up to 100 files without asking. For more, add `--yes`. bigjson does not open more than 500 of them.
@@ -94,6 +96,24 @@ find . -name '*.jsonl' -print0 | bigjson --from-pipe=paths0
 ```sh
 bigjson --from-dir logs --yes
 ```
+
+## One, some or all files at once
+
+With more than one file open, the sidebar lists them under **All files**, each with a box. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The status bar names the file and the record under the mouse, else that of the first line.
+
+| Click on | What happens |
+|---|---|
+| A file | Only this file is in view. On the file that is in view alone: back to the files before |
+| The box at its start | The file is added to the files in view, or removed from them. One file always stays in view |
+| **All files**, its name or its box | All files are in view. Once more: back to the files before |
+| A file with Shift | Every file from the last one that you clicked to this one is added |
+| A file with Ctrl (⌘ on a Mac) | The same as its box |
+
+The title says `2 files`, or `All 5 files`. A file that is one object has no records, so it is viewed on its own, its box is off, and the title does not count it. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back.
+
+Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. When a part of the list cannot be read, **Try again** stands there.
+
+Everything else about a record works as with one file: expanding, copying, zooming in and **Go to**. **Expand levels** and **Collapse all** act on all files in view. While several files are in view you cannot edit or export: **Edit**, **Bulk edit** and **Export…** are off, and say to show one file first.
 
 ## Read what another program writes
 
@@ -107,7 +127,7 @@ Without `--from-pipe`, bigjson does not read piped data. With it, the data shows
 bigjson --from-pipe < events.jsonl
 ```
 
-- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
+- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when you close the file or save it under a name, and when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
 - A JSON document opens only when all of it has arrived. Lines show while they arrive, from the second one on. With `--as jsonl` the first one shows at once.
 - Closing `stdin` in the page asks first, because the data cannot be read again. The other program is not stopped.
 - To keep it, use **Save as…** (see [edit and save](edit.md)).

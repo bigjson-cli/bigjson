@@ -97,12 +97,15 @@ it('what is done with a line is done in its file, also when others have the same
   expect(
     shown
       .texts()
-      .slice(0, 5)
+      .slice(0, 8)
       .map((text) => text.trim()),
   ).toEqual([
     expect.stringContaining('"f":"a","n":0'),
     expect.stringContaining('"f":"a","n":1'),
-    expect.stringContaining('2 keys'),
+    '{',
+    '"f": "b",',
+    '"n": 0',
+    '}',
     expect.stringContaining('"f":"b","n":1'),
     expect.stringContaining('"f":"c","n":0'),
   ]);
