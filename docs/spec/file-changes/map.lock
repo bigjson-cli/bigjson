@@ -39,7 +39,7 @@ files::watch::Files::grow 428ba89924cb277b
 files::watch::Files::has_changed f2b71d2ae3a85853
 files::watch::Files::look b4cbe7a58647036d
 files::watch::Files::look_now 043148652a19f668
-files::watch::Files::state_on_disk 79ed4629e8b69186
+files::watch::Files::state_on_disk e04925ea0f05d87c
 files::watch::Files::tell_disk 21aa36b75b6e27d2
 files::watch::Watcher::start dc0f6cc5acfc5f0f
 files::watch::Watcher::watch 7bdb29f1755e9149
