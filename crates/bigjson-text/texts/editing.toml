@@ -61,7 +61,7 @@ text = "Wait until the save is done"
 
 [one_file_first]
 kind = "part"
-where = "behind what changes records, while several files are in view"
+where = "behind what changes or exports records, while several files are in view"
 text = "show one file first"
 
 [one_file_to_edit]

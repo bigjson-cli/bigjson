@@ -4,9 +4,23 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
+import * as common from '../src/texts/common.ts';
+import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { applyFilter, expect, goTo, record, rows, screen, search, test, wheel } from './page.ts';
+import {
+  applyFilter,
+  expect,
+  goTo,
+  menuEntry,
+  openExport,
+  record,
+  rows,
+  screen,
+  search,
+  test,
+  wheel,
+} from './page.ts';
 import { runExport } from './program.ts';
 
 const NAMES = ['one.jsonl', 'two.jsonl', 'three.jsonl'] as const;
@@ -184,4 +198,34 @@ test('Go to record and a click on a file lead where they say', async ({ page, ru
   await openAlone(page, 'two.jsonl');
   await expect(page.locator('#search-count')).toHaveText(/^200 match/);
   expect(await top()).toContain('"of":"two.jsonl"');
+});
+
+test('an export writes one file, and says so while several are in view', async ({ page, run }, testInfo) => {
+  const files = write(testInfo);
+  await page.goto((await run({ files: NAMES.map((name) => files[name]) })).url);
+  await openAlone(page, 'one.jsonl');
+  await page.locator('.all-files .open').click();
+  await applyFilter(page, 'n < 40');
+  await expect(page.locator('.all-files .matches')).toHaveText(/^117 match · /);
+  const entry = await menuEntry(page, new RegExp(`^${viewBar.exportDialog}`));
+  await expect(entry).toHaveAttribute('aria-disabled', 'true');
+  await expect(entry).toContainText(editing.oneFileFirst);
+  await entry.click({ force: true });
+  await expect(page.getByRole('dialog', { name: /^Export/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await openAlone(page, 'three.jsonl');
+  await expect(page.locator('#search-count')).toHaveText(/^39 match/);
+  await openExport(page);
+  const box = page.getByRole('dialog', { name: /^Export/ });
+  const download = page.waitForEvent('download');
+  await box.getByRole('button', { name: common.download }).click();
+  const path = testInfo.outputPath('page.jsonl');
+  await (await download).saveAs(path);
+  const { out } = await runExport(testInfo.outputPath('export'), [
+    files['three.jsonl'],
+    '--filter',
+    'n < 40',
+  ]);
+  expect(readFileSync(path, 'utf8')).toBe(out.toString());
 });

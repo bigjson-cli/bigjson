@@ -571,6 +571,10 @@ export class Session {
   get canEditBulk(): boolean {
     return this.canEdit && !this.isOneOfSeveral;
   }
+  /** Whether an export can be written: it is about one view. Of several files it is still to come. */
+  get canExport(): boolean {
+    return !this.isOneOfSeveral;
+  }
   /** Several files are in view as one list, and `place` is that of the first row. */
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
