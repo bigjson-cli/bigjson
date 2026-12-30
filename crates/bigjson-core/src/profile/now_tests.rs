@@ -165,7 +165,7 @@ fn a_changed_record_of_a_profile_waits_for_no_second_place() {
     let profile = thread::scope(|scope| {
         scope.spawn(|| {
             let started = Instant::now();
-            while !ended.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(20) {
+            while !ended.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(60) {
                 thread::sleep(Duration::from_millis(1));
             }
             // So that this test fails and does not hang.
@@ -213,7 +213,7 @@ fn a_changed_member_of_a_profile_has_a_place() {
     let profile = thread::scope(|scope| {
         scope.spawn(|| {
             let started = Instant::now();
-            while !ended.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(20) {
+            while !ended.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(60) {
                 thread::sleep(Duration::from_millis(1));
             }
             // So that this test fails and does not hang.

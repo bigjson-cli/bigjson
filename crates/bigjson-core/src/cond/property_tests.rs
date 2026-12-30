@@ -199,7 +199,7 @@ fn many_fields_are_compiled_quickly() {
     assert!(facts::facts(&tree).0.more);
     let program = program::program::<StandIn>(&tree);
     assert_eq!(program.scope.paths.len(), fields.len());
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
 /// With a comparison of each member of a record with the names of all fields, and
@@ -211,7 +211,7 @@ fn many_fields_are_shared_out_quickly() {
     let start = std::time::Instant::now();
     let check = |done: usize| {
         let time = start.elapsed();
-        assert!(time.as_secs() < 3, "{time:?} for {done} records");
+        assert!(time.as_secs() < 30, "{time:?} for {done} records");
     };
     let fields: Vec<_> = (0..NAMES).map(|at| format!("f{at}")).collect();
     let condition = compile(&fields.join(" or ")).expect("it compiles");

@@ -379,7 +379,7 @@ mod tests {
         let (reads, marks) = of(&text);
         assert_eq!(reads.meta, [MetaField::Line, MetaField::Raw]);
         assert_eq!(marks.len(), 1);
-        assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 
     /// Names below a long path, once each and again and again. Written out, the

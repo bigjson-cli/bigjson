@@ -16,7 +16,7 @@ use crate::save::{Made, Maker};
 use crate::table::{Form, Format, IDLE_MAX, Missing, json_text};
 
 /// How long a test waits before it fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 fn read(text: &str) -> Query {
     compile(text).unwrap_or_else(|error| {

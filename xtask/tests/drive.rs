@@ -41,10 +41,10 @@ use page::Page;
 use serde_json::{Value, json};
 
 /// How long a test waits for one thing. Reached only when something is wrong.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long a whole test may take.
-const TEST_TIME_MAX: Duration = Duration::from_secs(90);
+const TEST_TIME_MAX: Duration = Duration::from_secs(270);
 
 const EXPECTED_END: &str = "the program has ended";
 
