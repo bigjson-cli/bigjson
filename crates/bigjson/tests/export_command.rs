@@ -5,6 +5,7 @@ mod support;
 
 use std::fs;
 use std::io::{Read, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1157,6 +1158,8 @@ fn be_a_held_export(args: &[String]) {
     let gate = Gate::new();
     let hooks = Hooks {
         index_gate: Some(gate.clone()),
+        // One alone reads the chunks in their order, and never has to wait for a number.
+        export_threads: NonZeroUsize::new(4),
         ..Hooks::default()
     };
     let is_document = args[0].ends_with(".json");

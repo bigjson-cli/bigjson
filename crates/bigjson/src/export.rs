@@ -283,13 +283,15 @@ impl Taken {
                         known: Some(&matches.held.pass),
                     },
                 };
+                let wished = self.files.hooks().export_threads;
+                let threads = wished.or_else(|| NonZeroUsize::new(threads()));
                 let work = Ordered {
                     container: &container,
                     laid: &self.moment.laid,
                     choice,
                     maker: &**maker,
                     frame,
-                    threads: NonZeroUsize::new(threads()).unwrap_or(NonZeroUsize::MIN),
+                    threads: threads.unwrap_or(NonZeroUsize::MIN),
                     progress,
                     before_finish,
                 };
