@@ -296,7 +296,6 @@ const FADED: Record<string, string> = {
   'layers.css from': 'the first moment of a box that fades in',
   'panels.css .file .row-button': 'hidden until hovered or focused',
   'stages.css .stage .more': 'hidden until hovered or focused',
-  'tree.css .ft-act': 'its buttons are icons, faint until the row is hovered or focused',
 };
 
 it('no text is made transparent', () => {

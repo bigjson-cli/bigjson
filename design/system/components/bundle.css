@@ -2482,10 +2482,10 @@ code.after {
 }
 .ft-switch {
   position: absolute;
-  top: 4px;
+  top: 3px;
   left: 4px;
   width: 42px;
-  height: 22px;
+  height: 24px;
   border-radius: var(--radius-small);
   background: var(--bg-active);
   color: var(--text-muted);

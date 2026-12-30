@@ -90,13 +90,14 @@ function fileOf(info: TestInfo, name: string, text: string): string {
 // ------------------------------------------------------------------------ axe
 
 /**
- * What is left out, and why. The field for a query is a `textarea` with the role of a combobox
+ * What is left out, and why. The field for a query, as that for a filter, is a `textarea` with the role of a combobox
  * and `aria-multiline` (UI reference, section 19): it has a list of completions as the filter
  * has, and more than one line. ARIA knows no such field. Without the role a reader is told of
  * no completions; without `aria-multiline` it would say that there is one line.
  */
 const LEFT_OUT = ['aria-allowed-attr', 'aria-allowed-role'];
-const isKnown = ({ rule, where }: Finding) => where === '#export-query' && LEFT_OUT.includes(rule);
+const isKnown = ({ rule, where }: Finding) =>
+  ['#export-query', 'textarea'].includes(where) && LEFT_OUT.includes(rule);
 
 /**
  * In a narrow window the open sidebar lies over the bars, until a key or a press closes it. How
@@ -220,7 +221,7 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('#filter-differs')).toBeVisible();
     await look('changes that are not applied');
     await applyFilter(page, 'level == "nothing"');
-    await expect(page.getByText(viewBar.noMatchIn('events.jsonl'))).toBeVisible();
+    await expect(page.getByText(viewBar.noMatchIn('2000-events.jsonl'))).toBeVisible();
     await look('nothing matches');
     await applyFilter(page, IS_ERROR);
     await matches(page);
@@ -410,6 +411,16 @@ async function applyKeys({ page, press, type, tab }: Hands, text: string, lastWo
   await settled(page);
 }
 
+/** Goes to the tabs beside the editor of the popup, and with the arrows to one of them. */
+async function showList({ page, tab, press }: Hands, name: string): Promise<void> {
+  const wanted = listTab(page, name);
+  await tab(popup(page).locator('.lists [role="tab"][tabindex="0"]'));
+  for (let step = 0; step < 3 && (await wanted.getAttribute('aria-selected')) !== 'true'; step++) {
+    await press('ArrowRight');
+  }
+  await expect(wanted).toBeFocused();
+}
+
 /** Opens the menu of the view, and presses an entry of it. */
 async function pick({ page, use, choose }: Hands, name: string | RegExp): Promise<void> {
   await use(more(page));
@@ -555,7 +566,8 @@ const VIEWER: Action[] = [
     '3, 5',
     'Clear the filter',
     'Tab, Enter',
-    async ({ page, use }) => {
+    async (hands) => {
+      const { page, use } = hands;
       await use(page.locator('#filter-remove'));
       await expect(applied(page)).toBeHidden();
       await expect(count(page)).toBeHidden();
@@ -618,7 +630,7 @@ const VIEWER: Action[] = [
       const { page, use, press, tab } = hands;
       await applyKeys(hands, 'status >= 500', '500');
       await use(page.locator('#filter-button'));
-      await use(listTab(page, filterPopup.recent));
+      await showList(hands, filterPopup.recent);
       const entry = listOf(page).locator('button.use').filter({ hasText: IS_ERROR });
       await use(entry);
       await expect(code(page)).toHaveValue(IS_ERROR);
@@ -638,16 +650,17 @@ const VIEWER: Action[] = [
     '3, 5',
     'Add what is suggested, and an example of the syntax',
     'Tab, Enter',
-    async ({ page, use }) => {
+    async (hands) => {
+      const { page, use } = hands;
       await use(page.locator('#filter-remove'));
       await expect(applied(page)).toBeHidden();
       await use(page.locator('#filter-button'));
-      await use(listTab(page, filterPopup.suggested));
+      await showList(hands, filterPopup.suggested);
       const first = listOf(page).locator('button').first();
       const text = (await first.locator('code').textContent()) ?? '';
       await use(first);
       await expect(code(page)).toHaveValue(text);
-      await use(listTab(page, filterPopup.syntax));
+      await showList(hands, filterPopup.syntax);
       await use(popup(page).locator('.help .items button').first());
       await expect(code(page)).toHaveValue(/ and |\nand /);
       await use(popup(page).getByRole('button', { name: filterPopup.apply }));
