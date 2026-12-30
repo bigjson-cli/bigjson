@@ -315,6 +315,26 @@ const STEPS: Record<string, Steps> = {
     },
   ],
 
+  // The files are small, or are still counted: a large one takes the machine half a minute.
+  SimpleFiles: [
+    COUNTING,
+    async (demo) => {
+      await demo.click('#files .file:has-text("users.jsonl") .open');
+      await demo.click('#files .file:has-text("clickstream") .tickbox');
+      await demo.filter('id <= 5 or user_id < 500', 2_000);
+      await demo.page.hover('#viewport .row:nth-child(8) .code');
+      await demo.wait(400);
+    },
+  ],
+  SimpleNone: [
+    COUNTING,
+    async (demo) => {
+      await demo.click('#files .file:has-text("users.jsonl") .open');
+      await demo.filter(ERRORS, 2_000);
+      await demo.leave();
+    },
+  ],
+
   EditValue: ['', (demo) => demo.editValue()],
   EditWrong: [
     '',
@@ -547,6 +567,8 @@ const STEPS: Record<string, Steps> = {
     '',
     async (demo) => {
       await demo.simpleView();
+      // It comes with Release 3, and the preview does not show it before.
+      await demo.page.evaluate(() => document.querySelector('#schema')?.removeAttribute('hidden'));
       await demo.click('#schema');
       await demo.click('[data-do=rules]');
       await demo.leave();
@@ -557,22 +579,6 @@ const STEPS: Record<string, Steps> = {
     async (demo) => {
       await demo.search('deadlock', COUNTED_IN);
       await demo.more('Bulk edit');
-      await demo.leave();
-    },
-  ],
-  SimpleFiles: [
-    '',
-    async (demo) => {
-      await demo.simpleFilter('service == "api" or total > 200');
-      await demo.click('[data-t="3"]');
-      await demo.leave();
-    },
-  ],
-  SimpleNone: [
-    '',
-    async (demo) => {
-      await demo.simpleFilter('latency_ms is string');
-      await demo.click('[data-o="3"]');
       await demo.leave();
     },
   ],

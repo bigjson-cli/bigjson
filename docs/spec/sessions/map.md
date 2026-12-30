@@ -750,7 +750,7 @@ E-11 | another session is being opened, or an empty one made | the tab that aske
 E-12 | another tab says yes to a switch while a save of this tab runs | when the switch ends the save, this tab says "{file:apart} is no longer open. Check whether it was saved."; the tab that said yes, and one that had stopped its save itself, do not say it; a save that is giving its file the name comes to its end first, and is told as every save (file-changes) | fn files::hub::Hub::begin_switch; files::switch::Files::alone; session::tab::Tab::stop_steps; saveas#runSave; session#Session.#switch; changes#Changes.leaveSaves; changes#Changes.hasStopped | at T-1; T-5; T-7
 E-13 | bigjson is ended while a save of a tab runs | when the answer that the save was stopped still reaches the tab, it says "{file:apart} is no longer open. Check whether it was saved.", but not when it had stopped the save itself; when no answer reaches it, it says "The connection to bigjson was lost" (file-changes) | fn server::Running::stop_within; files::hub::Hub::stop; saveas#runSave; saveas#saveFailed | at T-9
 E-14 | the file on the screen, or a list inside of a file, is shown for the first time after its session was opened, and the session names a stage for it | the way to the stage and the filter below it become one filter with the same records, and the page says "The stages of this file are one filter now. The others are in Recent."; when they do not fit into one filter the list has none, the filter stays as a draft, and the page says "The stages of this file are too long for one filter. They are in Recent."; the session keeps the stages, and names none of them after the next save (filters, stages) | fn files#TabFile.restore; session#Session.#join; session#Session.#opened; savestate#saved | at T-5; T-6
-E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen are those of all files in view, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; savestate#wantedOf | at T-5; T-6
+E-15 | a session is opened whose state has a filter for each file, from an older bigjson or changed by one | the search and the filter of the file on the screen, or of the one that is shown because that one is missing, are those of all files that are lists, that file is in view alone, the filters of the other files go into the history unless they are there, and their stages are named no more; a file that is one object keeps its filter and its stage, and gives them to no other (filters, stages) | fn session#Session.#takeWanted; session#Session.#keepFilters; session#Session.#restore; savestate#wantedOf | at T-5; T-6
 
 ## fields
 SessionInfo.id | string | the name of the folder
@@ -791,9 +791,9 @@ MissingFile.name | string | the name for the user
 MissingFile.why | error code or held | why it is not open
 MissingFile.message | string | the sentence
 SessionView.active | string or null | the file on the screen
-SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`
+SessionView.places | list of SessionPlace | the lists that were looked at, the newest first; of whole files only the one on the screen has a filter, the one of `wanted`, and each file that is one object has its own; while an object is on the screen its place has the one of `wanted`, too, and its own is not kept
 SessionView.chosen | list of strings | the files in view
-SessionView.wanted | SessionWanted | search and filter of the files in view
+SessionView.wanted | SessionWanted | search and filter of the files that are lists; the page leaves it and `chosen` out while a file that is one object is on the screen with a filter of its own and the lists have neither
 SessionPlace.query | string | the query of the last export of the list
 state.format | number | 1
 state.name | string | the name
