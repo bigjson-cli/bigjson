@@ -25,7 +25,6 @@ import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
@@ -33,15 +32,17 @@ import * as saving from '../src/texts/saving.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
 import { hold, LINUX_ONLY } from './edits.ts';
 import {
+  applied,
+  applyFilter,
   dialog,
   exactTop,
   expect,
-  filterBy,
   goTo,
   matches,
+  openBulkChange,
   openPage,
   pickSession,
-  query,
+  openExport as pressExport,
   record,
   rows,
   savedSessions,
@@ -628,7 +629,7 @@ const exported = (page: Page, count: number) =>
   expect(page.locator('.toast').filter({ hasText: exportTexts.exported(count) }));
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await pressExport(page);
   await expect(exportDialog(page)).toBeVisible();
 }
 
@@ -648,11 +649,10 @@ test('dialogs with a preview over a save', async ({ page, context, run }, testIn
   for (const tab of [page, bulk, exporter]) await openPage(tab, program);
 
   for (const tab of [bulk, exporter]) {
-    await filterBy(tab, 'level == "error"');
+    await applyFilter(tab, 'level == "error"');
     expect(await matches(tab)).toBe(3);
   }
-  await bulk.locator('#bulk-menu').click();
-  await bulk.getByRole('menuitem', { name: bulkEdit.setField }).click();
+  await openBulkChange(bulk, bulkEdit.setField);
   const form = dialog(bulk, bulkEdit.setTitle);
   await form.locator('input').nth(0).fill('level');
   await form.locator('input').nth(1).fill('"seen"');
@@ -693,8 +693,7 @@ test('dialogs with a preview over a save', async ({ page, context, run }, testIn
   await exported(exporter, 2).toBeVisible();
   expect(readFileSync(out, 'utf8')).toBe(line(1, 'error') + line(5, 'error'));
 
-  await bulk.locator('#bulk-menu').click();
-  await bulk.getByRole('menuitem', { name: bulkEdit.setField }).click();
+  await openBulkChange(bulk, bulkEdit.setField);
   await form.locator('input').nth(0).fill('level');
   await form.locator('input').nth(1).fill('"seen"');
   await expect(form.locator('.count-line')).toHaveText(bulkEdit.affected(2));
@@ -908,7 +907,7 @@ test('the place stays', async ({ page, context, run }, testInfo) => {
   await isPending(page, 2);
 
   await second.bringToFront();
-  await filterBy(second, 'level == "error"');
+  await applyFilter(second, 'level == "error"');
   const found = await matches(second);
   await goTo(second, '50%');
   await expect.poll(() => exactTop(second)).toBeGreaterThan(40_000);
@@ -928,7 +927,7 @@ test('the place stays', async ({ page, context, run }, testInfo) => {
   await second.bringToFront();
   await expect.poll(() => content(second)).toEqual(filtered);
   expect(await exactTop(second)).toBe(topOfFiltered - 1);
-  await expect(query(second)).toHaveValue('level == "error"');
+  await expect(applied(second)).toHaveText('level == "error"');
   expect([found, found - 1]).toContain(await matches(second));
 });
 
@@ -957,15 +956,17 @@ for (const way of ['save', 'save as'] as const) {
     await setValue(page, '2', 'level', '"error"');
     await pick(page, '1', editing.deleteRecord);
     await isPending(page, 2);
-    await query(page).fill(STAGE);
-    await page.getByRole('button', { name: layout.nextStage }).click();
+    await applyFilter(page, STAGE);
+    await matches(page);
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('n');
     const shownStage = page.locator('#stages-panel [aria-current="true"] .label');
     await expect(shownStage).toHaveText(STAGE);
     // A session keeps what a stage shows, and the filter of the bar only where no stage is shown.
     const [stage, filter] = way === 'save' ? [STAGE, ''] : [filterBar.allRecords, 'status == 500'];
     if (filter) {
       await page.getByRole('treeitem', { name: filterBar.allRecords }).click();
-      await filterBy(page, filter);
+      await applyFilter(page, filter);
     }
     const found = await matches(page);
     expect(found).toBeGreaterThan(100);
@@ -994,7 +995,8 @@ for (const way of ['save', 'save as'] as const) {
       await expect(page.locator('#files .file')).toHaveCount(1);
       await expect(shownStage).toHaveText(stage);
       await expect(page.locator('#stages-panel .label').getByText(STAGE, { exact: true })).toBeVisible();
-      await expect(query(page)).toHaveValue(filter);
+      if (filter) await expect(applied(page)).toHaveText(filter);
+      else await expect(applied(page)).toBeHidden();
       expect(await matches(page)).toBe(found);
       await expect.poll(() => content(page)).toEqual(shown);
       expect(await exactTop(page)).toBe(top - 1);

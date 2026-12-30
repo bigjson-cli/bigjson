@@ -6,7 +6,7 @@ import { cut } from './completion.ts';
 import { $, icon } from './dom.ts';
 import { type Dialog, h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
 import type { FileTab, Place } from './files.ts';
-import { applyFilter, insertPath } from './filterbar.ts';
+import { shareWriter, totalOf } from './filterlists.ts';
 import { formatCount, formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingText, indexEntry } from './indexpanel.ts';
 import { arrowKeys } from './layers.ts';
@@ -15,7 +15,6 @@ import type { Field, Member, MendHow, MissingFile, Suggestion, ValueType } from 
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
 import type { Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
-import { shareWriter, totalOf } from './suggestbar.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import * as filters from './texts/filters.ts';
@@ -49,11 +48,12 @@ const BADGES: Record<ValueType, Text> = {
 const shortCount = (count: number): Text =>
   count >= 1e9 ? texts.billion(+(count / 1e9).toFixed(1)) : data(formatCount(count));
 
-export type SidebarActions = { openIndexes(): void };
+/** `openFilter`: the popup, with a new row for this field. */
+export type SidebarActions = { openIndexes(): void; openFilter(field: string): void };
 
 export function mountSidebar(session: Session, to: SidebarActions): void {
   mountFiles(session, to);
-  mountFields(session);
+  mountFields(session, to);
 }
 
 // ------------------------------------------------------------------- files
@@ -432,7 +432,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
 
 // ------------------------------------------------------------------ fields
 
-function mountFields(session: Session): void {
+function mountFields(session: Session, to: SidebarActions): void {
   const list = $('fields');
   const count = $('field-count');
   const search = $('field-search') as HTMLInputElement;
@@ -509,9 +509,10 @@ function mountFields(session: Session): void {
     const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button = row(data(field.path), badge, share === '' ? null : data(share), () =>
-      insertPath(field.path),
-    );
+    const button = row(data(field.path), badge, share === '' ? null : data(share), () => {
+      card.close(); // it would lie over the popup
+      to.openFilter(field.path);
+    });
     card.follow(button, field);
     return h('li', {}, button);
   }
@@ -629,9 +630,6 @@ function fieldCard(session: Session) {
     button.addEventListener('pointerleave', leave);
     button.addEventListener('focus', () => enter(field.path));
     button.addEventListener('blur', (event) => {
-      // A click puts the path into the input and takes the focus there; a pointer
-      // that rests on the field still gets its card.
-      if (button.matches(':hover')) return;
       if (!shown?.contains(event.relatedTarget as Node | null)) leave();
     });
     button.addEventListener('keydown', (event) => {
@@ -704,10 +702,10 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
       {
         type: 'button',
         onclick: (event: MouseEvent) => {
-          // The card goes, and the button with it: the focus goes to the filter.
-          $('query').focus();
+          // The card goes, and the button with it.
+          session.view.focus();
           close();
-          void applyFilter(session, text, event.shiftKey);
+          void session.useCondition(text, event.shiftKey);
         },
       },
       h('code', {}, data(cut(text, SHOWN))),

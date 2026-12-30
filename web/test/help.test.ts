@@ -63,16 +63,16 @@ it('the shortcuts dialog lists what works', async () => {
   ]);
   expect(keys).toEqual(
     expect.arrayContaining([
-      ['/', helpDialog.focusFilter],
-      ['Enter', helpDialog.applyFilter],
+      ['/', helpDialog.goToSearch],
+      ['Enter', helpDialog.searchToRecords],
+      ['F', helpDialog.openFilter],
+      ['Ctrl Enter', helpDialog.applyFilter],
       ['Tab', helpDialog.acceptCompletion],
       ['↓', helpDialog.openCompletion],
       ['Ctrl Space', helpDialog.openCompletion],
       ['↑ ↓ Enter', helpDialog.moveInCompletions],
-      ['Esc', helpDialog.backToApplied],
       [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
       ['N', helpDialog.makeStage],
-      ['Ctrl Enter', helpDialog.applyAndStage],
       ['T', helpDialog.treeOfStages],
       ['↑ ↓', helpDialog.previousNextLine],
       ['Space', helpDialog.pageDown],
@@ -268,7 +268,7 @@ it('save works while typing', async () => {
   const area = h('textarea');
   document.body.append(area);
   let times = 0;
-  for (const target of [$('query'), area, document.body]) {
+  for (const target of [$('search'), area, document.body]) {
     expect(isTaken('s', ctrl, target)).toBe(true);
     times += 1;
     expect(calls()).toEqual([times, 0, 0]);
@@ -292,7 +292,7 @@ it('undo belongs to the field while typing', async () => {
   const keys = [['z', ctrl] as const, ['Z', shift] as const, ['y', ctrl] as const];
   const area = h('textarea');
   document.body.append(area);
-  for (const field of [$('query'), area]) {
+  for (const field of [$('search'), area]) {
     for (const [name, init] of keys) expect(isTaken(name, init, field)).toBe(false);
   }
   expect(calls()).toEqual([0, 0, 0]);
@@ -334,7 +334,7 @@ it('read-only has no keys of editing', async () => {
   vi.spyOn(session, 'readOnly', 'get').mockReturnValue(true);
   // The browser would save the page.
   expect(isTaken('s', ctrl)).toBe(true);
-  expect(isTaken('s', ctrl, $('query'))).toBe(true);
+  expect(isTaken('s', ctrl, $('search'))).toBe(true);
   // The browser would take back what was typed into the filter earlier.
   const meta = { metaKey: true };
   const undoKeys = [
@@ -347,7 +347,7 @@ it('read-only has no keys of editing', async () => {
   ] as const;
   for (const [name, init] of undoKeys) expect(isTaken(name, init)).toBe(true);
   // An input has an undo of its own.
-  for (const [name, init] of undoKeys) expect(isTaken(name, init, $('query'))).toBe(false);
+  for (const [name, init] of undoKeys) expect(isTaken(name, init, $('search'))).toBe(false);
   expect(calls()).toEqual([0, 0, 0]);
   $('show-help').click();
   expect(groups().map(({ title }) => title)).toEqual([

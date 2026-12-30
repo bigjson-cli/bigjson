@@ -4,7 +4,7 @@
 import { startDownload } from './changes.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $, icon } from './dom.ts';
+import { icon } from './dom.ts';
 import { h, openDialog, openPopover, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
 import { arrowKeys, closePopover, type Dialog, togglePopover } from './layers.ts';
@@ -29,6 +29,7 @@ import * as filterBar from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
 import * as queries from './texts/queries.ts';
 import * as saving from './texts/saving.ts';
+import * as viewBar from './texts/view_bar.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -229,11 +230,11 @@ export function whyClosed(session: Session, place: Place): () => Text | null {
 }
 
 /**
- * The lines at the top of a dialog that say which records it is about: the stage, the filter of
- * the bar, or all records.
+ * The lines at the top of a dialog that say which records it is about: the stage, the search and
+ * the filter, or all records.
  */
 export function viewLines(place: Place): (HTMLElement | null)[] {
-  const filter = place.filter?.text ?? '';
+  const { text: filter = '', search = '' } = place.filter ?? {};
   /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
   const way = [
     filterBar.allRecords,
@@ -241,6 +242,7 @@ export function viewLines(place: Place): (HTMLElement | null)[] {
   ].flatMap((label, at) => [...(at > 0 ? [data(SEPARATOR)] : []), h('bdi', {}, label)]);
   return [
     place.stage !== null ? h('p.where-line.stage-line', {}, texts.inStage, h('strong', {}, ...way)) : null,
+    search ? h('p.where-line', {}, viewBar.wasSearched(shownText(search, LABEL_SHOWN))) : null,
     filter
       ? h(
           'p.where-line',
@@ -256,9 +258,8 @@ export function viewLines(place: Place): (HTMLElement | null)[] {
 /** What a preview of these settings is about. The mark for Excel is no part of it. */
 const previewOf = ({ excel: _, ...of }: ExportSettings): string => JSON.stringify(of);
 
-/** The dialog of an export, and its button `#bulk-edit`. */
+/** The dialog of an export. */
 export function mountExport(session: Session): { open(): void } {
-  const button = $('bulk-edit') as HTMLButtonElement;
   // A filter that matches nothing has nothing to write; all records of a list always have.
   const canExport = () => {
     const { place } = session;
@@ -268,10 +269,6 @@ export function mountExport(session: Session): { open(): void } {
   const open = () => {
     if (session.place && canExport()) openExport(session, session.place);
   };
-  button.onclick = open;
-  session.on('filter count place files', () => {
-    button.disabled = !canExport();
-  });
   return { open };
 }
 

@@ -219,10 +219,10 @@ describe('the bar', () => {
     await until(() => session.active?.pending.saving === null, 'the end');
     expect(document.activeElement).toBe($('pending-review'));
     // Who is elsewhere stays there.
-    $('query').focus();
+    $('search').focus();
     await session.changes.undo();
     await until(() => !isShown('pending'), 'no change');
-    expect(document.activeElement).toBe($('query'));
+    expect(document.activeElement).toBe($('search'));
   });
 });
 

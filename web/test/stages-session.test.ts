@@ -6,7 +6,6 @@ import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { joinedText } from '../src/demo/stages.ts';
 import type { FileTab, TabPlace } from '../src/files.ts';
-import { applyFilter } from '../src/filterbar.ts';
 import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/protocol/index.ts';
 import { chainOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
@@ -357,7 +356,7 @@ it('edit puts the filter into the bar', async () => {
   await stages.edit(2);
   expect(place).toMatchObject({ stage: 2, editing: 2, draft: 'n > 100', filter: { text: '' } });
   backend.sent.length = 0;
-  await applyFilter(session, ' n > 899 ', 'enter');
+  await session.enterFilter(' n > 899 ');
   expect(asked()).toEqual(['stages.change', 'view.open']);
   expect(chain()).toEqual([link(ODD), link('n > 899')]);
   expect(place).toMatchObject({ stage: 2, editing: null, draft: '', isDraft: false, refused: null });
@@ -412,7 +411,7 @@ it('Esc ends an edit', async () => {
   const { session, stages, place, asked, backend } = await show([add(ODD)]);
   for (const end of [
     () => session.callBackFilter(),
-    () => applyFilter(session, ''), // the `×`
+    () => session.setFilter(''), // the `×`
     () => stages.show(1),
   ]) {
     await stages.edit(1);
@@ -438,15 +437,15 @@ it('a click while editing changes no stage', async () => {
   const { session, stages, place, backend, tree } = await show([add(ODD)]);
   await stages.edit(1);
   backend.sent.length = 0;
-  await applyFilter(session, 'n == 1 or n == 3'); // from the history
+  await session.setFilter('n == 1 or n == 3'); // from the history
   expect(place.draft).toBe('n == 1 or n == 3');
-  await applyFilter(session, 'n < 900', true); // a suggestion with Shift
+  await session.useCondition('n < 900', true); // a filter of a card, with Shift
   expect(place.draft).toBe('(n == 1 or n == 3) and n < 900');
   await session.useCondition('n > 500', false); // "Filter by this"
   expect(place).toMatchObject({ draft: 'n > 500', editing: 1 });
   expect(await stages.next()).toBe(false);
   expect(backend.sent).toEqual([]);
-  await applyFilter(session, place.draft, 'enter');
+  await session.enterFilter(place.draft);
   expect(backend.requests('stages.change').map(({ change }) => change)).toEqual([edit(1, 'n > 500')]);
   expect(tree()).toEqual([{ id: 1, text: 'n > 500' }]);
 });

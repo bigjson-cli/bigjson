@@ -6,6 +6,7 @@ import { dirname } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
+import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
@@ -13,18 +14,20 @@ import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import {
   answered,
-  applyTyped,
+  applied,
+  applyFilter,
   count,
   expect,
-  filterBy,
+  goTo,
   hasMarks,
   matches,
   numbers,
+  openCode,
   openPage,
-  query,
   record,
   rows,
   screen,
+  search,
   test,
   topNumber,
   zoomIntoOrders,
@@ -69,15 +72,15 @@ async function openFromDisk(page: Page, path: string): Promise<void> {
 
 test('filters by typing', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  await page.keyboard.press('/');
+  const field = await openCode(page);
   await page.keyboard.type('lev');
   await expect(page.getByRole('option', { name: /\blevel\b/ })).toBeVisible();
   await answered(page, 'lev');
   await page.keyboard.press('Tab');
-  await expect(query(page)).toHaveValue(/^level ?$/);
+  await expect(field).toHaveValue(/^level ?$/);
   await page.keyboard.type(' == "error"');
-  await expect(query(page)).toHaveValue('level == "error"');
-  await applyTyped(page);
+  await expect(field).toHaveValue('level == "error"');
+  await page.keyboard.press('ControlOrMeta+Enter');
 
   const expected = lines(twoThousand()).filter((line) => levelOf(line) === 'error').length;
   expect(await matches(page)).toBe(expected);
@@ -88,17 +91,45 @@ test('filters by typing', async ({ page, run }) => {
   await expect.poll(() => hasMarks(page)).toBe(true);
 });
 
-test('a typed condition is applied by Enter', async ({ page, run }) => {
+test('a typed filter is applied by Ctrl Enter, and the focus goes to the button', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  await page.keyboard.press('/');
+  await openCode(page);
   await page.keyboard.type('latency_ms > 500');
   // With the answer for the last letter the list has nothing to offer, and is gone.
   await answered(page, '500');
   await expect(page.getByRole('listbox', { name: layout.completions })).toBeHidden();
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await matches(page);
-  await expect(query(page)).toBeFocused();
-  await expect(query(page)).toHaveValue('latency_ms > 500');
+  await expect(page.locator('#filter-button')).toBeFocused();
+  await expect(applied(page)).toHaveText('latency_ms > 500');
+});
+
+test('searches in any letter case, beside the filter', async ({ page, run }) => {
+  const path = twoThousand();
+  await openPage(page, await run({ files: [path] }));
+  const having = (text: string) => lines(path).filter((line) => line.toLowerCase().includes(text));
+  await search(page, 'CHECKOUT');
+  expect(await matches(page)).toBe(having('checkout').length);
+  await expect(page.locator('#viewport')).toBeFocused();
+  await expect(page.locator('#viewport mark').first()).toHaveText(/checkout/i);
+  await expect(page.locator('#search-count')).toHaveText(/^[\d,]+ match · [\d.]+%$/);
+  // Each narrows the list further, and each goes alone.
+  await applyFilter(page, 'level == "info"');
+  const both = having('checkout').filter((line) => levelOf(line) === 'info').length;
+  expect(await matches(page)).toBe(both);
+  await page.locator('#search-clear').click();
+  await expect(page.locator('#search')).toBeFocused();
+  await expect.poll(() => matches(page)).toBe(lines(path).filter((line) => levelOf(line) === 'info').length);
+  await page.locator('#filter-remove').click();
+  await expect(count(page)).toBeHidden();
+});
+
+test('with nothing on, the records stand right below the bar', async ({ page, run }) => {
+  await openPage(page, await run({ files: [twoThousand()] }));
+  const top = (selector: string) => page.locator(selector).first().boundingBox();
+  const bar = await top('.topbar');
+  const first = await top('#viewport .flow .row');
+  expect((first?.y ?? 0) - ((bar?.y ?? 0) + (bar?.height ?? 0))).toBe(45);
 });
 
 test('keeps the record on top', async ({ page, run }) => {
@@ -116,11 +147,11 @@ test('keeps the record on top', async ({ page, run }) => {
   const all = lines(path);
   const expected = all.findIndex((line, at) => at >= before - 1 && levelOf(line) === 'info') + 1;
   expect(expected).toBeGreaterThanOrEqual(before);
-  await filterBy(page, 'level == "info"');
+  await applyFilter(page, 'level == "info"');
   await matches(page);
   expect(await topNumber(page)).toBe(expected);
 
-  await page.locator('#filter-clear').click();
+  await page.locator('#filter-remove').click();
   await expect(count(page)).toBeHidden();
   expect(await topNumber(page)).toBe(expected);
 });
@@ -154,7 +185,7 @@ test('finds one match at the end', async ({ page, run }) => {
       characterData: true,
     });
   }, CHECKED);
-  await filterBy(page, 'needle == true');
+  await applyFilter(page, 'needle == true');
   await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
   await expect(count(page)).toContainText('1 match', { timeout: 300_000 });
   const seen = await page.evaluate(() => {
@@ -179,7 +210,7 @@ test('stops a search and a count', async ({ page, run }) => {
   });
   await openPage(page, await run({ files: [path] }));
   dropFromMemory(path);
-  await filterBy(page, 'needle == true');
+  await applyFilter(page, 'needle == true');
   await page.locator('#st-cancel').click();
   await expect(count(page)).toHaveText(/^Counting stopped at <?\d+%$/);
   await expect(page.locator('#st-cancel')).toBeHidden();
@@ -193,9 +224,10 @@ test('stops a search and a count', async ({ page, run }) => {
   await expect(viewport.locator('.flow.waiting')).toHaveCount(0);
   // What has to come after a window that would have been asked for by itself.
   const asked = windows;
-  await filterBy(page, 'level ==');
-  await expect(page.locator('#filter-error')).toBeVisible();
+  await applyFilter(page, 'level ==');
+  await expect(page.locator('.popup-state.error')).toBeVisible();
   expect(windows).toBe(asked);
+  await page.keyboard.press('Escape');
 
   await searchOn.click();
   await expect(rows(page).filter({ hasText: '"needle"' })).toBeVisible({ timeout: 300_000 });
@@ -207,9 +239,8 @@ test('Continue goes to where a stopped jump was going', async ({ page, run }) =>
   test.setTimeout(600_000);
   const path = needle();
   await openPage(page, await run({ files: [path] }));
-  await filterBy(page, '$line < 260 or needle == true');
+  await applyFilter(page, '$line < 260 or needle == true');
   await expect(record(page, '1')).toBeVisible();
-  await query(page).blur();
   dropFromMemory(path);
   // The only match behind 40% is the last line of the file.
   await page.locator('#viewport').focus();
@@ -246,7 +277,7 @@ test('scrolls while it counts', async ({ page, run }, testInfo) => {
   });
   await openPage(page, await run({ files: [path] }));
   dropFromMemory(path);
-  await filterBy(page, 'latency_ms > 100');
+  await applyFilter(page, 'latency_ms > 100');
   await expect(count(page)).toContainText('Counting…');
   times.length = 0;
   let during = 0;
@@ -269,31 +300,29 @@ test('scrolls while it counts', async ({ page, run }, testInfo) => {
 
 test('uses a suggestion and adds another', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  const chips = page.locator('#chips button.chip');
-  await expect(chips.nth(1)).toBeVisible();
-  const first = (await chips.nth(0).locator('.text').textContent()) ?? '';
-  const second = (await chips.nth(1).locator('.text').textContent()) ?? '';
-  await chips.nth(0).click();
-  await expect(query(page)).toHaveValue(first);
+  await page.locator('#filter-button').click();
+  const suggested = page.locator('.filter-popup .lists .list button');
+  await expect(suggested.nth(1)).toBeVisible();
+  const first = (await suggested.nth(0).locator('code').textContent()) ?? '';
+  const second = (await suggested.nth(1).locator('code').textContent()) ?? '';
+  await suggested.nth(0).click();
+  await suggested.nth(1).click();
+  await page.getByRole('button', { name: filterPopup.apply }).click();
   await matches(page);
-  await chips.nth(1).click({ modifiers: ['Shift'] });
-  await expect(query(page)).toHaveValue(/ and /);
-  const joined = await query(page).inputValue();
-  expect(joined).toContain(first);
-  expect(joined).toContain(second);
-  await expect(page.locator('#filter-error')).toBeHidden();
-  await matches(page);
+  await expect(applied(page)).toHaveText(`${first} and ${second}`);
 });
 
 test('filters by a value and shows it in context', async ({ page, run }) => {
   await openPage(page, await run({ files: [hundredThousand()] }));
-  await record(page, '20').hover();
+  // Not near the start: there is no room above to keep a record in its place.
+  await goTo(page, '200');
+  await record(page, '205').hover();
   const group = page.getByRole('group', { name: records.lineActions });
-  await record(page, '20').locator('.gut').click();
+  await record(page, '205').locator('.gut').click();
   await group.getByRole('button', { name: records.filterByThis }).click();
   // Without a picked value the menu says so; a click on a value picks it.
   await page.keyboard.press('Escape');
-  await record(page, '20')
+  await record(page, '205')
     .locator('[data-path]', { hasText: /^"(info|warn|error|debug)"$/ })
     .first()
     .click();
@@ -302,18 +331,18 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
   const text = (await condition.textContent()) ?? '';
   expect(text).toContain('level');
   await condition.click();
-  await expect(query(page)).toHaveValue(text);
+  await expect(applied(page)).toHaveText(text);
   await matches(page);
 
-  const row = record(page, '20');
+  const row = record(page, '205');
   await expect(row).toBeVisible();
   const before = (await row.boundingBox())?.y ?? 0;
   await row.hover();
   await group.getByRole('button', { name: common.more }).click();
   await page.getByRole('menuitem', { name: /Show in context/ }).click();
   await expect(count(page)).toBeHidden();
-  await expect(query(page)).toHaveValue('');
-  await expect(record(page, '19')).toBeVisible();
+  await expect(applied(page)).toBeHidden();
+  await expect(record(page, '204')).toBeVisible();
   await screen(page);
   const after = (await row.boundingBox())?.y ?? 0;
   expect(Math.abs(after - before), `from ${before} to ${after}`).toBeLessThanOrEqual(1);
@@ -323,32 +352,35 @@ test('keeps the history', async ({ page, run }) => {
   const files = [twoThousand()];
   const first = await run({ files });
   await openPage(page, first);
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   await matches(page);
-  await filterBy(page, 'status >= 500');
+  await applyFilter(page, 'status >= 500');
   await matches(page);
-  const list = page.getByRole('dialog', { name: filterBar.recentFilters });
-  const entries = list.locator('button.item .text');
-  await page.locator('#filter-history').click();
-  await expect(entries).toHaveText(['status >= 500', 'level == "error"', 'Clear history']);
-  await list
-    .locator('.item-row', { hasText: 'level == "error"' })
-    .getByRole('button', { name: 'Add star' })
-    .click();
-  await expect(entries).toHaveText(['level == "error"', 'status >= 500', 'Clear history']);
+  const entries = page.locator('.filter-popup .lists .list code');
+  const openRecent = async () => {
+    await page.locator('#filter-button').click();
+    await page.getByRole('tab', { name: filterPopup.recent }).click();
+  };
+  await openRecent();
+  await expect(entries).toHaveText(['status >= 500', 'level == "error"']);
+  await page.locator('.filter-popup').getByRole('button', { name: filterBar.star }).last().click();
+  await expect(page.locator('.filter-popup').getByRole('button', { name: filterBar.removeStar })).toHaveCount(
+    1,
+  );
   await first.stop();
 
   await openPage(page, await run({ files }));
-  await page.locator('#filter-history').click();
-  await expect(entries).toHaveText(['level == "error"', 'status >= 500', 'Clear history']);
-  await list.getByText('Clear history').click();
+  await openRecent();
+  // The one with a star comes first now: no filter is applied.
+  await expect(entries).toHaveText(['level == "error"', 'status >= 500']);
+  await page.locator('.filter-popup').getByRole('button', { name: filterBar.clearHistory }).click();
   await expect(entries).toHaveText(['level == "error"']);
 });
 
 test('shows an error with its column', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, 'level ==');
-  await expect(page.locator('#filter-error')).toContainText('(column 9)');
+  await applyFilter(page, 'level ==');
+  await expect(page.locator('.popup-state')).toContainText('column 9');
   await expect(record(page, '1')).toBeVisible();
   await expect(record(page, '2')).toBeVisible();
   await expect(count(page)).toBeHidden();
@@ -357,7 +389,7 @@ test('shows an error with its column', async ({ page, run }) => {
 test('filters an object', async ({ page, run }) => {
   const path = orders();
   await openPage(page, await run({ files: [path], cwd: dirname(path) }));
-  await filterBy(page, '$key contains "a"');
+  await applyFilter(page, '$key contains "a"');
   expect(await matches(page)).toBe(2);
   await screen(page);
   await expect(rows(page).filter({ hasText: '"meta"' })).toHaveCount(1);
@@ -369,7 +401,7 @@ test('follows a growing file under a filter', async ({ page, run }, testInfo) =>
   const path = testInfo.outputPath('grows.jsonl');
   copyFileSync(twoThousand(), path);
   await openPage(page, await run({ files: [path] }));
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   const before = await matches(page);
   const added = [1, 2, 3, 4, 5].map((n) =>
     JSON.stringify({ level: n <= 2 ? 'error' : 'info', msg: `added ${n}` }),
@@ -381,20 +413,22 @@ test('follows a growing file under a filter', async ({ page, run }, testInfo) =>
 test('fits a narrow window', async ({ page, run }) => {
   await page.setViewportSize({ width: 380, height: 720 });
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   await matches(page);
   const found = await page.evaluate(() => {
     const faults: string[] = [];
     const nameOf = (element: Element) => element.id || element.className || element.tagName;
     const boxOf = (selector: string) => (document.querySelector(selector) as Element).getBoundingClientRect();
-    // The top bar, the filter bar and the view bar: nothing lies over anything else.
-    for (const bar of ['header', '.filterbar', '.toolbar']) {
-      const controls = [...document.querySelectorAll(`${bar} :is(button, input, nav, .summary, #file-name)`)]
+    // The top bar, the bar and the line with the filter: nothing lies over anything else.
+    for (const bar of ['header', '.search-bar', '.filter-line']) {
+      const controls = [
+        ...document.querySelectorAll(`${bar} :is(button, input, nav, .search-count, #file-name)`),
+      ]
         // The breadcrumb cuts its own buttons off: only its box is seen.
         .filter((element) => !element.matches('nav button'))
         .map((element) => ({ element, box: element.getBoundingClientRect() }))
         .filter(({ box }) => box.width > 0 && box.height > 0);
-      if (controls.length < 3) faults.push(`${bar}: only ${controls.length} controls`);
+      if (controls.length < 2) faults.push(`${bar}: only ${controls.length} controls`);
       const outer = boxOf(bar);
       for (const [at, a] of controls.entries()) {
         const { top, bottom, right } = a.box;
@@ -409,13 +443,9 @@ test('fits a narrow window', async ({ page, run }) => {
         }
       }
     }
-    // Nothing in the view bar is higher than the bar, as a label that breaks into two lines is.
-    for (const control of document.querySelectorAll('.toolbar button')) {
-      if (control.scrollHeight > control.clientHeight + 1) faults.push(`${nameOf(control)} wraps`);
-    }
-    // The summary takes no room from the text of the filter.
-    const input = boxOf('.query-field');
-    if (input.width < boxOf('#query-box').width / 2) faults.push(`the input has ${input.width} pixels`);
+    // The count takes no room from what is typed.
+    const input = boxOf('#search');
+    if (input.width < 80) faults.push(`the search has ${input.width} pixels`);
     return faults;
   });
   expect(found).toEqual([]);
@@ -431,7 +461,7 @@ test('leaves counting when the file is cut', async ({ page, run }, testInfo) => 
   try {
     await openPage(page, await run({ files: [path] }));
     dropFromMemory(path);
-    await filterBy(page, 'needle == true');
+    await applyFilter(page, 'needle == true');
     await expect(count(page)).toContainText('Counting…');
     truncateSync(path, Math.floor(statSync(path).size / 100));
     await expect(count(page)).not.toContainText('Counting…', { timeout: 60_000 });
@@ -462,14 +492,15 @@ async function holdFilteredViews(page: Page): Promise<() => void> {
   };
 }
 
-test('shows that a filter is being applied', async ({ page, run }) => {
+test('shows no count of the view before while a filter is being applied', async ({ page, run }) => {
   const release = await holdFilteredViews(page);
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, 'level == "error"');
-  await expect(page.locator('#filter-summary')).toHaveText('Applying…');
+  await applyFilter(page, 'level == "error"');
+  await expect(page.locator('.filter-popup')).toBeVisible();
+  await expect(page.locator('#search-count')).toHaveText('');
   release();
   await matches(page);
-  await expect(page.locator('#filter-summary')).toContainText('match');
+  await expect(page.locator('#search-count')).toContainText('match');
 });
 
 for (const before of ['', 'level == "warn"']) {
@@ -487,34 +518,44 @@ for (const before of ['', 'level == "warn"']) {
       const server = socket.connectToServer();
       socket.onMessage((message) => {
         const { op, spec } = JSON.parse(String(message)) as { op: string; spec?: unknown };
-        if (isHolding && op === 'view.open' && spec) release = () => server.send(message);
+        const held = () => server.send(message);
+        if (isHolding && op === 'view.open' && spec) release = held;
         else server.send(message);
       });
     });
     await openPage(page, await run({ files: [twoThousand()] }));
     if (before) {
-      await filterBy(page, before);
+      await applyFilter(page, before);
       await matches(page);
     }
+    const isApplied = async () => {
+      if (before) await expect(applied(page)).toHaveText(before);
+      else await expect(applied(page)).toBeHidden();
+    };
     const shown = await screen(page);
     const counted = (await count(page).textContent()) ?? '';
 
     isHolding = true;
-    await filterBy(page, 'level == "error"');
-    await expect(page.locator('#filter-summary')).toHaveText('Applying…');
-    await query(page).press('Escape');
-    await expect(query(page)).toHaveValue(before);
+    await applyFilter(page, 'level == "error"');
+    await expect.poll(() => release.name).toBe('held');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.filter-popup')).toHaveCount(0);
+    await isApplied();
     const closed = sent.filter((op) => op === 'view.close').length;
     release();
     // The view comes, and is closed at once: nobody wants it.
     await expect.poll(() => sent.filter((op) => op === 'view.close').length).toBeGreaterThan(closed);
-    await expect(query(page)).toHaveValue(before);
-    await expect(page.locator('#filter-summary')).not.toContainText('apply');
-    expect(await screen(page)).toEqual(shown);
+    await isApplied();
+    // The line that says so takes the room of a record or two.
+    const now = await screen(page);
+    expect(now.length).toBeGreaterThan(10);
+    expect(now).toEqual(shown.slice(0, now.length));
     expect((await count(page).textContent()) ?? '').toBe(counted);
-    await page.locator('#filter-history').click();
-    const entries = page.getByRole('dialog', { name: filterBar.recentFilters }).locator('button.item .text');
-    await expect(entries).toHaveText(before ? [before, 'Clear history'] : []);
+    // The draft stays, and the history has nothing of it.
+    await expect(page.locator('#filter-differs')).toBeVisible();
+    await page.locator('#filter-button').click();
+    await page.getByRole('tab', { name: filterPopup.recent }).click();
+    await expect(page.locator('.filter-popup .lists .list code')).toHaveText(before ? [before] : []);
   });
 }
 
@@ -522,8 +563,8 @@ test('tells why a filter is refused without a place', async ({ page, run }) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   // WebKit cuts the text of a field at 524,288 characters, so the text is long in
   // bytes and not in characters: each of these takes three.
-  await filterBy(page, `msg contains "${'€'.repeat(400_000)}"`);
-  await expect(page.locator('#filter-error')).toHaveText(filters.tooLong);
+  await applyFilter(page, `msg contains "${'€'.repeat(400_000)}"`);
+  await expect(page.locator('.popup-state')).toHaveText(filters.tooLong);
   await expect(record(page, '1')).toBeVisible();
 });
 
@@ -580,7 +621,7 @@ test('shows an estimated number and then the exact one', async ({ page, run }) =
   await page.goto((await run({ files: [twoThousand()] })).url);
   // Not `openPage`: it waits for a record with the number 1, which none has yet.
   await expect(rows(page).first()).toBeVisible();
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   await matches(page);
   await screen(page);
   await expect(page.locator('#st-index')).toHaveText(/^indexing/);
@@ -636,7 +677,7 @@ test('filters in a zoomed list', async ({ page, run }) => {
   const path = orders();
   await openPage(page, await run({ files: [path], cwd: dirname(path) }));
   await zoomIntoOrders(page);
-  await filterBy(page, 'status == "paid"');
+  await applyFilter(page, 'status == "paid"');
   expect(await matches(page)).toBeGreaterThan(0);
   await screen(page);
   for (const row of await rows(page).allTextContents()) expect(row).toContain('"paid"');

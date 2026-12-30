@@ -111,7 +111,7 @@ const entry = object({ text, starred: flag });
 const nothing = object({});
 const depth = maybe((value) => count(value) && (value as number) < 2 ** 32);
 const PREFS: Fields = {
-  ...{ theme: oneOf('dark', 'light'), wrap: flag, colours: flag, depth, stripFolded: flag },
+  ...{ theme: oneOf('dark', 'light'), wrap: flag, colours: flag, depth },
   filterView: oneOf('code', 'tree'),
   ...{ historyUse: text, historyStar: entry, historyClear: nothing },
   ...{ queryUse: text, queryStar: entry, queryClear: nothing },

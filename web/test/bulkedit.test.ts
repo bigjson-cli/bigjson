@@ -16,7 +16,7 @@ import * as pending from '../src/texts/pending.ts';
 import { failure, until } from './backend.ts';
 import { putOnStage } from './chains.ts';
 import { connect, settle } from './connect.ts';
-import { button, closePages, openPage, press } from './panels-page.ts';
+import { button, canUse, closePages, menuEntry, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 afterEach(closePages);
@@ -66,13 +66,13 @@ async function page(options: Options = {}) {
   if (filter && !isCounting) await until(() => session.place?.count?.done === true, 'the count');
   if (isCounting) count({ matched: 5 });
 
-  const menu = () => $('bulk-menu') as HTMLButtonElement;
-  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover button.item')];
+  /** The four changes, in the menu that is open. */
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.menu-inside button.item')];
   const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
   const one = <E extends HTMLElement>(selector: string) => dialog().querySelector(selector) as E;
   const open = async (label: string) => {
-    menu().click();
-    button(label, document.querySelector('.popover') as HTMLElement).click();
+    menuEntry('Bulk edit').click();
+    menuEntry(label).click();
     await settle();
   };
   const input = (name: 'path' | 'value' | 'to') => one<HTMLInputElement>(`input.bulk-${name}`);
@@ -94,7 +94,7 @@ async function page(options: Options = {}) {
   const toast = () => document.querySelector('.toast')?.textContent ?? null;
   return {
     ...made,
-    ...{ count, menu, items, dialog, one, open, input, type, add, samples, shown, problem },
+    ...{ count, items, dialog, one, open, input, type, add, samples, shown, problem },
     ...{ previews, adds, toast },
   };
 }
@@ -125,56 +125,20 @@ const TITLES = {
   delete: bulkEdit.deleteMatches,
 };
 
-it('the menu', async () => {
-  const filtered = await page();
-  expect([filtered.menu().hidden, filtered.menu().disabled]).toEqual([false, false]);
-  expect(filtered.menu().title).toBe('');
-  filtered.menu().click();
-  expect(filtered.items().map(({ textContent }) => textContent)).toEqual([
-    bulkEdit.setField,
-    bulkEdit.removeField,
-    bulkEdit.renameField,
-    bulkEdit.deleteMatches,
-    bulkEdit.exportMatches,
-  ]);
-  expect(document.querySelector('.popover')?.getAttribute('aria-label')).toBe(bulkEdit.bulkEdit);
-  expect(filtered.items()[3]?.classList.contains('bad')).toBe(true);
-  expect(filtered.menu().getAttribute('aria-expanded')).toBe('true');
-  press('Escape');
-  expect(filtered.menu().getAttribute('aria-expanded')).toBe('false');
-  // A save.
-  const { file } = filtered.session.place as { file: { pending: object } };
-  file.pending = { ...file.pending, saving: 0.5 };
-  filtered.session.emit('changes');
-  expect(filtered.menu().disabled).toBe(true);
-  file.pending = { ...file.pending, saving: null };
-  filtered.session.emit('changes');
-  expect(filtered.menu().disabled).toBe(false);
-  // No record matches.
-  await filtered.session.setFilter('n > 100');
-  await until(() => filtered.session.place?.count?.done === true, 'the count of nothing');
-  expect([filtered.menu().disabled, filtered.menu().title]).toEqual([true, '']);
-  closePages();
-
+it('the menu opens each of the four, after a stage too', async () => {
   const all = await page({ filter: '' });
-  expect([all.menu().hidden, all.menu().disabled, all.menu().title]).toEqual([
-    false,
-    true,
-    bulkEdit.applyFirst,
-  ]);
-  // A stage with an empty bar has a filter.
+  expect(canUse('Bulk edit')).toBe(false);
+  // A stage without a search and a filter narrows the list as well.
   await putOnStage(all.session, [{ id: 1, parent: null as never, text: 'n >= 0', rest: false }], 1);
-  expect([all.menu().disabled, all.menu().title]).toEqual([false, '']);
-  closePages();
-
-  const readOnly = await page({ isReadOnly: true });
-  expect(readOnly.menu().hidden).toBe(true);
+  expect(canUse('Bulk edit')).toBe(true);
+  menuEntry('Bulk edit').click();
+  expect(all.items().map(({ textContent }) => textContent)).toEqual(Object.values(TITLES));
 });
 
-it('the menu opens the export', async () => {
-  const of = await page();
-  await of.open(bulkEdit.exportMatches);
-  expect(of.dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
+it('nothing opens where nothing may be edited', async () => {
+  const of = await page({ isReadOnly: true });
+  expect(() => menuEntry('Bulk edit')).toThrow();
+  expect(of.dialog()).toBeNull();
 });
 
 describe('each dialog sends its action', () => {
@@ -186,7 +150,6 @@ describe('each dialog sends its action', () => {
   ] as const;
   it.each(cases)('%s', async (kind, action) => {
     const of = await page();
-    of.menu().focus();
     await of.open(TITLES[kind]);
     if (kind !== 'delete') of.type('path', ' user.plan ');
     if (kind === 'set') of.type('value', ' "pro" ');
@@ -196,7 +159,7 @@ describe('each dialog sends its action', () => {
     of.add().click();
     await until(() => of.dialog() === null, 'the dialog has closed');
     expect(of.adds()).toEqual([{ kind: 'bulk', view: of.session.place?.windows?.view.id, action }]);
-    // The button that has opened it can be off now: no record may match any more.
+    // The entry that has opened it can be off now: no record may match any more.
     expect(document.activeElement).toBe($('viewport'));
     expect(of.toast()).toBe(bulkEdit.added);
   });
@@ -225,10 +188,10 @@ it('a dialog that was left takes no focus when the answer comes', async () => {
   of.add().click();
   await settle();
   of.dialog()?.close();
-  $('query').focus();
+  $('search').focus();
   of.backend.release();
   await until(() => of.toast() === bulkEdit.added, 'the toast');
-  expect(document.activeElement).toBe($('query'));
+  expect(document.activeElement).toBe($('search'));
 });
 
 it('the toast waits for the answer', async () => {
@@ -598,10 +561,11 @@ it('a refusal of a dialog that was closed is told at the bottom', async () => {
 
 it('an item of the menu that is out of date does nothing', async () => {
   const of = await page();
-  of.menu().click();
+  menuEntry('Bulk edit').click();
+  const change = menuEntry(bulkEdit.deleteMatches);
   const { file } = of.session.place as { file: { pending: object } };
   file.pending = { ...file.pending, saving: 0.5 };
-  button(bulkEdit.deleteMatches, document.querySelector('.popover') as HTMLElement).click();
+  change.click();
   expect(of.dialog()).toBeNull();
 });
 
@@ -744,7 +708,7 @@ it('the where line', async () => {
   // Each dialog names the sentences that describe it.
   const htmlOf = (line: Element) => line.outerHTML.replace(/ id="[^"]*"/, '');
   const lineOfExport = async () => {
-    $('bulk-edit').click();
+    menuEntry('Export').click();
     const lines = [...of.dialog().querySelectorAll('.where-line')].map(htmlOf);
     button('Cancel', of.dialog()).click();
     return lines;
@@ -774,8 +738,9 @@ it('the where line', async () => {
 
 it('by keyboard', async () => {
   const of = await page();
-  of.menu().focus();
-  of.menu().click();
+  menuEntry('Bulk edit').click();
+  menuEntry('Bulk edit').focus();
+  press('ArrowDown');
   expect(document.activeElement).toBe(of.items()[0]);
   press('ArrowDown');
   press('ArrowDown');

@@ -82,9 +82,28 @@ class Demo {
     await this.wait(400);
   }
 
+  /** The filter as code, in its popup. */
+  async code(): Promise<void> {
+    await this.click('#filter-button');
+    await this.click('#popup-code');
+  }
+
   async filter(text: string, time: number): Promise<void> {
-    await this.page.fill('#query', text);
-    await this.press('Enter', time);
+    await this.code();
+    await this.page.fill('.code-area', text);
+    await this.wait(500);
+    await this.press('Control+Enter', time);
+  }
+
+  async search(text: string, time: number): Promise<void> {
+    await this.page.fill('#search', text);
+    await this.wait(time);
+  }
+
+  /** What is chosen in the menu with the three dots. */
+  async more(name: string, time = 500): Promise<void> {
+    await this.click('#view-menu');
+    await this.item(name, time);
   }
 
   async item(name: string, time = 500): Promise<void> {
@@ -154,9 +173,9 @@ class Demo {
       await this.put(drawer, '#drawer', 'instead');
     }
     await this.leave();
-    await this.put('SchemaBar', '.filterbar', 'instead');
+    await this.put('SchemaBar', '#search-bar', 'instead');
     await this.page.evaluate(() => {
-      for (const element of document.querySelectorAll('#suggest, .row-actions')) element.remove();
+      for (const element of document.querySelectorAll('#lines, .row-actions')) element.remove();
     });
     await this.wait(700);
     await this.put('SchemaRows', '#viewport .rows:not(.measure)', 'inside');
@@ -171,11 +190,6 @@ class Demo {
     await this.wait(500);
   }
 
-  async simpleSearch(text: string): Promise<void> {
-    await this.page.fill('#search', text);
-    await this.wait(400);
-  }
-
   async simpleFilter(filter: string): Promise<void> {
     await this.simpleView();
     await this.click('#open');
@@ -184,16 +198,12 @@ class Demo {
     await this.click('#apply');
   }
 
-  async filterPopup(view: 'code' | 'tree', tab = 'sug'): Promise<void> {
-    await this.simpleFilter(FILTER);
-    await this.click('#open');
-    await this.click(`[data-tab=${tab}]`);
-    await this.click(`#t-${view}`);
+  async filterPopup(view: 'code' | 'tree', tab = 'Suggested'): Promise<void> {
+    await this.filter(FILTER, 1500);
+    await this.click('#filter-button');
+    await this.click(`.filter-popup [role=tab]:has-text("${tab}")`);
+    await this.click(`#popup-${view}`);
     await this.leave();
-    if (tab === 'syn') {
-      await this.page.hover('.oper:nth-of-type(8)');
-      await this.wait(400);
-    }
   }
 
   async exportFilter(view: 'code' | 'tree'): Promise<void> {
@@ -223,7 +233,9 @@ const STEPS: Record<string, Steps> = {
     COUNTING,
     async (demo) => {
       await demo.filter('path icontains "orders"', 1500);
-      await demo.click('#toggle-wrap');
+      await demo.more('Wrap long lines');
+      await demo.press('Escape');
+      await demo.leave();
     },
   ],
   RowMenu: [
@@ -261,7 +273,7 @@ const STEPS: Record<string, Steps> = {
   Completion: [
     '',
     async (demo) => {
-      await demo.click('#query');
+      await demo.code();
       await demo.type('level == "error" and user.', 800);
     },
   ],
@@ -269,27 +281,37 @@ const STEPS: Record<string, Steps> = {
     COUNTED,
     async (demo) => {
       await demo.filter(SLOW_ERRORS, COUNTED_IN);
-      await demo.click('#expand-all', 700);
+      await demo.click('#view-menu');
+      await demo.click('.levels button:nth-child(2)', 700);
+      await demo.press('Escape');
       await demo.leave(700, 600);
     },
   ],
-  QueryError: [COUNTING, (demo) => demo.filter('level == "error" and latency_ms >', 1000)],
+  QueryError: [
+    COUNTING,
+    async (demo) => {
+      await demo.code();
+      await demo.type('level == "error" and latency_ms >', 1500);
+      await demo.press('Control+Enter', 1000);
+    },
+  ],
   History: [
     COUNTING,
     async (demo) => {
       await demo.filter('status >= 500', 1500);
       await demo.filter('service == "checkout"', 1500);
       await demo.filter(ERRORS, 1500);
-      await demo.page.dispatchEvent('#filter-history', 'click');
-      await demo.wait(500);
+      await demo.click('#filter-button');
+      await demo.click('.filter-popup [role=tab]:has-text("Recent")');
+      await demo.leave();
     },
   ],
-  CheatSheet: ['', (demo) => demo.click('#filter-help')],
   Stages: [
     COUNTING,
     async (demo) => {
       await demo.filter(SLOW_ERRORS, 1500);
-      await demo.click('#next-stage', 800);
+      await demo.page.focus('#viewport');
+      await demo.press('n', 800);
       await demo.filter('path icontains "orders"', 1500);
     },
   ],
@@ -337,14 +359,14 @@ const STEPS: Record<string, Steps> = {
     COUNTING,
     async (demo) => {
       await demo.filter(ERRORS, 1500);
-      await demo.click('#bulk-menu');
+      await demo.more('Bulk edit');
     },
   ],
   BulkEdit: [
     COUNTED,
     async (demo) => {
       await demo.filter(ERRORS, COUNTED_IN);
-      await demo.click('#bulk-menu');
+      await demo.more('Bulk edit');
       await demo.item('Set a field');
       const fields = demo.page.locator('dialog input');
       await fields.nth(0).fill('level');
@@ -390,7 +412,7 @@ const STEPS: Record<string, Steps> = {
     COUNTED,
     async (demo) => {
       await demo.filter(ERRORS, COUNTED_IN);
-      await demo.click('#bulk-edit', 1500);
+      await demo.more('Export', 1500);
     },
   ],
   ChangedOnDisk: [
@@ -514,16 +536,12 @@ const STEPS: Record<string, Steps> = {
     },
   ],
 
-  SimpleView: ['', (demo) => demo.simpleView()],
+  SimpleView: ['', (demo) => demo.leave()],
   SimpleSearch: [
-    '',
+    COUNTING,
     async (demo) => {
-      await demo.simpleView();
-      await demo.simpleSearch('timed out');
-      await demo.click('#open');
-      await demo.click('#t-code');
-      await demo.page.fill('#area', 'service == "api"');
-      await demo.click('#apply');
+      await demo.search('timed out', 800);
+      await demo.filter('service == "api"', 1500);
       await demo.leave();
     },
   ],
@@ -537,12 +555,10 @@ const STEPS: Record<string, Steps> = {
     },
   ],
   SimpleMenu: [
-    '',
+    COUNTED,
     async (demo) => {
-      await demo.simpleView();
-      await demo.simpleSearch('deadlock');
-      await demo.click('#dots');
-      await demo.click('[data-m=bulk]');
+      await demo.search('deadlock', COUNTED_IN);
+      await demo.more('Bulk edit');
       await demo.leave();
     },
   ],
@@ -562,9 +578,16 @@ const STEPS: Record<string, Steps> = {
       await demo.leave();
     },
   ],
-  FilterTree: ['', (demo) => demo.filterPopup('tree')],
-  FilterCode: ['', (demo) => demo.filterPopup('code')],
-  FilterHelp: ['', (demo) => demo.filterPopup('tree', 'syn')],
+  FilterTree: [COUNTING, (demo) => demo.filterPopup('tree')],
+  FilterCode: [COUNTING, (demo) => demo.filterPopup('code')],
+  FilterHelp: [
+    COUNTING,
+    async (demo) => {
+      await demo.filterPopup('tree', 'Syntax');
+      await demo.page.hover('.help .items button:nth-of-type(8)');
+      await demo.wait(700);
+    },
+  ],
   ExportFilterTree: ['', (demo) => demo.exportFilter('tree')],
   ExportFilterCode: ['', (demo) => demo.exportFilter('code')],
   GenerateMenu: [

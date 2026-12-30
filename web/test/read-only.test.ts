@@ -9,7 +9,6 @@ import { $ } from '../src/dom.ts';
 import { buildLayout } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
-import * as layout from '../src/texts/layout.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { closePages, press } from './panels-page.ts';
@@ -31,6 +30,9 @@ const marked = vi.hoisted(
 vi.mock('../src/texts/editing.ts', async (real) => marked('editing', await real()));
 vi.mock('../src/texts/record_editor.ts', async (real) => marked('record_editor', await real()));
 vi.mock('../src/texts/bulk_edit.ts', async (real) => marked('bulk_edit', await real()));
+vi.mock('../src/texts/view_bar.ts', async (real) =>
+  marked('view_bar', await real(), (name) => name.startsWith('bulkEdit')),
+);
 // Not those of exports and of the dialog that opens files.
 vi.mock('../src/texts/saving.ts', async (real) =>
   marked('saving', await real(), (name) => name !== 'targetIsOpen'),
@@ -166,20 +168,22 @@ async function walk(readOnly: boolean) {
   await page.session.setFilter('n >= 0');
   await until(() => page.session.place?.count?.done === true, 'the count');
   await page.look();
-  const bulk = $('bulk-menu') as HTMLButtonElement;
-  const isBulkShown = !bulk.hidden;
+  const entry = (words: string) => items().find((one) => one.textContent?.includes(words));
+  await click($('view-menu'));
+  const isBulkShown = entry('Bulk edit')?.hidden === false;
+  await leave();
   if (isBulkShown) {
     for (let at = 0; at < 4; at++) {
-      await click(bulk);
-      await click(items()[at]);
+      await click($('view-menu'));
+      await click(entry('Bulk edit'));
+      await click(document.querySelectorAll('.menu-inside button')[at]);
       await leave();
     }
   }
 
   // The export, with all of its fields.
-  await click(
-    [...document.querySelectorAll('button')].find((one) => one.textContent === layout.exportButton),
-  );
+  await click($('view-menu'));
+  await click(entry('Export'));
   await leave();
 
   // A file that is dropped and not found on the disk.
@@ -242,7 +246,8 @@ describe('with `--read-only`', () => {
       'editing.editRecord',
       'editing.deleteRecord',
       'editing.newValue',
-      'bulk_edit.bulkEdit',
+      'view_bar.bulkEdit',
+      'view_bar.bulkEditRecords',
       'bulk_edit.setTitle',
       'bulk_edit.deleteTitle',
       'help_dialog.edit',

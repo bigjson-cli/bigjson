@@ -522,8 +522,9 @@ export function mountRowActions(session: Session): void {
         session.view.focus();
         void session.showInContext(line);
       };
-      // With an empty bar it is the stage that hides the neighbours.
-      const hint = session.place.filter.text === '' ? records.stageAbove : records.clearsFilter;
+      const { text, search } = session.place.filter;
+      // Without a search and a filter it is the stage that hides the neighbours.
+      const hint = !text && !search ? records.stageAbove : records.clearsFilter;
       views.push({ label: records.showInContext, hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
