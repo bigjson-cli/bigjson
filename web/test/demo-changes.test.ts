@@ -370,6 +370,20 @@ describe('each request of changes', () => {
     expect(await tab.ask('record.get', { file: 1, container: [], record })).toMatchObject({ text: expected });
   });
 
+  it('a name that comes back is a change all the same', async () => {
+    const { tab } = start([
+      { ...lines(), name: 'a.json', kind: 'json', content: [{ key: 'k', value: '{"a":1,"b":2}' }] },
+    ]);
+    const record = await idIn(tab, [], 0);
+    for (const container of [[], [record]]) {
+      const id = await idIn(tab, container, 0);
+      const [name = ''] = (await read(tab, container)).map(({ key }) => key);
+      for (const to of ['x', name]) await add(tab, { kind: 'rename', container, id, path: [], to });
+      expect((await read(tab, container))[0]).toMatchObject({ key: name, state: 'edited' });
+      await tab.ask('change.discard', { file: 1 });
+    }
+  });
+
   it('changes nothing for the spacing alone', async () => {
     const { tab } = start([lines()]);
     const [, id = ''] = (await read(tab)).map((record) => record.id);

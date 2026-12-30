@@ -435,6 +435,8 @@ export class RecordNow {
   /** From that text to that of now. */
   splices: Splice[] = [];
   isDeleted = false;
+  /** Also when it has the name of the file again. */
+  isRenamed = false;
   /** A long list whose items are records of their own. It has no text here. */
   isList: boolean;
   isBroken: boolean;
@@ -474,6 +476,7 @@ export class RecordNow {
       this.isDeleted = true;
     } else if (what.do === 'key') {
       this.key = what.to;
+      this.isRenamed = true;
     } else if (what.do === 'replace') {
       const { from, to } = this.isBroken ? { from: 0, to: this.text.length } : valueIn(this.text);
       this.#edit([{ from, to, text: what.text }], { seq, key: null, value: what.text });
@@ -1047,7 +1050,7 @@ export class Unit extends DemoRows {
     const list = this.listNow(index);
     const plain: DemoRow = { id: record.id, key: index, record, changed: [] };
     if (list) return this.#listRow(plain, now, list);
-    if (!now || (!now.isTouched && now.key === record.key)) return plain;
+    if (!now || (!now.isTouched && !now.isRenamed)) return plain;
     const { text, key, isBroken } = now;
     return {
       ...plain,
@@ -1059,7 +1062,7 @@ export class Unit extends DemoRows {
 
   #listRow(plain: DemoRow, now: RecordNow | null, list: Unit): DemoRow {
     const key = now?.key ?? plain.record.key;
-    const isRenamed = key !== plain.record.key;
+    const isRenamed = now?.isRenamed ?? false;
     if (list.isEmpty && !isRenamed && !now?.isDeleted) return plain;
     const at = plain.record.at;
     const inside = () => list.layers(at + utf8Length(memberName(key)));
@@ -1208,9 +1211,10 @@ class InnerRows extends DemoRows {
     const { from, to, name } = found;
     const text = now.text.slice(from, to);
     const key = name && nameOf(now.text.slice(name.from, name.to));
-    const { valueStart, end } = this.#place.children[index] as Child;
+    const { start, valueStart, end, name: nameBefore = '' } = this.#place.children[index] as Child;
     const changed = now.changed({ from: valueStart, to: end });
-    if (changed.length === 0 && key === record.key) return plain;
+    const isNamed = (one: Splice) => one.from < start + nameBefore.length && start < one.to;
+    if (changed.length === 0 && !now.splices.some(isNamed)) return plain;
     const edited = { ...recordOf({ text, at: record.at, key }), id: record.id };
     return { ...plain, record: edited, state: 'edited', changed };
   }
