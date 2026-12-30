@@ -1065,6 +1065,15 @@ describe('the files in view', () => {
     expect(document.activeElement).toBe($('empty-open'));
   });
 
+  it('`Indexes…` of a file in which a list is on the screen has that file alone in view', async () => {
+    const { session } = await openPage({ samples: three() });
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    session.zoomTo(['0', 'n']);
+    button(common.more, $('files').querySelectorAll('li.file')[0] as HTMLElement).click();
+    inMenu(sidebarTexts.indexes)?.click();
+    expect([session.chosen.files, session.place?.path, session.active?.info.id]).toEqual([[1], [], 1]);
+  });
+
   it('one file always stays: it is said', async () => {
     const { session } = await openPage({ samples: three() });
     boxes()[1]?.click();
