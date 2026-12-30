@@ -19,7 +19,7 @@ use bigjson_text::{Text, files, paths, saving};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
-use support::session::{all_in, hello_that, missing, names_in, place_in, state_in};
+use support::session::{all_in, hello_that, indexed, missing, names_in, place_in, state_in};
 use support::tab::{Tab, each};
 
 /// Another program that acts between the steps of a save, as the test wants it.
@@ -1773,6 +1773,8 @@ fn a_session_follows_a_save() {
             assert_eq!(stages[0]["text"], text);
         }
     };
+    // A list in a document is there as soon as the index has reached it.
+    indexed(&server);
     let mut tab = server.tab();
     let hello = tab.ask("hello", json!({}));
     check(&mut tab, &hello);
@@ -1791,6 +1793,7 @@ fn a_session_follows_a_save() {
     assert_eq!(kept.len(), 2, "{kept:?}");
     let server = place.start_with(&["--session", "s"], any_size(quiet(Hooks::default())));
     let (mut tab, hello) = server.greeted_tab();
+    indexed(&server);
     check(&mut tab, &hello);
     assert!(read(&server.path("a.jsonl")).starts_with("{\"n\":1000}\n"));
     assert_eq!(read(&server.path("b.json")), content);

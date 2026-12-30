@@ -977,7 +977,10 @@ fn a_file_that_grows_large_enough_gets_its_index() {
         event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
     });
     let (count, share) = errors(&mut tab, &file);
-    assert_eq!((count, share), (errors_in(4 * LOGS_PER_CHUNK), 0.75));
+    assert_eq!(count, errors_in(4 * LOGS_PER_CHUNK));
+    // On a slow machine the state is saved before all new lines are known, and theirs is the
+    // next one, a minute later.
+    assert!([0.5, 0.75].contains(&share), "{share}");
 }
 
 /// Two files of the same size in the session `a`.

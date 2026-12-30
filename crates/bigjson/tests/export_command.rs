@@ -1184,7 +1184,11 @@ fn the_index_is_kept_and_used() {
     };
     sum(&["--no-cache"]);
     assert_eq!(cached(&place), Vec::<PathBuf>::new());
-    sum(&[]);
+    // An export that is done before the index of its file does not wait for that.
+    wait_until("the index", || {
+        sum(&[]);
+        !cached(&place).is_empty()
+    });
     let index = cached(&place);
     assert_eq!(index.len(), 1, "{index:?}");
     // One that is used gets a new time.
@@ -1197,8 +1201,10 @@ fn the_index_is_kept_and_used() {
     };
     sum(&["--no-cache"]);
     assert_eq!(time(), old);
-    sum(&[]);
-    assert!(time() > old);
+    wait_until("the new time", || {
+        sum(&[]);
+        time() > old
+    });
     assert_eq!(cached(&place), index);
     // Nobody reads a copy again.
     let input = fs::File::open(place.path("a.jsonl")).expect("a file");
