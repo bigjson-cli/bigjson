@@ -345,7 +345,8 @@ function finderOf(text: string): (whole: string) => boolean {
 
 /** The search of the page: in the text as it is written, and with its escapes read, in any letter case. */
 function searchFor(text: string, link: number | undefined): Condition {
-  // The program looks for it with a regular expression, in which each of these has a `\`.
+  // The program looks for it with a regular expression, in which each of these has a `\`. It
+  // refuses fewer letters than this, for what they take in both cases; the demo takes them.
   const signs = text.match(/[\\.+*?()|[\]{}^$#&~-]/g)?.length ?? 0;
   if (utf8Length(text) + signs > PLAIN_PATTERN_BYTES) {
     throw new Refusal('regex', filters.patternTooLarge, { start: 0, end: 0 }, link);

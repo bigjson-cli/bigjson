@@ -17,7 +17,7 @@ use super::names as naming;
 use super::*;
 use crate::protocol::{
     PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionPlace, SessionStage,
-    StageId,
+    SessionWanted, StageId,
 };
 
 /// How long a test waits before it fails.
@@ -159,7 +159,6 @@ fn with_files(files: impl IntoIterator<Item = SavedFile>) -> State {
 
 fn place_in(file: &Path) -> SessionPlace {
     SessionPlace {
-        search: None,
         file: shown_path(file),
         container: ContainerPath(Vec::new()),
         filter: None,
@@ -169,6 +168,7 @@ fn place_in(file: &Path) -> SessionPlace {
         stages: Vec::new(),
         stage: None,
         check: None,
+        search: None,
     }
 }
 

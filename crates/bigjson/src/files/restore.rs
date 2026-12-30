@@ -915,6 +915,7 @@ impl Files {
                 let is_other = |path: &str| path != after;
                 state.view.places.retain(|place| is_other(&place.file));
                 state.view.active = state.view.active.take().filter(|path| is_other(path));
+                state.view.chosen.retain(|path| is_other(path));
                 tidy_names(state, current);
             }
         });
@@ -1012,11 +1013,12 @@ impl Files {
         Added::New
     }
 
-    /// This file is on the screen of the next page.
+    /// This file is on the screen of the next page, and no other one is in view with it.
     pub(crate) fn show_first(&self, current: &Current, path: &Path) {
-        current
-            .locked()
-            .change(|state| state.view.active = Some(shown_path(path)));
+        current.locked().change(|state| {
+            state.view.active = Some(shown_path(path));
+            state.view.chosen = vec![shown_path(path)];
+        });
     }
 
     /// The end of the open session, if there is one. Blocks. Gives what the user has to
@@ -1375,6 +1377,7 @@ fn move_places(state: &mut State, old: &str, new: &str, key: &FileKey, moved: &M
     if state.view.active.as_deref() == Some(old) {
         state.view.active = Some(new.to_owned());
     }
+    follow_choice(state, old, new);
     let mut seen: HashSet<ContainerPath> = HashSet::new();
     state.view.places.retain_mut(|place| {
         if place.file != old {
@@ -1427,6 +1430,7 @@ fn hand_over(state: &mut State, current: &Current, file: &SavedFile, path: &Path
     if state.view.active.as_ref() == Some(&old) {
         state.view.active = Some(new.clone());
     }
+    follow_choice(state, &old, &new);
     if state.view.places.iter().any(|place| place.file == new) {
         return;
     }
@@ -1445,6 +1449,22 @@ fn hand_over(state: &mut State, current: &Current, file: &SavedFile, path: &Path
             named.file = to.clone();
         }
     }
+}
+
+/// Gives a file in view its path of now. One that is in view already stays there once.
+fn follow_choice(state: &mut State, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    let chosen = &mut state.view.chosen;
+    let is_there = chosen.iter().any(|file| file == new);
+    chosen.retain_mut(|file| {
+        if file != old {
+            return true;
+        }
+        new.clone_into(file);
+        !is_there
+    });
 }
 
 fn tidy_names(state: &mut State, current: &Current) {
@@ -2094,7 +2114,6 @@ mod tests {
     /// A place with two stages, the second one on the screen.
     fn place_with_stages(file: &str, container: ContainerPath) -> SessionPlace {
         SessionPlace {
-            search: None,
             file: file.to_owned(),
             container,
             filter: Some("b == 1".to_owned()),
@@ -2104,6 +2123,7 @@ mod tests {
             stages: vec![stage(1), stage(2)],
             stage: Some(StageId(2)),
             check: None,
+            search: None,
         }
     }
 
