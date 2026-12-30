@@ -440,7 +440,7 @@ R-62 | with several files in view the status bar says "indexing {percent:plain}%
 R-63 | the count of a file for the list of files reads its indexes of fields as the filter of a view does, and also asks for a look at damage when it is done | fn session::tally::One::open; session::tally::One::counted | at T-11
 
 ## effects
-E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}." with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14
+E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}.", for a JSON Lines file with their number, as "Its {count:number} indexes ({size:bytes}) are deleted. {after:text}.", with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14
 E-2 | the session is left or another one is opened | the builds end; what is built stays in the folder of the session (sessions) | fn files::indexes::File::end_indexes; files::switch::Files::leave | at T-7
 E-3 | a session is deleted or duplicated | deleting it deletes its indexes; a copy of it names the fields and has no index (sessions) | fn saved_sessions::SavedSessions::duplicate; saved_sessions::SavedSessions::delete
 E-4 | the storage is cleared | "Indexes not used for 30 days", also those of files that are not in their session any more, and the index cache are deleted there (storage) | fn session::storage::clear_unused; session::storage::clear_cache
