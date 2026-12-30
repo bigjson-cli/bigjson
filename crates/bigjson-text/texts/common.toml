@@ -40,6 +40,11 @@ text = "Rename"
 kind = "action"
 text = "Save"
 
+[stop]
+kind = "action"
+where = "beside a count that runs"
+text = "Stop"
+
 [try_again]
 kind = "action"
 text = "Try again"

@@ -6,11 +6,11 @@ text = "Reload"
 
 [changed]
 kind = "warning"
-text = "This file changed on the disk. Reload it to see the new content."
+text = "{name:apart} changed on the disk. Reload it to see the new content."
 
 [deleted]
 kind = "warning"
-text = "This file was deleted. bigjson still shows what it had open."
+text = "{name:apart} was deleted. bigjson still shows what it had open."
 
 [records_added_unknown]
 kind = "notification"

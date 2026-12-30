@@ -42,6 +42,8 @@ pub struct SessionInfo {
     pub files: u64,
     /// The names of the first three.
     pub first: Vec<String>,
+    /// How many of its files came through a pipe: there is no other copy of these.
+    pub piped: u64,
     /// Everything in its folder, in bytes.
     pub bytes: u64,
     /// In milliseconds since 1970, UTC.

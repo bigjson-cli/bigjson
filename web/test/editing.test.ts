@@ -9,6 +9,7 @@ import { $ } from '../src/dom.ts';
 import type { Editing } from '../src/editing.ts';
 import type { LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
+import { bytesApart } from '../src/format.ts';
 import { buildLayout } from '../src/layout.ts';
 import { CHANGE_TEXT_MAX_BYTES } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
@@ -733,7 +734,7 @@ describe('a long value', () => {
     const [asked] = page.backend.requests('record.get').slice(before);
     expect(asked).toMatchObject({ path: ['s'], full: true });
     if (isAllowed) expect(page.field().value).toHaveLength(bytes);
-    else expect(page.notices).toEqual([files.tooLarge(bytes, CHANGE_TEXT_MAX_BYTES)]);
+    else expect(page.notices).toEqual([files.tooLarge(...bytesApart(bytes, CHANGE_TEXT_MAX_BYTES))]);
     expect(page.input() !== null).toBe(isAllowed);
   });
 

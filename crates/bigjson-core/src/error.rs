@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use bigjson_text::{Text, files, saving};
+use bigjson_text::{Text, files, format, saving, terminal};
 
 /// The code of an error in the protocol (design spec, sections 12 and 17).
 ///
@@ -207,9 +207,12 @@ impl Error {
             Self::NoPermission { path } => files::no_permission(path.display()),
             Self::IsFolder { path } => files::is_folder(path.display()),
             Self::Encoding { found } => files::encoding(found),
-            Self::BadId { place } => files::bad_id(place),
+            Self::BadId { .. } => files::BAD_ID.clone(),
             Self::ContainerGone => files::LIST_GONE.clone(),
-            Self::TooLarge { bytes, limit } => files::too_large(*bytes, *limit),
+            Self::TooLarge { bytes, limit } => {
+                let (bytes, limit) = format::bytes_apart(*bytes, *limit);
+                files::too_large(&bytes, &limit)
+            }
             Self::Changed => files::CHANGED.clone(),
             Self::Cancelled => files::STOPPED.clone(),
             Self::Read(error) => files::cannot_be_read(error),
@@ -220,7 +223,7 @@ impl Error {
             Self::CannotReplace { reason } => reason.clone(),
             Self::Locked => saving::LOCKED.clone(),
             Self::IndexRefused { reason } => reason.clone(),
-            Self::Fault => files::FAULT.clone(),
+            Self::Fault => terminal::INSIDE_FAULT.clone(),
         }
     }
 

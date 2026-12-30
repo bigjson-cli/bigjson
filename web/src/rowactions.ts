@@ -34,6 +34,9 @@ const NO_VALUE: ReadonlySet<LineKind> = new Set([
 /** Lines that only an array or object with something in it has. */
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
 
+/** An item of the menu of a line. */
+type RowItem = StrictItem & { isDanger?: true };
+
 /** Lines of a record with something to unfold. In a line with a path it is a value inside. */
 const UNFOLDS: ReadonlySet<LineKind> = new Set(['compact', 'open', 'close']);
 
@@ -409,7 +412,7 @@ export function mountRowActions(session: Session): void {
   };
 
   /** What changes a record. Off is what the server would refuse, and all of it while a save runs. */
-  function changesOf(line: LineRef, path: ValuePath): StrictItem[] {
+  function changesOf(line: LineRef, path: ValuePath): RowItem[] {
     const view = windows()?.view;
     const record = windows()?.record(line.id);
     const rows = session.editors?.editing;
@@ -445,7 +448,7 @@ export function mountRowActions(session: Session): void {
       item(editing.duplicateRecord, !isInObject && !isBroken && !isDeleted, rows.duplicate),
       isDeleted
         ? item(editing.restoreRecord, true, rows.restore)
-        : item(editing.deleteRecord, true, rows.remove),
+        : { ...item(editing.deleteRecord, true, rows.remove), isDanger: true },
     ];
   }
 
@@ -500,7 +503,7 @@ export function mountRowActions(session: Session): void {
     const steps = key === undefined ? path : [key, ...path];
     const text = steps.length > 0 ? pathText(steps) : '';
     const shownPath = data(text); // not a text: a path
-    const items: (StrictItem | '-')[] = [
+    const items: (RowItem | '-')[] = [
       { label: records.copyPath, hint: shownPath, disabled: text === '', run: () => session.copyText(text) },
       {
         label: records.copyRecord,
@@ -546,10 +549,9 @@ export function mountRowActions(session: Session): void {
     }
     if (views.length > 0) items.push('-', ...views);
     const menu = openMenu(more, items, { align: 'right', label: common.more });
-    const labels = [...menu.el.querySelectorAll('.text')];
-    labels
-      .find(({ textContent }) => textContent === editing.deleteRecord)
-      ?.parentElement?.classList.add('danger');
+    const buttons = menu.el.querySelectorAll('.item');
+    const shown = items.filter((one): one is RowItem => one !== '-');
+    buttons[shown.findIndex(({ isDanger }) => isDanger)]?.classList.add('danger');
   };
 
   function pick(line: LineRef, element: HTMLElement | null, isByKey = false): void {

@@ -11,8 +11,8 @@ use crate::{Text, format};
 /// reason: item {number:plain} must be a path, or an object with "path" and, if wanted, "as": "json" or "jsonl"
 pub fn bad_entry(number: u64) -> Text { Text::made(format!("item {number} must be a path, or an object with \"path\" and, if wanted, \"as\": \"json\" or \"jsonl\"")) }
 
-/// reason: it is larger than {limit:plain} MiB
-pub fn list_too_large(limit: u64) -> Text { Text::made(format!("it is larger than {limit} MiB")) }
+/// reason: it is larger than {limit:bytes}
+pub fn list_too_large(limit: u64) -> Text { let limit = format::bytes(limit); Text::made(format!("it is larger than {limit}")) }
 
 /// reason: it names no files
 pub static NAMES_NO_FILES: Text = Text::fixed("it names no files");

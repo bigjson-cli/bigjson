@@ -214,7 +214,7 @@ fn faults() -> [(&'static [&'static str], String); 13] {
         ),
         (
             &["--from-file", "large.json"],
-            manifest("large.json", paths::list_too_large(4).as_str()),
+            manifest("large.json", paths::list_too_large(4 << 20).as_str()),
         ),
         (&["--from-file", "missing.json"], text("No file at")),
         (&["--from-file", "folders.json"], text("is a folder")),
@@ -272,7 +272,7 @@ fn only_faults_end_with_code_1() {
             &b"\n"[..],
             paths::not_a_list(paths::NAMES_NO_FILES.as_str()),
         ),
-        (&[b'a'; (4 << 20) + 1], paths::list_too_large(4)),
+        (&[b'a'; (4 << 20) + 1], paths::list_too_large(4 << 20)),
     ] {
         let program = Program::fed(Place::new(), &["--from-pipe=paths"], list);
         let (code, _, errors) = program.end();

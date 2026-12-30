@@ -35,8 +35,8 @@ cli | "bigjson cannot start: {error:system}" | text terminal.cannot_start
 cli | "No file at {path}" | text files.not_found
 cli | "{path} is not a folder" | text paths.not_a_folder
 cli | "You are not allowed to read {path}" | text files.no_permission
-cli | "These are {count:plain} files. Add --yes to open more than {max:plain} at once." | text terminal.needs_yes
-cli | "These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
+cli | "These are {count:file}. Add --yes to open more than {max:number} at once." | text terminal.needs_yes
+cli | "These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
 cli | "None of the files can be opened" | text terminal.no_file_opened
 cli | "The system gives no random numbers: {error:system}" | text terminal.no_random
 cli | "Port {port:plain} is in use. Choose another with --port." | text terminal.port_in_use

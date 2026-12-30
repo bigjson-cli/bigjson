@@ -173,15 +173,20 @@ kind = "reader"
 where = "the button at a file"
 text = "Close {name}"
 
-[billion]
+[kind_and_state]
 kind = "status"
-where = "a very large number of records"
-text = "{count:plain} billion"
+where = "the second line of a file, such as `JSONL · indexing 40%`"
+text = "{kind} · {state:text}"
 
 [records_and_size]
 kind = "status"
-where = "the second line of a file"
-text = "{count:text} records · {size:bytes}"
+where = "the second line of a file, behind its kind"
+text = "{count:record} · {size:bytes}"
+
+[billions_and_size]
+kind = "status"
+where = "the same, for a number of records that has no room"
+text = "{billions:plain} billion records · {size:bytes}"
 
 [no_field]
 kind = "empty"
@@ -239,7 +244,7 @@ text = "Open file"
 [open_count]
 kind = "action"
 where = "the button, when more than one file is chosen"
-text = "Open {count:plain} files"
+text = "Open {count:file}"
 
 [folder]
 kind = "reader"
@@ -268,4 +273,4 @@ text = "Recent"
 [first_entries]
 kind = "hint"
 where = "below a list that is cut"
-text = "Only the first {count:plain} files and folders are shown"
+text = "Only the first {count:number} files and folders are shown"

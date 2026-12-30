@@ -84,7 +84,7 @@ test('asks before it replaces', async ({ page, run }, testInfo) => {
   const found = await filtered(page);
   await writeTo(page, path);
   await exportButton(page).click();
-  const question = page.getByRole('dialog', { name: exportTexts.replaceTitle });
+  const question = page.getByRole('dialog', { name: exportTexts.replaceTitle('again.jsonl') });
   await expect(question).toContainText(exportTexts.exists('again.jsonl'));
   expect(readFileSync(path, 'utf8')).toBe('old\n');
   await question.getByRole('button', { name: pending.replace }).click();

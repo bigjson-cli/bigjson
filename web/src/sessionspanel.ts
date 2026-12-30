@@ -472,37 +472,22 @@ function openDuplicate(
 
 /**
  * The question before a session is deleted. What came through a pipe is the only thing
- * that is lost with it: the list names it `stdin`.
+ * that is lost with it.
  */
 export function confirmDelete(session: Session, info: SessionInfo, done: () => void = () => {}): void {
-  const { id, name, files, first, bytes } = info;
-  const piped = first.filter((each) => each === 'stdin').length;
+  const { id, name, piped, bytes } = info;
   const pipes = h('p', { hidden: piped === 0 }, texts.copiesOfPipe(piped));
-  let isClosed = false;
   openForm(session, {
     title: texts.deleteTitle(name),
     body: [h('p', {}, texts.deleteText(bytes)), pipes],
     primary: common.doDelete,
     destructive: true,
-    onClose: () => {
-      isClosed = true;
-    },
     send: () =>
       session.deleteSession(id).then(() => {
         toast(texts.deleted(name));
         done();
       }),
   });
-  // Only three files are named. A pipe can be among the others.
-  if (piped > 0 || files <= first.length) return;
-  session.storage().then(
-    ({ sessions }) => {
-      if (isClosed || !sessions.some((each) => each.id === id && each.copies > 0)) return;
-      say(pipes, texts.copiesMaybeOfPipe);
-      pipes.hidden = false;
-    },
-    () => {},
-  );
 }
 
 // ------------------------------------------------------------- the dialog `Sessions`

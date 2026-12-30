@@ -183,7 +183,7 @@ R-25 | with a session, the lists get their new places in its state after the fil
 ## effects
 E-1 | lines were added | the page says "{count:record} was added" or "{count:record} were added", or "Records were added" when the number is not known; for a file that is not on the screen "{file}: {notification:text}"; nothing when no record is new (records) | fn banner#mountDiskBanner | at T-1
 E-2 | more lines are added within 10 seconds of a message about the file | they are counted and told in one message when these seconds are over (records) | fn banner#mountDiskBanner | at T-1
-E-3 | the file has changed or is gone | the banner stands above the records of that file: "This file changed on the disk. Reload it to see the new content." with `Reload`, or "This file was deleted. bigjson still shows what it had open." without it (records) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5; T-6
+E-3 | the file has changed or is gone | the banner stands above the records of that file: "{name:apart} changed on the disk. Reload it to see the new content." with `Reload`, or "{name:apart} was deleted. bigjson still shows what it had open." without it (records) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5; T-6
 E-4 | the file has changed and has pending changes | the banner says "This file changed on the disk. Its pending changes cannot be applied to it." and has `Export pending changes` and `Reload`, but no `Save as…`, also when `canSaveAs` (editing) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5
 E-5 | the file is gone and `canSaveAs` | the banner has `Save as…` (saving) | fn banner#mountDiskBanner | at T-6
 E-6 | the file has changed | a count that is still running stops at "Counting stopped at {share:percent0}", with no message about it; a finished count and the records that are on the screen stay, but further records of the filter are refused with "The file changed since it was opened" until another filter is applied or the file is read again; the same filter applied once more changes nothing (filters) | fn files::watch::Files::tell_disk; session::filter::tell_failure; session#Session.#windowFailed | at T-2; T-3; T-4; T-5
@@ -220,8 +220,8 @@ ViewHint.focus | boolean | the user is back at the page
 ## events
 file.changed | "{count:record} were added" | a file has grown, after the new part is indexed; no message when no record is new
 file.changed | "Records were added" | the same, when the number of records before was not known
-file.changed | "This file changed on the disk. Reload it to see the new content." | a file has changed
+file.changed | "{name:apart} changed on the disk. Reload it to see the new content." | a file has changed
 file.changed | "This file changed on the disk. Its pending changes cannot be applied to it." | a file with pending changes has changed
-file.changed | "This file was deleted. bigjson still shows what it had open." | a file is gone
+file.changed | "{name:apart} was deleted. bigjson still shows what it had open." | a file is gone
 index.progress | nothing | the index of the new part is done
 files.updated | nothing | the size or the number of records of a file is another one, or a file was read again

@@ -1288,13 +1288,18 @@ pub(super) fn match_with_folder(
 ///
 /// # Errors
 ///
-/// `no_session`; `write_failed`: nothing has changed.
+/// `no_session`; `index_refused`: the file is not in the session; `write_failed`. Nothing has
+/// changed.
 pub(super) fn can_be_rebuilt(
     session: Option<&Arc<Current>>,
     seat: Option<&Arc<Seat>>,
 ) -> Result<(), Failure> {
-    let (Some(current), Some(seat)) = (session, seat) else {
-        return Err(no_session());
+    let current = session.ok_or_else(no_session)?;
+    let Some(seat) = seat else {
+        return Err(Failure::said(
+            ErrorCode::IndexRefused,
+            indexes::FILE_NOT_IN_SESSION.clone(),
+        ));
     };
     let folder = current.folder_of(&seat.key);
     if !is_real_folder(folder.path()) {

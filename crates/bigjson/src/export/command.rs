@@ -941,49 +941,49 @@ mod tests {
             ),
             (
                 terminal::needs_yes(1_101, 100),
-                "These are 1101 files. Add --yes to open more than 100 at once.",
+                "These are 1,101 files. Add --yes to open more than 100 at once.",
             ),
             (
-                sessions::message_too_large(2_000, 1_000),
-                "This needs a message of 2000 bytes. The limit is 1000 bytes.",
+                sessions::message_too_large(&Text::data("2 KB"), &Text::data("1 KB")),
+                "This needs a message of 2 KB. The limit is 1 KB.",
             ),
             (
                 sessions::list_not_found("a.json", "orders"),
                 "The list orders in a.json was not found in time, so its place is not restored",
             ),
             (
-                sessions::and_unsaved("One", &sessions::LOSE_BOTH, "two"),
-                "One, and the two. Switch, and lose both?",
+                sessions::and_unsaved("One", "s", &sessions::LOSE_BOTH, "Full"),
+                "One, and the session s cannot be saved: Full. Switch, and lose both?",
             ),
             (
                 sessions::same_name(1_000, "work"),
-                "1000 sessions have the name work. The one that was used last is open.",
+                "1,000 sessions have the name work. The one that was used last is open.",
             ),
-            (sessions::file_count(1_000), "1000 files"),
+            (sessions::file_count(1_000), "1,000 files"),
             (sessions::file_count(1), "1 file"),
-            (sessions::minutes_ago(1_000), "1000 minutes ago"),
-            (sessions::hours_ago(1_000), "1000 hours ago"),
-            (sessions::days_ago(1_000), "1000 days ago"),
+            (sessions::minutes_ago(1_000), "1,000 minutes ago"),
+            (sessions::hours_ago(1_000), "1,000 hours ago"),
+            (sessions::days_ago(1_000), "1,000 days ago"),
             (
                 sessions::not_opened(1_000, &sessions::PAGE_ASKS),
-                "1000 files were not opened. The page asks for each of them.",
+                "1,000 files were not opened. The page asks for each of them.",
             ),
             (
                 terminal::more_problems(1_000),
-                "1000 more problems. The terminal names them all.",
+                "1,000 more problems. The terminal names them all.",
             ),
             (
                 terminal::more_problems_at_start(1_000),
-                "1000 more problems at the start. The terminal names them all.",
+                "1,000 more problems at the start. The terminal names them all.",
             ),
             (
                 files::left_out(1_000),
-                "The system lets bigjson open no more files, so 1000 of them were left out. \
+                "The system lets bigjson open no more files, so 1,000 of them were left out. \
                  On macOS and Linux, \"ulimit -n\" with a higher number before the start \
                  allows more.",
             ),
             (
-                indexes::no_room("50 GB", "49 GB"),
+                indexes::no_room(50_000_000_000, 49_000_000_000),
                 "All indexes on fields together take 49 GB of the 50 GB that they may take. \
                  Delete some of them to make room.",
             ),

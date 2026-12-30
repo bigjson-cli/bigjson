@@ -10,7 +10,7 @@ text = "Expected a field or a value"
 kind = "error"
 code = "regex"
 where = "under the filter field, for a chain of stages"
-text = "These stages have more than {max:plain} regular expressions"
+text = "These stages have more than {max:number} regular expressions"
 
 [expected_field_path]
 kind = "error"
@@ -40,7 +40,7 @@ text = 'Missing closing "/"'
 kind = "error"
 code = "regex"
 where = "under the filter field"
-text = "This filter has more than {max:plain} regular expressions"
+text = "This filter has more than {max:number} regular expressions"
 
 [not_a_date_or_number]
 kind = "error"

@@ -598,7 +598,8 @@ function openExport(session: Session, place: Place): void {
     showState();
     // The field may be off by now, or the question what to replace is open.
     if (running || question || isTyped) return;
-    const made = answer?.completions.find(({ label }) => label === queries.startFromFields);
+    // The one offer of a whole query that says what it does. The others are what they insert.
+    const made = answer?.completions.find(({ kind, label, insert }) => kind === 'query' && label !== insert);
     if (made) query.put(made.insert);
     else {
       if (answer) refuse(texts.noStart);
@@ -769,7 +770,7 @@ function openExport(session: Session, place: Place): void {
       return;
     }
     question = openDialog({
-      title: texts.replaceTitle,
+      title: texts.replaceTitle(name),
       body: h('p', {}, texts.exists(name)),
       actions: [
         { label: common.cancel },

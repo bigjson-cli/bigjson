@@ -19,6 +19,9 @@ export const largeRecords: Text = /* @__PURE__ */ made(`Large records`);
 /** label: Missing fields */
 export const missingFields: Text = /* @__PURE__ */ made(`Missing fields`);
 
+/** empty: No suggestions for these records */
+export const none: Text = /* @__PURE__ */ made(`No suggestions for these records`);
+
 /** hint: {count:number} more are not listed */
 export const notListed = (count: number): Text => made(`${formatCount(count)} more are not listed`);
 

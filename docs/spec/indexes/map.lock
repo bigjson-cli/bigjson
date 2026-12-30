@@ -15,7 +15,7 @@ core::fields::build::can_be_final eb0c79649b286332
 core::fields::indexed_field 374270bcf8f88634
 core::fields::part::Part::append 08c90b5ab1e0cf82
 core::fields::part::Part::is_too_large d1c6ee78a4df5060
-core::fields::room::Room::take b86d7486b5515102
+core::fields::room::Room::take 726e2cd8ca8a2fb9
 core::jsonl::Kept::takes 3ca6cd2ad7810bef
 core::jsonl::Lines::distrust 611332a19fed51cb
 core::jsonl::Lines::save fd86a9cf3995fb3a
@@ -75,7 +75,7 @@ files::restore::Files::forget c67c8a4e3ed460c0
 files::restore::Files::moves_to 172e3de46aa3961f
 files::restore::Files::remember_again 519aaf3330960b46
 files::restore::Files::seat_for_new c342bbbc7f8f864a
-files::restore::can_be_rebuilt b8180d55d11a1350
+files::restore::can_be_rebuilt fc0a0a024d58aa21
 files::restore::match_with_folder 2dcea27d252fd92d
 files::restore::move_places 087f91470f52a22c
 files::restore::not_cleared b81a67bb707b490c
@@ -96,11 +96,11 @@ files::track::index_once 898630762fbb0759
 files::watch::Files::grow 428ba89924cb277b
 files::watch::Files::tell_disk 21aa36b75b6e27d2
 folders::Folders::clear_cache 28e4646ac01e467b
-indexpanel#buildingText c896fbb748e296a5
+indexpanel#buildingOf e75f16fcadae6e83
 indexpanel#indexEntry 41d89d82a84f36a5
-indexpanel#mountIndexes d0ff4bf1d9220449
+indexpanel#mountIndexes c9f406813c9b5474
 indexpanel#notIndexed 8afe8afc4d169258
-indexpanel#stateLine 5579aec1d59d4610
+indexpanel#stateLine 109b82082b2eae59
 saved_sessions::SavedSessions::delete c19e8e9e332a156f
 saved_sessions::SavedSessions::duplicate 61d4bae8d86c0ce1
 server::program::run a5440a479499fbbe
@@ -116,6 +116,6 @@ session::indexes::stop a4d76bc8d592ba6f
 session::saved::no_session 0874ab826c4e9cd5
 session::storage::clear_cache 324b2b843349beaf
 session::storage::clear_unused a613a6f0d4c7b772
-sidebar#mountFiles 4a9dba96980e7a16
+sidebar#mountFiles 45b27e47c023f561
 sidebar#questionOf ea2ad34602e03005
 statusbar#mountStatusBar a07796cb51402fee

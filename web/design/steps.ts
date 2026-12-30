@@ -306,7 +306,14 @@ const STEPS: Record<string, Steps> = {
       await demo.leave();
     },
   ],
-  NoMatch: [COUNTED, (demo) => demo.filter('level == "nothing"', COUNTED_IN)],
+  // A small file: the large one takes the machine half a minute before it is certain.
+  NoMatch: [
+    COUNTED,
+    async (demo) => {
+      await demo.click('#files .file:has-text("users.jsonl") .open');
+      await demo.filter('plan == "nothing"', 2_000);
+    },
+  ],
 
   EditValue: ['', (demo) => demo.editValue()],
   EditWrong: [

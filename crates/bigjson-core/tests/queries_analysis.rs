@@ -652,6 +652,12 @@ fn what_is_put_in_is_what_is_meant() {
 #[test]
 fn an_offer_says_what_it_is() {
     with_a_stack(|| {
+        // The page finds the query from the fields by this: the other offers of a whole query
+        // are what they insert.
+        let says = offers("")
+            .into_iter()
+            .map(|offer| offer.label != offer.insert);
+        assert_eq!(says.collect::<Vec<_>>(), [true, false, false]);
         let described = |text: &str| -> Vec<_> {
             let offers = offers(text).into_iter();
             offers

@@ -65,8 +65,8 @@ encoding | "not text" | text files.not_text
 read_failed | "The file cannot be read: {reason:system}" | text files.cannot_be_read
 read_failed | "it is not a regular file" | text files.not_regular
 read_failed | "The system lets bigjson open no more files" | text files.no_handles
-read_failed | "The system lets bigjson open no more files, so {count:plain} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
-read_failed | "The system lets bigjson open no more files, so {count:plain} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
+read_failed | "The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
+read_failed | "The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
 read_failed | "The folder does not answer. Is its disk still connected?" | text files.folder_silent
 cancelled | "The request was stopped" | text files.stopped
 cancelled | "Another session was opened meanwhile, so this file was not opened" | text sessions.opened_meanwhile
@@ -80,7 +80,7 @@ read_failed | "{path} is not a manifest: {reason:system}" | text paths.not_a_man
 read_failed | "The piped data is not a list of paths: {reason:system}" | text paths.not_a_list
 read_failed | "it is not a file" | text paths.not_a_file
 read_failed | "it is not UTF-8" | text paths.not_utf8
-read_failed | "it is larger than {limit:plain} MiB" | text paths.list_too_large
+read_failed | "it is larger than {limit:bytes}" | text paths.list_too_large
 read_failed | "it is not JSON ({error:system})" | text paths.not_json
 read_failed | "it is not an array" | text paths.not_an_array
 read_failed | "it names no files" | text paths.names_no_files
@@ -105,11 +105,11 @@ no_space | "There is not enough space to copy this file into the session" | text
 write_failed | "This file cannot be copied into the session: {error:system}" | text copies.file_not_copied
 cli | "--from-pipe needs piped data, for example: kubectl logs web | bigjson --from-pipe" | text terminal.nothing_piped
 cli | "bigjson export - needs piped data, for example: kubectl logs web | bigjson export - --query '…'" | text terminal.nothing_piped_export
-cli | "These are {count:plain} files. Add --yes to open more than {max:plain} at once." | text terminal.needs_yes
-cli | "These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
+cli | "These are {count:file}. Add --yes to open more than {max:number} at once." | text terminal.needs_yes
+cli | "These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
 cli | "None of the files can be opened" | text terminal.no_file_opened
-internal | "{count:plain} more problem at the start. The terminal names them all." | text terminal.more_problems_at_start
-internal | "{count:plain} more problems at the start. The terminal names them all." | text terminal.more_problems_at_start
+internal | "{count:number} more problem at the start. The terminal names them all." | text terminal.more_problems_at_start
+internal | "{count:number} more problems at the start. The terminal names them all." | text terminal.more_problems_at_start
 
 ## transitions
 
@@ -505,7 +505,7 @@ R-16 | Piped data is known to be lines after its first 4 bytes when the first by
 R-17 | Else the kind is told at the end: a document; or lines when the input has nothing but white space, is shorter than 4 bytes and begins with neither `{` nor `[`, or is one line that is not JSON | fn pipe::Beginning::at_end | at T-2
 R-18 | A first line of more than 4 MiB is not kept in memory, and the kind is read from the copy at the end | fn pipe::Beginning::step; pipe::Beginning::at_end | at T-2
 R-19 | With --as jsonl the copy opens after the first 4 bytes, with --as json at the end | fn pipe::Beginning::look_at | at T-1; T-2
-R-20 | The start waits 1 second for the copy to open; after that bigjson serves, and the terminal says "Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here."; other data than an object or a list opens without a second line | fn server::open_input | at T-1; T-2
+R-20 | The start waits 1 second for the copy to open; after that bigjson serves, and the terminal says "Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here."; other data than an object or a list opens without a second line | fn server::open_input | at T-1; T-2
 R-21 | The copy grows while the data arrives, and the open file with it | fn pipe::Copying::run; files::Files::write_own_copy | at T-1
 R-22 | A copy that cannot be opened is deleted | fn pipe::Copying::open; pipe::Place::delete | at T-1; T-2
 R-23 | A session that has 500 files takes in no piped data: it is open without the session, and its copy is deleted as without one | fn files::Files::try_to_add; files::restore::Files::place_at | at T-1; T-2

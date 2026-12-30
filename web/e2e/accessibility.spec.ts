@@ -579,7 +579,7 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(record(page, '1')).toContainText('"other"');
     await expect(disk).toBeHidden();
     rmSync(path);
-    await expect(disk).toContainText(banners.deleted);
+    await expect(disk).toContainText(banners.deleted('saves.jsonl'));
     await look('a file that was deleted');
     await disk.getByRole('button', { name: pending.saveAs }).click();
     const saveAs = dialog(page, pending.saveAsTitle);
@@ -1009,7 +1009,9 @@ const VIEWER: Action[] = [
       await tab(page.locator('#viewport'));
       await toTheTop(page);
       await press('ArrowDown');
-      const before = Number(await current(page).locator('.num').textContent());
+      // Read before the move is drawn, it would be the line of before.
+      await expect(current(page).locator('.num')).toHaveText('2');
+      const before = 2;
       await press('ArrowDown');
       await expect(current(page).locator('.num')).toHaveText(String(before + 1));
       await press('ArrowUp');
@@ -2058,7 +2060,7 @@ const EDITING: Action[] = [
       await expect(record(page, '1')).toContainText('"theirs"');
       await pendingIs(page, 0);
       rmSync(path);
-      await expect(disk).toContainText(banners.deleted);
+      await expect(disk).toContainText(banners.deleted('edits.jsonl'));
     },
   ],
   [

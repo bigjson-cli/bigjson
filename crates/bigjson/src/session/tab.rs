@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use axum::extract::ws::Utf8Bytes;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{MESSAGE_MAX_BYTES, TOUCHED_IDS_MAX};
-use bigjson_text::{files, sessions};
+use bigjson_text::{files, format, sessions};
 use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinHandle;
@@ -841,9 +841,10 @@ fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> 
     };
     let text = serde_json::to_string(&message).map_err(|_| internal())?;
     if text.len() as u64 > MESSAGE_MAX_BYTES {
+        let (bytes, max) = format::bytes_apart(text.len() as u64, MESSAGE_MAX_BYTES);
         return Err(Failure::said(
             ErrorCode::TooLarge,
-            sessions::message_too_large(text.len() as u64, MESSAGE_MAX_BYTES),
+            sessions::message_too_large(&bytes, &max),
         ));
     }
     Ok(text.into())
@@ -1333,8 +1334,13 @@ mod tests {
         let bytes = MESSAGE_MAX_BYTES + around.len() as u64;
         let failure = written(&call, &answer).expect_err("it is too large");
         assert_eq!(failure.code, ErrorCode::TooLarge);
-        let sentence = sessions::message_too_large(bytes, MESSAGE_MAX_BYTES);
-        assert_eq!(failure.message, sentence.as_str());
+        assert_eq!(
+            failure.message,
+            format!(
+                "This needs a message of {} B. The limit is 41,943,040 B.",
+                format::number(bytes)
+            )
+        );
     }
 
     #[tokio::test]

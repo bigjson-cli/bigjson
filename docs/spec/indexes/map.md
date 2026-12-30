@@ -62,10 +62,10 @@ index_refused | "Indexes are kept in a session" | text indexes.not_in_a_session
 index_refused | "This file is small: filters on it are fast without an index" | text indexes.file_is_small
 index_refused | "A list inside a record cannot be indexed. Go back to the file." | text indexes.list_in_record
 index_refused | "This file is not in the session, so its indexes have no place there" | text indexes.file_not_in_session
-index_refused | "{max:plain} fields are indexed. Delete one to add another." | text indexes.too_many
+index_refused | "{max:number} fields are indexed. Delete one to add another." | text indexes.too_many
 index_refused | "{field} cannot be indexed as a field" | text indexes.not_a_field
 index_refused | "An index on {field} would take more than half as much space as the file" | text indexes.too_large_for_file
-index_refused | "All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room." | text indexes.no_room
+index_refused | "All indexes on fields together take {used:bytes} of the {max:bytes} that they may take. Delete some of them to make room." | text indexes.no_room
 index_refused | "Expected a field path such as user.email" | text filters.expected_field_path
 no_space | "There is not enough space for the index" | text indexes.no_space
 write_failed | "The index cannot be written: {reason:system}" | text indexes.cannot_be_written
@@ -204,15 +204,16 @@ g1 * page | the user says yes | - | text index_panel.rebuild_title; pending.read
 g2 * not_open | the file is open | - | text files.file_not_open | fn files::hub::Hub::file
 g3 * saving | no save of the file runs | - | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g4 * busy | the file has no pending changes, or the user has said yes to losing these | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::may_be_dropped
-g5 * no_session | a session is open and the file is in it | - | text sessions.none_open | fn files::restore::can_be_rebuilt
-g6 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g7 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g8 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g9 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g10 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g11 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g12 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g13 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
+g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
+g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>; field_data=<deleted, then built>; field_list=<deleted, then built>
 ev: files.updated; index.progress; index.updated
 fx: reads the whole file again and ends its views, in all tabs (files); pending changes of the file are discarded (editing)
@@ -344,15 +345,16 @@ g1 * page | the user says yes | - | text index_panel.rebuild_title; pending.read
 g2 * not_open | the file is open | - | text files.file_not_open | fn files::hub::Hub::file
 g3 * saving | no save of the file runs | - | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g4 * busy | the file has no pending changes, or the user has said yes to losing these | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::may_be_dropped
-g5 * no_session | a session is open and the file is in it | - | text sessions.none_open | fn files::restore::can_be_rebuilt
-g6 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g7 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g8 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g9 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g10 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g11 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g12 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g13 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
+g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
+g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>
 ev: files.updated; index.progress
 fx: reads the whole file again and ends its views, in all tabs (files)
@@ -413,8 +415,8 @@ R-42 | a view of a filter names up to 4 fields that it reads, that have no index
 R-43 | "· index" stands in the status bar when indexes answered at least half of a finished count; its hint is "Answered from indexes", "Answered from the index on {fields}" or "Answered from the indexes on {fields}" | fn statusbar#mountStatusBar
 R-44 | the drawer shows "Nothing is known about the indexes yet" until index.list is answered, also when it is refused, and the page tells no reason then; a refused container shows the reason, with `Save as session…` when a session is missing | fn indexpanel#mountIndexes; session#Session.#loadIndexes | at A-1
 R-45 | the second line of a row is "building {percent:plain}%" with the size, "ready" with the size and the time, "{state:text}. The built part is used.", or the reason | fn indexpanel#stateLine
-R-46 | the foot of the drawer says "{used} of {max} used" for all indexes on fields | fn indexpanel#mountIndexes
-R-47 | the row of a file shows the progress of its records first, then that of the first field that is being built | fn sidebar#mountFiles; indexpanel#buildingText
+R-46 | the foot of the drawer says "{used:bytes} of {max:bytes} used" for all indexes on fields | fn indexpanel#mountIndexes
+R-47 | the row of a file shows the progress of its records first, then that of the first field that is being built | fn sidebar#mountFiles; indexpanel#buildingOf
 R-48 | a state that somebody else wrote gives at most 16 fields to a container, and only paths of fields | fn files::indexes::File::want_indexes | at T-7
 R-49 | a session that is made from the open files has the indexed fields of the files of the session before, and builds them anew | fn files::switch::Making::plan | at T-8
 R-50 | after `Rebuild all…` the fields that the session names are building, of the file itself and of all its lists, also those that were stopped or failed; one that was taken out as too large is not there | fn files::indexes::File::want_indexes | at T-6

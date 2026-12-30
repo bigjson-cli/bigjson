@@ -39,9 +39,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   function show(): void {
     const { active } = session;
     const what = active?.disk?.what;
+    const name = active ? shownName(active.info.name) : '';
     const hasChanges = (active?.pending.count ?? 0) > 0;
     const canSaveAs = active?.disk?.canSaveAs ?? false;
-    const now = JSON.stringify([active?.info.id, what, hasChanges, canSaveAs]);
+    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs]);
     if (now === said) return;
     said = now;
     const hadFocus = banner.contains(document.activeElement);
@@ -50,7 +51,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
       banner.replaceChildren();
     } else if (what === 'changed') {
       banner.replaceChildren(
-        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed),
+        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed(name)),
         ...(hasChanges
           ? [action(pending.exportChanges, () => void session.changes.exportChanges(active))]
           : []),
@@ -58,7 +59,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
       );
     } else {
       banner.replaceChildren(
-        h('span', {}, banners.deleted),
+        h('span', {}, banners.deleted(name)),
         ...(canSaveAs ? [action(pending.saveAs, () => saveAs(undefined, active))] : []),
       );
     }

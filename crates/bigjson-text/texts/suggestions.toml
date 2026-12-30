@@ -47,3 +47,8 @@ text = "Reading a sample…"
 [not_listed]
 kind = "hint"
 text = "{count:number} more are not listed"
+
+[none]
+kind = "empty"
+where = "in `Suggested` of the filter popup"
+text = "No suggestions for these records"

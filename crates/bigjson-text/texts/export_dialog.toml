@@ -199,7 +199,7 @@ text = "The download cannot be written"
 
 [replace_title]
 kind = "question"
-text = "Replace the file?"
+text = "Replace {name:apart}?"
 
 [exists]
 kind = "question"
