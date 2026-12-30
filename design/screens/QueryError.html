@@ -117,7 +117,6 @@
 <svg class="i"><use href="#i-close"></use></svg></button></li></ul>
     <button class="btn close-listed" id="close-listed" type="button" hidden></button>
     <div class="drop-hint">Drop files anywhere to open</div>
-    <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head">
 <h2>Fields</h2>
 <span class="count" id="field-count">23</span></div>
@@ -256,7 +255,6 @@
 <i class="count-progress" id="count-progress" hidden style="width: 0px;"></i>
 <button class="icon-btn" id="view-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">
 <svg class="i"><use href="#i-dots"></use></svg></button></div>
-    <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
     <div class="lines" id="lines">
 <div class="place-line" id="place-line" hidden></div>
 <div class="filter-line" id="filter-line" hidden></div></div>
@@ -462,7 +460,7 @@
 <div class="thumb" style="height: 28px; transform: translateY(0px);"></div>
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div></div>
-    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
   </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" hidden></aside>
@@ -495,151 +493,151 @@
 <svg class="i"><use href="#i-close"></use></svg></button></div>
 <div class="popup-body">
 <div class="popup-edit" id="popup-edit" role="tabpanel" aria-labelledby="popup-code">
-<div class="code"><div class="code-lines"><pre class="code-copy" aria-hidden="true"><span class="t-field">level</span><span class> </span><span class="t-op">==</span><span class> </span><span class="t-string">"error"</span><span class> </span><span class="t-keyword">and</span><span class> </span><span class="t-field">latency_ms</span><span class> </span><span class="t-op wrong">&gt;</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" role="combobox" aria-controls="filter-completion" aria-autocomplete="list" aria-expanded="false" data-focus="visible">level == "error" and latency_ms &gt;</textarea></div><div class="completion" role="listbox" id="filter-completion" aria-label="Completions" hidden style="left: 591.531px; top: 174px;"></div></div></div>
+<div class="code"><div class="code-lines"><pre class="code-copy" aria-hidden="true"><span class="t-field">level</span><span class> </span><span class="t-op">==</span><span class> </span><span class="t-string">"error"</span><span class> </span><span class="t-keyword">and</span><span class> </span><span class="t-field">latency_ms</span><span class> </span><span class="t-op wrong">&gt;</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" aria-haspopup="listbox" aria-controls="filter-completion" aria-autocomplete="list" data-focus="visible">level == "error" and latency_ms &gt;</textarea></div><div class="completion" role="listbox" id="filter-completion" aria-label="Completions" hidden style="left: 591.531px; top: 174px;"></div></div></div>
 <div class="popup-side">
 <div class="lists">
 <div class="tabs" role="tablist" aria-label="Add to the filter">
-<button type="button" role="tab" aria-selected="true" tabindex="0">Suggested</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Recent</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Syntax</button></div>
+<button type="button" role="tab" id="filter-tab-1-suggested" aria-selected="true" tabindex="0">Suggested</button>
+<button type="button" role="tab" id="filter-tab-1-recent" aria-selected="false" tabindex="-1">Recent</button>
+<button type="button" role="tab" id="filter-tab-1-syntax" aria-selected="false" tabindex="-1">Syntax</button></div>
 <div class="lists-body">
-<p class="lists-note">The filter has an error</p>
-<div class="list" role="tabpanel">
+<p class="lists-note" role="status">The filter has an error</p>
+<div class="list" role="tabpanel" tabindex="0" aria-labelledby="filter-tab-1-suggested">
 <section>
-<h3>Values</h3>
-<button class="use" type="button" disabled>
+<h2>Values</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>level == "debug"</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>level == "error"</code>
 <span>≈3.8%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>level == "warn"</code>
 <span>≈5.1%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>level == "info"</code>
 <span>≈91%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>service == "worker"</code>
 <span>≈9%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>service == "billing"</code>
 <span>≈12.2%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>service == "search"</code>
 <span>≈14.9%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>service == "auth"</code>
 <span>≈15.8%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>method == "DELETE"</code>
 <span>≈3.9%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>method == "PUT"</code>
 <span>≈6.4%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>method == "POST"</code>
 <span>≈24.1%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>method == "GET"</code>
 <span>≈65.6%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>status == 403</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>status == 401</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>status == 400</code>
 <span>≈0.8%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>status == 503</code>
 <span>≈0.8%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>user.plan == "team"</code>
 <span>≈11%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>user.plan == "pro"</code>
 <span>≈26.3%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>user.plan == "free"</code>
 <span>≈54.3%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.code == "PAYMENT_DECLINED"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.code == "EPOOL"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.code == "ETIMEDOUT"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.code == "ECONNRESET"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.message == "payment provider returned 502"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.message == "connection pool exhausted"</code>
 <span>≈0.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.message == "upstream timed out"</code>
 <span>≈0.7%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>error.message == "connection reset by peer"</code>
 <span>≈0.7%</span></button></section>
 <section>
-<h3>Missing fields</h3>
-<button class="use" type="button" disabled>
+<h2>Missing fields</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(user.id)</code>
 <span>≈1.4%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(trace_id)</code>
 <span>≈17.2%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(items)</code>
 <span>≈89.7%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(error)</code>
 <span>≈96.3%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(error.code)</code>
 <span>≈96.3%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>missing(error.message)</code>
 <span>≈96.3%</span></button></section>
 <section>
-<h3>Type outliers</h3>
-<button class="use" type="button" disabled>
+<h2>Type outliers</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>latency_ms is string</code>
 <span>≈0.3%</span></button></section>
 <section>
-<h3>Format outliers</h3>
-<button class="use" type="button" disabled>
+<h2>Format outliers</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>not (user.email is email)</code>
 <span>≈0.4%</span></button></section>
 <section>
-<h3>Numbers</h3>
-<button class="use" type="button" disabled>
+<h2>Numbers</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>latency_ms &gt; 897</code>
 <span>≈5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>bytes &gt; 8361</code>
 <span>≈5%</span></button></section>
 <section>
-<h3>Nulls and empties</h3>
-<button class="use" type="button" disabled>
+<h2>Nulls and empties</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>user.email == ""</code>
 <span>≈0.1%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>user.plan == null</code>
 <span>≈8.5%</span></button>
-<button class="use" type="button" disabled>
+<button class="use" type="button" aria-disabled="true">
 <code>len(tags) == 0</code>
 <span>≈21.9%</span></button></section>
 <section>
-<h3>Large records</h3>
-<button class="use" type="button" disabled>
+<h2>Large records</h2>
+<button class="use" type="button" aria-disabled="true">
 <code>$bytes &gt; 748</code>
 <span>≈0.9%</span></button></section></div>
 <div class="help" hidden></div></div></div></div></div>

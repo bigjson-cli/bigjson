@@ -117,7 +117,6 @@
 <svg class="i"><use href="#i-close"></use></svg></button></li></ul>
     <button class="btn close-listed" id="close-listed" type="button" hidden></button>
     <div class="drop-hint">Drop files anywhere to open</div>
-    <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head">
 <h2>Fields</h2>
 <span class="count" id="field-count">23</span></div>
@@ -256,7 +255,6 @@
 <i class="count-progress" id="count-progress" style="width: 30.0001%;"></i>
 <button class="icon-btn" id="view-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">
 <svg class="i"><use href="#i-dots"></use></svg></button></div>
-    <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
     <div class="lines" id="lines">
 <div class="place-line" id="place-line" hidden></div>
 <div class="filter-line" id="filter-line">
@@ -455,7 +453,7 @@
 <div class="thumb" style="height: 28px; transform: translateY(0.0579717px);"></div>
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div></div>
-    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
   </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" hidden></aside>
@@ -494,16 +492,16 @@
 <svg class="i"><use href="#i-close"></use></svg></button></div>
 <div class="popup-body">
 <div class="popup-edit" id="popup-edit" role="tabpanel" aria-labelledby="popup-code">
-<div class="code"><div class="code-lines"><pre class="code-copy" aria-hidden="true"><span class="t-field">level</span><span class> </span><span class="t-op">==</span><span class> </span><span class="t-string">"error"</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" role="combobox" aria-controls="filter-completion" aria-autocomplete="list" aria-expanded="false">level == "error"</textarea></div><div class="completion" role="listbox" id="filter-completion" hidden aria-label="Completions"></div></div></div>
+<div class="code"><div class="code-lines"><pre class="code-copy" aria-hidden="true"><span class="t-field">level</span><span class> </span><span class="t-op">==</span><span class> </span><span class="t-string">"error"</span></pre><textarea class="code-area" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" aria-label="Filter as code" spellcheck="false" autocomplete="off" autocapitalize="off" aria-multiline="true" autocorrect="off" aria-haspopup="listbox" aria-controls="filter-completion" aria-autocomplete="list">level == "error"</textarea></div><div class="completion" role="listbox" id="filter-completion" hidden aria-label="Completions"></div></div></div>
 <div class="popup-side">
 <div class="lists">
 <div class="tabs" role="tablist" aria-label="Add to the filter">
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Suggested</button>
-<button type="button" role="tab" aria-selected="true" tabindex="0" data-focus="plain">Recent</button>
-<button type="button" role="tab" aria-selected="false" tabindex="-1">Syntax</button></div>
+<button type="button" role="tab" id="filter-tab-4-suggested" aria-selected="false" tabindex="-1">Suggested</button>
+<button type="button" role="tab" id="filter-tab-4-recent" aria-selected="true" tabindex="0" data-focus="plain">Recent</button>
+<button type="button" role="tab" id="filter-tab-4-syntax" aria-selected="false" tabindex="-1">Syntax</button></div>
 <div class="lists-body">
-<p class="lists-note" hidden></p>
-<div class="list" role="tabpanel">
+<p class="lists-note" hidden role="status"></p>
+<div class="list" role="tabpanel" tabindex="0" aria-labelledby="filter-tab-4-recent">
 <div class="row">
 <button class="use" type="button" data-text="level == &quot;error&quot;">
 <code>level == "error"</code></button>
