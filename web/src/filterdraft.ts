@@ -320,12 +320,10 @@ const isSame = (own: string, read: string): boolean => bare(own) === bare(read);
 function partThatDiffers(own: Row | Code, read: Row | Code | undefined): Box['part'] | null {
   if ('code' in own) return read && 'code' in read && isSame(own.code, read.code) ? null : 'code';
   if (!read || 'code' in read || !isSame(own.field, read.field)) return 'field';
-  const isRight =
-    own.right.length === read.right.length &&
-    read.right.every(({ is, text }, at) => {
-      const mine = own.right[at];
-      return mine && isSame(mine.text, text) && (mine.is === 'field') === (is === 'field');
-    });
+  const isRight = read.right.every(({ is, text }, at) => {
+    const mine = own.right[at];
+    return mine && isSame(mine.text, text) && (mine.is === 'field') === (is === 'field');
+  });
   return isRight ? null : 'right';
 }
 
