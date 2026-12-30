@@ -4,7 +4,7 @@ release bigjson=ab0ec8de8c799fa91ad24c7b27342a619c8a7382
 ## about
 opening | every way in which data comes into bigjson and leaves it again
 command line | files and folders by name, --from-file, --from-dir, --from-pipe, --as, --yes
-dialog "Open files" | `Open…` in the top bar, the plus beside `Files` in the sidebar, `Open files…` on the page without a file, or the keys Ctrl or Cmd with O
+dialog "Open files" | `Open…` in the top bar, the plus at the top of the list of files in the sidebar, `Open files…` on the page without a file, or the keys Ctrl or Cmd with O
 drop | files that are dragged anywhere over the page; the dialog "Opening the dropped file" follows
 list of files | in the sidebar: which files are open and which of them are in view; each row has a button that closes its file, and a menu
 piped data | standard input, shown from a copy that bigjson writes while it reads
@@ -253,7 +253,7 @@ perm: any
 who: the start of the program
 fn: server::prepare; sources::steps; server::open_all; files::Files::open_from
 read: hello [files, openDialog]
-look: the list of files; one file alone is in view: without a session the first that is open, with one the last that was named
+look: the list of files; one file alone is in view: without a session the first that is open, with one the last of those named here that is open
 g1 * cli | a manifest, folders and lists of paths name at most 500 files; plain arguments do not count | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
 g2 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 g3 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
@@ -542,9 +542,10 @@ R-53 | In the row of a dropped folder nothing opens it: its path is refused with
 R-54 | In a window at most 600 pixels wide `Recent` stands above the list of the dialog and not beside it, and the rows of files have no date | fn openfiles#showBrowser | at A-6; A-8
 R-55 | When the parts of the path are wider than their place, the dialog shows their end: the folder that is listed, with as much of the way to it as still fits; of a name that alone is wider, its start | fn openfiles#showBrowser | at A-6
 R-56 | Several files that are opened together, on the command line, from a folder, in the dialog or by a drop, are not shown as one list by that: one of them is in view alone; the box of `All files`, or the boxes of the files, bring the others into view (reading) | fn session#Session.openFiles; session#Session.activate; chosen#viewOnly; filelist#mountFileList | at A-1; A-2; A-3; A-4; A-9; A-10
-R-57 | In the other tabs a file that is opened comes into the list of files and not into view | fn session#Session.#takeFiles; chosen#listChanged | at A-9
+R-57 | A file that a tab did not open itself, from another tab or from piped data, comes into its list of files and not into view; in a tab without a file it is shown | fn session#Session.#takeFiles; session#Session.#showAny; chosen#listChanged | at T-1; T-2; A-9
 R-58 | After files are closed, those that are left of the ones in view stay in view, else another open one; one that could not be closed comes back into view, unless the user has chosen others meanwhile | fn sidebar#closeFiles; session#Session.closeAll; chosen#listChanged | at T-7; A-12
-R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object | fn chosen#toggle; chosen#viewOnly; chosen#listChanged | at A-9; A-13; A-14
+R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object; its box says "one object, so it is viewed on its own" | fn chosen#toggle; chosen#viewOnly; chosen#listChanged; filelist#mountFileList | at A-9; A-13; A-14
+R-60 | With more than 20 open files the list has a field `Find a file`, which looks for them by name; `Close {count:file}` below the list closes all that it has found | fn filelist#mountFileList | at T-7; A-12
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9
@@ -558,7 +559,7 @@ OpenFile.id | number | the file in this run
 OpenFile.path | string | the full path, that of the copy for a copy
 OpenFile.name | string | the last part of the path, or the name of a copy
 OpenFile.kind | jsonl or json | how the file is read
-OpenFile.holds | list or object | an object is viewed on its own
+OpenFile.holds | list or object | object: the file is one object, which is viewed on its own; list: lines, an array or another single value
 OpenFile.size | number | bytes on the disk
 OpenFile.records | number or null | null until the file is indexed
 OpenFile.input | arriving or ended | only for piped data
