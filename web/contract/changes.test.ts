@@ -688,6 +688,109 @@ describe('the demo server and the program', () => {
     });
   });
 
+  /** The first change is taken back: the text of the bulk change comes to another member with the name. */
+  it('an edit never goes to another member', async () => {
+    type Made =
+      ['delete', number] | ['rename', number, string] | ['set', Path, string] | ['bulk', BulkAction];
+    const all = (path: string, text: string): Made => ['bulk', { op: 'set', path, text }];
+    const twice: Made[] = [
+      ['delete', 0],
+      ['rename', 1, 'n'],
+    ];
+    const added: Made[] = [
+      ['bulk', { op: 'remove', path: 'n' }],
+      ['rename', 0, 'n'],
+    ];
+    const histories: [line: string, steps: Made[], after: string, rests: boolean][] = [
+      ['{"n":1,"o":{}}', [...twice, all('n', 'null'), ['set', ['n'], '9']], '{"n":null,"o":9}', false],
+      [
+        '{"n":1,"o":{}}',
+        [...twice, all('n', '{"x":1}'), ['set', ['n', 'x'], '9']],
+        '{"n":{"x":1},"o":{}}',
+        true,
+      ],
+      [
+        '{"n":1,"o":{}}',
+        [...twice, all('n', '{"x":1}'), all('n.y', '{"z":2}'), ['set', ['n', 'y', 'z'], '9']],
+        '{"n":{"x":1,"y":{"z":2}},"o":{}}',
+        true,
+      ],
+      [
+        '{"n":0,"o":{}}',
+        [...twice, all('n', '1'), all('n', 'null'), ['set', ['n'], '9']],
+        '{"n":null,"o":9}',
+        false,
+      ],
+      // The text that was there goes on being the value.
+      [
+        '{"a":{"b":1}}',
+        [['set', ['a'], '{}'], all('a.b', '2'), ['set', ['a', 'b'], '3']],
+        '{"a":{"b":3}}',
+        false,
+      ],
+      [
+        '{"c":1}',
+        [['rename', 0, 'p'], all('p', '{"m":1}'), ['set', ['p', 'm'], '5']],
+        '{"c":1,"p":{"m":5}}',
+        false,
+      ],
+    ];
+    // The other member is one that an earlier bulk change has added: the second change is taken back.
+    const second: typeof histories = [
+      [
+        '{"o":{}}',
+        [all('n', '0'), ...added, all('n', 'null'), ['set', ['n'], '9']],
+        '{"o":9,"n":null}',
+        false,
+      ],
+      [
+        '{"o":{}}',
+        [all('n', '0'), ...added, all('n', '{"x":1}'), ['set', ['n', 'x'], '9']],
+        '{"o":{},"n":{"x":1}}',
+        true,
+      ],
+    ];
+    const cases = [
+      ...histories.map((one) => [0, ...one] as const),
+      ...second.map((one) => [1, ...one] as const),
+    ];
+    const samples = cases.map(([, line], at) => linesOf(`members-${at}.jsonl`, [line]));
+    await onBoth(samples, async (sides) => {
+      for (const [at, [back, , steps, after, rests]] of cases.entries()) {
+        const said = await compare(
+          sides,
+          async (side) => {
+            const file = await side.open(`members-${at}.jsonl`);
+            const members = await idsIn(side, file, ['0']);
+            const { view } = await watch(side, file, [], 'len(.) > 0');
+            const seqs: number[] = [];
+            for (const [kind, what, to] of steps) {
+              const of = typeof what === 'number' && { container: ['0'], id: members[what] };
+              const change = {
+                ...{ delete: { kind, ...of }, rename: { kind, ...of, path: [], to } },
+                ...{ set: { kind, container: [], id: '0', path: what, text: to } },
+                ...{ bulk: { kind, view, action: what } },
+              }[kind];
+              const { answer } = await step(side, 'change.add', { file, change: change as Change }, [
+                { file, view },
+              ]);
+              seqs.push(answer.seq as number);
+            }
+            await step(side, 'change.revert', { file, seq: seqs[back] as number });
+            const { changes } = await side.tab.ask('change.list', { file });
+            const [row] = (await side.look(file)) as ViewRecord[];
+            return {
+              text: row?.text,
+              rests: changes.filter((one) => one.rests).map(({ seq }) => seq === seqs.at(-1)),
+            };
+          },
+          JSON.stringify(steps),
+        );
+        expect(said, JSON.stringify(steps)).toEqual({ text: after, rests: rests ? [true] : [] });
+      }
+    });
+  });
+
   /** More with `BIGJSON_RANDOM`: that many times as many seeds. `_FROM`: those of so many rounds later. */
   const TIMES = Number(process.env.BIGJSON_RANDOM ?? 1);
   const FROM = Number(process.env.BIGJSON_RANDOM_FROM ?? 0);

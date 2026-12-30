@@ -106,8 +106,25 @@ type Origin =
   /**
    * A change has made it, so many characters behind the start of what it put there. `place` is the
    * value whose place that took, or the object that got it as a member; `null` for a new record.
+   * `took` is the value whose place it took, if it took one.
    */
-  | { seq: number; key: Key | null; place: Origin | null; at: number };
+  | { seq: number; key: Key | null; place: Origin | null; at: number; took: Taken | null };
+
+/** A value whose place a text took, and the changes that had put a text there before. */
+interface Taken {
+  origin: Origin;
+  seqs: readonly number[];
+}
+
+/**
+ * Whether a text can stand for the same value as before, by what it has taken the place of. With
+ * another list of changes a bulk change can put it in the place of another member with the name.
+ */
+function isSamePlace(before: Taken | null, now: Taken | null): boolean {
+  if (!before || !now || before.origin.seq !== null) return true;
+  const { origin } = now;
+  return origin.seq === null ? origin.at === before.origin.at : before.seqs.includes(origin.seq);
+}
 
 /** The value that a change of one record is about. */
 export interface Target {
@@ -494,8 +511,18 @@ export class RecordNow {
     return value && this.#originAt(around.from + value.from, this.#edits.length);
   }
 
-  /** Of the value that starts at a place of the text after so many edits. */
-  #originAt(place: number, count: number): Origin {
+  /** Of the value whose place a splice of an edit took. */
+  #takenBy(splice: Splice, value: string | null, index: number): Taken | null {
+    if (!isInPlace(splice, value)) return null;
+    const seqs: number[] = [];
+    return { origin: this.#originAt(splice.from, index, seqs), seqs };
+  }
+
+  /**
+   * Of the value that starts at a place of the text after so many edits. `seqs` gets the numbers of
+   * the changes whose texts have taken its place.
+   */
+  #originAt(place: number, count: number, seqs: number[] = []): Origin {
     let at = place;
     for (let index = count - 1; index >= 0; index--) {
       const { seq, key, value, splices } = this.#edits[index] as Edit;
@@ -508,9 +535,10 @@ export class RecordNow {
           if (inValue !== 0 || !isInPlace(splice, value)) {
             const of = splice.owner ?? (isInPlace(splice, value) ? splice.from : null);
             const place = of === null ? null : this.#originAt(of, index);
-            return { seq, key, place, at: inValue };
+            return { seq, key, place, at: inValue, took: this.#takenBy(splice, value, index) };
           }
           // It took the place of the value that was there.
+          seqs.push(seq);
           at = start;
           break;
         }
@@ -533,6 +561,7 @@ export class RecordNow {
       const nth = place === null ? 0 : splices.findIndex((one) => (one.owner ?? one.from) === of);
       const splice = splices[nth];
       if (!splice || value === null) return null;
+      if (!isSamePlace(origin.took, this.#takenBy(splice, value, made))) return null;
       for (const { from, to, text } of splices.slice(0, nth)) at += text.length - (to - from);
       at += splice.from + startIn(splice, value);
       next = made + 1;
