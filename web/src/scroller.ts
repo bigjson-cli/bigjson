@@ -482,10 +482,7 @@ export class Scroller {
     const source = this.#source;
     if (!source) return;
     const held = hold === undefined ? undefined : this.#layout.rows.find(({ id }) => id === hold);
-    if (held && this.#anchor && source.has(held.id)) {
-      this.#place(held.id, held.index, held.y);
-      this.#isHeld = true;
-    }
+    if (held && this.#anchor && source.has(held.id)) this.#place(held.id, held.index, held.y);
     if (!source.stopped) this.#again = null;
     if (this.#search && !source.seeking) {
       if (source.stopped) this.#again = this.#search.again;
