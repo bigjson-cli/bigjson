@@ -1,7 +1,7 @@
 // The same changes, steps and refusals to the demo server and to the real program (design
 // spec, sections 10 to 12). The program reads the files of the demo, byte for byte, so ids,
 // places and sizes are equal, too.
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -119,7 +119,7 @@ function sideOf(server: Server, folder: string, isDemo: boolean): Side {
   /** Paths begin with the folder, which is another one in each server. */
   const plain = (value: unknown): Said =>
     JSON.parse(
-      JSON.stringify(value).replaceAll(JSON.stringify(folder).slice(1, -1), DEMO_FOLDER),
+      JSON.stringify(value).replaceAll(JSON.stringify(folder.slice(0, -1)).slice(1, -1), '/data'),
       (key, one) => (key === 're' || key === 'elapsed' ? undefined : one),
     ) as Said;
   const refusalOf = (error: unknown): Said => {
@@ -161,9 +161,12 @@ async function onBoth<T>(
   run: (sides: readonly [Side, Side]) => Promise<T>,
   options: Omit<DemoOptions, 'samples'> = {},
 ): Promise<T> {
-  const folder = join(await mkdtemp(join(tmpdir(), 'bigjson-changes-')), '/');
+  const parent = await mkdtemp(join(tmpdir(), 'bigjson-changes-'));
+  // It has the name of the one in the demo, which some sentences say.
+  const folder = join(parent, 'data', '/');
   const servers: Server[] = [];
   try {
+    await mkdir(folder);
     for (const sample of samples) await writeFile(folder + sample.name, bytesOf(sample));
     const [ofDemo, ofProgram] = [demo(options, [...samples]), await program()];
     servers.push(ofDemo, ofProgram);
@@ -176,7 +179,7 @@ async function onBoth<T>(
     return await run(sides);
   } finally {
     await Promise.all(servers.map((server) => server.stop()));
-    await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+    await rm(parent, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
@@ -699,10 +702,210 @@ describe('the demo server and the program', () => {
           const steps = await randomRound(sides, { ...{ file, sample, seed, roll }, steps: 12 });
           const about = `seed ${seed}, save ${saves}, after\n${steps.join('\n')}`;
           const to = saves === 1 ? `new-${seed}` : null;
-          await savedAlike(sides, { file, sample, roll, to }, about);
+          const text = await savedAlike(sides, { file, sample, roll, to }, about);
+          // And it is what it is said to be.
+          for (const one of sample.kind === 'json' ? [text] : text.trimEnd().split('\n')) {
+            if (one !== '') JSON.parse(one);
+          }
         }
       });
     }
+  });
+
+  it('what leaves the server', async () => {
+    const closed = linesOf('closed.jsonl', ['1', '2']);
+    const other = linesOf('other.jsonl', ['{"n":1}']);
+    await onBoth([lines, orders, other, closed], async (sides) => {
+      const [first = 0, second = 0, third = 0] = await compare(sides, async (side) => [
+        await side.open('lines.jsonl'),
+        await side.open('orders.json'),
+        await side.open('other.jsonl'),
+      ]);
+      await compare(sides, async (side) => side.ask('file.close', { file: await side.open('closed.jsonl') }));
+      /** What each server answers, and what all tabs hear of it but for the counts. */
+      const same = <O extends Op>(op: O, fields: (side: Side) => Fields<O>) =>
+        compare(sides, (side) => side.ask(op, fields(side)), JSON.stringify([op, fields(sides[0])]));
+      const seen = () =>
+        compare(sides, async (side) => {
+          for (const file of [first, second, third]) {
+            await side.ask('view.open', { file, container: [], spec: null });
+          }
+          return null;
+        });
+      await seen();
+      const [zero = '', one = ''] = await compare(sides, (side) => idsIn(side, first));
+      const remove = { file: first, change: { kind: 'delete', container: [], id: one } as Change };
+
+      // The demo makes no file. What is in it the tests of the program say.
+      await compare(sides, async (side) => {
+        const { download, code } = await side.ask('changes.export', { file: first });
+        return [typeof download, code];
+      });
+      await same('changes.export', () => ({ file: 99 }));
+
+      // With changes an index is not built again, whether or not there is a session.
+      await same('change.add', () => remove);
+      await same('index.rebuild', () => ({ file: first }));
+      await same('index.rebuild', () => ({ file: first, drop: 0 }));
+      await compare(sides, async (side) => {
+        const { code } = await side.ask('session.create', { name: 'one', files: 'current' });
+        return code;
+      });
+      await same('index.rebuild', () => ({ file: first }));
+      await same('index.rebuild', () => ({ file: 99 }));
+
+      // A list that is not there, not a list, deleted, or in no open file.
+      for (const [container, record, path] of [
+        [[], zero, ['items']],
+        [[], zero, ['tag']],
+        [[], zero, ['no', 1]],
+        [[], one, ['o']],
+        [[], '7', []],
+        [[], 'x', []],
+        [['x'], '1', []],
+        [[zero, 'items'], zero, []],
+      ] as const) {
+        await same('container.find', () => ({
+          ...{ file: first, container: [...container], record, path: [...path] },
+        }));
+      }
+      await same('container.find', () => ({ file: 99, container: [], record: zero, path: [] }));
+
+      const own = async (side: Side) => (await side.tab.ask('session.list', {})).folder;
+      const [ofDemo, ofProgram] = await Promise.all(sides.map(own));
+      const folderOf = ({ isDemo }: Side) => (isDemo ? ofDemo : ofProgram) as string;
+      const NAMES = ['', '.', '/', 'none/x.jsonl'];
+      const IN_FOLDER = ['', '.', 'none/x.jsonl', 'other.jsonl', 'lines.jsonl', 'closed.jsonl', '..'];
+      const targets = (side: Side) => [...NAMES, ...IN_FOLDER.map(side.pathOf), side.pathOf('').slice(0, -1)];
+      const views = await Promise.all(
+        sides.map(
+          async ({ tab }) => (await tab.ask('view.open', { file: first, container: [], spec: null })).view.id,
+        ),
+      );
+      for (const at of targets(sides[0]).keys()) {
+        for (const overwrite of [false, true]) {
+          const to = (side: Side) => ({ path: targets(side)[at] as string, overwrite });
+          // The path of a closed file is free with `overwrite`: see below.
+          if (overwrite && to(sides[0]).path.endsWith('closed.jsonl')) continue;
+          await same('save.as', (side) => ({ file: first, ...to(side) }));
+          await same('export', (side) => ({
+            ...{ view: views[side.isDemo ? 0 : 1] as number, format: 'jsonl', ...to(side) },
+          }));
+        }
+      }
+      await same('save.as', () => ({ file: 99, path: '/x', overwrite: true }));
+      // Where bigjson keeps its own files nothing is saved.
+      await compare(sides, (side) =>
+        side.ask('save.as', { file: first, path: `${folderOf(side)}/x.jsonl`, overwrite: true }),
+      );
+      // Nothing of all this has changed anything.
+      await same('change.list', () => ({ file: first }));
+
+      const roll = dice(1);
+      await savedAlike(sides, { file: first, sample: lines, roll, to: 'new.jsonl' }, 'a new path');
+      await seen();
+      await same('save.as', (side) => ({
+        ...{ file: second, path: side.pathOf('new.jsonl'), overwrite: true },
+      }));
+      // The path of before is free again, but something is there.
+      await same('save.as', (side) => ({
+        ...{ file: second, path: side.pathOf('lines.jsonl'), overwrite: false },
+      }));
+      await same('change.add', () => ({
+        ...{ file: third, change: { kind: 'insert', container: [], after: null, text: '7' } as Change },
+      }));
+      await savedAlike(
+        sides,
+        { file: third, sample: other, roll, to: 'closed.jsonl', overwrite: true },
+        'an existing path',
+      );
+    });
+  });
+
+  it('what would be lost is asked for', async () => {
+    await onBoth([lines, orders], async (sides) => {
+      const [first = 0, second = 0] = await compare(sides, async (side) => [
+        await side.open('lines.jsonl'),
+        await side.open('orders.json'),
+      ]);
+      const same = <O extends Op>(op: O, fields: Fields<O>) =>
+        compare(
+          sides,
+          async (side) => {
+            const answer = await side.ask(op, fields);
+            // Each server makes its own ids for sessions.
+            return answer.session
+              ? { ...answer, session: { ...(answer.session as object), id: '' } }
+              : answer;
+          },
+          JSON.stringify([op, fields]),
+        );
+      const files = () =>
+        compare(sides, async (side) => {
+          const { files, session } = await side.ask('hello', {});
+          // The samples of the demo that are open from the start are others than the files of the program.
+          const own = (files as { id: number; name: string; pending: number }[]).filter(
+            ({ id }) => id >= first,
+          );
+          return [
+            own.map(({ name, pending }) => [name, pending]),
+            (session as { name: string } | null)?.name,
+          ];
+        });
+      const see = () =>
+        compare(sides, async ({ tab }) => {
+          for (const file of [first, second]) await tab.ask('view.open', { file, container: [], spec: null });
+        });
+      const insert = async (file: FileId) => {
+        const change: Change =
+          file === first
+            ? { kind: 'insert', container: [], after: null, text: '1' }
+            : { kind: 'set', container: [], id: '4', path: [], text: '1' };
+        await same('change.add', { file, change });
+        return sides[1].tab.ask('change.list', { file }).then(({ rev }) => rev);
+      };
+      const make = (name: string, force = false) => same('session.create', { name, files: 'none', force });
+
+      await see();
+      const rev = await insert(first);
+      for (const op of ['file.close', 'file.reload', 'index.rebuild'] as const) {
+        for (const drop of [undefined, rev - 1, rev + 1]) {
+          expect((await same(op, { file: first, ...(drop !== undefined && { drop }) })).code).toBe('busy');
+        }
+      }
+      // Leaving: the yes of a tab that was asked nothing, one that is too old, and the right one.
+      expect((await make('a', true)).code).toBe('busy');
+      await insert(second);
+      expect((await make('a', true)).code).toBe('busy');
+      await insert(first);
+      expect((await make('a', true)).code).toBe('busy');
+      expect((await make('a')).code).toBe('busy');
+      await same('session.open', { session: 'no', force: true });
+      // A session of the files that are open closes none, and is another one than the question was about.
+      await same('session.create', { name: 'open', files: 'current' });
+      await files();
+      expect((await make('a', true)).code).toBe('busy');
+      await files();
+      expect((await make('a', true)).code).toBeUndefined();
+      await files();
+
+      // Reading again, closing and the last switch, each with a yes to what is there.
+      const [again = 0] = await compare(sides, async (side) => [await side.open('lines.jsonl')]);
+      const change: Change = { kind: 'insert', container: [], after: null, text: '1' };
+      for (const op of ['file.reload', 'file.close'] as const) {
+        await compare(sides, async ({ tab }) => {
+          await tab.ask('view.open', { file: again, container: [], spec: null });
+        });
+        await same('change.add', { file: again, change });
+        const drop = (await sides[1].tab.ask('change.list', { file: again })).rev;
+        const answer = await compare(sides, async (side) => {
+          const { file, code } = await side.ask(op, { file: again, drop });
+          return [code, (file as { pending: number } | undefined)?.pending];
+        });
+        expect(answer).toEqual([undefined, op === 'file.reload' ? 0 : undefined]);
+        await files();
+      }
+    });
   });
 });
 
@@ -731,15 +934,18 @@ async function textOf(side: Side, { file, sample }: { file: FileId; sample: Samp
   return bytes.toString();
 }
 
-/** Saves on both, with some views open, and compares what is said, what is told and what is written. */
+/** Saves on both, with some views open, and compares what is said, told and written. Gives the text. */
 async function savedAlike(
   sides: readonly [Side, Side],
-  { file, sample, roll, to }: { file: FileId; sample: SampleFile; roll: Roll; to: string | null },
+  what: { file: FileId; sample: SampleFile; roll: Roll; to: string | null; overwrite?: boolean },
   about: string,
-): Promise<void> {
+): Promise<string> {
+  const { file, sample, roll, to, overwrite = false } = what;
   const paths = await compare(sides, async (side) => {
     const rows = (await side.look(file)) as ViewRecord[];
-    const lists = await inTurn(rows, async ({ id }) => {
+    // What is in a broken record only the program lists. No page asks for it.
+    const sound = rows.filter(({ valid }) => valid);
+    const lists = await inTurn(sound, async ({ id }) => {
       const inside = await side.look(file, [id]);
       return Array.isArray(inside) ? [[id]] : [];
     });
@@ -761,7 +967,7 @@ async function savedAlike(
       const mark = tab.mark();
       const path = to === null ? undefined : side.pathOf(to);
       const answer = path
-        ? await tab.ask('save.as', { file, path, overwrite: false })
+        ? await tab.ask('save.as', { file, path, overwrite })
         : await tab.ask('save', { file });
       const first = await tab.after(mark, 'a save', (one) => isEvent(one, 'save.progress'));
       const last = await tab.after(
@@ -797,9 +1003,7 @@ async function savedAlike(
     },
     about,
   );
-  // And it is what it is said to be.
-  for (const one of sample.kind === 'json' ? [`${text}`] : `${text}`.split('\n').slice(0, -1))
-    JSON.parse(one);
+  return `${text}`;
 }
 
 // ---------------------------------------------------------------- random steps
