@@ -56,6 +56,8 @@ fn full(folder: &Path) -> State {
             copy(4, &COPY[..32], Origin::Dropped),
         ],
         view: SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: Some(shown_path(&odd)),
             places: vec![
                 SessionPlace {
@@ -149,6 +151,8 @@ fn a_state_is_written_as_in_the_plan() {
                 ..named(1, logs.join("events.jsonl"))
             }],
             view: SessionView {
+                chosen: Vec::new(),
+                wanted: None,
                 active: Some(shown_path(&logs.join("events.jsonl"))),
                 places: Vec::new(),
             },
@@ -207,6 +211,8 @@ fn a_session_keeps_its_queries() {
         name: "a".to_owned(),
         queries: queries.clone(),
         view: SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: None,
             places,
         },
@@ -1586,6 +1592,8 @@ fn the_state_keeps_a_tree() {
     let state = State {
         name: "a".to_owned(),
         view: SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: None,
             places: vec![with_stages.clone(), without.clone()],
         },
@@ -1763,6 +1771,8 @@ fn two_files() -> SessionView {
     };
     let active = "/data/b.json";
     SessionView {
+        chosen: Vec::new(),
+        wanted: None,
         active: Some(active.to_owned()),
         places: [of("/data/a.json"), of(active)].concat(),
     }
@@ -1993,6 +2003,8 @@ fn the_state_keeps_a_check() {
     let state = State {
         name: "a".to_owned(),
         view: SessionView {
+            chosen: Vec::new(),
+            wanted: None,
             active: None,
             places: vec![own, inferred, without.clone()],
         },

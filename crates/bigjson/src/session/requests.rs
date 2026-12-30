@@ -307,6 +307,11 @@ impl Context {
             ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
             ClientRequest::Save(request) => save::save(self, request).await,
             ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
+            // No tally can be open yet.
+            ClientRequest::TallyClose(_) => {
+                self.answer(&Empty {});
+                Ok(())
+            }
             // Done when it was read.
             ClientRequest::Cancel(_) => {
                 self.answer(&Empty {});
@@ -655,6 +660,9 @@ impl Context {
         request: ProfileGet,
         charge: Option<OwnedSemaphorePermit>,
     ) -> Result<(), Failure> {
+        if !request.more.is_empty() {
+            return Err(not_yet());
+        }
         let (_file, track) = self.track(request.file, request.container).await?;
         drop(charge);
         let files = &self.app.files;
@@ -1199,6 +1207,8 @@ mod tests {
             | ClientRequest::FileOpen(_)
             | ClientRequest::ViewHint(_)
             | ClientRequest::ViewClose(_)
+            | ClientRequest::TallyOpen(_)
+            | ClientRequest::TallyClose(_)
             | ClientRequest::Analyze(_)
             | ClientRequest::QueryAnalyze(_)
             | ClientRequest::Cancel(_)

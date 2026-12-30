@@ -5,6 +5,7 @@ use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_text::stages;
 
 use super::filter::{is_blank, trimmed};
+use super::requests::not_yet;
 use crate::failure::Failure;
 use crate::prefs::check_length;
 use crate::protocol::{BulkWhere, ErrorCode, StageFilter};
@@ -24,6 +25,9 @@ impl Chain {
     /// `stage_refused`: too many stages. `filter`: too long, alone or together.
     pub fn of(text: String, within: Vec<StageFilter>) -> Result<Option<Self>, Failure> {
         check_length(&text)?;
+        if within.iter().any(|link| link.search) {
+            return Err(not_yet());
+        }
         let stages = within.len();
         if stages > STAGE_DEPTH_MAX {
             let message = stages::chain_too_deep(STAGE_DEPTH_MAX as u64);
@@ -36,7 +40,11 @@ impl Chain {
         }
         let mut links = within;
         if !is_blank(&text) {
-            links.push(StageFilter { text, rest: false });
+            links.push(StageFilter {
+                text,
+                rest: false,
+                search: false,
+            });
         }
         Ok((!links.is_empty()).then_some(Self { links, stages }))
     }
@@ -44,7 +52,12 @@ impl Chain {
     /// Two chains with one name have the same records. A filter that has become a stage
     /// keeps its name, and with it the result of its pass.
     pub fn name(&self) -> String {
-        if let [StageFilter { text, rest: false }] = &self.links[..] {
+        if let [
+            StageFilter {
+                text, rest: false, ..
+            },
+        ] = &self.links[..]
+        {
             return format!("filter:{}", trimmed(text));
         }
         let links = self
@@ -94,6 +107,7 @@ mod tests {
         StageFilter {
             text: text.to_owned(),
             rest,
+            search: false,
         }
     }
 
