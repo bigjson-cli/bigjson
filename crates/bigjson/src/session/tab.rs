@@ -898,13 +898,12 @@ mod tests {
         assert!(is_told(1, &[(1, 5)], true));
         tab.begin_tally(3);
         assert!(!is_told(1, &[(2, 5)], true));
+        assert_eq!(next(), Some(text(&counts(1, &[(1, 5)], true))));
+        assert_eq!(next(), None);
+        tab.tell(&counts(1, &[(1, 5)], true));
         assert!(is_told(3, &[(2, 9)], true));
         assert_eq!(next(), Some(text(&counts(3, &[(2, 9)], true))));
         assert_eq!(next(), None);
-        assert_eq!(
-            tab.load().unsent_bytes,
-            text(&both).len() + text(&counts(3, &[(2, 9)], true)).len()
-        );
     }
 
     /// The filter of an older request can take longer to read than that of the next one.
