@@ -574,6 +574,23 @@ describe('an edit', () => {
     expect(either.draft.text).toBe('(\n  level == "a"\n  or level == "b"\n)\nand code == "1"');
     const negated = await popup('not (level == "a" and code == "b")', { field: 'ok' });
     expect(negated.host.querySelectorAll('.ft-level')).toHaveLength(2);
+    // A second click finds the row that waits for its value, and another field gets one of its own.
+    const twice = await popup('level == "a"', { field: 'code' });
+    twice.part.close();
+    const second = filterTree(twice.around, { field: 'code' });
+    open.push(second);
+    twice.host.replaceChildren(second.host);
+    second.focus();
+    expect(twice.rows()).toEqual(['level | == | a', 'code | == | ']);
+    expect(active()).toBe(twice.box('value', 1));
+    second.close();
+    const full = filterTree(twice.around, { field: 'level' });
+    open.push(full);
+    twice.host.replaceChildren(full.host);
+    expect(twice.rows()).toEqual(['level | == | a', 'code | == | ', 'level | == | ']);
+    // Nothing is missing in this one.
+    const whole = await popup('code exists', { field: 'code' });
+    expect(whole.rows()).toHaveLength(2);
     const empty = await popup('', { field: 'code' });
     expect(empty.rows()).toEqual(['code | == | ']);
     // An empty row counts for nothing, and goes.
