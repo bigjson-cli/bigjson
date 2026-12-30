@@ -219,7 +219,7 @@ it('a press on an action does not reach the keys of the records', async () => {
   expect(keys).toHaveBeenCalledOnce();
 });
 
-it('in an object the path starts with the the key, in an object', async () => {
+it('in an object the path starts with the name of the member', async () => {
   const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'meta', value: RECORD }] };
   const { session, hover, pick, entry } = await withRow('compact', { file });
   const copyText = vi.spyOn(session, 'copyText').mockResolvedValue();

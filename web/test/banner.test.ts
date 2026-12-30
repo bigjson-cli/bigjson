@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The banners, and the message where there are no records
+// The banners, and the message where there are no records.
 import { afterEach, expect, it, vi } from 'vitest';
 import { quoted, START_COMMAND } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
