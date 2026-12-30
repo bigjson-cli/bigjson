@@ -2023,11 +2023,11 @@ mod tests {
         is_let_go("a file that is kept", &look());
         file.is_kept_later();
         let list = look();
-        wait_until("the index", || {
-            list.upgrade()
-                .is_some_and(|list| !list.job().is_being_indexed())
+        // The thread of its index lets go of it a moment after the end. Then only the file is left.
+        let has_ended = |list: Arc<Track>| !list.job().is_being_indexed();
+        wait_until("the end of its index", || {
+            list.upgrade().is_some_and(has_ended) && list.strong_count() == 1
         });
-        assert_eq!(list.strong_count(), 1);
         file.keep_from_now();
         is_let_go("kept", &list);
         is_let_go("a file that is kept again", &look());
