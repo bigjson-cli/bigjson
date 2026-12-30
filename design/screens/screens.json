@@ -72,7 +72,8 @@
       { "name": "Stopped", "title": "bigjson has stopped" },
       { "name": "Narrow", "title": "A narrow window", "width": 820, "height": 800 },
       { "name": "Phone", "title": "The width of a phone", "width": 390, "height": 800 },
-      { "name": "PhoneFiles", "title": "The files at the width of a phone", "width": 390, "height": 800 }
+      { "name": "PhoneFiles", "title": "The files at the width of a phone", "width": 390, "height": 800 },
+      { "name": "PhoneOpenFiles", "title": "Open files at the width of a phone", "width": 390, "height": 800 }
     ]
   },
   {

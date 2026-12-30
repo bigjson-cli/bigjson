@@ -437,6 +437,7 @@ const STEPS: Record<string, Steps> = {
   Narrow: [COUNTING, (demo) => demo.filter(ERRORS, 1500)],
   Phone: [COUNTING, (demo) => demo.filter(ERRORS, 1500)],
   PhoneFiles: ['', (demo) => demo.click('#toggle-side')],
+  PhoneOpenFiles: ['', (demo) => demo.click('#open-files', 1000)],
 
   Empty: [
     '',
