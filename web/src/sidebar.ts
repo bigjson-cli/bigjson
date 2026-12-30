@@ -247,6 +247,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     const share = building?.percent ?? (indexed < 1 ? Math.floor(indexed * 100) : 0);
     return {
       ...{ id: info.id, name: info.name, path: info.path, isList: info.holds === 'list' },
+      isObject: info.holds === 'object',
       ...{ records: found, size: info.size, share },
       state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
       hasChanges: session.canEdit && pending.count > 0,

@@ -15,7 +15,7 @@ import * as pending from '../src/texts/pending.ts';
 import * as texts from '../src/texts/sidebar.ts';
 
 const file = (id: FileId, more: Partial<ListedFile> = {}): ListedFile => ({
-  ...{ id, name: `file-${id}.json`, path: `/data/file-${id}.json`, isList: true },
+  ...{ id, name: `file-${id}.json`, path: `/data/file-${id}.json`, isList: true, isObject: false },
   ...{ records: 1000 * id, size: 5000 * id, state: null, share: 0, hasChanges: false },
   ...more,
 });
@@ -252,7 +252,7 @@ describe('what a row shows', () => {
 });
 
 describe('a file that is one object', () => {
-  const files = [file(1), file(2, { isList: false }), file(3)];
+  const files = [file(1), file(2, { isList: false, isObject: true, records: 5 }), file(3)];
 
   it('its box is off with the reason, and stays in reach of the keys', () => {
     mount({ files });
@@ -272,6 +272,13 @@ describe('a file that is one object', () => {
     click(name(0));
     expect(host.chosen.files).toEqual([1, 3]);
     expect(lines(0)).toEqual([texts.recordsAndSize(4000, 20_000)]);
+  });
+
+  it('counts its keys, and one that is neither a list nor an object its records', () => {
+    mount({ files: [...files, file(4, { isList: false, records: 1 })] });
+    expect(lines(2)).toEqual([texts.membersAndSize(5, 10_000)]);
+    expect(lines(2)[0]).toBe('5 keys · 10 KB');
+    expect(lines(4)).toEqual([texts.recordsAndSize(1, 20_000)]);
   });
 });
 

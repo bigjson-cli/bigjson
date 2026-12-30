@@ -97,6 +97,9 @@ export const kindAndState = (kind: string, state: Text): Text => made(`${kind} �
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
 
+/** status: {count:key} · {size:bytes} */
+export const membersAndSize = (count: number, size: number): Text => made(`${plural(count, 'key', 'keys')} · ${formatBytes(size)}`);
+
 /** empty: No matching field */
 export const noField: Text = /* @__PURE__ */ made(`No matching field`);
 

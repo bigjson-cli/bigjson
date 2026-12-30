@@ -47,8 +47,8 @@ pub static HELP_FILE: Text = Text::fixed("The file to read, or - for standard in
 /// help: Files to open. For a folder, the file dialog opens there
 pub static HELP_FILES: Text = Text::fixed("Files to open. For a folder, the file dialog opens there");
 
-/// help: Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT
-pub static HELP_FILTER: Text = Text::fixed("Only the records that match this filter, written as in the filter bar. One that begins with - is given as --filter=TEXT");
+/// help: Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT
+pub static HELP_FILTER: Text = Text::fixed("Only the records that match this filter, written as in the filter of the page. One that begins with - is given as --filter=TEXT");
 
 /// help: Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl
 pub static HELP_FORMAT: Text = Text::fixed("Write this format. Without it, the ending of --out tells the format, and otherwise it is jsonl");
