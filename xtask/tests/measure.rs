@@ -18,6 +18,11 @@ use support::generate;
 /// How long a command may take. Reached only when something is wrong.
 const COMMAND_TIME_MAX: Duration = Duration::from_secs(300);
 
+/// The times that `large` accepts are for a machine that does nothing else. Here other tests run
+/// beside it, on machines that are ten times slower: its limits are so many times as long. That
+/// they are looked at is seen by [`every_look_of_the_large_job_can_fail`].
+const MORE_TIME: [&str; 2] = ["--time", "20"];
+
 /// The steps of `large`, in their order.
 const STEPS: [&str; 17] = [
     "make the file",
@@ -182,6 +187,7 @@ fn large_of(size: &str, more: &[&str]) -> Option<(tempfile::TempDir, Ended)> {
     fs::write(folder.path().join("mine"), "x").unwrap();
     let mut args = vec!["large", "--program", &program, "--size", size];
     args.extend(["--folder", ".", "--write", "out/table.md"]);
+    args.extend(MORE_TIME);
     args.extend(more);
     let ended = xtask(folder.path(), &args);
     Some((folder, ended))
@@ -450,6 +456,7 @@ fn the_small_disk_of_a_killed_job_goes() {
     fs::write(disk.join("events.jsonl"), "{}\n").unwrap();
     let mut args = vec!["large", "--program", &program, "--size", "5MB"];
     args.extend(["--folder", ".", "--write", "out/table.md"]);
+    args.extend(MORE_TIME);
     let ended = xtask(folder.path(), &args);
     let table = fs::read_to_string(folder.path().join("out/table.md"));
     let is_gone = !folder.path().join("bigjson-large").exists();
