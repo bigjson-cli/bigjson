@@ -19,6 +19,8 @@ pub struct Tab {
     stream: TcpStream,
     received: Vec<u8>,
     last_id: u64,
+    /// How long it waits for one message. Reached only when something is wrong.
+    pub patience: Duration,
     /// Messages that were read and not asked for yet, in their order.
     pub waiting: VecDeque<Value>,
 }
@@ -41,6 +43,7 @@ impl Tab {
             stream,
             received: Vec::new(),
             last_id: 0,
+            patience: PATIENCE,
             waiting: VecDeque::new(),
         })
     }
@@ -88,7 +91,7 @@ impl Tab {
 
     /// The next message that `fits`. The others stay in line.
     pub fn next_that(&mut self, what: &str, fits: impl Fn(&Value) -> bool) -> Value {
-        let until = Instant::now() + PATIENCE;
+        let until = Instant::now() + self.patience;
         let mut seen = 0;
         loop {
             if let Some(at) = (seen..self.waiting.len()).find(|&at| fits(&self.waiting[at])) {
