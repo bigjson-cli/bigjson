@@ -436,6 +436,58 @@ fn every_look_of_the_rows_can_fail() {
     }
 }
 
+/// Somebody ends the command, and it cannot do anything any more: `TERM` is what `kill` sends.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_command_that_is_killed_leaves_no_program() {
+    let Some(program) = program() else {
+        return;
+    };
+    // Those that run this very program, by their numbers.
+    let folder = folder();
+    let own = folder.path().join("bigjson");
+    fs::copy(&program, &own).unwrap();
+    let running = || -> Vec<u32> {
+        let entries = fs::read_dir("/proc").unwrap().flatten();
+        let ids = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+        ids.filter(|id| fs::read_link(format!("/proc/{id}/exe")).is_ok_and(|exe| exe == own))
+            .collect()
+    };
+    let wait_until = |what: &str, is_so: &dyn Fn() -> bool| {
+        let begun = std::time::Instant::now();
+        while !is_so() {
+            if begun.elapsed() > Duration::from_secs(60) {
+                for id in running() {
+                    let _ = Command::new("sh")
+                        .args(["-c", &format!("kill -s KILL {id}")])
+                        .status();
+                }
+                panic!("{what} within a minute");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for signal in ["TERM", "KILL"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["measure", "--size", "20MB", "--runs", "100"])
+            .args(["--only", "filter: two", "--program"])
+            .arg(&own)
+            .current_dir(folder.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("xtask starts");
+        wait_until("no program was started", &|| !running().is_empty());
+        let status = Command::new("sh")
+            .args(["-c", &format!("kill -s {signal} {}", command.id())])
+            .status();
+        assert!(status.unwrap().success());
+        assert!(!command.wait().unwrap().success(), "{signal}: it was over");
+        wait_until("the program went on", &|| running().is_empty());
+    }
+}
+
 #[test]
 fn a_row_that_cannot_be_taken_is_named() {
     let Some(program) = program() else {
