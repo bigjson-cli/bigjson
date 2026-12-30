@@ -238,6 +238,15 @@ describe('a count', () => {
   });
 });
 
+it('a refusal of the search is none of the filter beside it', async () => {
+  const { session, backend } = await show();
+  await session.setFilter('n < 5');
+  backend.reply = ({ op }) => (op === 'view.open' ? { ...failure('filter'), link: 0 } : undefined);
+  expect(await session.setSearch('x', { isNow: true })).toBe(false);
+  expect(session.place).toMatchObject({ refused: null, filter: { text: 'n < 5' }, draft: 'n < 5' });
+  expect(session.notice).toBe(viewBar.searchTooLong);
+});
+
 describe('the same filter again, after the file has changed on the disk', () => {
   const TEXT = 'n < 5';
   async function applied() {
