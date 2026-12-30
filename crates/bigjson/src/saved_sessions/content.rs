@@ -1047,6 +1047,7 @@ fn cut(state: &mut State) -> LostTrees {
             let works = works.get(&place.file).copied().unwrap_or_default();
             let works = works.min(BESIDE_THE_FIRST);
             left.insert(place.file.clone(), [works, BESIDE_THE_FIRST - works]);
+            has_witness |= is_witness(place);
             return true;
         };
         let left = if has_work(place) { with_work } else { without };

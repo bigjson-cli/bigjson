@@ -497,3 +497,66 @@ it('the end stays the end when records take the place of a row above it', async 
   await settle();
   expect(list.keys()).toEqual(list.all.slice(-20));
 });
+
+/** Files of 100, 1,000 and 100 records. A window beside those of the second one that are here fails one way. */
+async function failingBeside(way: Direction) {
+  const list = await show([100, 1_000, 100]);
+  const state = { isBroken: true };
+  list.backend.reply = (message) => {
+    const { view } = list.places.get('2')?.source?.windows ?? {};
+    const isBeside = message.op === 'view.window' && message.view === view?.id && !message.inclusive;
+    return state.isBroken && isBeside && message.dir === way ? failure('internal') : undefined;
+  };
+  list.expect(list.all);
+  list.start();
+  await until(() => list.keys().length > 20, 'the first rows');
+  return { list, state, second: list.all.filter((key) => key.startsWith('2/')) };
+}
+
+it(
+  'a page and the wheel pass nothing unseen after one failure in the middle of a file',
+  async () => {
+    for (const [way, move] of [
+      [1, 'page'],
+      [-1, 'page'],
+      [-1, 'wheel'],
+    ] as const) {
+      const { list, state, second } = await failingBeside(way);
+      const row = way === 1 ? '2/below' : '2/above';
+      const go = () => (move === 'page' ? list.scroller.page(way) : list.scroller.moveBy(way * 3 * LINE));
+      list.scroller.jump({ id: (way === 1 ? second[0] : second.at(-1)) as string }, way, 'top');
+      await until(() => list.keys().some((key) => key.startsWith('2/')), 'the file');
+      const before = await list.scroll(go, row, false);
+      await settle();
+      state.isBroken = false;
+      const end = (way === 1 ? second.at(-1) : second[0]) as string;
+      const after = await list.scroll(go, end, false);
+      expect(second.filter((key) => !before.has(key) && !after.has(key))).toEqual([]);
+    }
+  },
+  LONG,
+);
+
+it(
+  'the rows behind a file that fails for good stay drawn while it is asked again',
+  async () => {
+    const list = await show([60, 1_000, 60]);
+    list.backend.inTurns = true;
+    list.backend.reply = (message) => {
+      const { view } = list.places.get('2')?.source?.windows ?? {};
+      return message.op === 'view.window' && message.view === view?.id ? failure('internal') : undefined;
+    };
+    list.expect(list.all.filter((key) => !key.startsWith('2/')).toSpliced(60, 0, '2/unread'));
+    list.start();
+    await until(() => list.keys().length > 20, 'the first rows');
+    await list.scroll(() => list.scroller.moveBy(3 * LINE), '2/unread', false);
+    await list.scroll(() => list.scroller.moveBy(3 * LINE), '3/0', false);
+    for (let frame = 0; frame < 150; frame++) {
+      list.scroller.moveBy(4);
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(list.keys().length).toBeGreaterThanOrEqual(23);
+    }
+    expect(list.wrong).toEqual([]);
+  },
+  LONG,
+);
