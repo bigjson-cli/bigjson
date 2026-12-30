@@ -386,6 +386,25 @@ describe('each request of changes', () => {
     }
   });
 
+  it('a member that a bulk change has brought keeps its comma', async () => {
+    const { tab } = start([lines(['{"n":1,"o":2, "p":3}'])]);
+    const record = await idIn(tab, [], 0);
+    const members = (await read(tab, [record])).map(({ id }) => id);
+    const view = await openAndCount(tab, [], 'n == 1');
+    for (const order of [
+      [1, 2],
+      [2, 1],
+    ]) {
+      await bulk(tab, view, { op: 'set', path: 'a', text: '4' });
+      for (const at of order) {
+        await add(tab, { kind: 'delete', container: [record], id: members[at] as string });
+      }
+      const got = await tab.ask('record.get', { file: 1, container: [], record });
+      expect(got).toMatchObject({ text: '{"n":1, "a":4} ' });
+      await tab.ask('change.discard', { file: 1 });
+    }
+  });
+
   it('a count hears of what has changed in a list while it was gone', async () => {
     const { tab, other } = start([documentOf({ rows: LINES })]);
     const rows = await idIn(tab, [], 0);

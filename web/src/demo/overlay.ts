@@ -616,9 +616,18 @@ export class RecordNow {
       const start = (name?.from ?? from) - around.from;
       const children = childrenOf(list) ?? [];
       const isAlone = children.length === 1;
+      const at = children.findIndex((child) => child.start === start);
+      const [before, own] = [children[at - 1], children[at]];
+      // What still follows was brought by a bulk change, and has a comma of its own.
+      const isLastOfFile =
+        at < children.length - 1 &&
+        place.container.kind === 'object' &&
+        place.children.every((_, index) => index <= Number(key) || !this.inside(place, index));
       const splices = isAlone
         ? [{ from: 1, to: list.length - 1 - place.space.length, text: '' }]
-        : takenOut(list, children, (child) => child.start === start);
+        : isLastOfFile && before && own
+          ? [{ from: before.end, to: own.end, text: '' }]
+          : takenOut(list, children, (child) => child.start === start);
       // Alone in its list it takes all between the brackets, and an empty place would be left of it.
       this.#news = this.#news.filter(({ id }) => id !== key);
       this.#edit(shifted(splices, around.from), { seq, key, value: null });
