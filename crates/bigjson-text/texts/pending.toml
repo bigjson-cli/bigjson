@@ -59,7 +59,7 @@ text = "Saved, but not the record that you are editing. Apply it and save again.
 [draft_not_saved]
 kind = "notification"
 where = "the same, when nothing else is pending"
-text = "Nothing is saved yet. First apply the record that you are editing."
+text = "Nothing was saved. First apply the record that you are editing."
 
 [saved_as]
 kind = "notification"

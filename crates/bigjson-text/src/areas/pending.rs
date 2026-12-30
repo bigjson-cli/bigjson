@@ -56,8 +56,8 @@ pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format
 /// question: Discard all changes?
 pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
 
-/// notification: Nothing is saved yet. First apply the record that you are editing.
-pub static DRAFT_NOT_SAVED: Text = Text::fixed("Nothing is saved yet. First apply the record that you are editing.");
+/// notification: Nothing was saved. First apply the record that you are editing.
+pub static DRAFT_NOT_SAVED: Text = Text::fixed("Nothing was saved. First apply the record that you are editing.");
 
 /// action: Export pending changes
 pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");

@@ -101,7 +101,7 @@ other = "{count:number} records above 64 MiB stay as they are"
 [same_name_goes]
 kind = "status"
 where = "the dialog `Rename a field`, below the new name"
-text = "Where a record has a field of the new name already, that field is removed"
+text = "Where a record has both fields, the one that had the new name before is removed"
 
 [one_sample]
 kind = "title"

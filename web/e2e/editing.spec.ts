@@ -555,7 +555,8 @@ test('a list without a record gets a first one, and a save says what it leaves o
   expect(readFileSync(path, 'utf8')).toBe('{"first":1}');
   await expect(area(page)).toHaveValue(/"second": 2/);
   await page.keyboard.press('ControlOrMeta+s');
-  await expect(toast(page, pending.draftNotSaved)).toBeVisible();
+  // Of this key press, and not of the one before, which has saved a record.
+  await expect(toast(page, 'Nothing was saved. First apply the record that you are editing.')).toBeVisible();
   await area(page).press('ControlOrMeta+Enter');
   await pendingIs(page, 1);
   await page.keyboard.press('ControlOrMeta+s');

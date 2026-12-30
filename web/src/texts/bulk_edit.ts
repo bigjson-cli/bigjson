@@ -70,8 +70,8 @@ export const renameField: Text = /* @__PURE__ */ made(`Rename a field…`);
 /** title: Rename a field */
 export const renameTitle: Text = /* @__PURE__ */ made(`Rename a field`);
 
-/** status: Where a record has a field of the new name already, that field is removed */
-export const sameNameGoes: Text = /* @__PURE__ */ made(`Where a record has a field of the new name already, that field is removed`);
+/** status: Where a record has both fields, the one that had the new name before is removed */
+export const sameNameGoes: Text = /* @__PURE__ */ made(`Where a record has both fields, the one that had the new name before is removed`);
 
 /** label: New record */
 export const sampleNew: Text = /* @__PURE__ */ made(`New record`);

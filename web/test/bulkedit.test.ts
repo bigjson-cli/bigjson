@@ -681,7 +681,8 @@ it('what a reader says of each dialog', async () => {
     await of.open(TITLES[kind]);
     expect([kind, said().filter((text) => text !== '')]).toEqual([kind, sentences]);
     // A name that a record has already goes away with a rename, and with nothing else.
-    expect(of.dialog().textContent?.includes(bulkEdit.sameNameGoes)).toBe(kind === 'rename');
+    const sentence = 'Where a record has both fields, the one that had the new name before is removed';
+    expect(of.dialog().textContent?.includes(sentence)).toBe(kind === 'rename');
     button(common.cancel, of.dialog()).click();
   }
 });

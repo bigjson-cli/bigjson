@@ -1406,7 +1406,7 @@ The button `Bulk edit` stands beside `Export…`, with a filter alone: without o
 |---|---|---|
 | `Set a field` | `Field`, `Value as JSON` | |
 | `Remove a field` | `Field` | |
-| `Rename a field` | `Field`, `New name` | `Where a record has a field of the new name already, that field is removed` |
+| `Rename a field` | `Field`, `New name` | `Where a record has both fields, the one that had the new name before is removed` |
 | `Delete matching records` | none; the focus is on `Cancel` | |
 
 - In all of them: `Where FILTER`, with the stage as in section 20; `N records affected`, or `N records affected, still counting`; `The record` or `First N records`, and below it the records.
@@ -1423,7 +1423,7 @@ The button `Bulk edit` stands beside `Export…`, with a filter alone: without o
 |---|---|
 | Saved | `Saved`; for another file than that on the screen its name stands before it |
 | Saved while the JSON editor has a text that was not applied | `Saved, but not the record that you are editing. Apply it and save again.` |
-| The same, and nothing else was pending | `Nothing is saved yet. First apply the record that you are editing.` |
+| The same, and nothing else was pending | `Nothing was saved. First apply the record that you are editing.` |
 | Nothing was pending | none |
 
 **When Save cannot do it** a dialog opens:

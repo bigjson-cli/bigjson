@@ -74,8 +74,8 @@ pub static RENAME_FIELD: Text = Text::fixed("Rename a field…");
 /// title: Rename a field
 pub static RENAME_TITLE: Text = Text::fixed("Rename a field");
 
-/// status: Where a record has a field of the new name already, that field is removed
-pub static SAME_NAME_GOES: Text = Text::fixed("Where a record has a field of the new name already, that field is removed");
+/// status: Where a record has both fields, the one that had the new name before is removed
+pub static SAME_NAME_GOES: Text = Text::fixed("Where a record has both fields, the one that had the new name before is removed");
 
 /// label: New record
 pub static SAMPLE_NEW: Text = Text::fixed("New record");

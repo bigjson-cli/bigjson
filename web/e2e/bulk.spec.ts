@@ -167,7 +167,7 @@ test('the preview is what happens', async ({ page, run }, testInfo) => {
     '{"id":1,"level":"error","user":{"plan":"free","email":"a@example.com"},"tags":[1,2]}',
     '{"id":2,"level":"info","user":{"plan":"free"}}',
     '{"id":3,"level":"error","user":{},"tier":"old"}',
-    '{"id":4,"level":"error","user":{"plan":"pro"},"note":"x"}',
+    '{"id":4,"level":"error","user":{"plan":"pro"},"note":"x","tier":"t"}',
     '{"id":5,"level":"error"}',
   ];
   writeFileSync(path, `${lines.join('\n')}\n`);
@@ -224,6 +224,15 @@ test('the preview is what happens', async ({ page, run }, testInfo) => {
     await counted(page, 0);
     await undo();
     await counted(page, 4);
+    // Of two fields the one that had the new name goes. Where there is nothing to rename, it stays.
+    const both = await openBulk(page, bulkEdit.renameField, bulkEdit.renameTitle);
+    await expect(both).toContainText(bulkEdit.sameNameGoes);
+    await fill(both, bulkEdit.field, 'note');
+    await fill(both, bulkEdit.newName, 'tier');
+    await add(both);
+    await expect(record(page, '4')).toContainText('"user":{"plan":"pro"},"tier":"x"}');
+    await expect(record(page, '3')).toContainText('"tier":"old"}');
+    await undo();
   });
 
   await test.step('delete', async () => {

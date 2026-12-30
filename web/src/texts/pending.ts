@@ -52,8 +52,8 @@ export const discardText = (count: number, file: string): Text => made(`This dis
 /** question: Discard all changes? */
 export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
 
-/** notification: Nothing is saved yet. First apply the record that you are editing. */
-export const draftNotSaved: Text = /* @__PURE__ */ made(`Nothing is saved yet. First apply the record that you are editing.`);
+/** notification: Nothing was saved. First apply the record that you are editing. */
+export const draftNotSaved: Text = /* @__PURE__ */ made(`Nothing was saved. First apply the record that you are editing.`);
 
 /** action: Export pending changes */
 export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
