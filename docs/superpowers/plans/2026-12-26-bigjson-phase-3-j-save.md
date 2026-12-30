@@ -54,4 +54,4 @@
 | The count after it | 77.9 s | 44 MiB |
 | Save with it | 15.5 s | 113 MiB |
 
-While the last one ran, the page went to another place in 0.5 s. CHECKED
+While the last one ran, the page went to another place in 0.5 s. Python read the last file: 29,533,087 lines, 14,823 of them broken, and all others have the new value. The files are deleted.
