@@ -153,6 +153,39 @@ describe('the work of the marks', () => {
     expect(elements.map(({ textContent }) => textContent)).toEqual(texts);
   });
 
+  it('a name takes from the places of its line', () => {
+    const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+    const element = document.createElement('span');
+    const line = { left: 3 };
+    marks.putName(element, 'x x x x x', line);
+    expect([element.querySelectorAll('mark').length, line.left]).toEqual([3, 0]);
+  });
+
+  it('a search takes turns too', () => {
+    const search = 'needle \u00e9';
+    const text = `"${'x\\n'.repeat(400_000)}needle \\u00e9"`;
+    const marks = new Marks({ text: '', search, highlights: [plain(search, true)], unindexed: [] });
+    vi.useFakeTimers();
+    const host = document.createElement('div');
+    const element = document.createElement('span');
+    element.dataset.path = '[]';
+    host.append(element);
+    marks.put(element, text, marks.newLine());
+    expect(element.querySelector('mark')).toBeNull(); // not all in one turn
+    marks.look(host);
+    vi.runAllTimers();
+    vi.useRealTimers();
+    expect([...element.querySelectorAll('mark')].map(({ textContent }) => textContent)).toEqual([
+      'needle \\u00e9',
+    ]);
+    // The letters twice, as they are written and with the escapes read, and no product of the two.
+    expect(marks.steps).toBeLessThan(3 * text.length);
+    // Without an escape the second reading is not needed.
+    const before = marks.steps;
+    marks.put(element, 'x'.repeat(1_000), marks.newLine());
+    expect(marks.steps - before).toBeLessThan(1_100);
+  });
+
   it('a text gets only so much work', () => {
     const needles = Array.from({ length: 5_000 }, (_, i) => plain(`x${i}y`));
     const { marks, turns } = draw([`x1y ${'a'.repeat(1_000_000)}`], ...needles);

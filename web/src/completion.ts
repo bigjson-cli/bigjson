@@ -2,9 +2,12 @@
 // lines. The server says what is offered. The input keeps the focus; this only
 // listens to its keys.
 import { h, sayAs } from './doors.ts';
+import { cut } from './format.ts';
 import type { CompletionKind, Completion as Item } from './protocol/index.ts';
 import { data, type Text, told } from './text.ts';
 import * as layout from './texts/layout.ts';
+
+export { cut } from './format.ts';
 
 const BADGES: Record<CompletionKind, Text> = {
   field: layout.badgeField,
@@ -41,13 +44,6 @@ interface Offer {
   text: string;
   cursor: number;
   items: readonly Item[];
-}
-
-/** A text for the page: a long one is cut, the whole stays with whoever uses it. */
-export function cut(text: string, length: number): string {
-  if (text.length <= length) return text;
-  // Not between the two halves of a character.
-  return `${text.slice(0, length).replace(/[\ud800-\udbff]$/, '')}…`;
 }
 
 /** Replaces part of an input's text the way typing would, so that undo keeps working. */

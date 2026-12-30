@@ -45,3 +45,31 @@ export const formatSeconds = (ms: number): string => `${(ms / 1000).toFixed(1)} 
 
 export const plural = (count: number, one: string, many = `${one}s`): string =>
   `${formatCount(count)} ${count === 1 ? one : many}`;
+
+/** A text for the page: a long one is cut, the whole stays with whoever uses it. */
+export function cut(text: string, length: number): string {
+  if (text.length <= length) return text;
+  // Not between the two halves of a character.
+  return `${text.slice(0, length).replace(/[\ud800-\udbff]$/, '')}…`;
+}
+
+/** What a reader takes for one sign: a letter with its accents, or a family that is one picture. */
+const signs = new Intl.Segmenter();
+
+/** As `cut`, but between two signs. A sign that is longer than all of it is cut through. */
+function cutSigns(text: string, length: number): string {
+  if (text.length <= length) return text;
+  const at = signs.segment(text).containing(length)?.index ?? 0;
+  return at > 0 ? `${text.slice(0, at)}…` : cut(text, length);
+}
+
+/**
+ * A name or a filter as it stands on the page: cut, and without what is no sign there or
+ * turns the direction of the text around it. The marks `U+061C`, `U+200E` and `U+200F`
+ * stay, as names in Arabic or Hebrew hold them: they act only inside the part that they are
+ * in, so where a name stands in a sentence it is isolated from the rest of it.
+ */
+export const shownText = (text: string, length: number): string =>
+  cutSigns(text, length)
+    .replace(/[\t\n\r]/g, ' ')
+    .replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, '\ufffd');

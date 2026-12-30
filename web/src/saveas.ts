@@ -2,9 +2,9 @@
 import { RequestError } from './client.ts';
 import { type Dialog, h, openDialog, type StrictAction, say } from './doors.ts';
 import type { FileTab } from './files.ts';
+import { shownText } from './format.ts';
 import type { OpenFile } from './protocol/index.ts';
 import type { Asked, Session } from './session.ts';
-import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
 import { ofFile, reload } from './texts/banners.ts';
 import * as common from './texts/common.ts';

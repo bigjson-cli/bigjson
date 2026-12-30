@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import { joinedText } from '../src/demo/stages.ts';
 import type { FileTab, TabPlace } from '../src/files.ts';
 import { applyFilter } from '../src/filterbar.ts';
 import type { ContainerPath, Stage, StageChange, StageFilter } from '../src/protocol/index.ts';
@@ -2536,7 +2537,8 @@ it('a session has the tree and the places', async () => {
   const again = await showView({}, {}, (own) => Object.assign(own, { server: backend.server }));
   shownViews.push(again);
   await until(() => again.numbers()[0] === '502', 'the place');
-  expect(again.session.place).toMatchObject({ stage: 2, stages: place.stages });
+  expect(again.session.place).toMatchObject({ stage: null, stages: place.stages });
+  expect(again.session.place?.filter?.text).toBe(joinedText([link(ODD), link('n > 100')]));
 });
 
 it('a server without a page keeps the tree', () => {

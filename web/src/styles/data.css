@@ -205,6 +205,32 @@
   user-select: none;
   -webkit-user-select: none;
 }
+/* What the search has found first, when the row is cut before it. First the end of the value
+   makes room, down to the letters before and in the mark, and only then the path. */
+.why.found-at {
+  display: flex;
+  color: var(--text-muted);
+}
+.found-at > span {
+  flex: none;
+  white-space: pre;
+  unicode-bidi: isolate;
+}
+.found-at > .path,
+.found-at > .part {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.found-at > .part {
+  flex-shrink: 10000;
+  min-width: calc(var(--letters) * 1ch);
+}
+/* A broken record has its reason too. */
+.found-at ~ .why {
+  max-width: 20%;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);
@@ -218,7 +244,7 @@
   text-decoration: underline;
 }
 
-/* What the filter looks for. It takes no room, so that a mark that comes later moves nothing. */
+/* What the filter and the search look for. It takes no room, so that a mark that comes later moves nothing. */
 mark {
   border-radius: 2px;
   background: var(--mark-bg);
