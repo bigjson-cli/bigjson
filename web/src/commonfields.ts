@@ -43,9 +43,14 @@ export class CommonFields {
     return this.#shown;
   }
 
-  /** The files behind the first one, as `more` of a request: `analyze` names the same ones. */
-  get more(): readonly FileId[] {
-    return this.#files.slice(1);
+  /** The files in view, when there are several. `analyze` names the same ones in the same order. */
+  get files(): readonly FileId[] {
+    return this.#files;
+  }
+
+  /** Several files are in view. */
+  get isWanted(): boolean {
+    return this.#files.length > 0;
   }
 
   /** These files are in view, in the order of the list. One file has the profile of its place. */

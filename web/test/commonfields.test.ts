@@ -46,14 +46,14 @@ it('one file has its own profile', async () => {
   host.fields.again();
   await rest();
   expect([host.asked.length, host.changes, host.fields.shown]).toEqual([0, 0, null]);
-  expect(host.fields.more).toEqual([]);
+  expect([host.fields.files, host.fields.isWanted]).toEqual([[], false]);
 });
 
 it('the fields of a choice are asked for once it rests', async () => {
   host.fields.look([1, 2]);
   await rest(CHOICE_REST - 1);
   host.fields.look([1, 2, 3]);
-  expect(host.fields.more).toEqual([2, 3]);
+  expect([host.fields.files, host.fields.isWanted]).toEqual([[1, 2, 3], true]);
   await rest(CHOICE_REST - 1);
   expect(host.asked).toHaveLength(0);
   await rest(1);
@@ -156,7 +156,7 @@ it('no more files are named than the program takes', async () => {
   host.fields.look(Array.from({ length: TALLY_FILES_MAX + 1 }, (_, at) => at + 1));
   await rest();
   expect(host.asked[0]?.files).toHaveLength(TALLY_FILES_MAX);
-  expect(host.fields.more).toHaveLength(TALLY_FILES_MAX - 1);
+  expect(host.fields.files).toHaveLength(TALLY_FILES_MAX);
 });
 
 it('the demo gives the fields and their offers', async () => {
@@ -179,6 +179,6 @@ it('the demo gives the fields and their offers', async () => {
     ['level', 0.5],
     ['color', 0.5],
   ]);
-  const fields = { file: 1, container: [], more: [...shown.more], text: 'col', cursor: 3 };
+  const fields = { file: 1, container: [], more: shown.files.slice(1), text: 'col', cursor: 3 };
   expect((await tab.ask('analyze', fields)).completions[0]?.label).toBe('color');
 });

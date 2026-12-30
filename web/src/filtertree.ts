@@ -29,7 +29,7 @@ type Box = HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement;
 /** What the tree needs of the popup. */
 export interface TreePopup {
   readonly session: {
-    readonly place: { readonly profile: ProfileGetAnswer | null } | null;
+    readonly fields: { readonly profile: ProfileGetAnswer | null };
     /** `null`: a newer list was asked for, or it failed. */
     complete(text: string, cursor: number): Promise<AnalyzeAnswer | null>;
   };
@@ -818,7 +818,7 @@ class Tree implements FilterTree, Owner {
 
   /** The types that the sample has seen: `contains` asks for those of the items of a list. */
   typesOf({ field, op }: Pick<Row, 'field' | 'op'>): ValueType[] {
-    const profile = this.#popup.session.place?.profile;
+    const profile = this.#popup.session.fields.profile;
     if (!profile) return [];
     if (this.#fields?.of !== profile) {
       this.#fields = { of: profile, byPath: new Map(profile.fields.map((one) => [one.path, one])) };
