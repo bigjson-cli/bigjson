@@ -354,8 +354,9 @@ impl One {
                 return Err(filter.failure_of(track, error));
             }
             let done = seen.count.done && seen.rev == known.pending.rev;
-            // The whole count of an older state is old news: that of the newest follows.
-            if done || (seen.count.checked > 0 && !seen.count.done) {
+            // The whole count of an older state is old news, and so is that number after the step
+            // as long as nobody has looked at what differs: that of the newest state follows.
+            if done || (seen.count.checked > 0 && !seen.count.done && !seen.is_quiet) {
                 let _ = tell.send(FileCount {
                     file: file.id(),
                     rev: seen.rev,
@@ -377,10 +378,14 @@ impl One {
                     Reached::Newest => std::future::pending().await,
                 }
             };
-            tokio::select! {
-                changed = news.changed() => changed.map_err(|_| Error::Fault)?,
-                Ok(()) = of_files.changed() => {}
-                () = due => {}
+            // Somebody else can have finished the pass to which it went on just now, as a view
+            // with the same filter. Then no news come of it, so it is looked at without them.
+            if filter.rev() == Some(seen.rev) {
+                tokio::select! {
+                    changed = news.changed() => changed.map_err(|_| Error::Fault)?,
+                    Ok(()) = of_files.changed() => {}
+                    () = due => {}
+                }
             }
             // Behind the news: with a wait before them, small files would take twice as long.
             sleep_until(looked + pause).await;
