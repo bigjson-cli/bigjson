@@ -462,6 +462,8 @@ export class RecordNow {
   #news: InnerNew[] = [];
   /** Oldest first. */
   readonly #edits: Edit[] = [];
+  /** See `#valueAt`. Edits only come, and an earlier text stays as it was. */
+  readonly #values = new Map<string, Taken>();
 
   constructor(record: DemoRecord) {
     this.isList = record.whole !== undefined;
@@ -513,16 +515,29 @@ export class RecordNow {
 
   /** Of the value whose place a splice of an edit took. */
   #takenBy(splice: Splice, value: string | null, index: number): Taken | null {
-    if (!isInPlace(splice, value)) return null;
-    const seqs: number[] = [];
-    return { origin: this.#originAt(splice.from, index, seqs), seqs };
+    return isInPlace(splice, value) ? this.#valueAt(splice.from, index) : null;
+  }
+
+  #originAt(place: number, count: number): Origin {
+    return this.#valueAt(place, count).origin;
   }
 
   /**
-   * Of the value that starts at a place of the text after so many edits. `seqs` gets the numbers of
-   * the changes whose texts have taken its place.
+   * The value that starts at a place of the text after so many edits. It is worked out once: each text
+   * inside of another one is asked for both as the object around and as what was there before.
    */
-  #originAt(place: number, count: number, seqs: number[] = []): Origin {
+  #valueAt(place: number, count: number): Taken {
+    const key = `${place},${count}`;
+    const known = this.#values.get(key);
+    if (known) return known;
+    const seqs: number[] = [];
+    const found = { origin: this.#findOrigin(place, count, seqs), seqs };
+    this.#values.set(key, found);
+    return found;
+  }
+
+  /** `seqs` gets the numbers of the changes whose texts have taken its place. */
+  #findOrigin(place: number, count: number, seqs: number[]): Origin {
     let at = place;
     for (let index = count - 1; index >= 0; index--) {
       const { seq, key, value, splices } = this.#edits[index] as Edit;

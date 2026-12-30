@@ -14,7 +14,7 @@
 //! looked at (`settle`), into a state of its own that holds only the record. When a single
 //! change comes on top, that becomes a part of the sets, and [`Fixed`] says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ impl Which {
 /// change that puts its text there gives it one more. When an earlier change is taken back, that
 /// text can be somewhere else, or be a new member and take the place of nothing. It is still that
 /// value: so a later change belongs to it by the newest name that is left.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Names {
     all: Arc<[Which]>,
     /// Where the text of a bulk change stands in which the value began. `None`: its last name is
@@ -87,6 +87,19 @@ impl std::ops::Deref for Names {
         &self.all
     }
 }
+
+/// The pairs of [`Brought`] that were compared, by where they are. The value whose place a text took
+/// and the object around it can both have begun in one older text, and so on. Each text is looked at
+/// once: otherwise there would be more ways to it with each text inside of another.
+type Compared = HashSet<(*const Brought, *const Brought)>;
+
+impl PartialEq for Names {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_equal(other, &mut Compared::new())
+    }
+}
+
+impl Eq for Names {}
 
 impl<const N: usize> From<[Which; N]> for Names {
     fn from(all: [Which; N]) -> Self {
@@ -107,7 +120,8 @@ impl Names {
 
     /// Whether these can be the names of one value at two moments, between which an earlier change
     /// was taken back. Each list counts from a place on.
-    fn can_be(&self, from: usize, there: &Self, there_from: usize) -> bool {
+    /// `known` are the pairs that need no second look: one that cannot be ends all of it.
+    fn can_be(&self, from: usize, there: &Self, there_from: usize, known: &mut Compared) -> bool {
         let (own, other) = (&self[from..], &there[there_from..]);
         let (Some(first), Some(other_first)) = (own.last(), other.last()) else {
             return true;
@@ -119,7 +133,7 @@ impl Names {
             // the text takes the place of a value.
             (false, true) => true,
             (false, false) => match (&self.within, &there.within) {
-                (Some(own), Some(other)) => own.can_be(other),
+                (Some(own), Some(other)) => own.can_be(other, known),
                 _ => true,
             },
         }
@@ -137,13 +151,23 @@ impl Names {
             return true;
         }
         match (self.before(index), before) {
-            (Some(from), Some((there, there_from))) => self.can_be(from, there, there_from),
+            (Some(from), Some((there, there_from))) => {
+                self.can_be(from, there, there_from, &mut Compared::new())
+            }
             (Some(_), None) => true,
             (None, _) => match (&self.within, brought) {
-                (Some(own), Some(other)) => own.can_be(other),
+                (Some(own), Some(other)) => own.can_be(other, &mut Compared::new()),
                 _ => true,
             },
         }
+    }
+
+    fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
+        self.all == other.all
+            && match (&self.within, &other.within) {
+                (Some(own), Some(other)) => own.is_equal(other, known),
+                (own, other) => own.is_none() && other.is_none(),
+            }
     }
 }
 
@@ -163,7 +187,7 @@ fn some_of<T>(mut all: impl ExactSizeIterator<Item = T>, most: usize) -> Vec<T> 
 }
 
 /// To what a change has brought its text.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct Brought {
     /// See [`Which::Text`]: one for each name of the object that got the text as a member, or
     /// else of the value whose place it took. None for a single change.
@@ -177,14 +201,38 @@ pub(super) struct Brought {
 impl Brought {
     /// Whether the text can be there for the same value at two moments. A member that it adds
     /// goes on being the value whose place it has taken at another moment.
-    fn can_be(&self, there: &Self) -> bool {
-        let is_same = |one: &Option<Names>, other: &Option<Names>| match (one, other) {
-            (Some(one), Some(other)) => one.can_be(0, other, 0),
+    fn can_be(&self, there: &Self, known: &mut Compared) -> bool {
+        if !known.insert((self, there)) {
+            return true;
+        }
+        let mut is_same = |one: &Option<Names>, other: &Option<Names>| match (one, other) {
+            (Some(one), Some(other)) => one.can_be(0, other, 0, known),
             _ => true,
         };
         is_same(&self.replaced, &there.replaced) && is_same(&self.around, &there.around)
     }
+
+    fn is_equal(&self, other: &Self, known: &mut Compared) -> bool {
+        if std::ptr::eq(self, other) || !known.insert((self, other)) {
+            return true;
+        }
+        let mut is_same = |one: &Option<Names>, other: &Option<Names>| match (one, other) {
+            (Some(one), Some(other)) => one.is_equal(other, known),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        self.anchors == other.anchors
+            && is_same(&self.replaced, &other.replaced)
+            && is_same(&self.around, &other.around)
+    }
 }
+
+impl PartialEq for Brought {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_equal(other, &mut Compared::new())
+    }
+}
+
+impl Eq for Brought {}
 
 /// A run of bytes in a new text that came with one change. A text with many edits has very
 /// many of them, so they are small.
@@ -309,7 +357,7 @@ pub(super) fn place_of(parts: &[Part], size: u64, names: &Names, index: usize) -
             part.seq == seq && inside < end - part.start && part.anchors().contains(&anchor);
         let brought = part.brought.as_deref();
         let before = brought.and_then(|one| one.replaced.as_ref());
-        let before = before.filter(|_| at == 0).map(|there| (there, 0));
+        let before = before.map(|there| (there, 0));
         (is_here && names.is_same(index, before, brought)).then_some(part.start + inside)
     })
 }

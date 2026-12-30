@@ -1271,6 +1271,26 @@ mod tests {
         let more = 9 * (size_of::<Which>() + size_of::<u64>()) as u64;
         assert_eq!(of_names(10, 1) - of_names(1, 1), more);
         assert_eq!(of_names(10, 5) - of_names(1, 5), more);
+        // So do those of the object around a new member.
+        let of_member = |around: &Names| {
+            let put = Put {
+                span: Span::new(0, 1),
+                text: Arc::clone(&text),
+                parts: [Part::of_bulk(1, around, None)].into(),
+                seq: 1,
+                seen: None,
+                tail: None,
+            };
+            let mut difference = Difference::default();
+            if let Difference::Parts { puts, .. } = &mut difference {
+                puts.put = [Arc::new(put)].into();
+            }
+            difference_bytes(&difference, &HashSet::new())
+        };
+        let around = Names::from([Which::File(0); 10]);
+        let anchors = 9 * size_of::<u64>() as u64;
+        let more = of_member(&around) - of_member(&[Which::File(0)].into());
+        assert_eq!(more, anchors + names_bytes(&around));
         // One text in many places counts once.
         let put = |at: u64| {
             Arc::new(Put {

@@ -15,7 +15,7 @@ use crate::limits::{
 use crate::overlay::changes::bulk::{Bulk, Stands};
 use crate::overlay::changes::join::{
     Difference, Fate, Fresh, Gap, GapKey, Gone, Joined, List, Mapped, NAMES_MAX, Names, New, Part,
-    Piece, Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in,
+    Piece, Put, Side, Slot, SlotSwap, Sourced, State, Which, edited, joined, place_of, shown_in,
     which_at,
 };
 use crate::overlay::changes::read::{
@@ -368,16 +368,19 @@ impl Text {
             }
             let after = (self.pieces).partition_point(|piece| piece.splice.span.start <= at);
             let Some(piece) = after.checked_sub(1).map(|index| &self.pieces[index]) else {
-                return true;
+                return names.len() < NAMES_MAX;
             };
-            let put = || piece.put.as_ref();
-            piece.splice.span.end <= at
-                || put().is_some_and(|put| {
-                    place_of(&put.parts, put.text.len() as u64, names, index).is_some()
-                })
+            let has = |put: &Put, index| {
+                place_of(&put.parts, put.text.len() as u64, names, index).is_some()
+            };
+            let put = piece.put.as_ref();
+            if names.len() < NAMES_MAX {
+                return piece.splice.span.end <= at || put.is_some_and(|put| has(put, index));
+            }
+            // The first name alone does not tell it: see `place`.
+            put.is_some_and(|put| (0..index).any(|index| has(put, index)))
         };
-        let has_all = names.len() < NAMES_MAX;
-        has_all && (0..names.len()).any(is_at_its_place) || self.place(names).is_some()
+        (0..names.len()).any(is_at_its_place) || self.place(names).is_some()
     }
 
     /// The same by one of its names.

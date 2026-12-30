@@ -855,6 +855,29 @@ it('the histories of the core', async () => {
   }
 }, 60_000);
 
+/** Each sets a value in the text of the one before. Each text is looked at once. */
+it('many bulk changes inside of each other', async () => {
+  const { tab } = start([lines(['{"n":{"x":0},"z":1}'])]);
+  const id = await idIn(tab, [], 0);
+  const set = (path: ValuePath, text: string) => add(tab, { kind: 'set', container: [], id, path, text });
+  const { seq } = await set(['z'], '2');
+  const view = await openView(tab, [], 'z == 2');
+  await counted(tab, view);
+  const levels = 60;
+  const path = ['n'];
+  const started = performance.now();
+  for (let level = 0; level < levels; level++) {
+    // With every way to a text each level takes much longer than the last one: that ends here.
+    expect(performance.now() - started, `level ${level}`).toBeLessThan(10_000);
+    await bulk(tab, view, { op: 'set', path: path.join('.'), text: '{"x":0}' });
+    path.push('x');
+  }
+  await set(path, '5');
+  await tab.ask('change.revert', { file: 1, seq });
+  const [row] = await read(tab);
+  expect(row?.text).toBe(`{"n":${'{"x":'.repeat(levels)}5${'}'.repeat(levels)},"z":1}`);
+}, 60_000);
+
 type Pointed = ['delete', number] | ['set', ValuePath, string] | ['rename', ValuePath, string];
 
 it('a list inside a value that is replaced is gone', async () => {
