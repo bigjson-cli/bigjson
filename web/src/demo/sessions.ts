@@ -100,7 +100,7 @@ function wantedOf({
 }) {
   const { search, filter } = wanted ?? {};
   return {
-    ...(chosen.length > 0 && { chosen: [...new Set(chosen)] }),
+    ...(chosen.length > 0 && { chosen: chosen }),
     ...(wanted && { wanted: { ...(search && { search }), ...(filter && { filter }) } }),
   };
 }
