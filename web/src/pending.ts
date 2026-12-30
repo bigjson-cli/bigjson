@@ -267,7 +267,8 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     const { file, count, saving, canStop, said } = state();
     const hadFocus = bar.contains(document.activeElement);
     bar.hidden = count === 0 && saving === null;
-    const line = said || pending.barCount(count);
+    const doing = said || pending.barCount(count);
+    const line = file && session.isOneOfSeveral ? pending.barOf(file.info.name, doing) : doing;
     sayProgress($('pending-text'), line, saving !== null && !progress.hidden);
     progress.hidden = saving === null;
     progress.style.width = `${(saving ?? 0) * 100}%`;
@@ -443,7 +444,10 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     }
     nothing.hidden = count > 0;
     older.hidden = count === 0 || file.pending.older === 0;
-    say(footer.text, said);
+    say(
+      footer.text,
+      session.isOneOfSeveral ? pending.barOf(file.info.name, said || pending.barCount(count)) : said,
+    );
     footer.discard.hidden = canStop;
     footer.stop.hidden = !canStop;
     footer.discard.disabled = saving !== null || count === 0;

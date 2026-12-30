@@ -448,12 +448,18 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   // -------------------------------------------------------------- whole records
 
-  const mayEdit = (line: LineRef): boolean => changes.mayEdit(line);
+  /** With several files in view nothing is edited, and the user hears why. */
+  function mayEditRows(): boolean {
+    if (session.canEdit && !session.canEditRows) session.tell(editing.oneFileToEdit);
+    return session.canEditRows;
+  }
+
+  const mayEdit = (line: LineRef): boolean => mayEditRows() && changes.mayEdit(line);
 
   /** Without a line it is about the place itself. */
   function mayChange(line: LineRef | null): boolean {
     const place = line ? session.placeOf(line) : session.place;
-    if (!session.canEdit || !place) return false;
+    if (!place || !mayEditRows()) return false;
     if (place.file.pending.saving === null) return true;
     session.tell(editing.waitForSave);
     return false;
@@ -586,7 +592,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (!isOld(line)) void remove(changes.seen(line));
     },
     restore(line) {
-      if (!isOld(line)) void restore(changes.seen(line));
+      if (!isOld(line) && mayEditRows()) void restore(changes.seen(line));
     },
   };
 }

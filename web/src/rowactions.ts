@@ -2,7 +2,7 @@
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
 import { $, icon } from './dom.ts';
-import { h, openMenu, openPopover, type StrictItem } from './doors.ts';
+import { h, openMenu, openPopover, type StrictItem, sayAs } from './doors.ts';
 import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
@@ -304,6 +304,13 @@ export function mountRowActions(session: Session): void {
   const isMarkedDeleted = (line: LineRef | null): boolean =>
     line !== null && windows()?.record(line.id)?.state === 'deleted';
 
+  /** Off with several files in view. A press says why, also to whoever sees no tooltip. */
+  function turnEditing(): void {
+    for (const button of [edit, restore]) button.setAttribute('aria-disabled', String(!session.canEditRows));
+    sayAs(edit, 'title', session.canEditRows ? editing.edit : editing.oneFileToEdit);
+    sayAs(restore, 'title', session.canEditRows ? editing.restore : editing.oneFileToEdit);
+  }
+
   function place(): void {
     const element = target && !settling && !session.view.waiting ? session.view.elementOf(target) : null;
     group.hidden = !element;
@@ -314,6 +321,7 @@ export function mountRowActions(session: Session): void {
     filter.hidden = isDeleted;
     edit.hidden = isDeleted || !session.canEdit;
     restore.hidden = !isDeleted || !session.canEdit;
+    turnEditing();
     // Beside the reason and the words `no longer matches`, which stay readable.
     let notes = 0;
     // not a text: the classes of what stands beside a line
@@ -414,7 +422,7 @@ export function mountRowActions(session: Session): void {
     const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
     const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): StrictItem => ({
       label,
-      disabled: isSaving || !isPossible,
+      disabled: isSaving || !isPossible || !session.canEditRows,
       run() {
         session.view.focus(); // the button goes away with its line
         run(line);
@@ -501,6 +509,8 @@ export function mountRowActions(session: Session): void {
       },
     ];
     const ofRecord = changesOf(line, path);
+    // One reason for all of them, at the first.
+    if (ofRecord[0] && !session.canEditRows) ofRecord[0].hint = editing.oneFileFirst;
     if (ofRecord.length > 0) items.push('-', ...ofRecord);
     const views: StrictItem[] = [];
     if (path.length === 0 && UNFOLDS.has(line.kind)) {
