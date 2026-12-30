@@ -722,36 +722,41 @@ it('reading the file as JSONL loses no pending change', async () => {
   expect(session.active?.info.kind).toBe('json');
 });
 
-it('the records take the focus that went with the empty screen', async () => {
-  const { session, backend } = await show(numbered(10));
-  const [file] = session.files;
-  if (!file) throw new Error('no file');
-  await session.close(file);
-  // A page that begins without a file: the records are hidden, and a button has the focus.
-  const [content, button, host] = ['main', 'button', 'div'].map((name) => document.createElement(name)) as [
-    HTMLElement,
-    HTMLElement,
-    HTMLElement,
-  ];
-  host.tabIndex = 0;
-  content.hidden = true;
-  content.append(host);
-  document.body.replaceChildren(content, button);
-  const client = testClient(backend);
-  open.push({ client } as Shown);
-  const page = new Session(client);
-  page.attach(mountDataView(host, page));
-  await page.start();
-  button.focus();
-  await page.openFiles([file.info.path ?? '']);
-  await until(() => page.place !== null, 'the file');
-  await settle();
-  expect(document.activeElement).toBe(button);
-  button.remove(); // with its screen
-  content.hidden = false;
-  page.emit('frame');
-  expect(document.activeElement).toBe(host);
-});
+it.each([false, true])(
+  'the records take the focus that went with the empty screen, with counts: %s',
+  async (isCounted) => {
+    const { session, backend } = await show(numbered(10));
+    const [file] = session.files;
+    if (!file) throw new Error('no file');
+    await session.close(file);
+    // A page that begins without a file: the records are hidden, and a button has the focus.
+    const [content, button, host] = ['main', 'button', 'div'].map((name) => document.createElement(name)) as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    host.tabIndex = 0;
+    content.hidden = true;
+    content.append(host);
+    document.body.replaceChildren(content, button);
+    const client = testClient(backend);
+    open.push({ client } as Shown);
+    const page = new Session(client);
+    page.attach(mountDataView(host, page));
+    await page.start();
+    button.focus();
+    await page.openFiles([file.info.path ?? '']);
+    await until(() => page.place !== null, 'the file');
+    await settle();
+    expect(document.activeElement).toBe(button);
+    content.hidden = false;
+    // The files are counted at any moment. That is no reason to look for the focus.
+    if (isCounted) page.emit('counts');
+    button.remove(); // with its screen
+    page.emit('frame');
+    expect(document.activeElement).toBe(host);
+  },
+);
 
 describe('when the last file has gone and another one comes', () => {
   /** Closes the only file, does something, and shows a file again. */

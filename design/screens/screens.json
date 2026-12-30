@@ -26,6 +26,8 @@
       { "name": "QueryError", "title": "A filter with an error" },
       { "name": "History", "title": "Earlier filters" },
       { "name": "NoMatch", "title": "No record matches" },
+      { "name": "SimpleNone", "title": "No match in the file in view, but in others" },
+      { "name": "SimpleFiles", "title": "Two files in view as one list, with a filter" },
       { "name": "SimpleMenu", "title": "The menu of the view, after a search" }
     ]
   },
@@ -84,8 +86,6 @@
     "section": "Not built yet: simple view",
     "screens": [
       { "name": "SimpleSchema", "title": "Simple view: the schema check, with its schema" },
-      { "name": "SimpleFiles", "title": "Simple view: some files in view, with a filter" },
-      { "name": "SimpleNone", "title": "Simple view: no match in the file in view" },
       { "name": "ExportFilterTree", "title": "Export: the same filter, as a tree" },
       { "name": "ExportFilterCode", "title": "Export: the same filter, as code" }
     ]

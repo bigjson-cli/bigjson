@@ -16,7 +16,7 @@ import { settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
 import { fileOf, giveSizes } from './view.ts';
 
-// The page keeps it off until part n5: see `onelist-readonly.test.ts`.
+// The page keeps it off until part n5: see `onelist-page.test.ts`.
 vi.mock('../src/onelist.ts', async (load) => ({
   ...(await load<typeof import('../src/onelist.ts')>()),
   EDITS_SEVERAL_FILES: true,

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// With several files in view nothing is edited yet, and the page says why wherever one would edit.
+// A list of several files on the whole page. Nothing is edited there yet, and the page says why wherever
+// one would edit; and what the page says around the list names the file it is about.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
 import { DemoServer } from '../src/demo/server.ts';
@@ -8,6 +9,7 @@ import type { FileTab, LineRef } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
+import * as banners from '../src/texts/banners.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { closePages } from './panels-page.ts';
@@ -80,7 +82,7 @@ it('the button of a row is off, and a press says why', async () => {
   // One file again: all is as before.
   await show(1);
   await select(1);
-  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual(['false', 'Edit']);
+  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual([null, 'Edit']);
 });
 
 it('the menu of a row has its entries, off, with one reason', async () => {
@@ -149,4 +151,48 @@ it('the bar and the drawer name the file they speak of', async () => {
   await settle();
   expect([file(0).pending.count, file(1).pending.count]).toEqual([0, 0]);
   expect(said()).toBeNull();
+});
+
+it('the banner names each file in view that was replaced on the disk', async () => {
+  await show(0, 1);
+  const said = () => {
+    const banner = document.querySelector<HTMLElement>('.banner.disk');
+    return banner?.hidden ? null : [...(banner?.children ?? [])].map(({ textContent }) => textContent);
+  };
+  const changed = (name: string) => [banners.changed(name), 'Reload'];
+  const replaced = (at: number) =>
+    backend.push({ ev: 'file.changed', file: file(at).info.id, what: 'changed', canSaveAs: true });
+  expect(said()).toBeNull();
+  replaced(1);
+  expect(said()).toEqual(changed('b.jsonl'));
+  replaced(0);
+  // First that of the first row, and then the other one.
+  expect(said()).toEqual(changed('a.jsonl'));
+  // The user has scrolled to the second file, and back.
+  session.standAt(file(1));
+  expect(said()).toEqual(changed('b.jsonl'));
+  session.standAt(file(0));
+  expect(said()).toEqual(changed('a.jsonl'));
+  const reload = async () => {
+    document.querySelector<HTMLElement>('.banner.disk button')?.click();
+    await settle();
+  };
+  await reload();
+  expect(said()).toEqual(changed('b.jsonl'));
+  await reload();
+  expect(said()).toBeNull();
+  expect(backend.requests('file.reload').map((ask) => ask.file)).toEqual([file(0).info.id, file(1).info.id]);
+  expect(rows()).toHaveLength(6);
+});
+
+it('the banner names the file also when its pending changes are in the way', async () => {
+  await show(1);
+  session.editors?.editing.remove(line(1));
+  await settle();
+  backend.push({ ev: 'file.changed', file: file(1).info.id, what: 'changed', canSaveAs: true });
+  const said = () => document.querySelector('.banner.disk span')?.textContent;
+  const TEXT = 'This file changed on the disk. Its pending changes cannot be applied to it.';
+  expect(said()).toBe(TEXT);
+  await show(0, 1);
+  expect(said()).toBe(`b.jsonl · ${TEXT}`);
 });
