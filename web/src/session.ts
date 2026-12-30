@@ -48,6 +48,7 @@ import type {
   SessionListAnswer,
   SessionOpenAnswer,
   StageFilter,
+  StageId,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -64,7 +65,9 @@ import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
+import * as stageTexts from './texts/stages.ts';
 import * as statusBar from './texts/status_bar.ts';
+import * as viewBar from './texts/view_bar.ts';
 import type { Fields } from './transport.ts';
 import { keyOf as keyOfWanted, NOTHING, specOf, type Wanted } from './wanted.ts';
 import { Windows } from './windows.ts';
@@ -1298,13 +1301,24 @@ export class Session {
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
-      void this.#open(place);
+      const { wanted, stage } = this.#nextOf(place);
+      void this.#open(place, wanted, { stage });
     }
     this.emit('indexes');
     void this.changes.load(place.file);
     this.#loadProfile(place);
     this.#loadName(place);
     this.#loadIndexes(place);
+  }
+
+  /**
+   * What the next view of a place shows, when nobody asks for something else: the search of now,
+   * with the filter and the stage that are on their way, or wait for the index, or are there.
+   */
+  #nextOf(place: TabPlace): { wanted: Wanted; stage: Shown } {
+    const asked = place.opening ?? place.waiting;
+    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
+    return { wanted, stage: (asked ?? place).stage };
   }
 
   #drop(place: TabPlace): void {
@@ -1348,7 +1362,8 @@ export class Session {
 
   async #opened(place: TabPlace, request: Opening, limits: Limits): Promise<boolean> {
     const { client } = this;
-    const { wanted, stage, held } = request;
+    const { stage, held } = request;
+    let { wanted } = request;
     /** "Show in context" empties the bar, and has to know whether somebody has typed since. */
     const { draft, writes } = request.bar;
     // The bar says that the filter is being applied: this can take seconds.
@@ -1381,6 +1396,22 @@ export class Session {
       await this.#open(place, { ...NOTHING, search: place.search }, { stage: place.stage });
       return false;
     }
+    /** A stage that the user has chosen meanwhile is shown alone. */
+    const joins = stage === null ? place.joins : null;
+    /** The filter of the bar, which is one below the stage that a session has shown. */
+    const below = wanted.filter;
+    let note: string | null = null;
+    if (joins !== null) {
+      const joined = await this.#join(place, joins, wanted, isWanted);
+      if (joined === null) {
+        clearTimeout(slow);
+        return isOpenLater();
+      }
+      wanted = { ...wanted, filter: joined.filter };
+      ({ note } = joined);
+    }
+    /** The filter could not come along: it stays a draft. */
+    const isLeft = joins !== null && below !== '' && wanted.filter === '';
     const spec = belowStage(specOf(wanted), chainOf(place.stages, stage));
     const isFiltered = spec !== null;
     place.waiting = null; // or it would take the place of this one
@@ -1390,7 +1421,8 @@ export class Session {
       const failure = asError(error);
       const isEarly = failure.code === 'container_gone' && place.path.length > 0 && !wasIndexed;
       if (isEarly && !place.windows) this.#waitForIndex(place, request);
-      else this.#openFailed(place, wanted, failure);
+      // By the filter that the user knows. Without it the way is tried alone, and that is the end.
+      else this.#openFailed(place, { ...wanted, filter: below }, failure);
       return null;
     });
     clearTimeout(slow);
@@ -1424,8 +1456,14 @@ export class Session {
       // What was typed since the call stays.
       place.draft = isTyped || typed !== draft ? typed : wanted.filter;
     }
-    const isDraftApplied = this.#isDraftApplied(place);
+    const isDraftApplied =
+      this.#isDraftApplied(place) || (joins !== null && place.filterDraft?.text.trim() === below);
     const { filter: before } = place.applied;
+    place.joins = null;
+    if (joins !== null) {
+      place.untold = note;
+      if (!isLeft && place.draft.trim() === below) place.draft = wanted.filter;
+    }
     place.filter = isFiltered
       ? {
           text: wanted.filter,
@@ -1446,6 +1484,7 @@ export class Session {
     }
     this.#act(() => {
       if (wanted.filter !== before) this.#followFilter(place, isDraftApplied);
+      if (isLeft && !this.draftOf(place).text) void this.draftOf(place).setText(below);
       if (place !== this.#place) return;
       if (isHeld) {
         const change = () => {
@@ -1463,7 +1502,41 @@ export class Session {
       this.emit('stages');
       this.#tellGone();
     });
-    return true;
+    // Nobody has to be told that the filter was not applied: the note says why.
+    if (isLeft) this.#wishes.delete(place);
+    return !isLeft;
+  }
+
+  /**
+   * The way to the stage that a session has shown, and the filter below it, as one filter. Empty:
+   * there is no such filter, and the note says why. `null`: it failed, which is told, or nobody
+   * waits for it any more.
+   */
+  async #join(
+    place: TabPlace,
+    stage: StageId,
+    wanted: Wanted,
+    isWanted: () => boolean,
+  ): Promise<{ filter: string; note: string } | null> {
+    const way = chainOf(place.stages, stage);
+    if (way.length === 0) {
+      // Another tab has deleted it. The filter was one in it, and alone has other records.
+      return { filter: '', note: place.untold ?? stageTexts.shownGone };
+    }
+    const within = [...way, ...(wanted.filter ? [{ text: wanted.filter }] : [])];
+    try {
+      const { text } = await this.client.request('stages.text', { within });
+      if (!isWanted()) return null;
+      return { filter: text, note: viewBar.stagesJoined };
+    } catch (error) {
+      if (!isWanted()) return null;
+      const { code, message, span, link } = asError(error);
+      const isRefused = code === 'filter' || code === 'regex' || code === 'stage_refused';
+      if (isRefused && link !== way.length) return { filter: '', note: viewBar.stagesNotJoined };
+      // Behind the way stands the filter of the bar. When that is wrong, it is so as any other.
+      this.#openFailed(place, wanted, new RequestError(code, message, span));
+      return null;
+    }
   }
 
   /**
@@ -1674,9 +1747,14 @@ export class Session {
     this.#wishes.set(place, wish);
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
+    const { joins } = place;
     if (this.#isShown(place, wanted, stage)) {
       place.opening = null; // a view that is on its way is not wanted any more
-    } else if (!(await this.#open(place, wanted, { stage })) || place.applied.filter !== wanted.filter) {
+    } else if (
+      !(await this.#open(place, wanted, { stage })) ||
+      // In the stage of a session it is only a part of what is applied.
+      (joins === null && place.applied.filter !== wanted.filter)
+    ) {
       if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
@@ -1737,18 +1815,18 @@ export class Session {
   /** Applies the search of a place, with the filter and the stage that are there or on their way. */
   #search(place: TabPlace): void {
     const { pause, opening: before } = place;
-    // A list that waits for the index has its filter there.
-    const asked = before ?? place.waiting;
-    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
-    const { stage } = asked ?? place;
+    const { wanted, stage } = this.#nextOf(place);
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
-    if (isSeen && !this.#isShown(place, wanted, stage)) {
+    const isShown = this.#isShown(place, wanted, stage);
+    if (isSeen && !isShown) {
       const isOpen = this.#open(place, wanted, before ?? { stage });
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
       if (place === this.#place) this.emit('filter');
     } else if (before) {
+      // Whoever asked for the old one has what they wanted when it is on the screen already.
+      before.next = Promise.resolve(isShown);
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
@@ -1863,7 +1941,13 @@ export class Session {
       // Of a list that is not on the screen it asks when somebody looks at it again.
       analyze: async (text, cursor) => {
         if (own !== this.#place) return null;
-        return this.#analyze('draft', { text, cursor, tree: true });
+        const answer = await this.#analyze('draft', { text, cursor, tree: true }, ({ code, message }) => {
+          if (code === 'disconnected' || code === 'not_open' || code === 'cancelled') return;
+          own.unread = { text: draft.text, message };
+          if (own === this.#place) this.emit('filter');
+        });
+        if (answer) own.unread = null;
+        return answer;
       },
       changed: () => {
         this.#noteWords(own);
@@ -1916,13 +2000,17 @@ export class Session {
   async #analyze(
     whose: 'input' | 'draft' | 'list',
     asked: { text: string; cursor: number; tree?: true },
+    refused: (error: RequestError) => void = () => {},
   ): Promise<AnalyzeAnswer | null> {
     const { place } = this;
     if (!place) return null;
     const newest = Symbol('analyze');
     this.#analyzed.set(whose, newest);
     const fields = { file: place.file.info.id, container: place.path, ...asked };
-    const answer = await this.client.request('analyze', fields).catch(() => null);
+    const answer = await this.client.request('analyze', fields).catch((error) => {
+      if (this.#analyzed.get(whose) === newest) refused(asError(error));
+      return null;
+    });
     return this.#analyzed.get(whose) === newest ? answer : null;
   }
 

@@ -119,7 +119,8 @@ function openFrame(
   /** The text that Code lays out when it is known, unless somebody types before. */
   let toLayOut: string | null = null;
   let refusal: Refusal | null = null;
-  let isApplying = false;
+  /** The newest `Apply` that is on its way. */
+  let applying: { readonly text: string } | null = null;
   let isClosed = false;
   /** The words of the applied filter, when the session does not know them. */
   let asked: { filter: string; words: string } | null = null;
@@ -262,12 +263,17 @@ function openFrame(
     showState();
   }
 
+  /** Why the server has not read this text. `null`: nothing was refused. */
+  const unread = (): string | null => (place.unread?.text === draft.text ? place.unread.message : null);
+
   /** `null`: not known yet. */
   function sentenceOf(now: DraftState): Sentence | null {
     if (refusal) return { text: withPlace(refusal.message, refusal.at), tone: 'error' };
     switch (now.is) {
-      case 'asking':
-        return null;
+      case 'asking': {
+        const reason = unread();
+        return reason === null ? null : { text: withPlace(reason, null), tone: 'error' };
+      }
       case 'wrong': {
         // Of a row that is drawn, the place in the text says nothing.
         const isPlaced = now.end > 0 && (view === 'code' || !draft.tree);
@@ -306,6 +312,10 @@ function openFrame(
     shown = sentence;
   }
 
+  /** A field with several lines has no `aria-expanded`: the list itself tells it for every box. */
+  const isListOpen = (box: Element | null): boolean =>
+    document.getElementById(box?.getAttribute('aria-controls') ?? '')?.hidden === false;
+
   const boxInUse = (): Element | null => {
     const active = document.activeElement;
     return active?.matches('input, textarea') && el.contains(active) ? active : null; // not a text: a selector
@@ -339,7 +349,7 @@ function openFrame(
     held = about;
     timer = setTimeout(function wait() {
       // An open list says already what may come next.
-      if (sentence && boxInUse()?.getAttribute('aria-expanded') === 'true') {
+      if (sentence && isListOpen(boxInUse())) {
         timer = setTimeout(wait, PATIENCE);
         return;
       }
@@ -368,23 +378,29 @@ function openFrame(
     });
   }
 
+  /** For another text a second `Apply` takes the place of the first. */
   async function apply(): Promise<void> {
-    if (isApplying) return;
-    isApplying = true;
+    if (applying?.text === draft.text) return;
+    const mine = { text: draft.text };
+    applying = mine;
+    /** Who has written on, or gone elsewhere, is not disturbed. */
+    const isWanted = () => !isClosed && applying === mine && draft.text === mine.text;
     try {
-      const { text } = draft;
       await known();
-      if (isClosed || draft.text !== text) return;
+      if (!isWanted()) return;
       isImpatient = true;
       const now = stateNow().is;
-      if (now === 'wrong' || now === 'unfinished') showState();
-      else await send(text);
+      // Whether the text says what the tree shows, only its answer tells.
+      if (now === 'asking' && draft.tree)
+        tell(sentenceOf(stateNow()) ?? { text: filterPopup.reading, tone: '' });
+      else if (now === 'wrong' || now === 'unfinished') showState();
+      else await send(mine.text, isWanted);
     } finally {
-      isApplying = false;
+      if (applying === mine) applying = null;
     }
   }
 
-  async function send(text: string): Promise<void> {
+  async function send(text: string, isWanted: () => boolean): Promise<void> {
     // The same words in another layout are the same filter: no other view, and no second entry in Recent.
     const wanted = isApplied() ? place.applied.filter : text;
     refusal = null;
@@ -394,8 +410,7 @@ function openFrame(
     });
     const isDone = await session.setFilter(wanted);
     stop();
-    // Who has written on, or gone elsewhere, is not disturbed.
-    if (isClosed || draft.text !== text) return;
+    if (!isWanted()) return;
     if (isDone) {
       popover.close(false);
       (document.getElementById(BUTTON) ?? document.getElementById('viewport'))?.focus();
@@ -414,17 +429,48 @@ function openFrame(
 
   const isCommand = (event: KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey;
 
-  // The undo of a field knows only what was typed there, and would reach another field after it.
-  el.addEventListener(
-    'keydown',
-    (event) => {
-      const letter = event.key.toLowerCase();
-      if (!isCommand(event) || (letter !== 'z' && letter !== 'y')) return;
+  /**
+   * The undo of a field knows only what was typed there, and would reach another field after it.
+   * `true`: it was one of these keys.
+   */
+  function takeUndo(event: KeyboardEvent): boolean {
+    const letter = event.key.toLowerCase();
+    if (!isCommand(event) || (letter !== 'z' && letter !== 'y')) return false;
+    event.preventDefault();
+    void draft.undo(letter === 'y' || event.shiftKey);
+    return true;
+  }
+
+  /** What nobody in the popup has taken. */
+  function take(event: KeyboardEvent): void {
+    event.stopPropagation(); // the keys of the page rest
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.key === 'Escape') {
       event.preventDefault();
-      void draft.undo(letter === 'y' || event.shiftKey);
-    },
-    { capture: true },
-  );
+      close();
+    } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) void apply();
+    } else if (event.key.toLowerCase() === 's' && isCommand(event)) {
+      event.preventDefault(); // the browser would save the page
+    }
+  }
+
+  /**
+   * An element with the focus that goes, or is switched off, leaves it on nothing. Then the keys
+   * would be those of the page, and an undo would reach the pending changes.
+   */
+  function takeLost(event: KeyboardEvent): void {
+    if (event.target !== document.body && event.target !== document.documentElement) return;
+    el.focus({ preventScroll: true });
+    if (event.key === 'Escape') return; // a card, or the popover, takes it
+    event.stopPropagation();
+    if (!takeUndo(event)) take(event);
+  }
+
+  el.addEventListener('keydown', takeUndo, { capture: true });
+  el.addEventListener('keydown', take);
+  window.addEventListener('keydown', takeLost, { capture: true });
   el.addEventListener(
     'beforeinput',
     (event) => {
@@ -434,17 +480,6 @@ function openFrame(
     },
     { capture: true },
   );
-  el.addEventListener('keydown', (event) => {
-    event.stopPropagation(); // the keys of the page rest
-    if (event.defaultPrevented || event.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
-      event.preventDefault();
-      if (!event.repeat) void apply();
-    }
-  });
   el.addEventListener(
     'input',
     () => {
@@ -487,6 +522,7 @@ function openFrame(
     isClosed = true;
     clearTimeout(timer);
     window.removeEventListener('resize', position);
+    window.removeEventListener('keydown', takeLost, { capture: true });
     stop();
     part?.close();
     side.close();

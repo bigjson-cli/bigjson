@@ -1,11 +1,11 @@
 // The right side of the filter popup: its tabs, and the lists `Suggested` and `Recent`. The
 // third, `Syntax`, is the help of `filterhelp.ts`. Nothing here applies a filter: it goes into the
 // draft.
-import { cut } from './completion.ts';
 import { icon } from './dom.ts';
 import { h, say, sayAs } from './doors.ts';
 import type { Place } from './files.ts';
-import { filterHelp, type Host, isWrong, type Part } from './filterhelp.ts';
+import { blocked, filterHelp, type Host, type Part, seen } from './filterhelp.ts';
+import { stagesBefore } from './filterstages.ts';
 import { formatCount, formatPercent } from './format.ts';
 import type { HistoryEntry, ProfileGetAnswer, Suggestion, SuggestionGroup } from './protocol/index.ts';
 import type { Session } from './session.ts';
@@ -100,18 +100,34 @@ const TABS: [Tab, Text][] = [
   ['syntax', popupTexts.syntax],
 ];
 
+/** The lists of one page each have ids of their own. */
+let lists = 0;
+
 export function filterLists(popup: Host): Part {
+  lists += 1;
   const { session } = popup;
   const help = filterHelp(popup);
+  const before = stagesBefore(
+    popup,
+    () => {
+      if (tab === 'recent') showRecent();
+    },
+    () => refuse(),
+  );
   const tabs = new Map(
     TABS.map(([tab, title]) => [
       tab,
-      h('button', { type: 'button', role: 'tab', onclick: () => choose(tab) }, title),
+      h(
+        'button',
+        { type: 'button', role: 'tab', id: `filter-tab-${lists}-${tab}`, onclick: () => choose(tab) },
+        title,
+      ),
     ]),
   );
   const tablist = h('div.tabs', { role: 'tablist', 'aria-label': popupTexts.addToFilter }, ...tabs.values());
-  const note = h('p.lists-note', { hidden: true }, popupTexts.mendFirst);
-  const list = h('div.list', { role: 'tabpanel' });
+  const note = h('p.lists-note', { hidden: true, role: 'status' });
+  // It scrolls, so the keys have to reach it also when nothing in it takes them.
+  const list = h('div.list', { role: 'tabpanel', tabIndex: 0 });
   const host = h('div.lists', {}, tablist, h('div.lists-body', {}, note, list, help.host));
 
   let tab: Tab = chosen.get(session) ?? 'suggested';
@@ -122,6 +138,8 @@ export function filterLists(popup: Host): Part {
   let history: readonly HistoryEntry[] | null = null;
   /** Counts the asking: an answer to an older one is dropped. */
   let asked = 0;
+  /** A shift click in `Recent` could not add: the reason stands until something can. */
+  let isRefused = false;
   let stops: (() => void)[] = [];
 
   function listen(): void {
@@ -149,6 +167,8 @@ export function filterLists(popup: Host): Part {
       button.setAttribute('aria-selected', String(name === tab));
       button.tabIndex = name === tab ? 0 : -1;
     }
+    isRefused = false;
+    list.setAttribute('aria-labelledby', tabs.get(tab)?.id ?? '');
     list.hidden = tab === 'syntax';
     help.host.hidden = tab !== 'syntax';
     list.replaceChildren();
@@ -174,12 +194,30 @@ export function filterLists(popup: Host): Part {
     tabs.get(next)?.focus();
   });
 
-  /** While the draft has an error, nothing is added from `Suggested`. */
+  /**
+   * While nothing can be added, `Suggested` says why. Its buttons keep the focus: one that is
+   * `disabled` would drop it, and the next undo would be that of the file.
+   */
   function showState(): void {
-    const wrong = isWrong(popup);
-    note.hidden = !(wrong && tab === 'suggested');
+    const reason = blocked(popup);
+    if (!reason) isRefused = false;
+    const isShown = reason !== null && (tab === 'suggested' || (tab === 'recent' && isRefused));
+    note.hidden = !isShown;
+    say(note, isShown ? reason : '');
     if (tab !== 'suggested') return;
-    for (const button of list.querySelectorAll<HTMLButtonElement>('button.use')) button.disabled = wrong;
+    for (const button of list.querySelectorAll('button.use')) {
+      button.setAttribute('aria-disabled', String(reason !== null));
+    }
+  }
+
+  function refuse(): void {
+    isRefused = true;
+    showState();
+  }
+
+  function add(text: string): void {
+    if (blocked(popup)) refuse();
+    else void popup.draft.add(text);
   }
 
   // -------------------------------------------------------------- Suggested
@@ -203,18 +241,18 @@ export function filterLists(popup: Host): Part {
         shares.push({ element: share, suggestion });
         return h(
           'button.use',
-          { type: 'button', onclick: () => void popup.draft.add(suggestion.text) },
-          h('code', {}, data(cut(suggestion.text, SHOWN))),
+          { type: 'button', onclick: () => add(suggestion.text) },
+          h('code', {}, seen(suggestion.text, SHOWN)),
           share,
         );
       });
-      return h('section', {}, h('h3', {}, title), ...buttons);
+      return h('section', {}, h('h2', {}, title), ...buttons);
     });
     const rest = profile.suggestions.length - listed;
     const hadFocus = list.contains(document.activeElement);
     list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));
     showState();
-    if (hadFocus) list.querySelector<HTMLElement>('button')?.focus();
+    if (hadFocus) (list.querySelector<HTMLElement>('button') ?? tabs.get(tab))?.focus();
   }
 
   /** The estimates follow the number of records. */
@@ -241,10 +279,12 @@ export function filterLists(popup: Host): Part {
       'button.use',
       {
         type: 'button',
-        onclick: (event: MouseEvent) =>
-          void (event.shiftKey ? popup.draft.add(text) : popup.draft.setText(text)),
+        onclick: (event: MouseEvent) => {
+          if (event.shiftKey) add(text);
+          else void popup.draft.replace(text);
+        },
       },
-      h('code', {}, data(cut(text, SHOWN))),
+      h('code', {}, seen(text, SHOWN)),
     );
     use.dataset.text = text;
     if (starred === null) return h('div.row', {}, use);
@@ -280,6 +320,8 @@ export function filterLists(popup: Host): Part {
         ),
       );
     }
+    const stages = before.section();
+    if (stages) parts.push(stages);
     list.replaceChildren(...parts);
     if (!held) return;
     // A list that is made again keeps the focus where it was.
@@ -288,7 +330,7 @@ export function filterLists(popup: Host): Part {
         button.classList.contains('star') === held.classList.contains('star') &&
         button.dataset.text === held.dataset.text,
     );
-    (same ?? list.querySelector<HTMLElement>('button'))?.focus();
+    (same ?? list.querySelector<HTMLElement>('button') ?? tabs.get(tab))?.focus();
   }
 
   listen();
@@ -304,7 +346,7 @@ export function filterLists(popup: Host): Part {
     },
     focus() {
       if (tab === 'syntax') help.focus();
-      else (list.querySelector<HTMLElement>('button:not(:disabled)') ?? tabs.get(tab))?.focus();
+      else (list.querySelector<HTMLElement>('button:not([aria-disabled="true"])') ?? tabs.get(tab))?.focus();
     },
     close() {
       for (const stop of stops) stop();
@@ -312,6 +354,7 @@ export function filterLists(popup: Host): Part {
       // It is asked again when the popup is opened again.
       history = null;
       drawn = null;
+      before.close();
       list.replaceChildren();
       help.close();
     },

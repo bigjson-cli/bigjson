@@ -60,7 +60,7 @@ async function open(text = '') {
   const list = part.host.querySelector('[role="listbox"]') as HTMLElement;
   return {
     ...{ part, draft, asked, area, copy, list },
-    isListed: () => area.getAttribute('aria-expanded') === 'true',
+    isListed: () => !list.hidden,
     pieces: () => [...copy.children].map((span) => [span.textContent, span.className]),
     wrong: () => [...copy.querySelectorAll('.wrong')].map((span) => span.textContent).join(''),
     request: async (count: number): Promise<Asked> => {

@@ -31,6 +31,7 @@ import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
 import * as saving from '../src/texts/saving.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
+import { hold, LINUX_ONLY } from './edits.ts';
 import {
   dialog,
   exactTop,
@@ -457,39 +458,6 @@ test('another program still writes', async ({ page, context, run }, testInfo) =>
 
 // ----------------------------------------------- what runs beside a save
 
-interface Held {
-  release(): Promise<void>;
-}
-
-/**
- * Holds the next save of this file, until it is let go: the save opens the file for writing before
- * it writes, and a lease of another process makes that wait. Only Linux has leases.
- */
-async function hold(path: string): Promise<Held> {
-  const lines = [
-    'import fcntl,signal,sys',
-    'signal.signal(signal.SIGIO, signal.SIG_IGN)',
-    'f=open(sys.argv[1])',
-    'fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)',
-    'print("held",flush=True)',
-    'sys.stdin.read()',
-  ];
-  const child = spawn('python3', ['-c', lines.join('\n'), path], { stdio: ['pipe', 'pipe', 'inherit'] });
-  const ended = new Promise<void>((resolve) => child.once('close', () => resolve()));
-  await new Promise<void>((resolve, reject) => {
-    child.stdout.once('data', () => resolve());
-    void ended.then(() => reject(new Error('no lease')));
-  });
-  return {
-    async release() {
-      child.stdin.end();
-      await ended;
-    },
-  };
-}
-
-const LINUX_ONLY = 'Only Linux has leases, which hold a save.';
-
 /** A tab shows that a save runs. */
 const isWriting = (page: Page) => expect(bar(page)).toContainText(pending.writing(0));
 
@@ -755,7 +723,7 @@ test('an export and a save', async ({ page, context, run }, testInfo) => {
 
   await exporter.bringToFront();
   await openExport(exporter);
-  await exportDialog(exporter).getByRole('combobox', { name: 'Query' }).fill(SLOW);
+  await exportDialog(exporter).getByRole('textbox', { name: 'Query' }).fill(SLOW);
   const out = testInfo.outputPath('out.jsonl');
   await exportTo(exporter, out);
   const runs = async () => {
@@ -809,7 +777,7 @@ test('what ends an export is said', async ({ page, context, run }, testInfo) => 
   const begin = async () => {
     await exporter.bringToFront();
     await openExport(exporter);
-    await exportDialog(exporter).getByRole('combobox', { name: 'Query' }).fill(SLOW);
+    await exportDialog(exporter).getByRole('textbox', { name: 'Query' }).fill(SLOW);
     await exportTo(exporter, out);
     await expect(exportDialog(exporter)).toContainText(exportTexts.exporting);
     await page.bringToFront();
@@ -1021,7 +989,7 @@ for (const way of ['save', 'save as'] as const) {
       await writeAs(page, testInfo.outputPath(name));
       await expect(toast(page, pending.savedAs(name))).toBeVisible();
     }
-    const isBack = async () => {
+    const isBack = async (stage: string, filter: string) => {
       await expect(page.locator('#file-name')).toHaveText(name);
       await expect(page.locator('#files .file')).toHaveCount(1);
       await expect(shownStage).toHaveText(stage);
@@ -1035,7 +1003,7 @@ for (const way of ['save', 'save as'] as const) {
       await isIndexed();
       await page.keyboard.press('Escape');
     };
-    await isBack();
+    await isBack(stage, filter);
     // The page tells the session where it is some seconds later. Until then the place of before
     // stands there, or only its share of the bytes.
     const isTold = () => {
@@ -1046,7 +1014,8 @@ for (const way of ['save', 'save as'] as const) {
     await program.stop();
     const next = await run({ args });
     await page.goto(next.url);
-    await isBack();
+    // What a stage showed is a filter after a new start.
+    await isBack(filterBar.allRecords, filter || STAGE);
     // Nothing of it is told as a change of somebody else.
     await expect(page.locator('.banner.since')).toBeHidden();
   });

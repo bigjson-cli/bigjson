@@ -156,7 +156,8 @@ fn the_bytes_on_the_disk_stay_the_same() {
 
     let list = List {
         size: 636,
-        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 4)),
+        // Windows counts in steps of 100 ns.
+        built: Some(SystemTime::UNIX_EPOCH + Duration::new(3, 400)),
         pieces: vec![piece],
     };
     let bytes = list.to_bytes(&seal);
@@ -165,7 +166,7 @@ fn the_bytes_on_the_disk_stay_the_same() {
         [hex(&head), hex(&bytes)],
         [
             "c200c284dd06e8374da09392b5ab9eb65bc9cde3a0b62c860c52ed9bc5c2a0a0".to_owned(),
-            "2a9d080bfdf4ea245a153e15d66a6f29bffde12f55d6127b736bc2f780809546".to_owned(),
+            "3edea95ee568ab907909ed5335afa0bc0760f80a8edc369105dea45068ffed9a".to_owned(),
         ]
     );
 
@@ -2291,4 +2292,34 @@ fn what_a_build_answers() {
     let last = do_chunk(&*test, &*lines, 4, &Cancel::new()).expect("it writes");
     assert!(last.is_open_ended);
     assert_eq!(lines.bytes().size(), 1_800);
+}
+
+/// As a virus scanner does, which allows nobody to replace the file meanwhile.
+#[test]
+#[cfg(windows)]
+fn a_list_that_another_program_reads_for_a_moment_is_replaced() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const READ_BESIDE: u32 = 1;
+
+    let text = numbered(0..45);
+    let container = dynamic(&lines(text.clone(), TEN));
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    let test = indexes.build(&paths(&["a"])).expect("it is made");
+    do_chunk(&*test, &*container, 0, &Cancel::new()).expect("it writes");
+    indexes.save().expect("it writes");
+    let list = site.data_of(Some("a")).with_extension("list");
+    let before = fs::read(&list).expect("it is there");
+    do_chunk(&*test, &*container, 1, &Cancel::new()).expect("it writes");
+    let mut alone = fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(READ_BESIDE).open(&list);
+    let held = held.expect("it is there");
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    indexes.save().expect("it waits, and writes");
+    reader.join().expect("it ends");
+    assert_ne!(fs::read(&list).expect("it is there"), before);
 }

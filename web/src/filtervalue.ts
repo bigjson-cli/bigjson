@@ -49,48 +49,21 @@ export function rightOf(
     const isOne = PATTERN.test(text) || before.some((value) => value.is === 'pattern' && value.text === text);
     return [{ is: 'pattern', text: isOne ? text : inSlashes(text) }];
   }
-  const known = before
-    .filter(isLiteral)
-    .map((value) => ({ value, look: shownRight({ op, right: [value] }, seen) }));
+  // What nobody touched keeps its value. One that is not shown as it is written reads the same again.
+  const known = new Map(before.filter(isLiteral).map((value) => [value.text, value]));
   const items = isOfList(op) ? (typed.match(ITEM) ?? []).map((item) => item.trim()).filter(Boolean) : [text];
-  const kept = keptIn(items, known);
-  return items.map((item, at) => kept[at] ?? oneValue(item, seen));
-}
-
-/**
- * What nobody touched keeps its value: `1` and `"1"` can look the same. An edit is in one place, so
- * the items before and behind it are those of before; the others are found by their look, in order.
- */
-function keptIn(
-  items: readonly string[],
-  known: readonly { value: FilterValue; look: string }[],
-): (FilterValue | undefined)[] {
-  const kept: (FilterValue | undefined)[] = items.map(() => undefined);
-  let first = 0;
-  while (first < items.length && items[first] === known[first]?.look) {
-    kept[first] = known[first]?.value;
-    first += 1;
-  }
-  let [end, last] = [items.length, known.length];
-  while (end > first && last > first && items[end - 1] === known[last - 1]?.look) {
-    end -= 1;
-    last -= 1;
-    kept[end] = known[last]?.value;
-  }
-  const left = known.slice(first, last);
-  for (let at = first; at < end; at++) {
-    const found = left.findIndex(({ look }) => look === items[at]);
-    if (found >= 0) kept[at] = left.splice(found, 1)[0]?.value;
-  }
-  return kept;
+  return items.map((item) => known.get(item) ?? oneValue(item, seen));
 }
 
 /** What the box shows. A text has no quotes, unless it would be read as something else without them. */
 export function shownRight({ op, right }: Pick<Row, 'op' | 'right'>, seen: readonly ValueType[]): string {
+  const written = new Set(right.map(({ text }) => text));
   const shown = right.map(({ is, text, plain }) => {
     if (is !== 'text' || plain === undefined) return text;
     // In a list `"a` and `b"` beside each other would be one text.
     if (/^["']/.test(plain)) return text;
+    // Two values of a list never look the same: `"1", 1`.
+    if (written.has(plain)) return text;
     const again = rightOf({ op, rightIs: 'value' }, plain, seen);
     return again.length === 1 && again[0]?.text === text ? plain : text;
   });

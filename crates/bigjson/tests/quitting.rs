@@ -30,8 +30,12 @@ use support::tab::Tab;
 /// real program has a real clock.
 const PAUSE: Duration = Duration::from_millis(520);
 
-/// The end of a program that nothing holds up.
-const SOON: Duration = Duration::from_secs(2);
+/// No end takes so long: it is a few hundredths of a second. The limit lies between two times
+/// of the program itself, which are the same on every machine. An end that forgets to stop the
+/// builds of the indexes waits 2 seconds for them, so it must be shorter than that. On a slow
+/// machine the server and the last requests can use up their 0.7 seconds each, so it is longer
+/// than both.
+const SOON: Duration = Duration::from_millis(1_500);
 
 fn set_first(tab: &mut Tab, file: &Value, text: &str) {
     let change = json!({ "kind": "set", "container": [], "id": "0", "path": [], "text": text });
@@ -80,13 +84,17 @@ fn pending(name: &str) -> String {
     asked(&quitting::has_changes(name), &quitting::END_WITHOUT_SAVING)
 }
 
-/// The end, with nothing left to say, and the files as they were.
-fn ends_with(program: Program, content: &str) {
+/// The end, with nothing left to say, and the files as they were. Gives how long the program
+/// took: to read a large file again takes seconds on some machines.
+fn ends_with(program: Program, content: &str) -> Duration {
     let place = Arc::clone(&program.place);
+    let begun = Instant::now();
     let (code, _, errors) = program.end();
+    let took = begun.elapsed();
     assert_eq!((code, errors.as_str()), (Some(0), ""));
     assert_eq!(names(&place), ["a.jsonl"]);
     assert!(read(&place, "a.jsonl") == content, "the file is another");
+    took
 }
 
 /// A signal with a program that has not ended after it: it answers.
@@ -208,15 +216,13 @@ fn a_system_that_asks_is_obeyed() {
     for signal in ["TERM", "HUP"] {
         let (program, mut tab, _) = changed();
         program.signal(signal);
-        let begun = Instant::now();
-        ends_with(program, "1\n2\n");
-        assert!(begun.elapsed() < SOON && tab.is_closed(), "{signal}");
+        let took = ends_with(program, "1\n2\n");
+        assert!(took < SOON && tab.is_closed(), "{signal}: {took:?}");
 
         let (program, _tab, _) = saving(&content);
         program.signal(signal);
-        let begun = Instant::now();
-        ends_with(program, &content);
-        assert!(begun.elapsed() < SOON, "{signal}: {:?}", begun.elapsed());
+        let took = ends_with(program, &content);
+        assert!(took < SOON, "{signal}: {took:?}");
     }
 }
 
@@ -337,9 +343,8 @@ fn an_export_and_an_index_end_with_it() {
         tab.send("export", fields);
         wait_until("the export", || names(&program.place).len() == 2);
         program.signal(signal);
-        let begun = Instant::now();
-        ends_with(program, &content);
-        assert!(begun.elapsed() < SOON, "{signal}: {:?}", begun.elapsed());
+        let took = ends_with(program, &content);
+        assert!(took < SOON, "{signal}: {took:?}");
 
         // The lines of the file are being indexed, and a field of them.
         let (program, mut tab, file) = started(&["--session", "s"]);
@@ -347,9 +352,8 @@ fn an_export_and_an_index_end_with_it() {
         tab.ask("index.create", fields);
         tab.event("index.updated");
         program.signal(signal);
-        let begun = Instant::now();
-        ends_with(program, &content);
-        assert!(begun.elapsed() < SOON, "{signal}: {:?}", begun.elapsed());
+        let took = ends_with(program, &content);
+        assert!(took < SOON, "{signal}: {took:?}");
     }
 }
 

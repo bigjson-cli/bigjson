@@ -498,7 +498,8 @@ fn nothing_outside_the_roots_is_opened() {
     let (code, _, errors) = Program::fed(place(), &args, list.as_bytes()).end();
     assert_eq!(code, Some(1));
     let outside = errors.matches("is outside the folders").count();
-    assert_eq!(outside, 3, "{errors}");
+    // On Windows the first two are one name: `..` goes before the disk is asked.
+    assert_eq!(outside, if cfg!(windows) { 2 } else { 3 }, "{errors}");
 }
 
 #[test]

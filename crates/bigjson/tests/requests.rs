@@ -1231,6 +1231,10 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let view = tab.view(&file);
+    // The file tells these by itself. On a slow machine they came between the
+    // two looks, and what waited became more.
+    tab.indexed(&file);
+    tab.event("profile.ready");
     let mut whole = window(&view, json!({ "fraction": 0 }), 1, 4);
     whole["whole"] = true.into();
     // 160 MB of answers, and nobody reads them.

@@ -825,7 +825,7 @@ fn is_of_one_time(view: &SessionView) -> bool {
         return false;
     };
     let mut places = view.places.iter();
-    let whole = places.find(|place| place.file == *active && place.container.0.is_empty());
+    let whole = places.find(|place| is_whole(place, active));
     let filter = whole.and_then(|place| place.filter.as_deref());
     view.chosen.contains(active) && filter.unwrap_or_default() == wanted.filter
 }
@@ -951,11 +951,59 @@ pub(super) fn tidy(state: &mut State, name: &str) -> LeftOut {
     view.active = view.active.take().filter(|file| is_full(file));
     view.places.retain(|place| is_full(&place.file));
     view.chosen.retain(|file| is_full(file));
+    bring_together(view);
     let trees = cut(state);
     LeftOut {
         files: refused,
         trees,
     }
+}
+
+/// Files move, open and close without a page, and then the file on the screen can be another
+/// one. It gets the filter of the files in view, as a page would write it: else the next run
+/// takes the state for one that an older bigjson has changed ([`is_of_one_time`]).
+fn bring_together(view: &mut SessionView) {
+    let Some(wanted) = &view.wanted else { return };
+    if view.active.is_none() {
+        view.active = view.chosen.first().cloned();
+    }
+    let Some(active) = view.active.as_ref().filter(|it| view.chosen.contains(it)) else {
+        return;
+    };
+    let filter = Some(&wanted.filter).filter(|filter| !filter.is_empty());
+    let mut places = view.places.iter_mut();
+    match places.find(|place| is_whole(place, active)) {
+        Some(place) if place.filter.as_deref().unwrap_or_default() != wanted.filter => {
+            place.filter = filter.cloned();
+            // It was about the filter of before.
+            place.stage = None;
+        }
+        None if filter.is_some() => view.places.push(SessionPlace {
+            file: active.clone(),
+            container: ContainerPath(Vec::new()),
+            filter: filter.cloned(),
+            search: None,
+            query: None,
+            anchor: None,
+            fraction: 0.0,
+            stages: Vec::new(),
+            stage: None,
+            check: None,
+        }),
+        _ => {}
+    }
+}
+
+fn is_whole(place: &SessionPlace, file: &str) -> bool {
+    place.file == file && place.container.0.is_empty()
+}
+
+/// The file whose place as a whole tells that the files in view are of the same time as the
+/// rest: see [`is_of_one_time`].
+fn witness(view: &SessionView) -> Option<String> {
+    let active = view.active.as_ref()?;
+    let is_needed = view.wanted.is_some() && view.chosen.contains(active);
+    is_needed.then(|| active.clone())
 }
 
 /// An origin that cannot be written says nothing about the file, so the file stays.
@@ -974,10 +1022,14 @@ fn fit_origin(file: &mut SavedFile) {
 /// that say nothing.
 ///
 /// The first place of a file is the one that it shows, and always stays. Of the others,
-/// those with work of the user come first: see [`has_work`].
+/// those with work of the user come first: see [`has_work`]. The place that the files in view
+/// need stays too, and takes no room from them: see [`witness`].
 /// Gives the lists whose trees had no room.
 fn cut(state: &mut State) -> LostTrees {
     const BESIDE_THE_FIRST: usize = SESSION_PLACES_MAX - 1;
+    let witness = witness(&state.view);
+    let is_witness = |place: &SessionPlace| witness.as_ref().is_some_and(|it| is_whole(place, it));
+    let mut has_witness = false;
     let mut works: HashMap<String, usize> = HashMap::new();
     let mut seen: HashSet<String> = HashSet::new();
     for place in &mut state.view.places {
@@ -998,7 +1050,10 @@ fn cut(state: &mut State) -> LostTrees {
             return true;
         };
         let left = if has_work(place) { with_work } else { without };
-        let stays = *left > 0;
+        // Once: a state can come from anybody.
+        let is_extra = *left == 0 && is_witness(place) && !has_witness;
+        has_witness |= is_witness(place);
+        let stays = *left > 0 || is_extra;
         *left = left.saturating_sub(1);
         if !stays && !place.stages.is_empty() {
             *lost.entry(place.file.clone()).or_default() += 1;
@@ -1154,11 +1209,13 @@ fn drop_oldest_places(view: &mut SessionView, over: &mut Over) {
     let is_active = |place: &SessionPlace| view.active.as_ref() == Some(&place.file);
     let first = view.places.iter().find(|place| is_active(place));
     let on_screen = first.map(|place| place.container.clone());
+    let witness = witness(view);
     let places = &mut view.places;
     drop_oldest(places, over, |place| {
         let is_on_screen = is_active(place) && on_screen.as_ref() == Some(&place.container);
         !has_work(place)
             && !is_on_screen
+            && !(witness.as_ref()).is_some_and(|it| is_whole(place, it))
             && !shown.contains(&(place.file.clone(), place.container.clone()))
     });
     drop_oldest(places, over, |place| !is_active(place));

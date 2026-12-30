@@ -886,6 +886,19 @@ mod tests {
             self.reader.app.files.get(id).expect("it is open")
         }
 
+        /// The same, with its index done: only then a list in it has a name.
+        fn open_known(&mut self, path: &Path) -> Arc<File> {
+            let file = self.open(path);
+            let itself = file.track(&ContainerPath(Vec::new()), &Cancel::new());
+            let itself = itself.expect("it is open");
+            let until = Instant::now() + PATIENCE;
+            while !itself.progress().done {
+                assert!(Instant::now() < until, "the index is not done");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            file
+        }
+
         fn view(&mut self, file: &File) -> ViewId {
             let fields = json!({ "file": file.id(), "container": [], "spec": null });
             let view = self.ask("view.open", fields);
@@ -914,7 +927,7 @@ mod tests {
         let (old, new) = (r#"{"orders":[1]}"#, r#"{"before":0,"orders":[1]}"#);
         std::fs::write(&path, old).expect("it is written");
         let mut page = place.page();
-        let file = page.open(&path);
+        let file = page.open_known(&path);
         let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
         let view = json!({
             "active": shown_path(&path),
@@ -954,6 +967,118 @@ mod tests {
         });
         let places = &hello["session"]["view"]["places"];
         assert_eq!(places[0]["container"], path_of(new), "{places}");
+    }
+
+    /// A window and a preview test the new records when the pass has not. That can take long, and
+    /// ends when nobody waits for the answer any more: their threads are free again.
+    #[test]
+    fn a_test_of_new_records_ends_with_its_request() {
+        let place = Place::new(&[]);
+        let mut page = place.page();
+        let file = page.open(&place.write("a.jsonl"));
+        page.view(&file);
+        // Each expression reads all of each text, slowly. Even a preview, which tests only some
+        // of the records at first, has seconds of work.
+        let text = format!("\"{}\"", "ab".repeat(500_000));
+        let insert = json!({ "kind": "insert", "container": [], "after": null, "text": text });
+        for _ in 0..64 {
+            page.ask("change.add", json!({ "file": file.id(), "change": insert }));
+        }
+        let one = |n| format!("$raw matches /([ab]a|[ab]b|a[ab]|b[ab]){{{n}}}[ab]{{0,300}}[cd]/");
+        let filter = (300..348).map(one).collect::<Vec<_>>().join(" or ");
+        let spec = json!({ "mode": "filter", "text": filter });
+        let open = json!({ "file": file.id(), "container": [], "spec": spec });
+        let view = page.ask("view.open", open)["view"]["id"].clone();
+        let app = Arc::clone(&page.reader.app);
+        let until = Instant::now() + PATIENCE;
+        let window = json!({
+            "view": view,
+            "from": { "fraction": 0 },
+            "dir": 1,
+            "count": 1,
+            "inclusive": true,
+        });
+        let preview = json!({ "view": view, "format": "jsonl", "query": "$.map(r => r)" });
+        for (op, fields, places) in [
+            ("view.window", window, &app.work.windows),
+            ("export.preview", preview, &app.work.looks),
+        ] {
+            let all = places.available_permits();
+            let id = page.send(op, fields);
+            // It has begun when it has a thread for a while.
+            let mut looks = 0;
+            while looks < 100 {
+                let is_at_work = places.available_permits() < all;
+                looks = if is_at_work { looks + 1 } else { 0 };
+                assert!(Instant::now() < until, "{op} does not begin");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            page.send("cancel", json!({ "target": id }));
+            let until = Instant::now() + PATIENCE / 10;
+            while places.available_permits() < all {
+                assert!(Instant::now() < until, "{op} goes on");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// The second reload begins when the hub has the first one and the state does not. It
+    /// would look for the lists where they were before both.
+    #[test]
+    fn a_reload_right_after_another_one_loses_no_place() {
+        let place = Place::new(&["--session", "s"]);
+        let path = place.folder.path().join("a.json");
+        let texts = [
+            r#"{"orders":[1]}"#,
+            r#"{"b":0,"orders":[1]}"#,
+            r#"{"b":0,"longer":0,"orders":[1]}"#,
+        ];
+        std::fs::write(&path, texts[0]).expect("it is written");
+        let mut page = place.page();
+        let file = page.open_known(&path);
+        let path_of = |text: &str| json!([text.find("\"orders").expect("a list").to_string()]);
+        let view = json!({
+            "active": shown_path(&path),
+            "places": [{
+                "file": shown_path(&path),
+                "container": path_of(texts[0]),
+                "filter": "",
+                "fraction": 0.0,
+            }],
+        });
+        page.ask("session.save", json!({ "view": view }));
+        let app = Arc::clone(&page.reader.app);
+        let current = app.files.current().expect("a session");
+        let gate = Gate::new();
+        current.hold_at(Gates {
+            reload: Some(gate.clone()),
+            ..Gates::default()
+        });
+        let until = Instant::now() + PATIENCE;
+        let wait_until = |is_so: &dyn Fn() -> bool| {
+            while !is_so() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let reload = || {
+            let _entered = place.runtime.enter();
+            app.files.reload(file.id(), None).map(drop)
+        };
+        std::thread::scope(|scope| {
+            std::fs::write(&path, texts[1]).expect("it is written");
+            let first = scope.spawn(reload);
+            wait_until(&|| gate.waiting() == 1);
+            std::fs::write(&path, texts[2]).expect("it is written");
+            let second = scope.spawn(reload);
+            wait_until(&|| current.waits() == 1 || second.is_finished());
+            gate.open();
+            for reload in [first, second] {
+                reload.join().expect("no panic").expect("it is read again");
+            }
+        });
+        let hello = page.ask("hello", json!({}));
+        let places = &hello["session"]["view"]["places"];
+        assert_eq!(places[0]["container"], path_of(texts[2]), "{places}");
     }
 
     #[test]
