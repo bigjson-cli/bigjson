@@ -423,17 +423,48 @@ function openFrame(
 
   const isCommand = (event: KeyboardEvent) => (event.ctrlKey || event.metaKey) && !event.altKey;
 
-  // The undo of a field knows only what was typed there, and would reach another field after it.
-  el.addEventListener(
-    'keydown',
-    (event) => {
-      const letter = event.key.toLowerCase();
-      if (!isCommand(event) || (letter !== 'z' && letter !== 'y')) return;
+  /**
+   * The undo of a field knows only what was typed there, and would reach another field after it.
+   * `true`: it was one of these keys.
+   */
+  function takeUndo(event: KeyboardEvent): boolean {
+    const letter = event.key.toLowerCase();
+    if (!isCommand(event) || (letter !== 'z' && letter !== 'y')) return false;
+    event.preventDefault();
+    void draft.undo(letter === 'y' || event.shiftKey);
+    return true;
+  }
+
+  /** What nobody in the popup has taken. */
+  function take(event: KeyboardEvent): void {
+    event.stopPropagation(); // the keys of the page rest
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.key === 'Escape') {
       event.preventDefault();
-      void draft.undo(letter === 'y' || event.shiftKey);
-    },
-    { capture: true },
-  );
+      close();
+    } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) void apply();
+    } else if (event.key.toLowerCase() === 's' && isCommand(event)) {
+      event.preventDefault(); // the browser would save the page
+    }
+  }
+
+  /**
+   * An element with the focus that goes, or is switched off, leaves it on nothing. Then the keys
+   * would be those of the page, and an undo would reach the pending changes.
+   */
+  function takeLost(event: KeyboardEvent): void {
+    if (event.target !== document.body && event.target !== document.documentElement) return;
+    el.focus({ preventScroll: true });
+    if (event.key === 'Escape') return; // a card, or the popover, takes it
+    event.stopPropagation();
+    if (!takeUndo(event)) take(event);
+  }
+
+  el.addEventListener('keydown', takeUndo, { capture: true });
+  el.addEventListener('keydown', take);
+  window.addEventListener('keydown', takeLost, { capture: true });
   el.addEventListener(
     'beforeinput',
     (event) => {
@@ -443,17 +474,6 @@ function openFrame(
     },
     { capture: true },
   );
-  el.addEventListener('keydown', (event) => {
-    event.stopPropagation(); // the keys of the page rest
-    if (event.defaultPrevented || event.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    } else if (event.key === 'Enter' && isCommand(event) && !event.shiftKey) {
-      event.preventDefault();
-      if (!event.repeat) void apply();
-    }
-  });
   el.addEventListener(
     'input',
     () => {
@@ -496,6 +516,7 @@ function openFrame(
     isClosed = true;
     clearTimeout(timer);
     window.removeEventListener('resize', position);
+    window.removeEventListener('keydown', takeLost, { capture: true });
     stop();
     part?.close();
     side.close();
