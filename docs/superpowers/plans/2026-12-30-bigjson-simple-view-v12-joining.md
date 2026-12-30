@@ -25,3 +25,7 @@
 
 - [x] 11. A fault put into the product for each new test, seen, and taken out
 - [ ] 12. All checks on the merged tree, the report
+
+## Before editing is turned on with several files (Release 2)
+
+- `placeNow` in `rowactions.ts` has to ask the file of the line. With a fault that makes it ask the first file, neither the tests in the browser nor the unit tests fail, because nothing is edited there yet. `EDITS_SEVERAL_FILES` needs a test for it first.
