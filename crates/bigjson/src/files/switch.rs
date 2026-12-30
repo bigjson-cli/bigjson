@@ -28,13 +28,11 @@ use super::{File, Files, Hub, Track, lock};
 use crate::browse::{CopyFor, copy_into, shown_path};
 use crate::failure::Failure;
 use crate::pipe::Place;
-use crate::protocol::{
-    ErrorCode, HistoryEntry, MissingFile, OpenSession, SessionPlace, SessionView,
-};
+use crate::protocol::{ErrorCode, HistoryEntry, OpenSession, SessionPlace, SessionView};
 use crate::saved_sessions::{
     FileKey, FilePlace, NamedContainer, NotSaved, Origin, SavedFile, State,
 };
-use crate::session::saved::Current;
+use crate::session::saved::{Current, MissingRow};
 pub(crate) use loss::{Changed, Loss, NotLeft};
 
 use loss::{OpenNow, Unsaved};
@@ -283,7 +281,7 @@ impl Files {
         }
     }
 
-    /// Of the copies of earlier sessions, only those that are open may be used. To be
+    /// Of the copies of earlier sessions, only those that are open stay known. To be
     /// called in the step that closes a file, before anybody hears of it.
     pub(super) fn forget_copies_of_others(&self, hub: &Hub) {
         let open = hub.files().iter().map(|file| &file.path);
@@ -522,7 +520,7 @@ struct Open {
 struct Plan {
     files: Vec<SavedFile>,
     open: Vec<Open>,
-    missing: Vec<(FileKey, MissingFile)>,
+    missing: Vec<(FileKey, MissingRow)>,
     /// What was on the screen in the session before.
     view: SessionView,
     named: Vec<NamedContainer>,
@@ -594,7 +592,7 @@ impl Making {
                 };
                 let new_path = shown_path(&next.path_of(&new.place));
                 if let Some((_, row)) = missing.iter().find(|(key, _)| *key == old) {
-                    let row = MissingFile {
+                    let row = MissingRow {
                         path: new_path.clone(),
                         ..row.clone()
                     };
@@ -610,6 +608,8 @@ impl Making {
             let renamed = |path: &String| paths.get(path).cloned();
             plan.view = SessionView {
                 active: state.view.active.as_ref().and_then(renamed),
+                chosen: state.view.chosen.iter().filter_map(renamed).collect(),
+                wanted: state.view.wanted.clone(),
                 places: (state.view.places.iter())
                     .filter_map(|place| {
                         let file = renamed(&place.file)?;
@@ -785,7 +785,7 @@ mod tests {
             let runtime = runtime().expect("a runtime");
             let _entered = runtime.enter();
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let disk = Arc::new(SlowDisk::default());
             let hooks = Hooks {
                 no_watcher: true,
@@ -810,7 +810,7 @@ mod tests {
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     let answer = |ended: Result<&Saved, &Failure>| {
-                        code = ended.err().map(|failure| failure.code);
+                        code = ended.err().map(|failure| failure.code());
                     };
                     let id = file.id();
                     files.save_file(id, false, || (), answer, &Cancel::new());
@@ -838,7 +838,7 @@ mod tests {
 
     fn files_in(folder: &Path) -> Files {
         let folders = Folders::under(&folder.join("data"), folder);
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -861,7 +861,7 @@ mod tests {
         let loss = files.changes_at_risk();
         assert_eq!((loss.saving.len(), loss.changed.len()), (1, 0));
         let asked = "a.jsonl is being saved. Stop the save and switch?";
-        assert_eq!(loss.question().message, asked);
+        assert_eq!(loss.question().message(), asked);
         drop(save);
         files.stop();
     }
@@ -897,7 +897,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -954,7 +954,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let hooks = Hooks {
             no_watcher: true,

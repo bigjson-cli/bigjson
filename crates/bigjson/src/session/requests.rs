@@ -28,9 +28,8 @@ use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Stops, Tab};
 use super::{
     analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
-    switch, windows,
+    switch, tally, windows,
 };
-use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::files::conditions::List;
 use crate::files::convert::record_offset;
@@ -81,16 +80,15 @@ impl Reader {
         let intake = Arc::clone(&self.intake);
         // Nobody closes the semaphore.
         let charge = intake.acquire_many_owned(bytes).await.ok();
-        let read_only = self.app.read_only;
         let received = if text.len() > LARGE_BYTES {
-            let read = tokio::task::spawn_blocking(move || message::read(&text, read_only));
+            let read = tokio::task::spawn_blocking(move || message::read(&text));
             read.await.unwrap_or_else(|_| Received {
                 id: None,
                 op: String::new(),
                 request: Err(internal()),
             })
         } else {
-            message::read(&text, read_only)
+            message::read(&text)
         };
         match (received.id, received.request) {
             (Some(id), Ok(request)) => self.start(id, received.op, request, charge),
@@ -121,10 +119,10 @@ impl Reader {
             changes::note_seen(&self.app.files, &self.tab, &call, file);
         }
         // In the order in which they came.
-        let number = if matches!(request, ClientRequest::SessionSave(_)) {
-            self.app.files.number_of_view()
-        } else {
-            0
+        let number = match request {
+            ClientRequest::SessionSave(_) => self.app.files.number_of_view(),
+            ClientRequest::TallyOpen(_) => self.tab.new_tally(),
+            _ => 0,
         };
         let mut before = None;
         let mut done = None;
@@ -178,7 +176,7 @@ impl Reader {
                 Ok(Err(failure)) => failure,
                 Err(_) => internal(),
             };
-            tracing::debug!("{op}: {:?}", failure.code);
+            tracing::debug!("{op}: {:?}", failure.code());
             context.tab.fail(&context.call, &failure);
         });
     }
@@ -189,7 +187,7 @@ pub(super) struct Context {
     pub app: Arc<App>,
     pub tab: Arc<Tab>,
     pub call: Arc<Call>,
-    /// Of a `session.save`: which one it is.
+    /// Of a `session.save` and a `tally.open`: which one it is.
     pub number: u64,
     /// The next request that has to wait for this one begins when it is dropped.
     turn: Arc<Mutex<Option<oneshot::Sender<()>>>>,
@@ -203,7 +201,8 @@ fn stops(request: &ClientRequest) -> Stops {
         | ClientRequest::RecordGet(_)
         | ClientRequest::ProfileGet(_)
         | ClientRequest::Export(_)
-        | ClientRequest::ExportPreview(_) => Stops::AtOnce,
+        | ClientRequest::ExportPreview(_)
+        | ClientRequest::ContainerNamed(_) => Stops::AtOnce,
         ClientRequest::ChangeAdd(_)
         | ClientRequest::ChangeUndo(_)
         | ClientRequest::ChangeRedo(_)
@@ -272,6 +271,8 @@ impl Context {
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
             ClientRequest::ViewHint(request) => self.hint(&request),
             ClientRequest::ViewClose(request) => self.close_view(&request).await,
+            ClientRequest::TallyOpen(request) => tally::open(self, request).await,
+            ClientRequest::TallyClose(request) => tally::close(self, request).await,
             ClientRequest::RecordGet(request) => records::answer(self, request).await,
             ClientRequest::ProfileGet(request) => self.profile(request, charge).await,
             ClientRequest::Analyze(request) => analyze::answer(self, request).await,
@@ -304,6 +305,7 @@ impl Context {
             ClientRequest::ChangeList(request) => changes::list(self, request).await,
             ClientRequest::BulkPreview(request) => bulk::preview(self, request).await,
             ClientRequest::ContainerFind(request) => changes::find(self, request).await,
+            ClientRequest::ContainerNamed(request) => changes::find_named(self, request).await,
             ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
             ClientRequest::Save(request) => save::save(self, request).await,
             ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
@@ -368,12 +370,9 @@ impl Context {
         let session = app.files.current();
         let _turn = session.as_ref().map(|it| it.trees_turn());
         let mut hub = app.files.hub();
-        let roots = app.browser.access().roots();
         self.answer(&HelloAnswer {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             run: app.run.clone(),
-            read_only: app.read_only,
-            roots: roots.iter().map(|root| shown_path(root)).collect(),
             limits: limits(),
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
@@ -533,7 +532,7 @@ impl Context {
     /// Looks at the disk when reading has shown that the file is another one.
     pub fn note_change<T>(&self, file: &Arc<File>, result: &Result<T, Failure>) {
         if let Err(failure) = result
-            && failure.code == ErrorCode::Changed
+            && failure.code() == ErrorCode::Changed
         {
             self.app.files.check(file);
         }
@@ -655,9 +654,14 @@ impl Context {
         request: ProfileGet,
         charge: Option<OwnedSemaphorePermit>,
     ) -> Result<(), Failure> {
+        let files = &self.app.files;
+        let (file, container) = (request.file, &request.container);
+        if let Some(ids) = analyze::several(files, file, container, &request.more)? {
+            drop(charge);
+            return files.answer_common(&self.tab, &self.call, &ids).await;
+        }
         let (_file, track) = self.track(request.file, request.container).await?;
         drop(charge);
-        let files = &self.app.files;
         files.answer_profile(&self.tab, &self.call, &track);
         // It is taken only as long as somebody holds the container.
         self.call.ended().await;
@@ -751,6 +755,7 @@ mod tests {
     use tokio::runtime::{Builder, Runtime};
 
     use super::*;
+    use crate::browse::shown_path;
     use crate::cli::Options;
     use crate::files::pending::{hold_steps, note_step, pretend};
     use crate::folders::Folders;
@@ -1320,7 +1325,8 @@ mod tests {
             | ClientRequest::RecordGet(_)
             | ClientRequest::ProfileGet(_)
             | ClientRequest::Export(_)
-            | ClientRequest::ExportPreview(_) => (false, Stops::AtOnce),
+            | ClientRequest::ExportPreview(_)
+            | ClientRequest::ContainerNamed(_) => (false, Stops::AtOnce),
             ClientRequest::Hello(_)
             | ClientRequest::PrefsGet(_)
             | ClientRequest::PrefsSet(_)
@@ -1331,6 +1337,8 @@ mod tests {
             | ClientRequest::FileOpen(_)
             | ClientRequest::ViewHint(_)
             | ClientRequest::ViewClose(_)
+            | ClientRequest::TallyOpen(_)
+            | ClientRequest::TallyClose(_)
             | ClientRequest::Analyze(_)
             | ClientRequest::QueryAnalyze(_)
             | ClientRequest::Cancel(_)

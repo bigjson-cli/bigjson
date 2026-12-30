@@ -1,12 +1,12 @@
 //! What a profile holds while it has a long record in memory: a place in the room that the
 //! filters use, and nothing when it looks for the next one.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use super::{Profile, profile_within};
+use super::{Listed, Profile, profile_of_lists, profile_within};
 use crate::cancel::Cancel;
 use crate::cond::STACK_BYTES;
 use crate::container::{
@@ -18,8 +18,9 @@ use crate::error::Error;
 use crate::jsonl::Lines;
 use crate::kind::ContainerKind;
 use crate::limits::{LONG_RECORDS_AT_ONCE, MIB, TESTED_ALONE_ABOVE_BYTES};
+use crate::overlay::Untouched;
 use crate::pass::{Candidate, Passes, RecordTest, Verdict};
-use crate::source::ReadAt;
+use crate::source::{Identity, ReadAt};
 use crate::truth::Truth;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -315,6 +316,82 @@ fn the_profile_counts_among_the_long_ones() {
     wait_until("the filter", || filtered.count().done);
     assert_eq!(filtered.count().matched, 5);
     assert_eq!(lock(&gate.inside).most, There { long: 4, large: 1 });
+}
+
+/// The profile of several lists has the room of one, and gives it back between them.
+#[test]
+fn long_records() {
+    let (alone, long) = (Arc::new(Mutex::new(())), Arc::new(LongRecords::default()));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let list = |bytes: u64| {
+        let (alone, long) = (Arc::clone(&alone), Arc::clone(&long));
+        let (reads, searched) = (Arc::clone(&reads), Arc::clone(&long));
+        let on_read = move |at, length| {
+            if at == 0 {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            assert_eq!(long.taken(), 1);
+            assert_eq!(alone.try_lock().is_err(), bytes > TESTED_ALONE_ABOVE_BYTES);
+            length
+        };
+        Watched {
+            on_search: Box::new(move || assert_eq!(searched.taken(), 0)),
+            ..Watched::new(lines(line(bytes)), on_read)
+        }
+    };
+    let lists = [list(20 * MIB), list(5 * MIB), list(20 * MIB)];
+    let listed = lists.each_ref().map(|list| Listed {
+        container: list,
+        laid: &Untouched,
+    });
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &alone,
+        long: &long,
+    };
+    let profile = profile_of_lists(&listed, how).expect("it reads");
+    assert_eq!((profile.sampled, profile.whole), (3, true));
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert_eq!((long.taken(), long.awake()), (0, 0));
+}
+
+/// One list grows after its records were counted, and gives no more than its part.
+#[test]
+fn a_list_that_grows_gives_no_more() {
+    let half = "[1]\n".repeat(15_000).into_bytes();
+    let file = Arc::new(Lines::new(Arc::new(half.clone()), 0, None));
+    let grown = Arc::new(half.repeat(2));
+    let list = Watched {
+        on_search: Box::new({
+            let file = Arc::clone(&file);
+            let is_grown = AtomicBool::new(false);
+            move || {
+                if !is_grown.swap(true, Ordering::SeqCst) {
+                    let identity = Identity {
+                        size: grown.size(),
+                        modified: SystemTime::UNIX_EPOCH,
+                        head: [0; 32],
+                        tail: [0; 32],
+                    };
+                    file.grow(Arc::clone(&grown) as Arc<dyn ReadAt>, identity);
+                }
+            }
+        }),
+        ..Watched::new(file, |_, length| length)
+    };
+    let other = lines(half);
+    let listed = [&list as &dyn Container, &*other].map(|container| Listed {
+        container,
+        laid: &Untouched,
+    });
+    let how = Walk {
+        cancel: &Cancel::new(),
+        alone: &Mutex::new(()),
+        long: &LongRecords::default(),
+    };
+    let profile = profile_of_lists(&listed, how).expect("it reads");
+    assert_eq!((profile.sampled, profile.whole), (20_000, false));
+    assert_eq!(list.progress().records, 15_000);
 }
 
 #[test]

@@ -5,8 +5,8 @@
 // the server, and leave the page when they are scrolled away; an element that is taken out of the
 // page loses the focus, and a word that is being typed. So the field stands over the row, and
 // follows it with each frame.
-import { $ } from './dom.ts';
-import { h, say } from './doors.ts';
+import { messageOf } from './client.ts';
+import { $, h, say } from './dom.ts';
 import type { FileTab, LineRef, Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { bytesApart } from './format.ts';
@@ -16,7 +16,7 @@ import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import type { RecordEditor } from './recordeditor.ts';
 import { findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
-import { type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as files from './texts/files.ts';
 import type { Windows } from './windows.ts';
@@ -76,7 +76,7 @@ export interface Held {
  * records. Another place, or none, has other folds, too.
  */
 export const isMoved = (session: Session, { place, folds, windows, isCut }: Held): boolean =>
-  session.place?.folds !== folds || (place.windows !== windows && !isCut);
+  !session.isShown(place) || place.folds !== folds || (place.windows !== windows && !isCut);
 
 /** Why the text of a field is lost when its record is not there, or when `isMoved`. */
 export function reasonOf(session: Session, own: Held): Text {
@@ -142,7 +142,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   }
 
   function open(line: LineRef, path: ValuePath, before: string): void {
-    const { place } = session;
+    const place = session.placeOf(line);
     if (!place) return;
     if (field) leave(field);
     const note = h('div.edit-note', { role: 'alert', id: 'edit-note', hidden: true });
@@ -227,7 +227,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (isMade) close(own);
       else if (field === own) {
         // It was told just now, and stays here for as long as the text does.
-        tellNote(own, told(session.notice ?? ''));
+        tellNote(own, session.notice ?? data('')); // not a text: nothing
         if (own.isAway) session.view.showLine?.(own.line);
       }
       return isMade;
@@ -400,8 +400,9 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   const limit = () => client.hello?.limits.rawEdit ?? CHANGE_TEXT_MAX_BYTES;
 
   /** The JSON text of a value that is not here as a whole. `null`: it was told why there is none. */
-  async function wholeText({ id }: LineRef, path: ValuePath): Promise<string | null> {
-    const { place } = session;
+  async function wholeText(line: LineRef, path: ValuePath): Promise<string | null> {
+    const { id } = line;
+    const place = session.placeOf(line);
     if (!place) return null;
     const fields = { file: place.file.info.id, container: place.path, record: id, path };
     const ask = (more: { full?: true }) => client.request('record.get', { ...fields, ...more });
@@ -414,7 +415,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (answer.bytes > limit()) session.tell(files.tooLarge(...bytesApart(answer.bytes, limit())));
       else if ('text' in answer && !answer.cut) return answer.text.trim();
     } catch (error) {
-      session.tell((error as Error).message);
+      session.tell(messageOf(error));
     }
     return null;
   }
@@ -435,22 +436,32 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       open(line, path, value.text);
       return;
     }
-    const { place } = session;
+    const place = session.placeOf(line);
     const windows = place?.windows;
     const before = document.activeElement;
     const text = await wholeText(line, path);
     // The user can have gone elsewhere meanwhile, or begun something else. After a save or a reload
     // there is another view, and the id can be that of another record.
-    const isHere = session.place === place && place?.windows === windows && wanted === own;
+    const isHere = place && session.isShown(place) && place.windows === windows && wanted === own;
     if (text === null || !isHere || document.activeElement !== before) return;
-    if (changes.mayEdit(line.id)) open(line, path, text);
+    if (mayEdit(line)) open(line, path, text);
   }
 
   // -------------------------------------------------------------- whole records
 
-  function mayChange(): boolean {
-    if (!session.canEdit || !session.active) return false;
-    if (session.active.pending.saving === null) return true;
+  /** With several files in view nothing is edited, and the user hears why. */
+  function mayEditRows(): boolean {
+    if (!session.canEditRows) session.tell(editing.oneFileToEdit);
+    return session.canEditRows;
+  }
+
+  const mayEdit = (line: LineRef): boolean => mayEditRows() && changes.mayEdit(line);
+
+  /** Without a line it is about the place itself. */
+  function mayChange(line: LineRef | null): boolean {
+    const place = line ? session.placeOf(line) : session.place;
+    if (!place || !mayEditRows()) return false;
+    if (place.file.pending.saving === null) return true;
     session.tell(editing.waitForSave);
     return false;
   }
@@ -475,11 +486,15 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
    * The file was read again or saved since the line was seen: its id can be that of another record,
    * or of none. That was told. To be asked first: nobody finds such a record to tell more of it.
    */
-  function isOld({ rev }: LineRef): boolean {
-    if (rev === undefined || session.place?.windows?.isOfThis(rev)) return false;
+  function isOld(line: LineRef): boolean {
+    const { rev } = line;
+    if (rev === undefined || session.placeOf(line)?.windows?.isOfThis(rev)) return false;
     session.tell(editing.menuOutdated);
     return true;
   }
+
+  /** A file is named only where there are several. */
+  const ofList = <T>({ file }: LineRef, own: T): [T?] => (file === undefined ? [] : [own]);
 
   /** When a new record goes that was the current one, the record beside it is current. */
   function moveOnFrom(id: RecordId, place: Place): void {
@@ -490,25 +505,29 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     const stop = windows.onChange(() => {
       if (windows.record(id)) return;
       stop();
-      if (session.place !== place || place.current?.id !== id) return;
-      session.view.select?.({ id: beside.id, key: keyOf([]), path: [], kind: 'compact' });
+      if (!session.isShown(place) || place.current?.id !== id) return;
+      session.view.select?.({
+        ...{ id: beside.id, key: keyOf([]), path: [], kind: 'compact' },
+        ...session.fileIn(place),
+      });
       session.view.sayCurrent?.();
     });
   }
 
   async function remove(line: LineRef): Promise<void> {
-    const { active: file, place } = session;
-    if (!file || !place || !changes.mayEdit(line.id)) return;
+    const place = session.placeOf(line);
+    if (!place || !mayEdit(line)) return;
+    const { file } = place;
     if (place.windows?.record(line.id)?.state === 'inserted') {
       // It was never in the file, so it is taken back, with all that was changed in it.
       const seq = await insertOf(file, line.id);
-      if (session.active !== file) return;
+      if (!session.isShown(place)) return;
       if (seq === null) {
         session.tell(editing.noSuchChange);
         return;
       }
       moveOnFrom(line.id, place);
-      await changes.revert(seq, line.rev);
+      await changes.revert(seq, line.rev, ...ofList(line, file));
       return;
     }
     await changes.add({ kind: 'delete', container: place.path, id: line.id }, line);
@@ -516,14 +535,15 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   }
 
   async function duplicate(line: LineRef): Promise<void> {
-    const { place } = session;
-    if (!place || !changes.mayEdit(line.id)) return;
+    const place = session.placeOf(line);
+    if (!place || !mayEdit(line)) return;
     const id = await changes.add({ kind: 'duplicate', container: place.path, id: line.id }, line);
     if (id !== null) session.tell(editing.duplicated);
   }
 
   async function restore(line: LineRef): Promise<void> {
-    await changes.restore(line.id, line.rev);
+    const place = session.placeOf(line);
+    if (place) await changes.restore(line.id, line.rev, ...ofList(line, place));
     session.view.sayCurrent?.();
   }
 
@@ -537,7 +557,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       editor.open(line);
       return;
     }
-    const isCut = session.place?.windows?.record(line.id)?.cut ?? false;
+    const isCut = session.placeOf(line)?.windows?.record(line.id)?.cut ?? false;
     const { nth = occurrenceOf(line), ...one } = line;
     // Of a record that is not here whole nobody knows whether the name comes once more.
     const isOneOfMany = path.length > 0 && (times > 1 || nth > 1 || isCut);
@@ -550,21 +570,21 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       return field ? send(field) : (leaving ?? Promise.resolve(true));
     },
     edit(line, path) {
-      if (NOT_EDITED.has(line.kind) || !changes.mayEdit(line.id)) return;
+      if (NOT_EDITED.has(line.kind) || !mayEdit(line)) return;
       if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
       else void editValue(changes.seen(line), path);
     },
     editRecord(line) {
-      if (!isOld(line) && changes.mayEdit(line.id)) editor.open(changes.seen(line));
+      if (!isOld(line) && mayEdit(line)) editor.open(changes.seen(line));
     },
     insertBelow(line) {
-      if (mayChange() && !isOld(line)) editor.insert(changes.seen(line), false);
+      if (mayChange(line) && !isOld(line)) editor.insert(changes.seen(line), false);
     },
     insertAbove(line) {
-      if (mayChange() && !(line && isOld(line))) editor.insert(line && changes.seen(line), true);
+      if (mayChange(line) && !(line && isOld(line))) editor.insert(line && changes.seen(line), true);
     },
     rename(line, path) {
-      if (!isOld(line) && changes.mayEdit(line.id)) rename(changes.seen(line), path);
+      if (!isOld(line) && mayEdit(line)) rename(changes.seen(line), path);
     },
     duplicate(line) {
       if (!isOld(line)) void duplicate(changes.seen(line));
@@ -573,7 +593,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (!isOld(line)) void remove(changes.seen(line));
     },
     restore(line) {
-      if (!isOld(line)) void restore(changes.seen(line));
+      if (!isOld(line) && mayEditRows()) void restore(changes.seen(line));
     },
   };
 }

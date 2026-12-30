@@ -194,6 +194,10 @@ pub const LISTED_MEMBERS_MAX: usize = 1_000;
 /// reference, section 13.3).
 pub const TOP_VALUES_MAX: usize = 12;
 
+/// Most fields that the completion offers behind a comparison (Conditions reference,
+/// section 13.3).
+pub const COMPLETED_FIELDS_MAX: usize = 50;
+
 /// A field with more distinct sampled values than this lists none (UI
 /// reference, section 5, "Suggestions").
 pub const DISTINCT_VALUES_MAX: usize = 50;
@@ -555,6 +559,30 @@ pub const STAGE_TEXTS_MAX_BYTES: u64 = MIB;
 
 /// Longest name of a stage, in characters: as that of a session.
 pub const STAGE_NAME_MAX_CHARS: usize = SESSION_NAME_MAX_CHARS;
+
+// ------------------------------------------- the simple view, plan of 2026-12-30
+
+/// Nodes of the tree of a filter. A longer one has none.
+pub const FORM_NODES_MAX: usize = 500;
+
+/// Files that one tally names.
+pub const TALLY_FILES_MAX: usize = 500;
+
+/// Files of a tally that are counted at once. A small file is one chunk, which one thread
+/// tests, so one after the other would leave the other threads without work.
+pub const TALLY_FILES_AT_ONCE: usize = 8;
+
+/// Time between two messages of one tally.
+pub const TALLY_INTERVAL: Duration = Duration::from_millis(120);
+
+/// Files in view with something in them that are opened before they are on the screen.
+pub const UI_FILES_AHEAD: usize = 8;
+
+/// Views that the page keeps for files in view. Each has up to `UI_WINDOW_CACHE_RECORDS`.
+pub const UI_VIEWS_KEPT: usize = 24;
+
+/// Steps that the draft of the filter popup can take back.
+pub const UI_FILTER_STEPS: usize = 200;
 
 // --------------------------------------------------------------- UI, section 15
 

@@ -12,9 +12,6 @@ use crate::{Text, format};
 pub static ACCEPT_COMPLETION: Text = Text::fixed("Accept a completion");
 
 /// help: Add a filter with "and"
-pub static ADD_CONDITION_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
-
-/// help: Add a filter with "and"
 pub static ADD_WITH_AND: Text = Text::fixed("Add a filter with \"and\"");
 
 /// help: All sessions
@@ -22,9 +19,6 @@ pub static ALL_SESSIONS: Text = Text::fixed("All sessions");
 
 /// label: Alt click
 pub static ALT_CLICK: Text = Text::fixed("Alt click");
-
-/// help: Apply and make it a stage
-pub static APPLY_AND_STAGE: Text = Text::fixed("Apply and make it a stage");
 
 /// help: Apply the filter
 pub static APPLY_FILTER: Text = Text::fixed("Apply the filter");
@@ -34,9 +28,6 @@ pub static APPLY_RECORD: Text = Text::fixed("Apply the new JSON of a record");
 
 /// help: Apply the new value
 pub static APPLY_VALUE: Text = Text::fixed("Apply the new value");
-
-/// help: Back to the applied filter
-pub static BACK_TO_APPLIED: Text = Text::fixed("Back to the applied filter");
 
 /// help: Back to the parent list
 pub static BACK_TO_PARENT: Text = Text::fixed("Back to the parent list");
@@ -62,11 +53,11 @@ pub static EXPORT_KEYS: Text = Text::fixed("Export, in the export dialog");
 /// help: First, last record
 pub static FIRST_LAST: Text = Text::fixed("First, last record");
 
-/// help: Focus the filter
-pub static FOCUS_FILTER: Text = Text::fixed("Focus the filter");
-
 /// help: Go to a record or percentage
 pub static GO_TO: Text = Text::fixed("Go to a record or percentage");
+
+/// help: Go to the search
+pub static GO_TO_SEARCH: Text = Text::fixed("Go to the search");
 
 /// title: Filter
 pub static GROUP_FILTER: Text = Text::fixed("Filter");
@@ -92,9 +83,6 @@ pub static LEAVE_RECORD: Text = Text::fixed("Leave the record as it is");
 /// help: Leave the value as it is
 pub static LEAVE_VALUE: Text = Text::fixed("Leave the value as it is");
 
-/// help: Make the filter a stage
-pub static MAKE_STAGE: Text = Text::fixed("Make the filter a stage");
-
 /// help: Move in the completion list, accept
 pub static MOVE_IN_COMPLETIONS: Text = Text::fixed("Move in the completion list, accept");
 
@@ -109,6 +97,9 @@ pub static OPEN_COMPLETION: Text = Text::fixed("Open completion");
 
 /// help: Open files
 pub static OPEN_FILES: Text = Text::fixed("Open files");
+
+/// help: Open the filter
+pub static OPEN_FILTER: Text = Text::fixed("Open the filter");
 
 /// label: ⌥ click
 pub static OPTION_CLICK: Text = Text::fixed("⌥ click");
@@ -134,6 +125,9 @@ pub static QUERY_FUNCTIONS: Text = Text::fixed("Write exists(x), not \"x != unde
 /// help: In a method the item is ".": write r.tags.some(. == "beta"), not "t == 'beta'"
 pub static QUERY_ITEM_ITSELF: Text = Text::fixed("In a method the item is \".\": write r.tags.some(. == \"beta\"), not \"t == 'beta'\"");
 
+/// help: Go to the records
+pub static SEARCH_TO_RECORDS: Text = Text::fixed("Go to the records");
+
 /// label: Shift click
 pub static SHIFT_CLICK: Text = Text::fixed("Shift click");
 
@@ -142,9 +136,6 @@ pub static THIS_LIST: Text = Text::fixed("This list");
 
 /// title: Keyboard shortcuts
 pub static TITLE: Text = Text::fixed("Keyboard shortcuts");
-
-/// help: All stages
-pub static TREE_OF_STAGES: Text = Text::fixed("All stages");
 
 /// help: Expand, collapse
 pub static UNFOLD_FOLD: Text = Text::fixed("Expand, collapse");

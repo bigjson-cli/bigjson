@@ -16,14 +16,8 @@ export const affected = (count: number): Text => made(`${plural(count, 'record',
 /** status: {count:record} affected, still counting */
 export const affectedSoFar = (count: number): Text => made(`${plural(count, 'record', 'records')} affected, still counting`);
 
-/** hint: Apply a filter first */
-export const applyFirst: Text = /* @__PURE__ */ made(`Apply a filter first`);
-
 /** status: {count:number} broken record stays as it is | {count:number} broken records stay as they are */
 export const brokenStay = (count: number): Text => count === 1 ? made(`${formatCount(count)} broken record stays as it is`) : made(`${formatCount(count)} broken records stay as they are`);
-
-/** action: Bulk edit */
-export const bulkEdit: Text = /* @__PURE__ */ made(`Bulk edit`);
 
 /** error: The count was stopped. Apply the filter again. */
 export const countStopped: Text = /* @__PURE__ */ made(`The count was stopped. Apply the filter again.`);
@@ -33,9 +27,6 @@ export const deleteMatches: Text = /* @__PURE__ */ made(`Delete matching records
 
 /** title: Delete matching records */
 export const deleteTitle: Text = /* @__PURE__ */ made(`Delete matching records`);
-
-/** action: Export matching records… */
-export const exportMatches: Text = /* @__PURE__ */ made(`Export matching records…`);
 
 /** label: Field */
 export const field: Text = /* @__PURE__ */ made(`Field`);
@@ -48,9 +39,6 @@ export const missing: Text = /* @__PURE__ */ made(`(missing)`);
 
 /** label: New name */
 export const newName: Text = /* @__PURE__ */ made(`New name`);
-
-/** error: The value must be JSON: text needs double quotes */
-export const notJsonValue: Text = /* @__PURE__ */ made(`The value must be JSON: text needs double quotes`);
 
 /** title: The record */
 export const oneSample: Text = /* @__PURE__ */ made(`The record`);
@@ -72,12 +60,6 @@ export const renameTitle: Text = /* @__PURE__ */ made(`Rename a field`);
 
 /** status: Where a record has both fields, the one that had the new name before is removed */
 export const sameNameGoes: Text = /* @__PURE__ */ made(`Where a record has both fields, the one that had the new name before is removed`);
-
-/** label: New record */
-export const sampleNew: Text = /* @__PURE__ */ made(`New record`);
-
-/** label: Record {number:number} */
-export const sampleNumber = (number: number): Text => made(`Record ${formatCount(number)}`);
 
 /** action: Set a field… */
 export const setField: Text = /* @__PURE__ */ made(`Set a field…`);

@@ -155,7 +155,7 @@ export class DemoServer {
   readonly startedAt = Date.now();
   /** Those of the user. While a session is open, the histories are its own. */
   readonly prefs: Prefs = {
-    ...{ theme: null, wrap: false, colours: true, depth: 2, stripFolded: false },
+    ...{ theme: null, wrap: false, colours: true, depth: 2, filterView: 'tree' },
     history: [],
     queries: [],
   };
@@ -165,6 +165,8 @@ export class DemoServer {
   readonly pending = new DemoPending(this);
   readonly #indexes = new WeakMap<Container, Index>();
   readonly #layouts = new Map<string, ReturnType<typeof layOut>>();
+  /** See `rewrite`. */
+  readonly #written = new Map<FileId, ReturnType<typeof layOut>>();
   readonly #files = new Map<FileId, DemoFile>();
   #lastFile = 0;
   #lastView = 0;
@@ -210,6 +212,10 @@ export class DemoServer {
     return this.#files.get(file.info.id) === file;
   }
 
+  hasFile(id: FileId): boolean {
+    return this.#files.has(id);
+  }
+
   /** Tells every tab about the open files. */
   tellFiles(): void {
     this.sendToAll({ ev: 'files.updated', files: this.files });
@@ -253,7 +259,7 @@ export class DemoServer {
     const { name, kind } = found;
     const records = this.indexing ? null : root.count;
     const file: DemoFile = {
-      info: { id: this.#lastFile, path, name, kind, size, pending: 0, records },
+      info: { id: this.#lastFile, path, name, kind, holds: root.kind, size, pending: 0, records },
       root,
       ...{ rev: 0, saving: null, onDisk: null, isAgain: false },
     };
@@ -351,6 +357,26 @@ export class DemoServer {
     this.sendToAll({ ev: 'file.changed', file: id, what, canSaveAs: what !== 'changed' });
   }
 
+  /** For a test: another program has written this into an open file. The next reload reads it. */
+  rewrite(id: FileId, sample: SampleFile): void {
+    this.#written.set(id, layOut(sample));
+    this.changeOnDisk(id);
+  }
+
+  /** What another program has written is in the file now: its records begin elsewhere. */
+  takeWritten(file: DemoFile): void {
+    const { info } = file;
+    const written = this.#written.get(info.id);
+    if (!written) return;
+    this.#written.delete(info.id);
+    const { root, size } = written;
+    this.saved.set(info.path, { name: info.name, kind: info.kind, size, root, mtime: Date.now() });
+    this.stages.followSave(info.id, (container) => (container.length === 0 ? container : null));
+    Object.assign(file, { root, isAgain: true });
+    file.info = { ...info, holds: root.kind, size, records: null, moved: (info.moved ?? 0) + 1 };
+    file.info.records = this.index(file, [], root).done ? root.count : null;
+  }
+
   closeViews(file: DemoFile): void {
     for (const tab of this.tabs) {
       for (const view of tab.views.values()) if (view.file === file) tab.views.delete(view.id);
@@ -370,15 +396,21 @@ export class DemoServer {
 
 /** Of these only the newest one of a tab matters: it ends the older ones. */
 const REPLACED = ['analyze', 'query.analyze', 'export.preview', 'bulk.preview'] as const;
-const isReplaced = (op: string): op is (typeof REPLACED)[number] =>
-  (REPLACED as readonly string[]).includes(op);
+/**
+ * What a request replaces of its tab. The check of a filter, which asks for the tree, and the
+ * list below one of its boxes do not end each other. `null`: nothing.
+ */
+function laneOf(message: RequestMessage): string | null {
+  if (!(REPLACED as readonly string[]).includes(message.op)) return null;
+  return message.op === 'analyze' && message.tree ? 'analyze-tree' : message.op;
+}
 
 /** The server's side of one connection. */
 export class DemoTab {
   readonly views = new Map<ViewId, DemoView>();
   readonly #server: DemoServer;
   readonly #deliver: (text: string) => void;
-  readonly #running = new Map<number, { op: string; stop: AbortController }>();
+  readonly #running = new Map<number, { op: string; lane: string | null; stop: AbortController }>();
 
   /** @param deliver takes each message to the page, as JSON text */
   constructor(server: DemoServer, deliver: (text: string) => void) {
@@ -401,10 +433,10 @@ export class DemoTab {
       setTimeout(() => this.send({ ev: 'error', ...error }));
       return;
     }
-    const { op } = message;
-    if (isReplaced(op)) for (const id of [...this.#running.keys()]) this.stop(id, [op]);
+    const lane = laneOf(message);
+    if (lane) for (const other of this.#running.values()) if (other.lane === lane) other.stop.abort();
     const stop = new AbortController();
-    this.#running.set(message.id, { op: message.op, stop });
+    this.#running.set(message.id, { op: message.op, lane, stop });
     void this.#work(message, stop.signal).finally(() => this.#running.delete(message.id));
   }
 

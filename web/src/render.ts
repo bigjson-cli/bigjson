@@ -2,18 +2,25 @@
 //
 // `data-act` marks what does something when it is clicked: see `dataview.ts`.
 // `data-path` marks the values of a record with their path, for the row actions.
-import { icon } from './dom.ts';
-import { h, say } from './doors.ts';
+//
+// A closed row that is cut before the first thing that the search has found in it shows that at
+// its right. Whether it is cut there is known at once when the letters are not drawn at all;
+// otherwise `showFound` measures it after the frame.
+import { h, icon, say } from './dom.ts';
 import { keyOf } from './folds.ts';
 import { formatBytes, formatCount } from './format.ts';
+import { around, foundAt } from './found.ts';
 import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
-import type { LineOfMarks, Marks } from './marks.ts';
+import { clip, type LineOfMarks, type Marks, type Range, type Search } from './marks.ts';
+import { pathText } from './paths.ts';
 import type { RecordState, ViewRecord } from './protocol/index.ts';
 import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import * as sidebar from './texts/sidebar.ts';
+import * as viewBar from './texts/view_bar.ts';
 
 /** Guides further to the right than this are outside every view. */
 const MOST_GUIDES = 100;
@@ -26,12 +33,77 @@ const BRACKETS = {
   object: { open: data('{'), close: data('}'), folded: data('{…}') }, // not a text: signs of JSON
 };
 
-/** Puts the text of a value into its element. */
-type Put = (element: HTMLElement, text: string, after?: string) => HTMLElement;
+/** A closed row, with what the search has found in its text. */
+interface Closed {
+  readonly text: string;
+  readonly found: readonly Range[];
+  readonly search: Search;
+}
+
+/** The first place that was found, as far as it is drawn. */
+interface First {
+  readonly element: HTMLElement;
+  readonly place: Range;
+}
+
+/** Puts texts of the record into their elements, with their marks. */
+class Ink {
+  readonly #marks: Marks | null;
+  readonly #line: LineOfMarks | undefined;
+  readonly #closed: Closed | null;
+  /** How far the text of the closed row is drawn, and the place that is next. */
+  #at = 0;
+  #next = 0;
+  first: First | null = null;
+
+  constructor(marks: Marks | null, closed: Closed | null) {
+    this.#marks = marks;
+    this.#line = marks?.newLine();
+    this.#closed = closed;
+  }
+
+  value(element: HTMLElement, text: string, after = ''): HTMLElement {
+    const found = this.#foundIn(element, text);
+    if (this.#marks && this.#line) this.#marks.put(element, text, this.#line, after, found);
+    else say(element, data(text + after));
+    return element;
+  }
+
+  /** A name or a sign. Of these only the search is marked. */
+  name(element: HTMLElement, text: string): HTMLElement {
+    const found = this.#foundIn(element, text);
+    if (this.#marks && this.#line) this.#marks.putName(element, text, this.#line, found);
+    else say(element, data(text));
+    return element;
+  }
+
+  /** The blanks between the parts of a closed row are not drawn. */
+  skipBlanks(): void {
+    const { text } = this.#closed ?? {};
+    if (text === undefined) return;
+    BLANKS.lastIndex = this.#at;
+    if (BLANKS.test(text)) this.#at = BLANKS.lastIndex;
+  }
+
+  #foundIn(element: HTMLElement, text: string): Range[] | undefined {
+    if (!this.#closed) return undefined;
+    const { found } = this.#closed;
+    const from = this.#at;
+    this.#at += text.length;
+    while ((found[this.#next]?.end ?? this.#at) <= from) this.#next += 1;
+    const inside = clip(found, from, this.#at, this.#next);
+    const [place] = inside;
+    if (place) this.first ??= { element, place };
+    return inside;
+  }
+}
+
+const BLANKS = /[ \t\r\n]+/y;
 
 /**
  * @param record  the record of the line; `null` if it is not there
- * @param marks   those of the filter, inside values and in the text of broken records
+ * @param marks   those of the filter, inside values and in the text of broken records, and those of
+ *                the search, in names too
  */
 export function renderLine(
   line: Line,
@@ -43,21 +115,138 @@ export function renderLine(
   const row = h('div', { role: 'listitem' });
   row.className = `row k-${line.kind}`;
   if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
-  row.append(gutter(line, record, isFirst), code(line, wrap, putter(marks)));
+  const closed = isFirst && record ? closedOf(line, record, marks) : null;
+  const ink = new Ink(marks, closed);
+  // Without Wrap the text is cut at the edge of the view. What can be done about it, and how much is
+  // missing, has a place of its own behind it, or nobody would see it.
+  const isApart = !wrap && (line.action === 'more' || line.action === 'copy' || line.rest > 0);
+  row.append(gutter(line, record, isFirst), code(line, wrap, ink, isApart));
+  if (isApart) row.append(h('div.behind', {}, ...remarks(line)));
   if (line.reason !== undefined && line.kind === 'raw') row.append(h('span.why', {}, line.reason));
   if (isFirst && record?.kept) {
     row.append(h('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
   }
+  if (closed && closed.found.length > 0) {
+    const note = () => foundNote(closed, line.kind === 'raw');
+    if (!ink.first) row.children[1]?.after(note());
+    else if (!wrap) unsure.set(row, { ...ink.first, note, shown: null, seenAt: '' });
+  }
   return row;
 }
 
-function putter(marks: Marks | null): Put {
-  const places: LineOfMarks | undefined = marks?.newLine();
-  return (element, text, after = '') => {
-    if (marks && places) marks.put(element, text, places, after);
-    else say(element, data(text + after));
-    return element;
-  };
+// ------------------------------------------------------- what the search has found
+
+/** `null`: nothing is searched for, or the record is open. */
+function closedOf(line: Line, record: ViewRecord, marks: Marks | null): Closed | null {
+  const { kind, isOpen } = line;
+  if (!marks?.search || isOpen || !['compact', 'lazy', 'value', 'raw'].includes(kind)) return null;
+  let { text } = line;
+  // The line of a list to go into has no text, and that of a long text only its start.
+  if (kind === 'lazy' || kind === 'value') {
+    text = record.text.trim();
+    if (line.text.length > text.length) return null; // it was asked for in full, and can be very long
+  }
+  return { text, found: marks.search.placesIn(text), search: marks.search };
+}
+
+/** So much of the path and of a long mark is seen in any case. The letters of the font differ in width. */
+const MARK_LETTERS = 8;
+const SPARE_LETTERS = 2;
+const START = { start: 0, end: 0 };
+
+/** The first place that was found: its path, and the value around it. */
+function foundNote({ text, found, search }: Closed, isBroken: boolean): HTMLElement {
+  const { path, value, place } = foundAt(text, found[0] as Range, isBroken);
+  const name = path.length > 0 ? pathText(path) : '';
+  // Of a name that was found, the end of the path shows.
+  const part = value === null ? partAround(name, search.placesIn(name).at(-1)) : partAround(value, place);
+  const said = part.textContent;
+  if (value === null) return foundRow(viewBar.foundName(said), part);
+  if (name === '') return foundRow(viewBar.foundNear(said), part);
+  const start = data(around(name, START).behind);
+  return foundRow(viewBar.foundAt(start, said), h('span.path', {}, start), h('span', {}, COLON), part);
+}
+
+const foundRow = (label: Text, ...parts: HTMLElement[]) =>
+  h('span.why.found-at', { role: 'img', 'aria-label': label }, ...parts);
+
+function partAround(text: string, place: Range | null = START): HTMLElement {
+  const { before, marked, behind } = around(text, place ?? START);
+  const mark = marked === '' ? null : h('mark', {}, data(marked));
+  const part = h('span.part', {}, data(before), mark, data(behind));
+  const letters = before.length + Math.min(marked.length, MARK_LETTERS) + SPARE_LETTERS;
+  part.style.setProperty('--letters', String(Math.min(letters, part.textContent.length)));
+  return part;
+}
+
+/** A closed row in which the first place is drawn, but may be cut away by the edge of the view. */
+interface Unsure extends First {
+  readonly note: () => HTMLElement;
+  /** What stands at its right now. */
+  shown: HTMLElement | null;
+  /** The size of the view in which that was found out. */
+  seenAt: string;
+}
+
+const unsure = new WeakMap<Element, Unsure>();
+
+/** So much of the end of a row fades away: `mask-image` in data.css. Others end with `…`. */
+const FADE = 56;
+const ELLIPSIS = 10;
+/** So much of a place has to be seen, in pixels. */
+const SEEN = 56;
+
+/**
+ * Shows at the right of each closed row what was found first, if the row is cut before it. To be
+ * called when rows were drawn. Everything is measured before anything is changed, and only once.
+ */
+export function showFound(host: ParentNode): void {
+  const rows: [HTMLElement, Unsure][] = [];
+  for (const row of host.querySelectorAll<HTMLElement>('.row')) {
+    const known = unsure.get(row);
+    if (known) rows.push([row, known]);
+  }
+  const [first] = rows;
+  if (!first) return;
+  const gutter = first[0].firstElementChild as HTMLElement;
+  const width = first[0].clientWidth;
+  const size = `${width} ${gutter.offsetWidth}`;
+  if (width === 0) return; // it is hidden
+  const wrong: [HTMLElement, Unsure][] = [];
+  for (const [row, known] of rows) {
+    if (known.seenAt === size) continue;
+    known.seenAt = size;
+    if (isCutBefore(row, known) !== (known.shown !== null)) wrong.push([row, known]);
+  }
+  for (const [row, known] of wrong) {
+    if (known.shown) known.shown.remove();
+    known.shown = known.shown ? null : known.note();
+    if (known.shown) row.children[1]?.after(known.shown);
+  }
+}
+
+function isCutBefore(row: HTMLElement, { element, place, shown }: Unsure): boolean {
+  const range = document.createRange();
+  range.setStart(...letterAt(element, place.start));
+  range.setEnd(...letterAt(element, place.end));
+  const { left, width } = range.getBoundingClientRect();
+  // What stands at the right has taken its room from the code.
+  const { right } = (shown ?? (row.children[1] as Element)).getBoundingClientRect();
+  const end = right - (row.classList.contains('k-compact') ? FADE : ELLIPSIS);
+  return left + Math.min(width, SEEN) > end;
+}
+
+/** A letter of an element in the text nodes around and in its marks. */
+function letterAt(element: HTMLElement, at: number): [Node, number] {
+  let left = at;
+  let last: Node = element;
+  for (const child of element.childNodes) {
+    last = child.firstChild ?? child;
+    const size = last.textContent?.length ?? 0;
+    if (left <= size) return [last, left];
+    left -= size;
+  }
+  return [last, last === element ? 0 : (last.textContent?.length ?? 0)];
 }
 
 /** The number as it is shown in the gutter. */
@@ -93,7 +282,8 @@ function arrow(line: Line): HTMLElement {
   return element;
 }
 
-function code(line: Line, wrap: boolean, put: Put): HTMLElement {
+/** @param isApart  what stands after the value is not in it: it has a place of its own in the row */
+function code(line: Line, wrap: boolean, ink: Ink, isApart: boolean): HTMLElement {
   const element = h('div.code');
   element.style.setProperty('--d', String(line.depth));
   for (let level = 0; level < Math.min(line.depth, MOST_GUIDES); level++) {
@@ -102,10 +292,14 @@ function code(line: Line, wrap: boolean, put: Put): HTMLElement {
     element.append(guide);
   }
   if (line.at !== ROOT && line.foldable) element.append(arrow(line));
-  if (line.name !== undefined) element.append(h('span.k', {}, data(line.name)), h('span.p', {}, COLON));
-  element.append(...content(line, wrap, put));
+  if (line.name !== undefined) {
+    // The name of the record itself stands around it: the search does not look there.
+    const name = line.at === ROOT ? h('span.k', {}, data(line.name)) : ink.name(h('span.k'), line.name);
+    element.append(name, h('span.p', {}, COLON));
+  }
+  element.append(...content(line, wrap, ink));
   if (line.comma && line.kind !== 'open') element.append(h('span.p', {}, COMMA));
-  element.append(...remarks(line));
+  if (!isApart) element.append(...remarks(line));
   return element;
 }
 
@@ -113,12 +307,12 @@ const note = (text: Text) => h('span.note', {}, text);
 const button = (act: Action, text: Text) =>
   h('button.link', { type: 'button', 'data-act': act, tabindex: -1 }, text);
 
-function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
+function content(line: Line, wrap: boolean, ink: Ink): HTMLElement[] {
   const { kind, text, isList, isCut } = line;
   const brackets = isList ? BRACKETS.list : BRACKETS.object;
   switch (kind) {
     case 'compact':
-      return closedTokens(text, isCut, wrap).map((token) => closedToken(token, put));
+      return closedTokens(text, isCut, wrap).map((token) => closedToken(token, ink));
     case 'open':
       return [h('span.p', {}, brackets.open)];
     case 'close':
@@ -130,11 +324,15 @@ function content(line: Line, wrap: boolean, put: Put): HTMLElement[] {
       return [h('span.p.stub', { 'data-act': act }, text ? data(text) : brackets.folded)];
     }
     case 'value':
-      return [...tokensOf(text, isCut)].map((token) => valueToken(line, token, put));
+      return [...tokensOf(text, isCut)].map((token) => valueToken(line, token, ink));
     case 'raw':
-      return [put(h('span.raw'), text, isCut ? '…' : '')];
+      return [ink.value(h('span.raw'), text, isCut ? '…' : '')];
     case 'waiting':
-      return [line.reason === undefined ? note(records.reading) : h('span.fault', {}, line.reason)];
+      if (line.reason === undefined) return [note(records.reading)];
+      return [
+        h('span.fault', {}, line.reason),
+        ...(line.action === 'again' ? [button('again', common.tryAgain)] : []),
+      ];
     case 'more':
       return [button('zoom', records.zoomToSeeAll)];
     case 'syntax-error':
@@ -175,20 +373,27 @@ const CLASSES: Partial<Record<TokenKind, string>> = {
 
 const isPartOfValue = ({ kind }: Token) => !['name', 'comma', 'colon', 'other'].includes(kind);
 
-/** Texts, numbers and words. Brackets and names have no marks. */
+/** Texts, numbers and words. Brackets and names have no marks of the filter. */
 const isMarked = (kind: TokenKind) => ['string', 'number', 'bool', 'null'].includes(kind);
 
-function closedToken(token: Token, put: Put): HTMLElement {
-  const element = isMarked(token.kind) ? put(h('span'), token.text) : h('span', {}, data(token.text));
+/** What `closedTokens` puts in place of the rest. It is no text of the record. */
+const REST = '…';
+
+function closedToken(token: Token, ink: Ink): HTMLElement {
+  let element = h('span');
+  ink.skipBlanks();
+  if (token.kind === 'other' && token.text === REST) element = h('span', {}, data(REST));
+  else if (isMarked(token.kind)) ink.value(element, token.text);
+  else ink.name(element, token.text);
   element.className = CLASSES[token.kind] ?? 'p';
   if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
   if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
   return element;
 }
 
-function valueToken(line: Line, token: Token, put: Put): HTMLElement {
+function valueToken(line: Line, token: Token, ink: Ink): HTMLElement {
   // The tokens were read from the text of the value alone, so their place is not that of the line.
-  const element = put(h('span', { 'data-path': keyOf(line.path) }), token.text, token.isCut ? '…' : '');
+  const element = ink.value(h('span', { 'data-path': keyOf(line.path) }), token.text, token.isCut ? '…' : '');
   element.className = CLASSES[token.kind] ?? 'p';
   return element;
 }

@@ -57,15 +57,23 @@ fn new_rows(filtered: &Filtered) -> Vec<(RecordId, bool)> {
     filtered.new_rows(&Cancel::new()).expect("it is tested")
 }
 
-fn open_over(passes: &Arc<Passes>, world: &World, test: &Arc<dyn RecordTest>) -> Filtered {
-    let question = Question {
+fn question(world: &World, test: &Arc<dyn RecordTest>) -> Question<'static> {
+    Question {
         name: "the test",
         test: Arc::clone(test),
         laid: world.laid(),
         rev: world.rev,
         focus: 0,
-    };
-    passes.open_over(&world.container, question, no_news())
+    }
+}
+
+fn open_over(passes: &Arc<Passes>, world: &World, test: &Arc<dyn RecordTest>) -> Filtered {
+    passes.open_over(&world.container, question(world, test), no_news())
+}
+
+/// Only from what is counted already.
+fn go_on_over(passes: &Arc<Passes>, world: &World, test: &Arc<dyn RecordTest>) -> Option<Filtered> {
+    passes.go_on_over(&world.container, question(world, test), no_news())
 }
 
 /// Every pass has the sums of its chunks.
@@ -165,6 +173,77 @@ fn a_stopped_count_is_late_until_it_is_right() {
         assert!(run_one(), "nobody looks at it");
     }
     assert_eq!(next.count().matched, 1);
+}
+
+/// A pass that has failed is no start: to open again is to try again, from the beginning.
+#[test]
+fn nobody_goes_on_from_a_pass_that_has_failed() {
+    let (_, world) = hundred_chunks();
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = starts_with_x();
+    let view = open_over(&passes, &world, &test);
+    wait_until_done(&view);
+    assert!(go_on_over(&passes, &world, &test).is_some());
+    // It is in use, so it stays, and has counted all.
+    passes.forget(&world.container);
+    assert!(matches!(view.failure(), Some(Error::Changed)));
+    assert!(go_on_over(&passes, &world, &test).is_none());
+}
+
+/// What was counted before a change says nothing about the records after it.
+#[test]
+fn nobody_goes_on_from_another_moment() {
+    let (_, mut world) = hundred_chunks();
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = starts_with_x();
+    let view = open_over(&passes, &world, &test);
+    wait_until_done(&view);
+    let change = world.act([set(1, true)]);
+    assert!(go_on_over(&passes, &world, &test).is_none());
+    let next = follow(&view, &change);
+    assert!(go_on_over(&passes, &world, &test).is_some());
+    drop(next);
+}
+
+/// Whoever goes on drops nothing, because he can hold a lock. When the file is closed then,
+/// nothing of it stays: neither its changes nor the container, which holds the file open.
+#[test]
+fn a_closed_file_is_let_go_after_going_on() {
+    for is_forgotten_first in [false, true] {
+        let (file, mut world) = hundred_chunks();
+        let passes = Passes::new();
+        let workers = workers(&passes, 1);
+        let test = starts_with_x();
+        let asked = question(&world, &test);
+        let mut moments = vec![Arc::downgrade(&asked.laid)];
+        let first = passes.open_over(&world.container, asked, no_news());
+        wait_until_done(&first);
+        let change = world.act([set(1, true)]);
+        moments.push(Arc::downgrade(&change.laid));
+        let second = follow(&first, &change);
+        drop((first, change));
+        wait_until_done(&second);
+        settle(&passes, workers.running());
+        let asked = question(&world, &test);
+        moments.push(Arc::downgrade(&asked.laid));
+        let third = passes.go_on_over(&world.container, asked, no_news());
+        let third = third.expect("it is counted");
+        let container = Arc::downgrade(&world.container);
+        let views = (second, third);
+        if is_forgotten_first {
+            passes.forget(&world.container);
+            drop(views);
+        } else {
+            drop(views);
+            passes.forget(&world.container);
+        }
+        drop((file, world));
+        settle(&passes, workers.running());
+        let held = moments.iter().filter(|laid| laid.strong_count() > 0);
+        assert_eq!((held.count(), container.strong_count()), (0, 0));
+    }
 }
 
 /// Only the moments that a chunk needs are held, however many steps there were.

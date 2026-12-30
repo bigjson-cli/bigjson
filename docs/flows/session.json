@@ -7,7 +7,7 @@
     {"id": "no-session", "name": "@session_dialogs.no_session", "types": ["session"], "actor": "person", "detail": "The empty screen offers the five used last", "transitions": ["sessions:A-1"], "picture": "session-none.png"},
     {"id": "new", "name": "@session_dialogs.new_title", "types": ["session", "file"], "actor": "person", "decision": true, "detail": "A name, and what it starts with", "transitions": ["sessions:T-1", "sessions:T-2"], "picture": "session-new.png"},
     {"id": "name-refused", "name": "Name refused", "types": ["session"], "actor": "person", "detail": "The reason stands below the field; the dialog stays", "picture": "session-name-refused.png"},
-    {"id": "ask-pipe", "name": "Data still comes in", "types": ["session", "file"], "actor": "person", "decision": true, "detail": "It cannot be copied into the new session yet", "transitions": ["sessions:T-2"], "picture": "session-ask-pipe.jpg"},
+    {"id": "ask-pipe", "name": "Data still comes in", "types": ["session", "file"], "actor": "person", "decision": true, "detail": "It cannot be copied into the new session yet", "transitions": ["sessions:T-2"], "picture": "session-ask-pipe.png"},
     {"id": "free", "name": "Free", "types": ["session"], "actor": "person", "status": "session:free", "detail": "In the list, and open nowhere", "transitions": ["sessions:A-3", "sessions:T-4", "sessions:T-5", "sessions:T-17", "sessions:T-11", "sessions:T-14", "sessions:T-18", "sessions:T-19", "sessions:A-13"], "picture": "session-free.png"},
     {"id": "can-open", "name": "Can it be opened?", "types": ["session"], "actor": "system", "decision": true, "detail": "Its state is read, and its lock is looked at", "transitions": ["sessions:T-5", "sessions:T-6"], "no_shot": "decided by the program, nothing is on the screen"},
     {"id": "loses", "name": "Would something be lost?", "types": ["session", "file", "export"], "actor": "system", "decision": true, "detail": "One question names every reason", "transitions": ["sessions:T-1", "sessions:T-5", "sessions:T-7"], "no_shot": "decided by the program, nothing is on the screen"},
@@ -30,7 +30,7 @@
     {"id": "delete", "name": "Delete it?", "types": ["session", "index"], "actor": "person", "decision": true, "detail": "Its filters, indexes and copies go, no file of the user", "transitions": ["sessions:T-17"], "picture": "session-delete.png"},
     {"id": "gone", "name": "Deleted", "types": ["session"], "actor": "system", "detail": "Nothing of it is left in the list", "transitions": ["sessions:T-18"], "picture": "session-deleted.png"},
     {"id": "ask-end", "name": "Is something not saved?", "types": ["session", "file"], "actor": "command line", "decision": true, "detail": "Ctrl+C asks in the terminal before changes are lost", "transitions": ["sessions:T-9"], "no_shot": "only the terminal is there"},
-    {"id": "ended", "name": "@banners.stopped", "types": ["session"], "actor": "system", "detail": "The page has the command for the next start", "transitions": ["sessions:T-9", "sessions:T-10"], "picture": "session-ended.png"}
+    {"id": "ended", "name": "@terminal.server_stopped", "types": ["session"], "actor": "system", "detail": "The page has the command for the next start", "transitions": ["sessions:T-9", "sessions:T-10"], "picture": "session-ended.png"}
   ],
   "edges": [
     {"from": "start", "to": "no-session", "label": "Without --session"},
@@ -50,7 +50,7 @@
     {"from": "ask-pipe", "to": "open", "label": "@session_dialogs.save_without"},
     {"from": "ask-pipe", "to": "no-session", "label": "Cancel, without a session"},
     {"from": "ask-pipe", "to": "open", "label": "Cancel, in a session"},
-    {"from": "free", "to": "can-open", "label": "@storage.open_session"},
+    {"from": "free", "to": "can-open", "label": "@common.open"},
     {"from": "free", "to": "delete", "label": "@common.do_delete"},
     {"from": "free", "to": "elsewhere", "label": "Another bigjson opens it"},
     {"from": "free", "to": "damaged", "label": "Its state is damaged"},

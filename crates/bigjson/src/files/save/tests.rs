@@ -19,7 +19,7 @@ use crate::server::work::Work;
 
 fn files_in(folder: &Path, hooks: Hooks) -> Files {
     let folders = Folders::under(&folder.join("data"), folder);
-    let access = Access::new(&[], &folders).expect("no roots");
+    let access = Access::new(&folders);
     let hooks = Hooks {
         no_watcher: true,
         save_is_tried: Some(true),
@@ -132,7 +132,7 @@ fn a_save_of_a_state_that_is_gone() {
         let save = scope.spawn(|| {
             let mut ended = None;
             let answer = |end: Result<&super::Saved, &Failure>| {
-                ended = Some(end.map(|_| ()).map_err(|failure| failure.code));
+                ended = Some(end.map(|_| ()).map_err(|failure| failure.code()));
             };
             files.save_file(old.id(), false, || (), answer, &Cancel::new());
             ended
@@ -279,7 +279,7 @@ fn no_folder_of_ours_is_for_the_user() {
         folders.data.clone(),
         folders.sessions.clone(),
     ];
-    let access = Access::new(&[], &folders).expect("no roots");
+    let access = Access::new(&folders);
     let files = Files::new(folders, access, false, Work::new(), Hooks::default());
     for own in own {
         assert!(files.is_in_own_folder(&own.join("a.jsonl")), "{own:?}");

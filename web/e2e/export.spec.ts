@@ -5,9 +5,9 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileS
 import type { Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
-import * as layout from '../src/texts/layout.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as pending from '../src/texts/pending.ts';
-import { expect, filterBy, matches, openPage, test } from './page.ts';
+import { applyFilter, expect, matches, openPage, openExport as pressExport, test } from './page.ts';
 import { dropFromMemory, generate } from './program.ts';
 
 const twoThousand = () => generate('events.jsonl', { records: 2_000 });
@@ -21,13 +21,13 @@ const nonEmpty = (text: string) => text.split('\n').filter(Boolean);
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Export matching records' });
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await pressExport(page);
   await expect(dialog(page)).toBeVisible();
 }
 
 /** Filters a small file and opens the dialog of the export. Gives the number of matches. */
 async function filtered(page: Page, condition = CONDITION): Promise<number> {
-  await filterBy(page, condition);
+  await applyFilter(page, condition);
   const found = await matches(page);
   expect(found).toBeGreaterThan(2);
   await openExport(page);
@@ -39,7 +39,7 @@ const writeTo = (page: Page, path: string) =>
 const exportButton = (page: Page) => dialog(page).getByRole('button', { name: 'Export', exact: true });
 
 /** The message after the dialog, or the program's refusal inside it. */
-const told = (page: Page) => page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
+const told = (page: Page) => page.getByText(new RegExp(`^${exporting.wrote(0).split('0')[0]}\\d`));
 
 test('exports lines', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
@@ -68,24 +68,14 @@ test('exports an array', async ({ page, run }, testInfo) => {
 });
 
 test('downloads the matches', async ({ page, run }, testInfo) => {
-  const files = [twoThousand()];
-  for (const args of [[], ['--read-only']]) {
-    const program = await run({ files, args });
-    await openPage(page, program);
-    const found = await filtered(page);
-    const readOnly = args.length > 0;
-    await expect(exportButton(page)).toHaveCount(readOnly ? 0 : 1);
-    await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toHaveCount(
-      readOnly ? 0 : 1,
-    );
-    const download = page.waitForEvent('download');
-    await dialog(page).getByRole('button', { name: 'Download' }).click();
-    const file = testInfo.outputPath(`download-${readOnly}.jsonl`);
-    await (await download).saveAs(file);
-    expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
-    await expect(dialog(page)).toHaveCount(0);
-    await program.stop();
-  }
+  await openPage(page, await run({ files: [twoThousand()] }));
+  const found = await filtered(page);
+  const download = page.waitForEvent('download');
+  await dialog(page).getByRole('button', { name: 'Download' }).click();
+  const file = testInfo.outputPath('download.jsonl');
+  await (await download).saveAs(file);
+  expect(nonEmpty(readFileSync(file, 'utf8'))).toHaveLength(found);
+  await expect(dialog(page)).toHaveCount(0);
 });
 
 test('asks before it replaces', async ({ page, run }, testInfo) => {
@@ -163,8 +153,11 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
     await openPage(on, program);
     // A filter of its own, and a slow one: its export waits for its pass, so the two
     // that run take long. The first record matches at once, so that one can click.
-    await filterBy(on, `$line == 1 or $raw matches /(\\w+\\W+){${words}}\\d{9}/`);
-    await expect(on.locator('#filter-summary')).not.toHaveText(/Applying…/);
+    // Three patterns: the pass has to go on until all pages are there, also on a busy computer.
+    const slow = [9, 10, 11].map((digits) => `$raw matches /(\\w+\\W+){${words}}\\d{${digits}}/`);
+    await applyFilter(on, `$line == 1 or ${slow.join(' or ')}`);
+    await expect(on.locator('.filter-popup')).toHaveCount(0);
+    await expect(on.locator('#search-count')).toContainText('so far');
     await openExport(on);
     await writeTo(on, testInfo.outputPath(name));
   };
@@ -173,6 +166,8 @@ test('stops a waiting export', async ({ page, run, context }, testInfo) => {
   for (const [at, other] of others.entries()) await open(other, `running-${at}.jsonl`, 40 + at);
   await open(page, 'waiting.jsonl', 42);
   dropFromMemory(path);
+  // An export whose pass is ready waits for nobody.
+  for (const one of [...others, page]) await expect(one.locator('#search-count')).toContainText('so far');
   for (const other of others) await exportButton(other).click();
   await exportButton(page).click();
   await expect(dialog(page)).toContainText('Exporting…');

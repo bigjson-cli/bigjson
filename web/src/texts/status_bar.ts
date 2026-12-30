@@ -28,6 +28,12 @@ export const goBad: Text = /* @__PURE__ */ made(`Enter a number, a percentage, f
 /** hint: A record number, a percentage, first or last */
 export const goHint: Text = /* @__PURE__ */ made(`A record number, a percentage, first or last`);
 
+/** hint: A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files */
+export const goHintInFiles = (count: number, file: string, files: number): Text => made(`A record number up to ${formatCount(count)} in ${file}, or a percentage, first or last of these ${formatCount(files)} files`);
+
+/** hint: A record number in {file:data}, or a percentage, first or last of these {files:number} files */
+export const goHintInFilesUnread = (file: string, files: number): Text => made(`A record number in ${file}, or a percentage, first or last of these ${formatCount(files)} files`);
+
 /** hint: A record number up to {count:number}, a percentage, first or last */
 export const goHintUpTo = (count: number): Text => made(`A record number up to ${formatCount(count)}, a percentage, first or last`);
 

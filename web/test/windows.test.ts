@@ -1550,3 +1550,56 @@ describe('records of another change state', () => {
     ).toHaveLength(1);
   });
 });
+
+describe('why records beside are missing', () => {
+  const failing = async (code: 'internal' | 'not_open', dir: 1 | -1) => {
+    const opened = await open();
+    const { backend, windows, find } = opened;
+    const { id } = await find({ fraction: 0.5 });
+    const outermost = dir === 1 ? opened.cached(id).at(-1)?.id : id;
+    backend.reply = ({ op }) => (op === 'view.window' ? failure(code, 'The disk is broken.') : undefined);
+    expect(windows.failure(dir)).toBeNull();
+    expect(windows.next(outermost as string, dir)).toBe('pending');
+    await settle();
+    return { ...opened, outermost: outermost as string };
+  };
+
+  it('it is told of the side that failed, until it is asked for again', async () => {
+    for (const dir of [1, -1] as const) {
+      const { backend, windows, outermost, next } = await failing('internal', dir);
+      expect(windows.failure(dir)?.message).toBe('The disk is broken.');
+      expect(windows.failure(dir === 1 ? -1 : 1)).toBeNull();
+      const asked = backend.count('view.window');
+      expect(windows.next(outermost, dir)).toBe('pending');
+      expect(backend.count('view.window')).toBe(asked);
+      windows.retry();
+      expect(windows.failure(dir)).toBeNull();
+      backend.reply = () => undefined;
+      expect(await next(outermost, dir)).toHaveProperty('id');
+      expect(windows.failure(dir)).toBeNull();
+    }
+  });
+
+  it('a view that has gone is no fault of the disk', async () => {
+    const { windows } = await failing('not_open', 1);
+    expect(windows.failure(1)).toBeNull();
+
+    const { backend, windows: cut, find, cached } = await open();
+    const { id } = await find({ fraction: 0.5 });
+    backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
+    expect(cut.next(cached(id).at(-1)?.id as string, 1)).toBe('pending');
+    backend.lose();
+    await settle();
+    expect(cut.failure(1)).toBeNull();
+  });
+
+  it('a search that failed tells it of both sides', async () => {
+    const { backend, windows, find, failed } = await open();
+    await find({ fraction: 0.5 });
+    backend.reply = ({ op }) => (op === 'view.window' ? failure('internal') : undefined);
+    windows.seek({ fraction: 0.9 }, 1, () => {});
+    await until(() => failed.mock.calls.length > 0, 'the failure');
+    expect(windows.failure(1)?.code).toBe('internal');
+    expect(windows.failure(-1)?.code).toBe('internal');
+  });
+});

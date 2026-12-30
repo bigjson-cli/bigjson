@@ -59,7 +59,7 @@ const moreAt = (option: HTMLElement | undefined) =>
   ] as HTMLElement;
 const names = () => shownOptions().map((option) => rowText(option, 'name'));
 const chosen = () => names()[shownOptions().findIndex((o) => o.getAttribute('aria-selected') === 'true')];
-const openButton = () => button(storage.openSession, dialog()?.querySelector('footer') as HTMLElement);
+const openButton = () => button(common.open, dialog()?.querySelector('footer') as HTMLElement);
 const type = (field: HTMLInputElement, value: string) => {
   field.value = value;
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -269,7 +269,7 @@ describe.each([
         n === 0 ? { ...info, name: 'stdin', input: 'arriving' } : info,
       ),
     });
-    const question = texts.pipeQuestion;
+    const question = sessionTexts.dataStillComing;
     backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
       op === 'session.create' && !force ? failure('busy') : undefined;
     await pick(texts.saveAsSession);
@@ -284,7 +284,7 @@ describe.each([
   });
 
   it('a new session with the open files asks before data is left out, and keeps them', async () => {
-    const question = texts.pipeQuestion;
+    const question = sessionTexts.dataStillComing;
     const { backend, session } = await open();
     const files = session.files.length;
     backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
@@ -568,17 +568,6 @@ describe.each([
       ],
     ];
 
-    it('with `--read-only`, no question is about changes', async () => {
-      const { backend, session } = await open(three());
-      await changeIn(backend);
-      Object.assign(session.client.hello as object, { readOnly: true });
-      const listed = backend.count('change.list');
-      await pick(texts.leave);
-      await until(() => dialog() !== undefined, 'a question');
-      expect(title()).not.toBe(pending.switchWithChanges);
-      expect(backend.count('change.list')).toBe(listed);
-    });
-
     it.each(ways)('%s, with the sentence of the server', async (_way, ask, name) => {
       const { backend, session } = await open(three());
       await changeIn(backend);
@@ -722,7 +711,7 @@ describe.each([
     });
     await pick('march import');
     await until(() => overlay() !== null, 'the message');
-    expect([shownName(), overlay()?.textContent]).toEqual(['march import', texts.opening('march import')]);
+    expect([shownName(), overlay()?.textContent]).toEqual(['march import', common.opening('march import')]);
     backend.release();
     await until(() => overlay() === null, 'the session');
     expect(shownName()).toBe('march import');
@@ -872,7 +861,7 @@ describe.each([
       '4 MB',
       texts.weeksAgo(3),
     ]);
-    expect(parts(3)).toEqual(['broken-one-11aa22bb', texts.stateDamaged, '', '', '', '']);
+    expect(parts(3)).toEqual(['broken-one-11aa22bb', sessionTexts.wordDamaged, '', '', '', '']);
     expect(dialog()?.textContent).toContain(storage.inFolder('~/work/shop/sessions'));
     expect(dialog()?.getAttribute('aria-label')).toBe(storage.sessions);
     expect(dialog()?.querySelector('[role="listbox"]')).not.toBeNull();
@@ -982,12 +971,7 @@ describe.each([
     expect(labels()).toEqual([storage.deleteSession]);
     press('Escape');
     moreOf('api errors');
-    expect(labels()).toEqual([
-      storage.openSession,
-      texts.renameAsk,
-      texts.duplicateAsk,
-      storage.deleteSession,
-    ]);
+    expect(labels()).toEqual([common.open, texts.renameAsk, texts.duplicateAsk, storage.deleteSession]);
     const remove = item(storage.deleteSession);
     expect([remove.disabled, remove.textContent]).toEqual([
       true,
@@ -1049,7 +1033,7 @@ describe.each([
     // Another tab has done it, and the list is read again while the menu is open.
     backend.push({ ev: 'session.updated', session: null });
     await until(() => names().length === 2, 'the list');
-    item(storage.openSession).click();
+    item(common.open).click();
     await until(() => backend.count('session.open') === 1, 'the request');
     expect(backend.requests('session.open')[0]?.session).toBe(id);
   });

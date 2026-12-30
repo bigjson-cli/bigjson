@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
-// The completion list under the filter input. What is offered, and in which
+// The completion list under a field. What is offered, and in which
 // order, is the server's: here the demo's.
 import { afterEach, expect, it, vi } from 'vitest';
 import { CompletionList } from '../src/completion.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { DemoOptions } from '../src/demo/server.ts';
 import { $, h } from '../src/dom.ts';
+import { data } from '../src/text.ts';
 import { until } from './backend.ts';
 import { settle } from './connect.ts';
-import { closePages, openPage, press } from './panels-page.ts';
+import { closePages, openPage as openPanels, type Page } from './panels-page.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
 
@@ -35,6 +37,32 @@ const keydown = (key: string, more: KeyboardEventInit = {}) => {
 };
 
 const opened = () => until(isOpen, 'the list');
+
+/** The page with a field that has the list, wired as `codefield.ts` does it. */
+async function openPage(options: DemoOptions): Promise<Page> {
+  const page = await openPanels(options);
+  const { session } = page;
+  const field = h('input', { id: 'query' });
+  document.querySelector('main')?.append(field);
+  let isWanted = false;
+  const ask = async () => {
+    const text = field.value;
+    const cursor = field.selectionStart ?? text.length;
+    const answer = await session.analyze(text, cursor);
+    if (answer && isWanted && field.value === text) made.show(text, cursor, answer.completions);
+  };
+  const made = new CompletionList(field, {
+    want() {
+      isWanted = true;
+      void ask();
+    },
+    drop() {
+      isWanted = false;
+    },
+  });
+  session.on('place', () => made.close());
+  return page;
+}
 
 async function openOn(value: string) {
   const page = await openPage({ samples: [events, orders] });
@@ -88,16 +116,13 @@ it('the arrows go round', async () => {
 });
 
 it('tab and enter accept', async () => {
-  const { session } = await openOn('lev');
-  const setFilter = vi.spyOn(session, 'setFilter');
+  await openOn('lev');
   expect(keydown('Tab')).toBe(true);
   expect(input().value).toBe('level ');
-  expect(session.place?.draft).toBe('level ');
   // The operators of the field come next.
   await until(() => isOpen() && label(rows()[0] as HTMLElement) === '==', 'the operators');
   expect(keydown('Enter')).toBe(true);
   expect(input().value).toBe('level == ');
-  expect(setFilter).not.toHaveBeenCalled();
 });
 
 it('shift takes no key', async () => {
@@ -169,14 +194,14 @@ it('closes on blur and when the container changes', async () => {
 });
 
 it('an offer for an older text takes no key', async () => {
-  const { backend, session } = await openOn('lev');
+  const { backend } = await openOn('lev');
   backend.reply = ({ op }) => (op === 'analyze' ? 'hold' : undefined);
-  const setFilter = vi.spyOn(session, 'setFilter');
   type('level');
   expect(keydown('Tab')).toBe(false);
   expect(input().value).toBe('level');
-  press('Enter', input());
-  expect(setFilter).toHaveBeenCalledExactlyOnceWith('level');
+  // It is left to who has the field.
+  expect(keydown('Enter')).toBe(false);
+  expect(input().value).toBe('level');
 });
 
 it('a long label is cut, and accepted whole', async () => {
@@ -250,7 +275,7 @@ function fieldOf(value: string) {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
     measureText: (text: string) => ({ width: text.length * 8 }),
   } as never);
-  const area = h('textarea', { value });
+  const area = h('textarea', { value: data(value) });
   Object.assign(area.style, { lineHeight: '20px', fontSize: '13px', padding: '6px 8px' });
   const rect = { left: 100, top: 50, bottom: 176, right: 500, width: 400, height: 126, x: 100, y: 50 };
   area.getBoundingClientRect = () => ({ ...rect, toJSON: () => rect });

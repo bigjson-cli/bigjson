@@ -536,6 +536,60 @@ fn undo_redo_revert_discard() {
     assert_eq!(page.events(), [Value::Null; 0]);
 }
 
+/// What a page takes back over several files is only its own.
+#[test]
+fn one_change_is_taken_back() {
+    let server = Server::new();
+    let mut page = Page::new(&server, "a.jsonl", "1\n2\n3\n");
+    let undo = |page: &Page, seq: &Value| json!({ "file": page.file["id"], "seq": seq });
+    let bulk = |page: &mut Page| {
+        let view = page.tab.filter(&page.file, ". > 1");
+        page.tab.counted(&view);
+        let change = json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } });
+        page.add(change)["seq"].clone()
+    };
+    let seq = bulk(&mut page);
+    page.tab.ask("change.undo", undo(&page, &seq));
+    assert_eq!(page.list()["changes"], json!([]));
+
+    let refused = |page: &mut Page, seq: &Value| {
+        page.events();
+        let state = |page: &mut Page| {
+            let mut list = page.list();
+            list["re"].take();
+            list
+        };
+        let before = state(page);
+        let fields = undo(page, seq);
+        assert_eq!(page.tab.refused("change.undo", fields), "change_refused");
+        assert_eq!(state(page), before);
+        // A count of the view can still come.
+        let is_told = |event: &Value| event["ev"] == "changes.updated";
+        assert!(!page.events().iter().any(is_told), "nothing has changed");
+    };
+    // It is undone already.
+    refused(&mut page, &seq);
+    // Another tab has made a step since.
+    let seq = bulk(&mut page);
+    let mut other = server.tab();
+    other.view(&page.file);
+    let theirs = json!({ "file": page.file["id"], "change": delete("0") });
+    let theirs = other.ask("change.add", theirs)["seq"].clone();
+    refused(&mut page, &seq);
+    page.tab.ask("change.undo", undo(&page, &theirs));
+    // A change of the state before: the numbers go on, so none is used twice.
+    let mut fields = page.of_file();
+    fields["drop"] = page.list()["rev"].clone();
+    page.tab.ask("file.reload", fields);
+    page.tab.view(&page.file);
+    refused(&mut page, &seq);
+    let new = page.add(delete("0"))["seq"].clone();
+    refused(&mut page, &seq);
+    refused(&mut page, &json!(0));
+    page.tab.ask("change.undo", undo(&page, &new));
+    assert_eq!(page.list()["changes"], json!([]));
+}
+
 #[test]
 fn only_spacing_changes_nothing() {
     let server = Server::new();

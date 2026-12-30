@@ -3,17 +3,14 @@ release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 file change | what bigjson does when an open file is no longer on the disk what it read
-disk banner | above the records of the file on the screen, when it is `changed` or `gone`
+disk banner | above the records, when a file in view is `changed` or `gone`
 growth message | a short message when lines were added at the end of a JSON Lines file
 command line | no option of its own; `bigjson export` does not watch, it looks at the end whether the bytes are the same
-
-## options
---read-only | files are watched as without it; the banner has neither `Export pending changes` nor `Save as…`
---root | a path that now leads outside of these folders counts as `changed`, and reading it again is refused
 
 ## objects
 file | has one state on the disk, told to all tabs
 view | keeps reading through the handle that was opened; reading the file again ends all views of it
+counts of the files | the matches of each open file in the list of files; they are counted again when a file has `grown` or is read again
 filter | when the file has `changed`, a count that still runs stops, and a finished one stays but lists no further records; new records are tested when it has `grown`
 export | fails when the bytes that it read are no longer the same, on the page and on the command line
 index | indexes on fields pause while the file has `changed`
@@ -35,7 +32,6 @@ not_open | "This list is not open" | text files.list_not_open
 not_open | "The file was saved or read again, so nothing was changed. Try again." | text editing.nothing_changed
 saving | "Wait until the save is done" | text editing.wait_for_save
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
-outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
 not_found | "No file at {path}" | text files.not_found
 no_permission | "You are not allowed to read {path}" | text files.no_permission
 is_folder | "{path} is a folder" | text files.is_folder
@@ -134,13 +130,12 @@ g1 * page | there are no pending changes, or the user has said yes | the changes
 g2 * not_open | the file is open | FileReload.file | text files.file_not_open | fn files::hub::Hub::file
 g3 * saving | no save of the file runs | the file | text editing.wait_for_save | fn files::pending::File::may_be_dropped
 g4 * busy | there are no pending changes, or FileReload.drop names the last state of them | FileReload.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::may_be_dropped
-g5 * outside_root | the path leads to a place inside of the folders of --root | the path | text paths.outside_root | fn browse::access::Access::resolve
-g6 * not_found | there is a file at the path | the path | text files.not_found | fn browse::access::Access::resolve; core::source::SourceFile::open
-g7 * is_folder | the path is no folder | the path | text files.is_folder | fn core::source::SourceFile::open
-g8 * read_failed | it is a regular file, and no pipe or device | the path | text files.cannot_be_read | fn core::source::SourceFile::open
-g9 * no_permission | the file may be read | the path | text files.no_permission | fn core::source::SourceFile::open
-g10 * changed | the file is not cut while its first and last bytes are read | the file | text files.changed | fn core::source::SourceFile::open
-g11 * encoding | it is UTF-8 text | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g5 * not_found | there is a file at the path | the path | text files.not_found | fn browse::access::Access::resolve; core::source::SourceFile::open
+g6 * is_folder | the path is no folder | the path | text files.is_folder | fn core::source::SourceFile::open
+g7 * read_failed | it is a regular file, and no pipe or device | the path | text files.cannot_be_read | fn core::source::SourceFile::open
+g8 * no_permission | the file may be read | the path | text files.no_permission | fn core::source::SourceFile::open
+g9 * changed | the file is not cut while its first and last bytes are read | the file | text files.changed | fn core::source::SourceFile::open
+g10 * encoding | it is UTF-8 text | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 w: FileReload.drop=<the state of the changes that the user was asked about>; FileReload.as=<the other kind, only with `Reopen as`>
 ev: files.updated
 fx: ends all views of the file in all tabs (records); discards its pending changes and their undo history (editing); closes the record editor, and says that its text is lost (editing); the banner that another program still writes to the old file goes (saving); ends its filters, and applies the filter of a list again when it is shown (filters); ends its indexes on fields, and follows what the session kept (indexes)
@@ -151,7 +146,7 @@ fx: ends all views of the file in all tabs (records); discards its pending chang
 actor: person
 api: view.hint
 perm: any
-who: the tab that the user comes back to, for the file on its screen
+who: the tab that the user comes back to, for the file on its screen; with several files in view, for that of the first row
 screen: the page gets the focus, or becomes visible again
 fn: session#Session.#focused; session::requests::Context::hint; files::watch::Files::check
 look: a banner or a message appears
@@ -166,9 +161,9 @@ R-3 | when a folder begins to be watched, its open files are marked, so a change
 R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed | fn files::watch::look_at_marked | at T-1; T-2; T-3; T-4; T-6; T-7
 R-5 | one thread looks at a file at a time; a change during a look causes another one | fn files::watch::Files::check
 R-6 | files are also looked at after they are read again, when reading shows that the file is another one, before a save and after one that has failed, and after bigjson writes into its copy of piped data | fn files::Files::start_again; session::requests::Context::note_change; files::watch::Files::look_now; files::save::Files::why_not_saved; files::Files::write_own_copy
-R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused | at T-1; T-2; T-3; T-4; T-6; T-7
+R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, with several files in view for that of the first row, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused | at T-1; T-2; T-3; T-4; T-6; T-7
 R-8 | a folder that cannot be watched, or a watcher that cannot start, is only written to the log; nothing is shown | fn files::watch::watch_folders; files::watch::Watcher::start | at T-1; T-2; T-3; T-4; T-6; T-7
-R-9 | a path that now is a link leading elsewhere, or outside of the folders of --root, counts as changed; one that leads nowhere as gone | fn files::watch::Files::state_on_disk | at T-2; T-3; T-6
+R-9 | a path that now is a link leading elsewhere counts as changed; one that leads nowhere as gone | fn files::watch::Files::state_on_disk | at T-2; T-3; T-6
 R-10 | when the disk cannot be asked, or the file at the path may no longer be read, nothing is told and only the log has it | fn files::watch::Files::state_on_disk; files::watch::Files::look | at T-1; T-2; T-3; T-4; T-6; T-7
 R-11 | a folder, or anything that is no file, at the path counts as changed | fn core::source::compare | at T-2; T-3
 R-12 | a JSON Lines file that was empty has grown with the first bytes that are written to it; a file below 4 bytes, also an empty one, has changed when its first bytes are now a byte-order mark or no UTF-8 text | fn core::source::compare; core::source::has_grown | at T-1; T-2
@@ -181,36 +176,43 @@ R-18 | what is added to a last line without an end waits for a step that is bein
 R-19 | the page asks before it discards pending changes; when the server says `busy` because changes came meanwhile, it asks again | fn saveas#dropChanges | at T-8
 R-20 | a refused read leaves the old state of the file open, with its banner | fn files::Files::read_again | at T-8
 R-21 | the kind stays unless `Reopen as` names another one; with another kind no list of before is kept | fn files::Files::read_for; files#TabFile.take | at T-8
-R-22 | the places stay: the list, the text of its filter, its stages and the record at the top; the views are opened anew | fn session#Session.#reloaded; session#Session.#open | at T-8
+R-22 | the places stay: the file itself, with the record at the top, and the lists inside of it that were shown; the search and the filter stay too; the views are opened anew | fn session#Session.#reloaded; session#Session.#open | at T-8
 R-23 | the request ends when the file is closed meanwhile, and the file is checked for a save and for pending changes again after it was read | fn session::requests::Context::begin_anew; files::Files::put_back | at T-8
 R-24 | a change, an undo, a redo, a discard or the taking back of a single change that is asked for while this tab has the file read again waits for the answer: when the file was read again it is not sent, and the page says "The file was saved or read again, so nothing was changed. Try again."; when that was refused it is sent | fn changes#Changes.#sent; changes#Changes.#untilSure; changes#Changes.trust; session#Session.reload; session#Session.#holdBack | at T-8
 R-25 | with a session, the lists get their new places in its state after the file was read again or saved; a tab that connects meanwhile gets its answer only then, and a further reload looks for the places only then | fn files::Files::replace; files::Files::read_for; files::save::Files::try_to_take_saved_in; session::requests::Context::hello | at T-8
+R-26 | when a file that was read again is another one, a list inside of a JSON document is looked for by its name in it, and its record at the top and its folds are forgotten; when nothing has this name, for an item of a list, and for a list in a record of a file that is a list, the nearest list or the file around it is shown, and the page says "This part of the file is gone" when the list was on the screen; the same in another tab | fn files::Files::read_for; files::File::named; files#TabFile.take; files#TabFile.putBack; session#Session.#find; session#Session.#found; session#Session.#tellGone | at T-8
 
 ## effects
-E-1 | lines were added | the page says "{count:record} was added" or "{count:record} were added", or "Records were added" when the number is not known; for a file that is not on the screen "{file}: {notification:text}"; nothing when no record is new (records) | fn banner#mountDiskBanner | at T-1
+E-1 | lines were added | the page says "{count:record} was added" or "{count:record} were added", or "Records were added" when the number is not known; for a file that is not on the screen, and with several files in view for each but that of the first row, "{file}: {notification:text}"; nothing when no record is new (records) | fn banner#mountDiskBanner | at T-1
 E-2 | more lines are added within 10 seconds of a message about the file | they are counted and told in one message when these seconds are over (records) | fn banner#mountDiskBanner | at T-1
-E-3 | the file has changed or is gone | the banner stands above the records of that file: "{name:apart} changed on the disk. Reload it to see the new content." with `Reload`, or "{name:apart} was deleted. bigjson still shows what it had open." without it (records) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5; T-6
-E-4 | the file has changed and has pending changes | the banner says "This file changed on the disk. Its pending changes cannot be applied to it." and has `Export pending changes` and `Reload`, but no `Save as…`, also when `canSaveAs` (editing) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5
+E-3 | the file has changed or is gone | the banner stands above the records of that file: "{name:apart} changed on the disk. Reload it to see the new content." with `Reload`, or "{name:apart} was deleted. bigjson still shows what it had open." without it; with several files in view it is the file of the first row, or else the first one in view that has changed or is gone; for a file that is not in view nothing is shown until it comes into view (records) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5; T-6
+E-4 | the file has changed and has pending changes | the banner says "This file changed on the disk. Its pending changes cannot be applied to it." and has `Export pending changes` and `Reload`, but no `Save as…`, also when `canSaveAs`; with several files in view the name of the file stands in front (editing) | fn banner#mountDiskBanner | at T-2; T-3; T-4; T-5
 E-5 | the file is gone and `canSaveAs` | the banner has `Save as…` (saving) | fn banner#mountDiskBanner | at T-6
-E-6 | the file has changed | a count that is still running stops at "Counting stopped at {share:percent0}", with no message about it; a finished count and the records that are on the screen stay, but further records of the filter are refused with "The file changed since it was opened" until another filter is applied or the file is read again; the same filter applied once more changes nothing (filters) | fn files::watch::Files::tell_disk; session::filter::tell_failure; session#Session.#windowFailed | at T-2; T-3; T-4; T-5
-E-7 | the user comes back to a list whose count was stopped | its filter is applied again over what the open handle reads (filters) | fn session#Session.#show
-E-8 | the file has changed | the records on the screen are not read again; what is fetched later without a filter comes from the open handle: the old bytes when the file is gone or was replaced, the bytes of now when it was written over in its place, or the message "The file changed since it was opened" when a record is not where it was (records) | fn files::watch::Files::tell_disk; core::source::SourceFile::open; session::windows::or_changed
+E-6 | the file has changed | with one file in view, a count that is still running stops at "Counting stopped at {share:percent0}" in the status bar, with no message about it; with several, E-28 says what the counts show; a finished count and the records that are on the screen stay, but further records of the filter are refused with "The file changed since it was opened" until a filter is applied, also the same one once more, or the file is read again; with several files in view the same one is applied once more in each of them, and the refusal stands in a row of the file, as in E-30 (filters) | fn files::watch::Files::tell_disk; session::filter::tell_failure; session#Session.#windowFailed; session#Session.#isShown; session#Session.#openOthersAgain | at T-2; T-3; T-4; T-5
+E-7 | the user comes back to a list whose count was stopped | its filter is applied again over what the open handle reads; with several files in view only in the file of the first row (filters) | fn session#Session.#show
+E-8 | the file has changed | the records on the screen are not read again; what is fetched later without a filter comes from the open handle: the old bytes when the file is gone or was replaced, the bytes of now when it was written over in its place, or the message "The file changed since it was opened" when a record is not where it was; with several files in view the message stands in a row of the file, as in E-30, and the rows of the next file follow (records) | fn files::watch::Files::tell_disk; core::source::SourceFile::open; session::windows::or_changed; session#Session.#windowFailed; joined#Joined.next
 E-9 | an export runs and the bytes that it read are no longer the same | it fails with "The file changed since it was opened"; lines added to a JSON Lines file, a deleted file and one that was replaced do not stop it, but see E-17 (exports) | fn session::export::Job::run; export::command::is_unchanged; files::indexes::File::is_as_it_was_read
 E-10 | a preview of a query or of a bulk change finds other bytes | it is refused with the same message (queries, editing) | fn session::query::preview; session::bulk::Look::run
 E-11 | a save of a file that has grown since it was opened | it asks first with "Save {file:apart} anyway?": "{file} is still being written to. What is added after the save is lost if that program keeps the file open." (saving) | fn files::save::Files::has_not_changed
 E-12 | a save is refused with `changed`, also when the file is gone | "The file changed since it was opened" in the dialog "{file:apart} was not saved" has `Cancel`, `Save as…` while `canSaveAs`, `Export pending changes` and `Reload` (saving) | fn saveas#saveFailed
 E-13 | the file has changed | the note that it had changed since the session was used goes away (sessions) | fn session#Session.#changedOnDisk
-E-14 | the file has grown or changed | the counts of its stages are forgotten until they are counted again (stages) | fn stages#Stages.constructor; stages#Stages.#forgetOldCounts
-E-15 | the file is read again and the stages of the list on the screen are gone | the page says "The stages of this list are gone: the file has changed" (stages) | fn stages#Stages.takeFirst
+E-14 | the user clicks `Try again` in a row of a file in the list of several | the views of all files in view whose count had stopped or failed, that could not be opened, or whose file has changed or is gone since the view was opened, are opened anew over what the open handle reads; in the others only the records that could not be read are asked for again (records, filters) | fn session#Session.tryAgain; joined#Joined.retry; joined#Joined.moved
+E-15 | a list is opened that a session had shown in one of its stages, and that stage is not there any more | the page says "The stages of this list are gone: the file has changed"; the filter that stood below the stage stays as a draft (filters) | fn session#Session.#join; session#Session.#opened; session#Session.#tellGone
 E-16 | the file is read again while an export of it runs | the export ends and the page says "The export was stopped. Start it again." (exports) | fn files::hub::Hub::replace_file; session::tab::Tab::end_file | at T-8
 E-17 | the file has changed while an export of matching records without a query runs | the export fails with "The file changed since it was opened", also when the file was only replaced; one that is started later goes through (exports) | fn files::watch::Files::tell_disk; export::Taken::write | at T-2; T-3; T-4; T-5
-E-18 | another tab reads the file again | a tab that shows the file asks whether its view is still there, opens the list anew and takes its banner away, without a message; for a file that is not on the screen this comes when it is shown (records) | fn session#Session.#hint; session#Session.#windowFailed; session#Session.#viewGone; session#Session.#show | at T-8; A-1
+E-18 | another tab reads the file again | when the file is another one, this tab takes its banner away at once and opens its lists anew, that of a file that is not in view when it is shown; when it is the same or has only grown, a tab that has the file in view, alone or among several, asks whether its view is still there, and does so when it is not; without a view the banner goes when the file has another size; no message, but those of E-19 and R-26 (records) | fn session#Session.#takeFiles; session#Session.#hint; session#Session.#windowFailed; session#Session.#viewGone; session#Session.#show | at T-8; A-1
 E-19 | the file is read again while the record editor is open | the page says "The file was saved or read again, and your text for a record is lost" (editing) | fn changes#Changes.dropEditor | at T-8
 E-20 | the file is read again while the dialog of an export or a bulk change is open | the dialog closes with "The file was saved or read again. Open the dialog again." (exports, editing) | fn bulk#whyClosed | at T-8
 E-21 | the file is gone and has pending changes, and the user closes it | the question does not say that the file on the disk stays as it is (editing) | fn saveas#lostOf | at T-6
 E-22 | a pending change is made, undone, redone or discarded in a file that was written over in its place | it is refused with "The file changed since it was opened"; in a file that is gone or was replaced it is made (editing) | fn files::pending::File::may_step; files::watch::File::is_known_changed | at T-2; T-3; T-4; T-5; T-6
 E-23 | another tab has saved the file or read it again, and this tab, before it knows, changes a record that it saw before, makes a bulk change, takes back a single change in the list of changes, or zooms into a value of a record with a pending change | it is refused with "The file was saved or read again, so nothing was changed. Try again." (editing) | fn changes#Changes.#request; session::changes::add; session::changes::revert; session::changes::find; session::changes::has_seen | at T-8
 E-24 | the file has grown and its new profile comes while the card of a field is open | the new profile does not close the card while its field is still listed, and the card shows the new numbers; when the field is no longer listed, the card closes (schema) | fn sidebar#mountFields; sidebar#fieldCard | at T-1
+E-25 | with several files in view one of them has grown or is read again | the fields of all files in view are asked for again, with the suggested filters and the offers of a filter (schema, filters) | fn session#Session.#reloaded; session#Session.#profileReady; session#Session.#loadProfile; commonfields#CommonFields.heard | at T-1; T-8
+E-26 | none of several files in view can be read, as after they were cut to nothing | the list of fields and the suggested filters keep what they have for these files, and after another choice of files they say the reason, "The file changed since it was opened"; the fields come when one of them is read again (schema, filters) | fn commonfields#CommonFields.#ask; commonfields#CommonFields.heard; session#Session.#loadProfile | at T-2
+E-27 | the file has grown or is read again while a search or a filter is applied | its matches are counted again for the list of files, in every tab, and the sums of the files in view with them (filters) | fn session::tally::One::look_again; tallies#Tallies.look; session#Session.#countFiles | at T-1; T-8
+E-28 | the file has changed | a finished count in its row stays; one that still ran, or a later one that finds other bytes, ends with "cannot be counted" in the row, until the file is read again or another filter counts it; the status bar has the sum of the others without a share then, unless the view of the file has counted it to its end (filters) | fn session::tally::One::count; tallies#Tallies.of; tallies#Tallies.sum; filelist#wordsOf; statusbar#mountStatusBar | at T-2; T-3; T-4; T-5
+E-29 | one of several files in view is one object after it was read again, with `Reload` or `Reopen as` | in the tab that asked for it, this file is shown alone, and a click on its name leads back to the others; in another tab it leaves the view, and the others stay, also when it was on the screen (files) | fn session#Session.#reloaded; session#Session.#takeFiles; session#Session.#stayInView; chosen#listChanged; chosen#viewOnly | at T-8
+E-30 | with several files in view the view of a file cannot be opened, or records of it cannot be read | one row stands in their place, with the name of the file: "{file:data} cannot be shown: {reason:text}", and with `Try again`; when the user has gone to such a place, as with a number of a record, a message says it too (records) | fn onelist#ListPart.failed; dataview#Rows.failure; joined#Joined.#fail; session#Session.#openFailed
 
 ## fields
 FileChanged.file | number | the open file

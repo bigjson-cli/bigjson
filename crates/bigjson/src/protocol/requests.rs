@@ -7,7 +7,8 @@ use ts_rs::TS;
 use super::changes::{
     BulkPreview, BulkPreviewAnswer, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeList,
     ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeUndo, ChangesExport, ChangesExportAnswer,
-    ContainerFind, ContainerFindAnswer, Export, ExportAnswer, Save, SaveAnswer, SaveAs,
+    ContainerFind, ContainerFindAnswer, ContainerNamed, Export, ExportAnswer, Save, SaveAnswer,
+    SaveAs,
 };
 use super::common::Empty;
 use super::fields::{
@@ -28,6 +29,7 @@ use super::sessions::{
     SessionListAnswer, SessionMend, SessionOpen, SessionOpenAnswer, SessionRename, SessionSave,
 };
 use super::stages::{StagesAnswer, StagesChange, StagesGet, StagesText, StagesTextAnswer};
+use super::tallies::{TallyClose, TallyOpen, TallyOpenAnswer};
 use super::views::{
     RecordGet, RecordGetAnswer, ViewClose, ViewHint, ViewOpen, ViewOpenAnswer, ViewWindow,
     ViewWindowAnswer,
@@ -105,6 +107,8 @@ requests! {
     ViewWindow "view.window" => ViewWindowAnswer;
     ViewHint "view.hint" => Empty;
     ViewClose "view.close" => Empty;
+    TallyOpen "tally.open" => TallyOpenAnswer;
+    TallyClose "tally.close" => Empty;
     RecordGet "record.get" => RecordGetAnswer;
     ProfileGet "profile.get" => ProfileGetAnswer;
     Analyze "analyze" => AnalyzeAnswer;
@@ -139,6 +143,7 @@ requests! {
     ChangesExport "changes.export" => ChangesExportAnswer;
     BulkPreview "bulk.preview" => BulkPreviewAnswer;
     ContainerFind "container.find" => ContainerFindAnswer;
+    ContainerNamed "container.named" => ContainerFindAnswer;
     Save "save" => SaveAnswer;
     SaveAs "save.as" => FileAnswer;
     SchemaInfer "schema.infer" => SchemaInferAnswer;

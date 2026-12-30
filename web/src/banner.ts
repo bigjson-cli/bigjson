@@ -1,17 +1,18 @@
 // What the page says about its state: that a list is empty or cannot be opened,
 // that the file changed on disk, or that the server is gone.
-import type { ClientState } from './client.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, say } from './doors.ts';
+import { type ClientState, messageOf } from './client.ts';
+import { $, h, icon, say } from './dom.ts';
 import type { FileTab } from './files.ts';
+import { openDialog } from './layers.ts';
 import type { FileId, MendHow, MissingFile } from './protocol/index.ts';
 import { reloadFile, shownName } from './saveas.ts';
 import type { Session } from './session.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as banners from './texts/banners.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as pending from './texts/pending.ts';
+import * as terminal from './texts/terminal.ts';
 
 /** How the program is started. The empty screen and the banner name it. */
 export const START_COMMAND = 'npx @bigjson/cli'; // not a text: a command, the same in every language
@@ -28,6 +29,13 @@ export function mountBanners(session: Session, saveAs: (reason?: string, file?: 
   mountNothing(session);
 }
 
+const isNews = ({ disk }: FileTab) => disk?.what === 'changed' || disk?.what === 'gone';
+
+/** That of the first row, unless this is so only for another one in view. */
+function fileInView({ active, inView, isOneOfSeveral }: Session, isSo: (file: FileTab) => boolean) {
+  return (isOneOfSeveral && active && !isSo(active) && inView.find(isSo)) || active;
+}
+
 /** The file on screen is not what is on disk any more. */
 function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: FileTab) => void): void {
   const banner = h('div.banner.disk', { role: 'alert', hidden: true });
@@ -37,12 +45,13 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   let said = '';
 
   function show(): void {
-    const { active, canEdit } = session;
+    const { isOneOfSeveral } = session;
+    const active = fileInView(session, isNews);
     const what = active?.disk?.what;
     const name = active ? shownName(active.info.name) : '';
-    const hasChanges = canEdit && (active?.pending.count ?? 0) > 0;
-    const canSaveAs = canEdit && (active?.disk?.canSaveAs ?? false);
-    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs]);
+    const hasChanges = (active?.pending.count ?? 0) > 0;
+    const canSaveAs = active?.disk?.canSaveAs ?? false;
+    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs, isOneOfSeveral]);
     if (now === said) return;
     said = now;
     const hadFocus = banner.contains(document.activeElement);
@@ -50,8 +59,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     if (banner.hidden || !active) {
       banner.replaceChildren();
     } else if (what === 'changed') {
+      const { cannotBeApplied } = pending;
+      const why = isOneOfSeveral ? pending.barOf(active.info.name, cannotBeApplied) : cannotBeApplied;
       banner.replaceChildren(
-        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed(name)),
+        h('span', {}, hasChanges ? why : banners.changed(name)),
         ...(hasChanges
           ? [action(pending.exportChanges, () => void session.changes.exportChanges(active))]
           : []),
@@ -69,7 +80,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     else session.view.focus();
   }
 
-  session.on('disk files changes connection', show);
+  session.on('disk files place changes connection', show);
   session.client.on('file.changed', ({ file, what, added }) => {
     // None is new when a half-written last line was completed: that goes without a word.
     if (what === 'grown' && added !== 0) grew(file, added ?? Number.NaN);
@@ -156,7 +167,7 @@ function mountLateBanner(session: Session): void {
 function mountSinceBanner(session: Session): void {
   const close = h(
     'button.icon-btn',
-    { type: 'button', 'aria-label': banners.close, title: banners.close, onclick: hide },
+    { type: 'button', 'aria-label': common.close, title: common.close, onclick: hide },
     icon('close'),
   );
   const text = h('span', {}, banners.sinceSession);
@@ -167,26 +178,35 @@ function mountSinceBanner(session: Session): void {
   const closed = new Set<string>();
   let of: string | null = null;
 
+  const isOld = (file: FileTab) => {
+    const { path } = file.info;
+    // What the disk banner says is newer, and asks for something.
+    return !isNews(file) && !closed.has(path) && (session.saved?.changed?.includes(path) ?? false);
+  };
+
   function hide(): void {
-    if (session.active) closed.add(session.active.info.path);
+    const file = fileInView(session, isOld);
+    if (file) closed.add(file.info.path);
     update();
     session.view.focus();
   }
 
   function update(): void {
-    const { active, saved } = session;
+    const { saved, isOneOfSeveral } = session;
     if ((saved?.id ?? null) !== of) {
       of = saved?.id ?? null;
       closed.clear();
     }
-    const path = active?.info.path;
-    // What the disk banner says is newer, and asks for something.
-    const isNews = active?.disk?.what === 'changed' || active?.disk?.what === 'gone';
-    banner.hidden =
-      path === undefined || isNews || closed.has(path) || !(saved?.changed?.includes(path) ?? false);
+    const file = fileInView(session, isOld);
+    banner.hidden = !file || !isOld(file);
+    if (!file || banner.hidden) return;
+    const { sinceSession } = banners;
+    const note = isOneOfSeveral ? pending.barOf(file.info.name, sinceSession) : sinceSession;
+    // It is read aloud when it changes.
+    if (text.textContent !== note) say(text, note);
   }
 
-  session.on('session files disk', update);
+  session.on('session files disk place', update);
 }
 
 /** Whether a file of the session was not even tried: it waits for a word of the user. */
@@ -236,7 +256,7 @@ function mountHeldBanner(session: Session): void {
     openDialog({
       title: banners.notOpenedTitle,
       body: h('ul.paths', {}, ...paths().map((path) => h('li', {}, data(path)))),
-      actions: [{ label: banners.close, primary: true }],
+      actions: [{ label: common.close, primary: true }],
     });
   }
 
@@ -245,7 +265,7 @@ function mountHeldBanner(session: Session): void {
     try {
       await mendOnce(session, paths(), 'open');
     } catch (error) {
-      session.tell((error as Error).message);
+      session.tell(messageOf(error));
     }
     openAll.disabled = false;
   }
@@ -331,7 +351,7 @@ function mountConnectionBanner(session: Session): void {
     else if (state === 'stopped') {
       const command = startCommand(session);
       banner.replaceChildren(
-        h('strong', {}, banners.stopped),
+        h('strong', {}, terminal.serverStopped),
         command === null
           ? h('span', {}, banners.startWithSession)
           : h('span', {}, banners.startAgain, h('code', {}, data(command))),
@@ -360,7 +380,7 @@ function mountNothing(session: Session): void {
     const text = place && reason ? reasonText(session, reason) : '';
     say(said, text);
     // Without a record there is no line whose menu could offer it.
-    insert.hidden = !session.canEdit || reason !== 'empty' || place?.windows?.view.kind === 'object';
+    insert.hidden = reason !== 'empty' || place?.windows?.view.kind === 'object';
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);
@@ -374,7 +394,7 @@ function reasonText(session: Session, reason: 'empty' | 'failed'): Text | '' {
   if (!place) return '';
   if (reason === 'failed') {
     // A fault of the page is not told to the user.
-    return place.failed && place.failed.code !== 'bad_request' ? told(place.failed.message) : '';
+    return place.failed && place.failed.code !== 'bad_request' ? place.failed.message : '';
   }
   if (place.windows?.view.kind === 'object') return banners.objectEmpty;
   return place.path.length === 0 ? banners.fileEmpty : banners.listEmpty;

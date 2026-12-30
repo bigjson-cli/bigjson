@@ -254,7 +254,11 @@ mod tests {
         // As one of several stages, where the spans count in its own text.
         let text = format!("/{long}/");
         let links = [("a", false), (text.as_str(), true)];
-        let links = links.map(|(text, is_rest)| Link { text, is_rest });
+        let links = links.map(|(text, is_rest)| Link {
+            text,
+            is_rest,
+            is_search: false,
+        });
         let refused = compile_chain(&links).err().expect("it is too long");
         assert_eq!(
             (refused.link, refused.error.to_string()),

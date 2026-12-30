@@ -549,6 +549,7 @@ impl KnownTrees {
                     continue;
                 }
                 let mut place = SessionPlace {
+                    search: None,
                     file: file.clone(),
                     container: container.clone(),
                     filter: None,

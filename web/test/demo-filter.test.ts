@@ -383,6 +383,7 @@ it('the editor is answered', async () => {
   expect((await analyze('level == ')).completions).toMatchObject([
     { label: '"info"', detail: '88.5%', kind: 'value' },
     { label: '"error"', detail: '11.5%' },
+    { label: 'n', detail: 'int · 100%', kind: 'field' },
   ]);
   expect((await analyze('level in ')).completions[0]?.insert).toBe('["info"]');
   expect((await analyze('n > ')).completions.map(({ detail }) => detail)).toEqual([
@@ -390,6 +391,8 @@ it('the editor is answered', async () => {
     'median',
     'p95',
     'maximum',
+    // The other field, to compare it with.
+    'str · 100%',
   ]);
   expect(await labels('level is em')).toEqual(['email', 'empty']);
   expect(await labels('n > 5 a')).toEqual(['and']);

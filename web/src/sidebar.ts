@@ -1,26 +1,27 @@
 // The sidebar: the open files, the fields of the container on screen, and the
 // card with the details of a field.
 import { isHeld, mendOnce } from './banner.ts';
-import { RequestError } from './client.ts';
+import { listChanged } from './chosen.ts';
+import { messageOf, RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $, icon } from './dom.ts';
-import { type Dialog, h, openDialog, openMenu, type StrictItem, say, sayAs } from './doors.ts';
+import { $, h, say } from './dom.ts';
+import { type ListedFile, mountFileList } from './filelist.ts';
 import type { FileTab, Place } from './files.ts';
-import { applyFilter, insertPath } from './filterbar.ts';
+import { shareWriter, totalOf } from './filterlists.ts';
 import { formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingOf, indexEntry } from './indexpanel.ts';
-import { arrowKeys } from './layers.ts';
+import { arrowKeys, type Dialog, type MenuItem, openDialog } from './layers.ts';
 import { pickFile } from './openfiles.ts';
-import type { Field, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
+import type { Field, FileId, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
-import type { Session } from './session.ts';
+import type { FieldsInView, Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
-import { shareWriter, totalOf } from './suggestbar.ts';
 import { data, type Text, told } from './text.ts';
 import * as common from './texts/common.ts';
 import * as fileTexts from './texts/files.ts';
+import * as inViewTexts from './texts/files_in_view.ts';
 import * as filters from './texts/filters.ts';
-import { hasChanges } from './texts/pending.ts';
+import * as layout from './texts/layout.ts';
 import * as texts from './texts/sidebar.ts';
 import * as statusBar from './texts/status_bar.ts';
 import * as suggested from './texts/suggestions.ts';
@@ -33,9 +34,6 @@ const CARD_CONDITIONS = 4;
 /** So much of a condition is shown. */
 const SHOWN = 200;
 
-/** With more open files than this, they can be found by name. */
-const FILES_WITHOUT_SEARCH = 20;
-
 const BADGES: Record<ValueType, Text> = {
   string: filters.typeStr,
   number: filters.typeNum,
@@ -46,29 +44,14 @@ const BADGES: Record<ValueType, Text> = {
   null: filters.typeNull,
 };
 
-/** Billions are written short: the full number does not fit the sidebar. */
-const recordsAndSize = (count: number, size: number): Text =>
-  count >= 1e9 ? texts.billionsAndSize(+(count / 1e9).toFixed(1), size) : texts.recordsAndSize(count, size);
-
-export type SidebarActions = { openIndexes(): void };
+export type SidebarActions = { openIndexes(): void; openFilter(field: string): void };
 
 export function mountSidebar(session: Session, to: SidebarActions): void {
   mountFiles(session, to);
-  mountFields(session);
+  mountFields(session, to);
 }
 
 // ------------------------------------------------------------------- files
-
-interface FileRow {
-  item: HTMLLIElement;
-  open: HTMLButtonElement;
-  name: HTMLElement;
-  info: HTMLElement;
-  /** The dot that says that changes are pending. */
-  changed: HTMLElement;
-  bar: HTMLElement;
-  close: HTMLButtonElement;
-}
 
 /**
  * What the question says about the indexes on fields that go with the files. Only
@@ -109,15 +92,26 @@ function closeFiles(session: Session, files: readonly FileTab[]): void {
       return dialog;
     },
     run(open, asked) {
-      const before = session.active;
+      const { active: before, chosen } = session;
       // For several files the session shows another one before it knows whether they can go.
-      const next = session.files.find((file) => !open.includes(file));
+      const next = [...session.inView, ...session.files].find((file) => !open.includes(file));
+      /** Those that could not be closed are in view again, unless the user has gone on. */
+      const back = () => {
+        const expected = listChanged(made, session.listed, null).files;
+        const hasMoved =
+          (session.active !== before && session.active !== next) ||
+          (expected.length > 0 && String(expected) !== String(session.chosen.files));
+        const left = listChanged(chosen, session.listed, null);
+        const isSame = String(left.files) === String(session.chosen.files);
+        if (!hasMoved && !isSame && left.files.length > 0) session.choose(left);
+      };
       const busy = (refused: readonly FileTab[]) => {
-        const hasMoved = session.active !== before && session.active !== next;
-        if (before && !hasMoved) session.activate(before);
+        back();
         asked.busy?.(refused);
       };
-      void session.closeAll(open, { ...asked, ...(asked.busy && { busy }) });
+      const closed = session.closeAll(open, { ...asked, ...(asked.busy && { busy }) });
+      const made = session.chosen;
+      void closed.then(back);
     },
   });
 }
@@ -194,31 +188,13 @@ function reasonOf({ why, message }: MissingFile): Text {
   if (why === 'link') return fileTexts.linkLeadsOut;
   if (why === 'not_found') return texts.notFound;
   if (why === 'no_permission') return texts.noPermission;
-  if (why === 'outside_root') return texts.outsideRoot;
   return told(message);
 }
 
-interface MissingRow {
-  item: HTMLLIElement;
-  open: HTMLButtonElement;
-  name: HTMLElement;
-  reason: HTMLElement;
-  more: HTMLButtonElement;
-  file: MissingFile;
-}
-
 function mountFiles(session: Session, to: SidebarActions): void {
-  const list = $('files');
-  const search = $('file-search') as HTMLInputElement;
-  const closeListed = $('close-listed') as HTMLButtonElement;
-  const noMatch = h('li.side-note', {}, texts.noFile);
-  let shown: FileTab | null = null;
-  const count = $('file-count');
-  const rows = new Map<FileTab, FileRow>();
-  /** The rows of the files of the session that are not open, by their path. */
-  const gone = new Map<string, MissingRow>();
+  const tabOf = (id: FileId) => session.files.find(({ info }) => info.id === id) as FileTab;
   const tryMend = (path: string, how: MendHow) => {
-    mendOnce(session, [path], how).catch((error: Error) => session.tell(error.message));
+    mendOnce(session, [path], how).catch((error) => session.tell(messageOf(error)));
   };
 
   /** `Find it…` has picked a file. The picker stays with the reason when nothing is sent. */
@@ -227,217 +203,105 @@ function mountFiles(session: Session, to: SidebarActions): void {
     throw new RequestError('busy', texts.stillOpening);
   }
 
-  function showMenu(row: MissingRow, anchor: HTMLElement): void {
-    const { path } = row.file;
-    openMenu(
-      anchor,
-      [
-        { label: isHeld(row.file) ? texts.openMissing : common.tryAgain, run: () => tryMend(path, 'open') },
-        { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
-        '-',
-        { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },
-      ],
-      { label: data(row.file.name) },
-    );
+  function menuOfMissing(path: string): (MenuItem | '-')[] {
+    const missing = session.saved?.missing.find((file) => file.path === path);
+    return [
+      {
+        label: missing && isHeld(missing) ? common.open : common.tryAgain,
+        run: () => tryMend(path, 'open'),
+      },
+      { label: texts.findIt, run: () => pickFile(session, path, (found) => move(path, found)) },
+      '-',
+      { label: texts.takeOutOfSession, run: () => tryMend(path, 'remove') },
+    ];
   }
 
-  function makeMissing(file: MissingFile): MissingRow {
-    const name = h('span.name');
-    const reason = h('span.reason');
-    const open = h('button.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
-    const more = h(
-      'button.icon-btn.row-button.more',
-      { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
-      icon('more'),
-    );
-    const row: MissingRow = { item: h('li.file.missing', {}, open, more), open, name, reason, more, file };
-    open.onclick = () => showMenu(row, open);
-    more.onclick = () => showMenu(row, more);
-    return row;
-  }
-
-  function makeRow(file: FileTab): FileRow {
-    const name = h('span');
-    const info = h('span.info');
-    const changed = h('i.changed', {
-      role: 'img',
-      'aria-label': hasChanges,
-      title: hasChanges,
-      hidden: true,
-    });
-    const open = h(
-      'button.open',
-      { type: 'button', onclick: () => session.activate(file) },
-      h('span.name', {}, name, changed),
-      info,
-    );
-    const bar = h('i.progress');
-    const more = h(
-      'button.icon-btn.row-button.more',
-      { type: 'button', 'aria-label': common.more, title: common.more, 'aria-haspopup': 'menu' },
-      icon('more'),
-    );
-    more.onclick = () => {
-      const isLines = file.info.kind === 'jsonl';
-      const items: (StrictItem | '-')[] = [
-        {
-          label: isLines ? texts.reopenJson : texts.reopenJsonl,
-          run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
-        },
-      ];
-      const others = session.files.filter((other) => other !== file);
-      if (others.length > 0) {
-        items.push('-', { label: texts.closeOthers, run: () => closeFiles(session, others) });
-      }
-      items.push('-', {
+  function menuOf(id: FileId, button: HTMLElement): (MenuItem | '-')[] {
+    const file = tabOf(id);
+    const isLines = file.info.kind === 'jsonl';
+    const others = session.files.filter((other) => other !== file);
+    return [
+      {
+        label: isLines ? texts.reopenJson : texts.reopenJsonl,
+        run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
+      },
+      ...(others.length > 0
+        ? ['-' as const, { label: texts.closeOthers, run: () => closeFiles(session, others) }]
+        : []),
+      '-',
+      {
         label: texts.indexes,
         run: () => {
+          // Out of a list first: that brings back the files that were in view before it.
+          const leaveList = () => {
+            if (session.place && session.place.path.length > 0) session.zoomTo([]);
+          };
+          leaveList();
           session.activate(file);
-          if (session.place && session.place.path.length > 0) session.zoomTo([]);
+          leaveList();
           // The panel closes when its key is pressed again, but never for a choice of a
           // menu: it knows one by the focus on the button of that menu.
-          more.focus();
+          button.focus();
           to.openIndexes();
         },
-      });
-      openMenu(more, items, { align: 'right', label: common.more });
+      },
+    ];
+  }
+
+  function listed(file: FileTab): ListedFile {
+    const { info, indexed, found, pending } = file;
+    // The index of the records comes first; then those of the fields.
+    const building = buildingOf(file);
+    const share = building?.percent ?? (indexed < 1 ? Math.floor(indexed * 100) : 0);
+    return {
+      ...{ id: info.id, name: info.name, path: info.path, isList: info.holds === 'list' },
+      isObject: info.holds === 'object',
+      ...{ records: found, size: info.size, share },
+      state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
+      hasChanges: pending.count > 0,
     };
-    const close = h(
-      'button.icon-btn.row-button.close',
-      { type: 'button', title: common.close, onclick: () => closeFiles(session, [file]) },
-      icon('close'),
-    );
-    return { item: h('li.file', {}, open, bar, more, close), open, name, info, changed, bar, close };
   }
 
-  function showFiles(): void {
-    const { files } = session;
-    const missing = session.saved?.missing ?? [];
-    say(count, data(String(files.length + missing.length)));
-    const before = listedItems();
-    /** The place in the list of the row that had the focus and is gone. */
-    let focused = -1;
-    /** The path of a missing file whose row had the focus and is gone. */
-    let lost: string | null = null;
-    for (const [path, row] of gone) {
-      if (missing.some((file) => file.path === path)) continue;
-      if (row.item.contains(document.activeElement)) {
-        focused = before.indexOf(row.item);
-        lost = path;
-      }
-      row.item.remove();
-      gone.delete(path);
-    }
-    for (const [file, row] of rows) {
-      if (files.includes(file)) continue;
-      if (row.item.contains(document.activeElement)) focused = before.indexOf(row.item);
-      row.item.remove();
-      rows.delete(file);
-    }
-    // A row is changed, never made again, so that the focus and a double click survive.
-    files.forEach((file, index) => {
-      const row = rows.get(file) ?? makeRow(file);
-      rows.set(file, row);
-      if (list.children[index] !== row.item) list.insertBefore(row.item, list.children[index] ?? null);
-    });
-    missing.forEach((file, index) => {
-      const row = gone.get(file.path) ?? makeMissing(file);
-      gone.set(file.path, row);
-      row.file = file;
-      say(row.name, data(file.name));
-      say(row.reason, reasonOf(file));
-      sayAs(row.open, 'title', data(file.path));
-      const at = files.length + index;
-      if (list.children[at] !== row.item) list.insertBefore(row.item, list.children[at] ?? null);
-    });
-    showStates();
-    showListed();
-    const { active } = session;
-    if (active !== shown) {
-      shown = active;
-      if (active) rows.get(active)?.item.scrollIntoView?.({ block: 'nearest' });
-    }
-    if (focused < 0) return;
-    const listed = listedItems();
-    // What was missing and is open now has the focus; else the next one that is listed.
-    const found = lost === null ? undefined : files.find(({ info }) => info.path === lost);
+  const show = mountFileList($('files'), {
+    get files() {
+      return session.files.map(listed);
+    },
+    get missing() {
+      return (session.saved?.missing ?? []).map((file) => ({
+        ...{ path: file.path, name: file.name, reason: reasonOf(file) },
+      }));
+    },
+    get chosen() {
+      return session.chosen;
+    },
+    says: (id) => session.tallies.of(id),
+    get all() {
+      return session.tallies.all;
+    },
+    choose: (next) => session.choose(next),
+    tell: (text) => session.tell(text),
+    openFiles: () => $('open-files').click(),
+    close: (files) => closeFiles(session, files.map(tabOf)),
+    menuOf,
+    menuOfMissing,
     // The empty screen is shown already: the top bar listens first.
-    if (!active && !found && listed.length === 0) {
-      $('empty-open').focus();
-      return;
-    }
-    // A search can hide the active file. Then the next one that it has found, or
-    // the last one.
-    const own = active && lost === null ? rows.get(active)?.item : found && rows.get(found)?.item;
-    const next = own && listed.includes(own) ? own : (listed[focused] ?? listed.at(-1));
-    // not a text: a selector
-    (next?.querySelector<HTMLElement>('.open, .missing-open') ?? search).focus();
-  }
-
-  const listedItems = () =>
-    [...list.querySelectorAll<HTMLElement>('li.file')].filter(({ hidden }) => !hidden);
-
-  const isWanted = (name: string) => name.toLowerCase().includes(search.value.trim().toLowerCase());
-  const matching = (): readonly FileTab[] => session.files.filter(({ info }) => isWanted(info.name));
-
-  function showListed(): void {
-    const { files } = session;
-    search.hidden = files.length <= FILES_WITHOUT_SEARCH;
-    if (search.hidden) search.value = '';
-    const listed = new Set(matching());
-    for (const [file, { item }] of rows) item.hidden = !listed.has(file);
-    let found = 0;
-    for (const { item, file } of gone.values()) {
-      item.hidden = !(search.hidden || isWanted(file.name));
-      if (!item.hidden) found += 1;
-    }
-    if (listed.size > 0 || found > 0 || files.length === 0) noMatch.remove();
-    else list.append(noMatch);
-    const hadFocus = document.activeElement === closeListed;
-    closeListed.hidden = search.value.trim() === '' || listed.size === 0;
-    say(closeListed, texts.closeFiles(listed.size));
-    if (!hadFocus || !closeListed.hidden) return;
-    if (search.hidden) rows.get(session.active ?? (files[0] as FileTab))?.open.focus();
-    else search.focus();
-  }
-
-  function showStates(): void {
-    for (const file of session.files) {
-      const row = rows.get(file);
-      if (!row) continue;
-      const { info, indexed, found } = file;
-      const isActive = file === session.active;
-      row.item.classList.toggle('active', isActive);
-      row.open.setAttribute('aria-current', String(isActive));
-      sayAs(row.open, 'title', data(info.path));
-      say(row.name, data(info.name));
-      row.changed.hidden = !session.canEdit || file.pending.count === 0;
-      sayAs(row.close, 'aria-label', texts.closeNamed(info.name));
-      // The index of the records comes first; then those of the fields.
-      const building = indexed < 1 ? null : buildingOf(file);
-      const share = indexed < 1 ? Math.floor(indexed * 100) : (building?.percent ?? 0);
-      row.bar.style.width = share > 0 ? `${share}%` : '0';
-      const state =
-        indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? recordsAndSize(found, info.size));
-      say(row.info, texts.kindAndState(info.kind.toUpperCase(), state));
-    }
-  }
-
-  search.oninput = showListed;
-  closeListed.onclick = () => closeFiles(session, matching());
-  session.on('files session', showFiles);
-  session.on('index indexes changes', showStates);
+    emptyList: () => $('empty-open').focus(),
+  });
+  session.on('files session index indexes changes counts', show);
 }
 
 // ------------------------------------------------------------------ fields
 
-function mountFields(session: Session): void {
+function mountFields(session: Session, to: SidebarActions): void {
   const list = $('fields');
   const count = $('field-count');
   const search = $('field-search') as HTMLInputElement;
   const card = fieldCard(session);
-  /** The container and its fields that are listed. */
-  let shown: { place: Place | null; profile: Place['profile'] } = { place: null, profile: null };
+  const heading = document.querySelector('.fields-head h2') as HTMLElement; // not a text: a selector
+  /** The fields that are listed, and the container that they are of. `null`: that of several files. */
+  let shown: { place: Place | null; fields: FieldsInView } | null = null;
+  /** With several files in view it does not matter which of them is on the screen. */
+  const placeOf = ({ files }: FieldsInView): Place | null => (files > 1 ? null : session.place);
 
   /** The path of the field that has the focus, or whose card has it. */
   function focusedField(): string | null {
@@ -449,33 +313,36 @@ function mountFields(session: Session): void {
   }
 
   function showFields(): void {
-    const { place } = session;
+    const { fields } = session;
+    const place = placeOf(fields);
     const before = focusedField();
-    if (place !== shown.place) card.close();
+    if (shown && place !== shown.place) card.close();
+    shown = { place, fields };
+    say(heading, fields.files > 1 ? inViewTexts.fieldsOf(fields.files) : layout.fields);
     // A file that grows has a new profile again and again: the card stays as long as its field.
-    card.renew(() => listFields(place, before));
+    card.renew(() => listFields(fields, before));
   }
 
   /** `before`: the path of the field that had the focus. */
-  function listFields(place: Place | null, before: string | null): void {
-    const profile = place?.profile ?? null;
-    shown = { place, profile };
+  function listFields({ profile, refused }: FieldsInView, before: string | null): void {
     // Only an object with few members reports them. A larger one is profiled like a list.
     const isObject = Boolean(profile?.members);
     const wanted = search.value.trim().toLowerCase();
     const matches = (path: string) => path.toLowerCase().includes(wanted);
+
+    const exact = profile?.whole ?? false;
 
     const entries = isObject ? (profile?.members ?? []) : (profile?.fields ?? []);
     const items = isObject
       ? (profile?.members ?? []).flatMap((member, index) =>
           matches(member.key) ? [memberRow(member, index)] : [],
         )
-      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
+      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field, exact));
     say(count, profile ? data(String(entries.length)) : '');
     list.replaceChildren(...items);
-    if (!place) return;
+    if (!session.place) return;
     if (items.length === 0) {
-      list.append(h('li.side-note', {}, profile ? texts.noField : suggested.readingSample));
+      list.append(h('li.side-note', {}, profile ? texts.noField : (refused ?? suggested.readingSample)));
     }
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
     if (before === null) return;
@@ -504,14 +371,14 @@ function mountFields(session: Session): void {
     return h('li', {}, row(data(member.key), [member.type], null, jump));
   }
 
-  function fieldRow(field: Field): HTMLLIElement {
+  function fieldRow(field: Field, exact: boolean): HTMLLIElement {
     const types = field.types.map(({ type }) => type).filter((type) => type !== 'null');
-    const exact = session.place?.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button = row(data(field.path), types, share === '' ? null : data(share), () =>
-      insertPath(field.path),
-    );
+    const button = row(data(field.path), types, share === '' ? null : data(share), () => {
+      card.close(); // it would lie over the popup
+      to.openFilter(field.path);
+    });
     card.follow(button, field);
     return h('li', {}, button);
   }
@@ -521,8 +388,13 @@ function mountFields(session: Session): void {
   session.on('place profile', showFields);
   session.on('files', () => {
     // Told also for a file that grows, or whose indexes do. The fields are the same then.
-    const { place } = session;
-    if (place !== shown.place || (place?.profile ?? null) !== shown.profile) showFields();
+    const { fields } = session;
+    const isSame =
+      placeOf(fields) === shown?.place &&
+      fields.profile === shown.fields.profile &&
+      fields.refused === shown.fields.refused &&
+      fields.files === shown.fields.files;
+    if (!isSame) showFields();
   });
 }
 
@@ -629,9 +501,6 @@ function fieldCard(session: Session) {
     button.addEventListener('pointerleave', leave);
     button.addEventListener('focus', () => enter(field.path));
     button.addEventListener('blur', (event) => {
-      // A click puts the path into the input and takes the focus there; a pointer
-      // that rests on the field still gets its card.
-      if (button.matches(':hover')) return;
       if (!shown?.contains(event.relatedTarget as Node | null)) leave();
     });
     button.addEventListener('keydown', (event) => {
@@ -681,8 +550,12 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
   return found;
 }
 
-/** What the card says about the index of its field. `null`: nothing, and no element. */
+/**
+ * What the card says about the index of its field. `null`: nothing, and no element. An index is one
+ * of one file, so with several in view it says nothing.
+ */
 function indexLine(session: Session, path: string): HTMLElement | null {
+  if (session.fields.files > 1) return null;
   const entry = indexEntry(session, path);
   entry?.classList.add('card-index');
   return entry;
@@ -690,8 +563,8 @@ function indexLine(session: Session, path: string): HTMLElement | null {
 
 /** What the card says. */
 function content(session: Session, field: Field, close: () => void): HTMLElement[] {
-  const place = session.place as Place;
-  const { profile } = place;
+  const { fields } = session;
+  const { profile } = fields;
   const exact = profile?.whole ?? false;
   const share = (value: number) => data(exact ? formatPercent(value) : formatShare(value));
   const fact = (label: Text, value: Text) =>
@@ -704,10 +577,10 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
       {
         type: 'button',
         onclick: (event: MouseEvent) => {
-          // The card goes, and the button with it: the focus goes to the filter.
-          $('query').focus();
+          // The card goes, and the button with it.
+          session.view.focus();
           close();
-          void applyFilter(session, text, event.shiftKey);
+          void session.useCondition(text, event.shiftKey);
         },
       },
       h('code', {}, data(cut(text, SHOWN))),
@@ -736,7 +609,7 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
   const values = field.top
     .slice(0, CARD_VALUES)
     .map(({ value, share: of }) => example(`${field.path} == ${value}`, share(of)));
-  const write = profile ? shareWriter(profile, totalOf(place)) : null;
+  const write = profile ? shareWriter(profile, totalOf(fields)) : null;
   const conditions = conditionsOf(field, profile?.suggestions ?? []).map((each) =>
     typeof each === 'string' ? example(each, null) : example(each.text, data(write?.(each) ?? '')),
   );

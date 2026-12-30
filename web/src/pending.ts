@@ -1,17 +1,19 @@
 // The pending bar below the records, and the drawer `Changes`.
-import { $, icon, keyLabel } from './dom.ts';
-import { type Dialog, h, openDialog, say } from './doors.ts';
+import { $, h, icon, keyLabel, say } from './dom.ts';
 import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
+import { shownText } from './format.ts';
+import { type Dialog, openDialog } from './layers.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
 import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
 import type { Session } from './session.ts';
-import { shownText } from './stagebar.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import { restOf } from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
+import * as records from './texts/records.ts';
+import { wasSearched } from './texts/view_bar.ts';
 
 /** So many characters of a value, a path or a filter are shown. The server cuts them there, too. */
 const SHOWN = 400;
@@ -50,7 +52,7 @@ const shown = (text: string): Text => data(shownText(text, SHOWN));
 
 /** The record of a change. Of a new one, its number is that of the record which it follows. */
 function recordOf({ id, number }: { id: string; number: number | null }): Text {
-  if (!id.includes('+')) return number === null ? pending.recordSomewhere : pending.record(number);
+  if (!id.includes('+')) return number === null ? records.unnumbered : records.numbered(number);
   if (id.startsWith('start+')) return pending.newRecordFirst;
   return number === null ? pending.newRecord : pending.newRecordAfter(number);
 }
@@ -73,11 +75,14 @@ function titleOf(entry: ChangeEntry): Text {
   return pending.whatChanged(record, path === null ? pending.recordRenamed : pending.keyRenamed(path));
 }
 
-/** The filters of a bulk change, from the top stage on. */
+/** The search and the filters of a bulk change, from the top stage on. */
 function filtersOf(entry: ChangeEntry): Text[] {
   if (entry.kind !== 'bulk') return [];
   const { where } = entry;
-  const within = (where.within ?? []).map(({ text, rest }) => (rest ? restOf(shown(text)) : shown(text)));
+  const within = (where.within ?? []).map(({ text, rest, search }) => {
+    if (search) return wasSearched(shown(text));
+    return rest ? restOf(shown(text)) : shown(text);
+  });
   return where.mode === 'filter' && where.text !== '' ? [...within, shown(where.text)] : within;
 }
 
@@ -119,7 +124,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
 
   async function save(): Promise<void> {
     const file = session.active;
-    if (!file || !session.canEdit || isCommitting) return;
+    if (!file || isCommitting) return;
     isCommitting = true;
     const isCommitted = await actions.commit().finally(() => {
       isCommitting = false;
@@ -251,9 +256,9 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   stopButton.onclick = stop;
   saveButton.onclick = () => void save();
 
-  /** What a file has that can be shown. Where the page offers no editing there is nothing. */
+  /** What a file has that can be shown. */
   function state() {
-    const file = session.canEdit ? session.active : null;
+    const file = session.active;
     const { count = 0, saving = null } = file?.pending ?? {};
     const canStop = saving !== null && file !== null && own.has(file);
     return { file, count, saving, canStop, said: saving === null ? '' : writing(saving) } as const;
@@ -263,7 +268,8 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     const { file, count, saving, canStop, said } = state();
     const hadFocus = bar.contains(document.activeElement);
     bar.hidden = count === 0 && saving === null;
-    const line = said || pending.barCount(count);
+    const doing = said || pending.barCount(count);
+    const line = file && session.isOneOfSeveral ? pending.barOf(file.info.name, doing) : doing;
     sayProgress($('pending-text'), line, saving !== null && !progress.hidden);
     progress.hidden = saving === null;
     progress.style.width = `${(saving ?? 0) * 100}%`;
@@ -310,8 +316,8 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   const footer = {
     text: h('span.form-note'),
     discard: h('button.btn', { type: 'button', onclick: discard }, pending.discardAll),
-    stop: h('button.btn', { type: 'button', onclick: stop, hidden: true }, pending.stopSaving),
-    save: h('button.btn.primary', { type: 'button', onclick: () => void save() }, pending.save),
+    stop: h('button.btn', { type: 'button', onclick: stop, hidden: true }, common.stop),
+    save: h('button.btn.primary', { type: 'button', onclick: () => void save() }, common.save),
   };
   const content = [
     h('header', {}, h('h2', {}, pending.changes), h('span.grow'), closeButton),
@@ -439,7 +445,10 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     }
     nothing.hidden = count > 0;
     older.hidden = count === 0 || file.pending.older === 0;
-    say(footer.text, said);
+    say(
+      footer.text,
+      session.isOneOfSeveral ? pending.barOf(file.info.name, said || pending.barCount(count)) : said,
+    );
     footer.discard.hidden = canStop;
     footer.stop.hidden = !canStop;
     footer.discard.disabled = saving !== null || count === 0;

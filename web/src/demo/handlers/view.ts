@@ -1,5 +1,6 @@
 import type {
   ContainerPath,
+  StageFilter,
   ViewCount,
   ViewRecord,
   ViewSpec,
@@ -33,15 +34,11 @@ export default {
       hint: { anchor: null, keep: [] },
     };
     const { id } = view;
-    const { unindexed, fromIndex } =
-      filter && spec?.mode === 'filter'
-        ? server.fields.forFilter(
-            [...(spec.within ?? []), spec].map(({ text }) => text).filter((text) => text.trim() !== ''),
-            file,
-            path,
-            container,
-          )
-        : { unindexed: [], fromIndex: 0 };
+    const { filters, isSearched } = linksOf(spec);
+    const ofFilters = filters.length > 0 ? server.fields.forFilter(filters, file, path, container) : null;
+    const unindexed = ofFilters?.unindexed ?? [];
+    // A search reads every record.
+    const fromIndex = isSearched ? 0 : (ofFilters?.fromIndex ?? 0);
     tab.views.set(id, view);
     if (filter) {
       const isOpen = () => tab.views.has(id) && server.tabs.has(tab);
@@ -100,6 +97,17 @@ export default {
     return {};
   },
 } satisfies Handlers;
+
+/** The filters of a view, and whether it has a search. Blanks alone are neither. */
+function linksOf(spec: ViewSpec | null): { filters: string[]; isSearched: boolean } {
+  if (spec?.mode !== 'filter') return { filters: [], isSearched: false };
+  const links: StageFilter[] = [...(spec.within ?? []), { text: spec.text }];
+  const said = links.filter(({ text }) => text.trim() !== '');
+  return {
+    filters: said.filter(({ search }) => !search).map(({ text }) => text),
+    isSearched: said.some(({ search }) => search),
+  };
+}
 
 /** Reads what a view shows. `null`: all records. */
 function filterOf(spec: ViewSpec | null): Condition | null {

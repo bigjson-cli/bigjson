@@ -3,14 +3,12 @@
 // preview. It knows the language of the preview, not all of the product's.
 //
 // Where it differs from the engine, `crates/bigjson-core/src/cond/`. The numbers are
-// those of the Conditions reference, section 15; 20 is not there, because the demo has
-// the engine's limit of 200 levels.
+// those of the Conditions reference, section 15; 15 and 20 are not there, because the
+// demo does there what the engine does.
 //
 //  6. Integers above 2^53 are compared as doubles.
 //  7. `is integer` judges the number after rounding: `9007199254740992.5` is one, `1e400` is not.
 // 11. Patterns are read as in queries: what is still different stands in `queries/pattern.ts`.
-// 15. A pattern or a date without quotes that is used as a value is an object or a
-//     boolean, not missing.
 // 17. The text of an item, `text(…)` of a list or an object and of a number are those of
 //     `JSON.stringify`: `1.0` is `1`, and names that look like numbers come first.
 // 18. `$raw` and `$bytes` are those of the made-up file. That agrees with the engine.
@@ -33,10 +31,11 @@ import type {
   ValueType,
   ViewKind,
 } from '../protocol/index.ts';
-import type { Text } from '../text.ts';
+import { data, type Text } from '../text.ts';
 import * as filterBar from '../texts/filter_bar.ts';
+import * as filterSyntax from '../texts/filter_syntax.ts';
 import * as filters from '../texts/filters.ts';
-import { CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
+import { COMPLETED_FIELDS, CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
 import { readPattern as regexOf } from './queries/pattern.ts';
 import { utf8Length } from './text.ts';
 
@@ -103,11 +102,13 @@ export type Step = string | number | typeof EACH;
 
 /** Why a text is no condition. The places count UTF-16 units. */
 export class QueryError extends Error {
+  /** One of the catalogue. */
+  declare readonly message: Text;
   readonly code: 'filter' | 'regex';
   readonly start: number;
   readonly end: number;
 
-  constructor(message: string, start: number, end: number, code: 'filter' | 'regex' = 'filter') {
+  constructor(message: Text, start: number, end: number, code: 'filter' | 'regex' = 'filter') {
     super(message);
     this.code = code;
     this.start = start;
@@ -123,7 +124,7 @@ export interface Pattern {
 
 // ------------------------------------------------------------------- tokens
 
-interface Lexeme extends Token {
+export interface Lexeme extends Token {
   /** Of a word in lower case, unless it is a name; of a text without its quotes. */
   value: string | number | boolean | null;
   pattern?: Pattern;
@@ -188,7 +189,7 @@ function endOfPattern(text: string, at: number): number {
 }
 
 /** The longest expression of plain characters and `|` alone: PLAIN_PATTERN_MAX_BYTES in `cond/pattern.rs`. */
-const PLAIN_PATTERN_BYTES = 256 * 1024;
+export const PLAIN_PATTERN_BYTES = 256 * 1024;
 
 /**
  * Whether an expression has no part that stands for something else than itself, but for `|`. A
@@ -350,8 +351,9 @@ function lex(text: string, from: number, isLast: (token: Lexeme) => boolean): Le
 /** Cuts a text into tokens. It never throws: what is no token has the type `error`. */
 export const tokenize = (text: string): Lexeme[] => lex(text, 0, () => false);
 
+// not a text: nothing, where there is no problem
 const errorOf = ({ problem, start, end, isOfPattern }: Lexeme) =>
-  new QueryError(problem ?? '', start, end, isOfPattern ? 'regex' : 'filter');
+  new QueryError(problem ?? data(''), start, end, isOfPattern ? 'regex' : 'filter');
 
 // ------------------------------------------------------------ inside a query
 
@@ -651,11 +653,10 @@ class Parser {
     // The pattern stands alone: nothing can be calculated with it.
     const pattern = op === 'matches' && this.#take('regex')?.pattern;
     if (pattern) return { type: 'text', op, left, right: { type: 'regex', pattern } };
+    // Also one with which something is calculated.
+    if (op !== 'matches' && at?.type === 'regex') this.#fail(filters.needsTextNotPattern(op), at);
     const right = this.#operand();
     if (op === 'matches') this.#fail(filters.matchesNeedsPattern, at);
-    if (right.type === 'regex') {
-      this.#fail(filters.needsTextNotPattern(op), at);
-    }
     return { type: 'text', op, left, right };
   }
 
@@ -918,7 +919,7 @@ const VALUE_CALLS = new Set<unknown>([
   'json',
 ]);
 const OPERATOR_DETAIL: Record<string, Text> = {
-  '==': filterBar.equals,
+  '==': filterSyntax.wordEqual,
   '!=': filters.opIsNot,
   '>': filters.opGreater,
   '>=': filters.opAtLeast,
@@ -1082,6 +1083,9 @@ function behindWay(steps: readonly FieldStep[], way: readonly Way[]): readonly F
   return way.every((one, at) => one === ITEMS || one === steps[at]) ? steps.slice(way.length) : null;
 }
 
+const isSame = (a: readonly FieldStep[], b: readonly FieldStep[]): boolean =>
+  a.length === b.length && a.every((step, i) => step === b[i]);
+
 /** What is known at a beginning, and the way there. */
 function fromRoot({ shapes, scope }: Cursor, root: string): { shape: Shape; way: readonly Way[] } {
   if (root !== HERE) return { shape: shapes.get(root) ?? [], way: [] };
@@ -1093,7 +1097,7 @@ function fieldAt(at: Cursor, root: string, steps: readonly FieldStep[]): KnownFi
   const { shape, way } = fromRoot(at, root);
   const found = shape.find((one) => {
     const rest = behindWay(one.steps, way);
-    return rest?.length === steps.length && rest.every((step, i) => step === steps[i]);
+    return rest !== null && isSame(rest, steps);
   });
   return found?.field.detail === undefined ? found?.field : undefined;
 }
@@ -1355,8 +1359,8 @@ function offersFor(place: Place, at: Cursor): Offer[] {
         }));
     case 'kind':
       return KINDS.filter(goesOn).map((kind) => ({ label: kind, insert: kind, kind: 'type', detail: '' }));
-    case 'value':
-      return valuesFor(place, at)
+    case 'value': {
+      const values = valuesFor(place, at)
         .filter(({ value }) => {
           const asText = value.startsWith('"') ? (JSON.parse(value) as string) : value;
           return asText.toLowerCase().includes(needle) && asText !== typed.text;
@@ -1364,6 +1368,9 @@ function offersFor(place: Place, at: Cursor): Offer[] {
         .map(({ value, detail }) => ({
           ...{ label: value, insert: place.asList ? `[${value}]` : value, kind: 'value' as const, detail },
         }));
+      // A text in quotes is no field, and a list and a pattern hold none.
+      return typed.isText || !takesOperand(place) ? values : [...values, ...fieldsToCompare(place, at)];
+    }
   }
 }
 
@@ -1376,8 +1383,8 @@ function typedRoot({ typed, shapes }: Cursor): string {
   return shapes.has(start) ? start : HERE;
 }
 
-/** A field with its path from a place, and the first step of that. */
-type Reached = { path: string; first: FieldStep; field: KnownField };
+/** A field with its path from a place, and the steps of that. */
+type Reached = { path: string; first: FieldStep; steps: readonly FieldStep[]; field: KnownField };
 
 /** The fields that can be named behind a beginning, with their paths from there. */
 function fieldsFrom(at: Cursor, root: string): Reached[] {
@@ -1389,7 +1396,7 @@ function fieldsFrom(at: Cursor, root: string): Reached[] {
     // Inside of a call only the members of the items are offered.
     if (!rest || rest.length === 0 || (way.length > 0 && rest[0] === EACH)) continue;
     const path = way.length > 0 ? pathOfSteps(rest) : field.path;
-    if (!found.has(path)) found.set(path, { path, first: rest[0] as FieldStep, field });
+    if (!found.has(path)) found.set(path, { path, first: rest[0] as FieldStep, steps: rest, field });
   }
   return [...found.values()];
 }
@@ -1398,6 +1405,26 @@ function fieldsFrom(at: Cursor, root: string): Reached[] {
 function isOneName(word: string): boolean {
   const [token, ...others] = tokenize(word);
   return token?.type === 'field' && others.length === 0;
+}
+
+/** The offer of a field. `start` is what stands for the root that its path begins at. */
+function fieldOffer(
+  { profile, inside }: Cursor,
+  root: string,
+  start: string,
+  space: string,
+): (field: Reached) => Offer {
+  /** Without its dot a path would be a name of the query, or begin with a bracket. */
+  const ofItem = (path: string, first: FieldStep) => {
+    const isOther = first === EACH || inside?.names.some(({ name }) => name === first);
+    return isOther && !path.startsWith('.') ? `.${path}` : path;
+  };
+  return ({ path, first, field }) => {
+    const label = root === HERE ? ofItem(path, first) : behindPath(start, path);
+    // not a text: a path as it is written
+    const detail = field.detail ?? `${badgeOf(field)} · ${shareOf(field.presence, profile)}`;
+    return { label, insert: label + space, kind: 'field', detail };
+  };
 }
 
 /** Fields, functions and `$` names. Behind `$record.` and a name of the query only fields. */
@@ -1412,22 +1439,11 @@ function operands(at: Cursor, space: string): Offer[] {
     const lower = path.toLowerCase();
     return lower !== needle && lower !== written && lower.split('.').concat(lower).some(starts);
   });
-  /** Without its dot a path would be a name of the query, or begin with a bracket. */
-  const ofItem = (path: string, first: FieldStep) => {
-    const isOther = first === EACH || inside?.names.some(({ name }) => name === first);
-    return isOther && !path.startsWith('.') ? `.${path}` : path;
-  };
   // Those that start with the typed text come before those with a later part that does.
   const offered = [
     ...fields.filter(({ path }) => starts(path)),
     ...fields.filter(({ path }) => !starts(path)),
-  ]
-    // not a text: a path as it is written
-    .map(({ path, first, field }): Offer => {
-      const label = root === HERE ? ofItem(path, first) : behindPath(start, path);
-      const detail = field.detail ?? `${badgeOf(field)} · ${shareOf(field.presence, profile)}`;
-      return { label, insert: label + space, kind: 'field', detail };
-    });
+  ].map(fieldOffer(at, root, start, space));
   if (root !== HERE) return offered;
 
   // A dot at the start says that no name is meant.
@@ -1462,6 +1478,55 @@ function operands(at: Cursor, space: string): Offer[] {
       }),
     ),
   ];
+}
+
+/**
+ * The fields that a value can be compared with, those of its type first (Conditions reference,
+ * section 13.3).
+ */
+function fieldsToCompare(place: Extract<Place, { name: 'value' }>, at: Cursor): Offer[] {
+  const { typed, scope, inside } = at;
+  const written = typed.text.toLowerCase().replaceAll('[*]', '[]');
+  const needle = written.replace(/^\./, '');
+  const types = typesBeside(place, at);
+  let left = place.subject && 'root' in place.subject ? place.subject : null;
+  // Where `.` is the record, both are the same.
+  const isAtRecord = !scope.isOfItem && inside?.isRecord !== false;
+  if (left?.root === RECORD && isAtRecord) left = { ...left, root: HERE };
+  // A path that begins with a dot is one of the item.
+  const other = left && left.root !== HERE && !written.startsWith('.') ? [left.root] : [];
+
+  const offers = [HERE, ...other].flatMap((root) => {
+    const offerOf = fieldOffer(at, root, root, ' ');
+    return fieldsFrom(at, root).flatMap((reached) => {
+      const lower = reached.path.toLowerCase();
+      const isWhole = lower.startsWith(needle);
+      const fits = isWhole || lower.split('.').some((part) => part.startsWith(needle));
+      const isLeft = left?.root === root && isSame(left.steps, reached.steps);
+      if (!fits || lower === needle || isLeft) return [];
+      const seen = reached.field.detail === undefined ? reached.field.types : [];
+      const isAlike = seen.some(({ type }) => types.has(type));
+      return [{ rank: (isAlike ? 0 : 2) + (isWhole ? 0 : 1), offer: offerOf(reached) }];
+    });
+  });
+  // It keeps the order of those that are equal.
+  const sorted = offers.toSorted((a, b) => a.rank - b.rank).slice(0, COMPLETED_FIELDS);
+  return sorted.map(({ offer }) => offer);
+}
+
+/** The types that a value can have that is compared here. None when nothing is known. */
+function typesBeside({ subject, op }: Extract<Place, { name: 'value' }>, at: Cursor): Set<ValueType> {
+  if (TEXT_OPS.includes(op)) return new Set(['string']);
+  if (!subject) return new Set();
+  if ('meta' in subject) {
+    if (subject.meta === '$valid') return new Set(['boolean']);
+    const isNumber = ['$line', '$bytes', '$index'].includes(subject.meta);
+    return new Set(isNumber ? ['integer', 'number'] : ['string']);
+  }
+  const seen = fieldAt(at, subject.root, subject.steps)?.types ?? [];
+  const types = new Set(seen.map(({ type }) => type).filter((type) => type !== 'null'));
+  // Whole and other numbers are one type.
+  return types.has('integer') || types.has('number') ? types.add('integer').add('number') : types;
 }
 
 /** Whether the innermost call goes over the members of an object, as far as the fields tell. */

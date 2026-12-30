@@ -215,6 +215,8 @@ impl File {
         let mut now = lock(&self.pending.now);
         now.rev = now.rev.max(rev);
         now.first_rev = now.rev;
+        let times = before.moved.load(Ordering::Acquire);
+        self.moved.fetch_add(times, Ordering::AcqRel);
     }
 
     /// The container as the core names it.
@@ -587,7 +589,7 @@ mod tests {
             let folder = tempfile::tempdir().expect("a temporary folder");
             let runtime = runtime().expect("a runtime");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..hooks
@@ -680,7 +682,7 @@ mod tests {
     }
 
     fn code(ended: &Ended) -> Option<ErrorCode> {
-        ended.as_ref().err().map(|failure| failure.code)
+        ended.as_ref().err().map(|failure| failure.code())
     }
 
     fn soon<T>(receiver: &mpsc::Receiver<T>, what: &str) -> T {
@@ -740,6 +742,22 @@ mod tests {
         assert_eq!(new.pending_now().first_rev, 8);
     }
 
+    /// Both were compared with the first state, and the pages know the one between them.
+    #[test]
+    fn a_reload_after_another_one_says_that_the_lists_moved() {
+        let place = Place::new(Hooks::default());
+        let _entered = place.runtime.enter();
+        let old = place.open("a.jsonl");
+        let read = || place.files.read_again(old.id(), None, &Cancel::new());
+        let [one, two] = [read(), read()].map(|read| read.expect("it is read"));
+        for (read, moved) in [(one, None), (two, Some(1))] {
+            let is_put_back = place.files.put_back(&read, None, None, |_| ());
+            assert!(is_put_back.expect("nothing is pending"));
+            let new = place.files.get(old.id()).expect("it is open");
+            assert_eq!(new.info().moved, moved);
+        }
+    }
+
     #[test]
     fn pending_changes_are_not_lost_without_a_word() {
         for end in [End::Close, End::Reload] {
@@ -753,7 +771,11 @@ mod tests {
                 for dropped in [None, Some(3), Some(5)] {
                     let refused = soon(&place.end(&file, end, dropped), "the end");
                     let refused = refused.expect_err("they would be lost");
-                    assert_eq!(refused, Failure::new(ErrorCode::Busy, sentence), "{end:?}");
+                    assert_eq!(
+                        refused,
+                        Failure::said(ErrorCode::Busy, Text::data(sentence)),
+                        "{end:?}"
+                    );
                     let still = place.files.get(file.id()).expect("it is open");
                     assert!(Arc::ptr_eq(&still, &file) && !file.is_closed());
                 }
@@ -1023,7 +1045,10 @@ mod tests {
         for (reason, code) in cases {
             let sentence = reason.to_string();
             let failure = refused(reason);
-            assert_eq!((failure.code, &failure.message), (code, &sentence));
+            assert_eq!(
+                (failure.code(), failure.message()),
+                (code, sentence.as_str())
+            );
             assert!(!sentence.is_empty());
         }
     }

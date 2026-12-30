@@ -53,7 +53,7 @@ use crate::browse::{Access, CopyFor, copy_into, remove_copy, shown_name, shown_p
 use crate::failure::Failure;
 use crate::folders::Folders;
 use crate::pipe::Place;
-use crate::protocol::{self, ErrorCode, FileId, FileKind, InputState, OpenFile};
+use crate::protocol::{self, ContainerPath, ErrorCode, FileId, FileKind, InputState, OpenFile};
 use crate::saved_sessions::{FilePlace, Origin};
 use crate::server::testing::{Handle as FileHandle, Hooks};
 use crate::server::work::Work;
@@ -92,6 +92,8 @@ struct Shared {
     pools: Pools,
     passes: PassThreads,
     conditions: Conditions,
+    /// The profiles of several files.
+    common: profiles::common::Commons,
     links: PassLinks,
     pub work: Work,
     hooks: Hooks,
@@ -183,6 +185,8 @@ pub struct File {
     disk: Mutex<Disk>,
     /// How often the file has grown.
     grown: AtomicU64,
+    /// How often it was read again and was another one. The pages find their lists by name then.
+    moved: AtomicU64,
     /// A task waits until its grown index can be saved.
     is_save_due: AtomicBool,
     /// What the pages were told. Changed only under the hub.
@@ -315,6 +319,7 @@ impl Files {
             pools: Pools::default(),
             passes: PassThreads::new(work.clone()),
             conditions: Conditions::default(),
+            common: profiles::common::Commons::default(),
             links: links.clone(),
             work,
             watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
@@ -376,8 +381,8 @@ impl Files {
     ///
     /// # Errors
     ///
-    /// `outside_root`, `not_found`, `no_permission`, `is_folder`, `encoding`,
-    /// `read_failed`, `changed`.
+    /// `not_found`, `no_permission`, `is_folder`, `encoding`, `read_failed`,
+    /// `changed`.
     pub fn open(&self, path: &Path, kind: Option<FileKind>) -> Result<Arc<File>, Failure> {
         self.open_from(path, kind, Origin::Named, &Cancel::new())
     }
@@ -416,7 +421,7 @@ impl Files {
         cancel: &Cancel,
     ) -> Result<(Arc<File>, bool), Failure> {
         loop {
-            // Each time: the copies of the session before need not be allowed any more.
+            // Each time: the path can lead elsewhere by now.
             let path = self.shared.access.resolve(path)?;
             let origin = origin.clone();
             if let Some(added) = self.try_to_add(&path, kind, origin, cancel)? {
@@ -566,7 +571,7 @@ impl Files {
             return Err(failure);
         }
         if self.hub().switches() != switches {
-            let is_cut_off = failure.code == ErrorCode::Cancelled;
+            let is_cut_off = failure.code() == ErrorCode::Cancelled;
             return Err(if is_cut_off {
                 another_session()
             } else {
@@ -874,6 +879,10 @@ impl Files {
         if !self.is_open_session(read.session.as_ref()) {
             return Ok(None);
         }
+        if before.pending_now().first_rev >= file.rev() {
+            // It was compared with a state that another reload has replaced meanwhile.
+            file.has_moved();
+        }
         file.goes_on_after(before);
         let gone = hub.replace_file(Arc::clone(file))?;
         if read.is_other_kind {
@@ -997,6 +1006,11 @@ impl Files {
             handle: None,
         };
         let (file, since) = self.read(reading, cancel)?;
+        // The pages know the open state, and the session maybe an older one.
+        let since_open = self.since(old, &file, &real);
+        if since_open == Since::Changed {
+            file.has_moved();
+        }
         let moved = match session {
             Some(current) if file.seat().is_some() => {
                 // A reload of just before can still be bringing its places to the state, and
@@ -1005,7 +1019,7 @@ impl Files {
                 self.moved(current, &file, since, Some(cancel))?
             }
             // Only a session keeps a state of the file to compare it with.
-            _ => Moved::as_a_whole(self.since(old, &file, &real)),
+            _ => Moved::as_a_whole(since_open),
         };
         Ok(ReadAgain {
             file,
@@ -1015,7 +1029,7 @@ impl Files {
         })
     }
 
-    /// What has become of an open file that was read again without a session. When that
+    /// What has become of an open file that was read again. When that
     /// cannot be found out it counts as changed: the new state was read already.
     fn since(&self, old: &File, new: &File, real: &Path) -> Since {
         let before = old.identity();
@@ -1316,6 +1330,7 @@ impl Files {
             inside: Mutex::default(),
             disk: Mutex::new(Disk::new(source)),
             grown: AtomicU64::new(0),
+            moved: AtomicU64::new(0),
             is_save_due: AtomicBool::new(false),
             shown: Mutex::new(Shown {
                 size,
@@ -1502,6 +1517,23 @@ impl File {
         }
     }
 
+    /// It was read again and is another file than the open one.
+    fn has_moved(&self) {
+        self.moved.store(1, Ordering::Release);
+    }
+
+    /// Where the list or object with this name is in the object that a document is. Blocks.
+    ///
+    /// # Errors
+    ///
+    /// `container_gone`, also when the file is no such object; those of
+    /// [`Containers::find`](bigjson_core::container::Containers::find).
+    pub(crate) fn named(&self, name: String, cancel: &Cancel) -> Result<ContainerPath, Failure> {
+        let root = self.root.job().container();
+        let path = self.containers.find(root, &[name], cancel)?;
+        Ok(restore::shown_container(path))
+    }
+
     /// The caller holds the hub, so that no event comes in between.
     pub(crate) fn info(&self) -> OpenFile {
         let Shown { size, records } = *lock(&self.shown);
@@ -1510,6 +1542,7 @@ impl File {
             path: shown_path(&self.path),
             name: self.name.clone(),
             kind: self.kind,
+            holds: convert::view_kind(self.root.kind()),
             size,
             pending: self.pending_now().count,
             records,
@@ -1523,6 +1556,7 @@ impl File {
                     seat.is_piped.then_some(InputState::Ended)
                 }),
             indexes: self.index_bytes(),
+            moved: Some(self.moved.load(Ordering::Acquire)).filter(|times| *times > 0),
         }
     }
 }
@@ -1584,7 +1618,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(folder.path(), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let files = Files::new(folders, access, false, Work::new(), Hooks::default());
         let hub = files.hub();
         // Nothing is told as long as the hub is held.
@@ -1616,7 +1650,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -1677,7 +1711,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()
@@ -1686,7 +1720,7 @@ mod tests {
 
         let stopped = Cancel::new();
         stopped.cancel();
-        let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code);
+        let code = |result: Result<_, Failure>| result.err().map(|failure| failure.code());
         let opened = files.add(&path, None, Origin::Named, &stopped).map(drop);
         assert_eq!(code(opened), Some(ErrorCode::Cancelled));
         assert!(files.list().is_empty());

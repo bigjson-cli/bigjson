@@ -63,7 +63,7 @@ impl Files {
     /// Writes the file with its changes to another path. The new file takes the place of the
     /// old one here, which is closed as it is. The rest as in [`save_file`](Self::save_file).
     ///
-    /// The reasons: `outside_root`, `exists`, and those of a save but for `busy`.
+    /// The reasons: `exists`, and those of a save but for `busy`.
     pub(crate) fn save_file_as(
         &self,
         id: FileId,
@@ -87,11 +87,10 @@ impl Files {
         access.resolve_new(path).map_err(|failure| {
             let is_folder = |folder: &Path| access.resolve(folder).map(|real| real.is_dir());
             let is_missing = match path.parent().map(is_folder) {
-                Some(Err(why)) => why.code == ErrorCode::NotFound,
+                Some(Err(why)) => why.code() == ErrorCode::NotFound,
                 Some(Ok(is_folder)) => !is_folder,
                 None => false,
             };
-            // Not outside of the roots: what is there is not told.
             let look = || fs::metadata(self.folders().start.join(path)).err();
             match is_missing.then(look).flatten() {
                 Some(reason) => not_written(path, reason),

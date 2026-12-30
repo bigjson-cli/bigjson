@@ -27,7 +27,7 @@ pub mod files {
         r#"{"id": 5, "op": "prefs.set", "key": "colours", "value": false}"#,
         r#"{"id": 6, "op": "prefs.set", "key": "depth", "value": 2}"#,
         r#"{"id": 7, "op": "prefs.set", "key": "depth", "value": null}"#,
-        r#"{"id": 8, "op": "prefs.set", "key": "stripFolded", "value": true}"#,
+        r#"{"id": 9, "op": "prefs.set", "key": "filterView", "value": "code"}"#,
         r#"{"id": 10, "op": "fs.list", "path": "/data", "all": false}"#,
         r#"{"id": 11, "op": "fs.complete", "prefix": "/data/ex"}"#,
         r#"{"id": 12, "op": "fs.recent"}"#,
@@ -74,6 +74,9 @@ pub mod views {
         r#"{"id": 15, "op": "view.hint", "view": 3, "anchor": null, "keep": [], "focus": true}"#,
         r#"{"id": 16, "op": "view.hint", "view": 3, "anchor": "0", "keep": ["0", "start+1"]}"#,
         r#"{"id": 17, "op": "view.close", "view": 3}"#,
+        r#"{"id": 20, "op": "tally.open", "files": [{"file": 2}, {"file": 1, "schema": "{}"}],
+            "spec": {"mode": "filter", "text": "a"}}"#,
+        r#"{"id": 21, "op": "tally.close", "tally": 4}"#,
         r#"{"id": 18, "op": "record.get", "file": 1, "container": [], "record": "8421376"}"#,
         r#"{"id": 19, "op": "record.get", "file": 1, "container": ["0", "items"], "record": "52",
             "path": ["tags", 0], "full": true}"#,
@@ -85,6 +88,9 @@ pub mod fields {
         r#"{"id": 1, "op": "profile.get", "file": 1, "container": []}"#,
         r#"{"id": 2, "op": "analyze", "file": 1, "container": ["0", "items"], "text": "a > ",
             "cursor": 4}"#,
+        r#"{"id": 4, "op": "profile.get", "file": 1, "container": [], "more": [2, 3]}"#,
+        r#"{"id": 5, "op": "analyze", "file": 1, "container": [], "more": [2], "text": "a > ",
+            "cursor": 4, "tree": true}"#,
         r#"{"id": 3, "op": "schema.infer", "file": 1, "container": []}"#,
     ];
 }
@@ -114,6 +120,7 @@ pub mod changes {
         r#"{"id": 11, "op": "change.add", "file": 1, "change": {"kind": "bulk", "view": 3,
             "action": {"op": "delete"}}}"#,
         r#"{"id": 12, "op": "change.undo", "file": 1}"#,
+        r#"{"id": 27, "op": "change.undo", "file": 1, "seq": 4}"#,
         r#"{"id": 13, "op": "change.redo", "file": 1}"#,
         r#"{"id": 14, "op": "change.discard", "file": 1}"#,
         r#"{"id": 15, "op": "change.revert", "file": 1, "seq": 4}"#,
@@ -123,11 +130,13 @@ pub mod changes {
         r#"{"id": 18, "op": "bulk.preview", "view": 3, "action": {"op": "delete"}}"#,
         r#"{"id": 26, "op": "container.find", "file": 1, "container": [], "record": "120",
             "path": ["items"]}"#,
+        r#"{"id": 29, "op": "container.named", "file": 1, "name": "orders"}"#,
         r#"{"id": 19, "op": "save", "file": 1}"#,
         r#"{"id": 24, "op": "save", "file": 1, "force": true}"#,
         r#"{"id": 20, "op": "save.as", "file": 1, "path": "/data/b.jsonl"}"#,
         r#"{"id": 21, "op": "save.as", "file": 1, "path": "/data/b.jsonl", "overwrite": true}"#,
         r#"{"id": 22, "op": "export", "view": 3, "format": "jsonl"}"#,
+        r#"{"id": 28, "op": "export", "view": 3, "more": [5, 4], "format": "jsonl"}"#,
         r#"{"id": 23, "op": "export", "view": 3, "format": "json", "path": "/data/c.json",
             "overwrite": true}"#,
     ];
@@ -156,6 +165,9 @@ pub mod sessions {
         r#"{"id": 10, "op": "session.save", "view": {"active": "/data/a.jsonl", "places": [
             {"file": "/data/a.jsonl", "container": ["8421376", "items"], "filter": "price > 1",
              "anchor": {"id": "8421400", "line": 3, "px": 7.5}, "fraction": 0.25}]}}"#,
+        r#"{"id": 15, "op": "session.save", "view": {"active": "/data/a.jsonl",
+            "places": [{"file": "/data/a.jsonl", "container": ["0"], "search": "é", "fraction": 0.0}],
+            "chosen": ["/data/a.jsonl", "/data/b.json"], "wanted": {"search": "x"}}}"#,
         SAVE_OF_ONE,
         MEND_TWO,
         MEND_MOVED,
@@ -217,7 +229,9 @@ pub mod stages {
         "within": [{"text": "a"}, {"text": "b", "rest": true}]}"#;
     pub const CHAIN: &str = r#"{"id": 9, "op": "view.open", "file": 1, "container": [],
         "spec": {"mode": "filter", "text": "", "within": [{"text": "a"}, {"text": "b", "rest": true}]}}"#;
+    pub const SEARCH: &str = r#"{"id": 10, "op": "view.open", "file": 1, "container": [],
+        "spec": {"mode": "filter", "text": "a", "within": [{"text": " a ", "search": true}]}}"#;
     pub const REQUESTS: &[&str] = &[
-        GET, ADD, ADD_REST, EDIT, RENAME, UNNAME, DELETE, TEXT, CHAIN,
+        GET, ADD, ADD_REST, EDIT, RENAME, UNNAME, DELETE, TEXT, CHAIN, SEARCH,
     ];
 }

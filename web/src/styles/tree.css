@@ -1,0 +1,343 @@
+/* The filter as a tree, in the popup: levels, rows of boxes, and the list under a box. Package v6. */
+/* biome-ignore-all lint/style/noDescendingSpecificity: the rules stand part by part, as in the preview; parts that never meet cannot overrule each other. */
+.ft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.ft-head .seg button {
+  padding: 0 9px;
+  font: 12px var(--font-data);
+}
+.ft-head .seg button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ft-head small {
+  margin-left: 2px;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+.ft-head .ft-act {
+  margin-left: auto;
+}
+.ft-not {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-faint);
+  font: 12px var(--font-data);
+}
+.ft-not:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+.ft-not[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* The lines that join a level with its rows. `--mid` is the middle of a row. */
+.filter-tree {
+  --mid: 20px;
+}
+.ft-level > ul {
+  margin: 0 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.ft-level > ul > li {
+  position: relative;
+  padding: 5px 0 0 20px;
+}
+.ft-level > ul > li::before,
+.ft-level > ul > li::after {
+  position: absolute;
+  left: 0;
+  content: "";
+}
+.ft-level > ul > li::before {
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--border-strong);
+}
+.ft-level > ul > li::after {
+  top: var(--mid);
+  width: 15px;
+  border-top: 1px solid var(--border-strong);
+}
+.ft-level > ul > li:last-child::before {
+  bottom: auto;
+  height: var(--mid);
+}
+.ft-add {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ft-add button {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.ft-add button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* -------------------------------------------------------------------- rows */
+.ft-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) 128px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.ft-row.ft-code {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.ft-box {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.ft-box :is(input, textarea),
+.ft-op {
+  display: block;
+  width: 100%;
+  height: 30px;
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  outline: 0;
+  background: var(--bg-input);
+  color: var(--text);
+  font: 12.5px var(--font-data);
+  font-variant-ligatures: none;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.ft-box textarea {
+  height: auto;
+  min-height: 30px;
+  padding: 5px 8px;
+  line-height: 18px;
+  resize: none;
+  scrollbar-width: thin;
+  white-space: pre;
+}
+.ft-box input::placeholder {
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+  opacity: 1;
+}
+.ft-op {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 7px;
+  overflow: hidden;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.ft-op span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ft-box :is(input, textarea):focus,
+.ft-op:focus {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.ft-box :is(input, textarea)[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.ft-box > .i,
+.ft-op > .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-muted);
+}
+.ft-box > .i {
+  position: absolute;
+  top: 9px;
+  right: 7px;
+  pointer-events: none;
+}
+.ft-field input,
+.ft-value input[data-is="field"] {
+  color: var(--syn-key);
+}
+.ft-value input:is([data-is="text"], [data-is="pattern"]) {
+  color: var(--syn-string);
+}
+.ft-value input:is([data-is="number"], [data-is="date"], [data-is="kind"]) {
+  color: var(--syn-number);
+}
+.ft-value input:is([data-is="bool"], [data-is="null"]) {
+  color: var(--syn-bool);
+}
+/* `value` or `field`, at the left inside of the box. */
+.ft-two input {
+  padding-left: 52px;
+}
+.ft-switch {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  width: 42px;
+  height: 24px;
+  border-radius: 3px;
+  background: var(--bg-active);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.ft-switch:hover {
+  color: var(--text);
+}
+.ft-switch .short {
+  display: none;
+}
+.ft-act {
+  display: flex;
+}
+.ft-act .icon-btn:not(:hover, :focus-visible) {
+  color: var(--text-faint);
+}
+.ft-wrong {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ft-note {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 12px 4px;
+  color: var(--text-muted);
+}
+.ft-note p {
+  margin: 0;
+}
+
+/* -------------------------------------------------------- the list of a box */
+/* Its width is that of the box: the rule for the list of Code is named here to win over it. */
+.popover.completion.ft-list {
+  max-width: calc(100vw - 16px);
+  max-height: 236px;
+}
+
+/* ------------------------------------------------------------ narrow windows */
+/* Still one line. The two boxes share the room by the length of their texts. */
+@media (max-width: 640px) and (pointer: fine) {
+  .ft-row:not(.ft-code) {
+    grid-template-columns: minmax(56px, var(--field)) auto minmax(56px, var(--value)) auto;
+    gap: 4px;
+  }
+  .ft-box > .i,
+  .ft-op > .i {
+    display: none;
+  }
+  .ft-box input,
+  .ft-op {
+    padding: 0 6px;
+  }
+  .ft-op {
+    justify-content: center;
+    min-width: 34px;
+  }
+  .ft-op span {
+    flex: 0 1 auto;
+  }
+  .ft-two input {
+    padding-left: 32px;
+  }
+  .ft-switch {
+    width: 24px;
+  }
+  .ft-switch .long {
+    display: none;
+  }
+  .ft-switch .short {
+    display: inline;
+  }
+  .ft-row .icon-btn {
+    width: 24px;
+  }
+}
+@media (max-width: 520px) {
+  .ft-level > ul {
+    margin-left: 4px;
+  }
+  .ft-level > ul > li {
+    padding-left: 14px;
+  }
+  .ft-level > ul > li::after {
+    width: 10px;
+  }
+}
+/* A finger needs larger buttons, and letters that do not make the page zoom. */
+@media (pointer: coarse) {
+  .filter-tree {
+    --mid: 25px;
+  }
+  .ft-box :is(input, textarea),
+  .ft-op {
+    height: 40px;
+    font-size: 16px;
+  }
+  .ft-box textarea {
+    height: auto;
+    min-height: 40px;
+    padding: 9px 8px;
+    line-height: 20px;
+  }
+  .ft-box > .i {
+    top: 14px;
+  }
+  .ft-switch {
+    top: 0;
+    height: 40px;
+  }
+  .ft-head .seg,
+  .ft-head .seg button,
+  .ft-not,
+  .ft-add button,
+  .filter-tree .icon-btn {
+    min-width: 36px;
+    height: auto;
+    min-height: 40px;
+  }
+  .ft-list .item {
+    min-height: 40px;
+  }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  .ft-row:not(.ft-code) {
+    grid-template-columns: 132px minmax(0, 1fr) auto;
+  }
+  .ft-row:not(.ft-code) > .ft-field {
+    grid-row: 1;
+    grid-column: 1 / 3;
+  }
+  .ft-row:not(.ft-code) > .ft-act {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .ft-row > .ft-op {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .ft-row > .ft-value {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+}

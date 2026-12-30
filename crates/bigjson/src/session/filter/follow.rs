@@ -154,6 +154,8 @@ struct Stops {
     discarded: Option<PendingNow>,
     /// The `rev` of each view, by its number here.
     views: HashMap<u64, u64>,
+    /// Where the pass of each view is, as long as it has one.
+    passes: HashMap<u64, Moment>,
     /// Those of them that need no count any more.
     stopped: HashSet<u64>,
     last_view: u64,
@@ -255,8 +257,28 @@ struct How {
 pub(crate) struct Routes(Mutex<HashMap<(usize, String), Weak<Route>>>);
 
 impl Routes {
-    /// A view with a filter, at the state `rev`.
-    pub(crate) fn begin(&self, container: usize, name: &str, rev: u64) -> OnRoute {
+    /// Asks for each view with this filter, until `ask` has an answer. As long as it is asked
+    /// about a moment, the view keeps its pass of that. `ask` opens no filter.
+    pub(crate) fn first_of<T>(
+        &self,
+        container: usize,
+        name: &str,
+        ask: impl Fn(&Moment) -> Option<T>,
+    ) -> Option<T> {
+        let route = lock(&self.0)
+            .get(&(container, name.to_owned()))?
+            .upgrade()?;
+        let stops = lock(&route.0);
+        // The newest first: less differs from there on. One on the file as it is on the disk
+        // follows no step.
+        let mut moments: Vec<&Moment> = stops.passes.values().collect();
+        moments.retain(|moment| moment.overlay.is_some());
+        moments.sort_unstable_by_key(|moment| std::cmp::Reverse(moment.rev));
+        moments.into_iter().find_map(ask)
+    }
+
+    /// A view with a filter that has a pass of this moment.
+    pub(crate) fn begin(&self, container: usize, name: &str, moment: &Moment) -> OnRoute {
         let mut all = lock(&self.0);
         all.retain(|_, route| route.strong_count() > 0);
         let known = all.entry((container, name.to_owned())).or_default();
@@ -266,7 +288,8 @@ impl Routes {
             let mut stops = lock(&route.0);
             stops.last_view += 1;
             let view = stops.last_view;
-            stops.views.insert(view, rev);
+            stops.views.insert(view, moment.rev);
+            stops.passes.insert(view, moment.clone());
             view
         };
         OnRoute { route, view }
@@ -283,6 +306,17 @@ impl OnRoute {
     fn stops(&self) -> std::sync::MutexGuard<'_, Stops> {
         lock(&self.route.0)
     }
+
+    /// The view has a pass of this moment, or none any more. Called before it gives back the
+    /// one that it had. What comes back can hold much.
+    #[must_use]
+    fn has_pass(&self, moment: Option<&Moment>) -> Option<Moment> {
+        let mut stops = self.stops();
+        match moment {
+            Some(moment) => stops.passes.insert(self.view, moment.clone()),
+            None => stops.passes.remove(&self.view),
+        }
+    }
 }
 
 impl Drop for OnRoute {
@@ -291,7 +325,7 @@ impl Drop for OnRoute {
             let mut stops = self.stops();
             stops.views.remove(&self.view);
             stops.stopped.remove(&self.view);
-            stops.tidy()
+            (stops.passes.remove(&self.view), stops.tidy())
         };
         drop(gone);
     }
@@ -299,7 +333,7 @@ impl Drop for OnRoute {
 
 /// How far a filter has got with the changes of its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Reached {
+pub(in crate::session) enum Reached {
     Newest,
     /// It is still at an older state, and may go on at this time.
     Later(Instant),
@@ -307,15 +341,17 @@ pub(super) enum Reached {
 
 /// The count of a filter as it was asked for.
 #[derive(Debug)]
-pub(super) struct Seen {
-    pub(super) count: ViewCount,
+pub(in crate::session) struct Seen {
+    pub(in crate::session) count: ViewCount,
+    /// The bytes that the matches take in the file.
+    pub(in crate::session) bytes: u64,
     /// Why the pass has ended early.
-    pub(super) failure: Option<Error>,
-    pub(super) rev: u64,
+    pub(in crate::session) failure: Option<Error>,
+    pub(in crate::session) rev: u64,
     /// What differs from the state before is not looked at yet, and the count was done there.
-    pub(super) is_quiet: bool,
+    pub(in crate::session) is_quiet: bool,
     /// The count has numbers from before the last step. News come when they are put right.
-    pub(super) is_late: bool,
+    pub(in crate::session) is_late: bool,
 }
 
 impl Filter {
@@ -342,7 +378,7 @@ impl Filter {
         is_late
     }
 
-    pub(super) fn rev(&self) -> Option<u64> {
+    pub(in crate::session) fn rev(&self) -> Option<u64> {
         lock(&self.at).as_ref().map(|at| at.moment.rev)
     }
 
@@ -353,7 +389,7 @@ impl Filter {
     /// # Errors
     ///
     /// `not_open` when the view has ended.
-    pub(super) fn catch_up(
+    pub(in crate::session) fn catch_up(
         &self,
         files: &Files,
         (file, track): (&File, &Arc<Track>),
@@ -433,6 +469,7 @@ impl Filter {
             differs.let_go_of_moments();
         }
         let next = Arc::new(next);
+        let left = self.route.has_pass(Some(&moment));
         let old = {
             let mut at = lock(&self.at);
             let at = at.as_mut().ok_or_else(|| not_open(NotOpen::List))?;
@@ -449,7 +486,7 @@ impl Filter {
         }
         // A window can still search in it, and nobody needs its count.
         old.0.stop_counting();
-        drop(old);
+        drop((old, left));
         Ok(())
     }
 
@@ -518,7 +555,7 @@ impl Filter {
     }
 
     /// The count at this moment.
-    pub(super) fn count(&self, view: ViewId) -> Result<Seen, Failure> {
+    pub(in crate::session) fn count(&self, view: ViewId) -> Result<Seen, Failure> {
         let (pass, rev, is_quiet) = {
             let at = lock(&self.at);
             let at = at.as_ref().ok_or_else(|| not_open(NotOpen::List))?;
@@ -531,6 +568,7 @@ impl Filter {
         let count = pass.count();
         Ok(Seen {
             is_quiet: is_quiet && !count.done && failure.is_none(),
+            bytes: count.matched_bytes,
             count: view_count(view, count),
             failure,
             rev,
@@ -548,8 +586,16 @@ impl Filter {
         }
     }
 
+    /// How many states of the file the views with this filter hold.
+    #[cfg(test)]
+    pub(super) fn route_moments(&self) -> usize {
+        self.route.stops().passes.len()
+    }
+
     /// The view has ended. Its pass stops, unless others need it.
     pub(crate) fn end(&self) {
+        let left = self.route.has_pass(None);
+        drop(left);
         let at = lock(&self.at).take();
         if let Some(at) = &at {
             // A window at its end can hold it for a moment longer.
@@ -611,9 +657,12 @@ mod tests {
     #[test]
     fn views_with_one_filter_go_through_the_same_states() {
         let routes = Routes::default();
-        let [one, other] = [(); 2].map(|()| routes.begin(7, "a", 0));
+        let [one, other] = [(); 2].map(|()| routes.begin(7, "a", &Moment::of_file(0)));
         assert!(Arc::ptr_eq(&one.route, &other.route));
-        let elsewhere = [routes.begin(7, "b", 0), routes.begin(8, "a", 0)];
+        let elsewhere = [
+            routes.begin(7, "b", &Moment::of_file(0)),
+            routes.begin(8, "a", &Moment::of_file(0)),
+        ];
         assert!(
             elsewhere
                 .iter()
@@ -642,6 +691,37 @@ mod tests {
         let route = Arc::downgrade(&one.route);
         drop(one);
         assert!(route.upgrade().is_none());
+    }
+
+    #[test]
+    fn whoever_comes_is_told_where_the_others_are() {
+        let routes = Routes::default();
+        let at = |rev| Moment {
+            overlay: Some(state(rev).overlay),
+            ..Moment::of_file(rev)
+        };
+        let asked = || {
+            let asked = Mutex::new(Vec::new());
+            let nothing = routes.first_of(7, "a", |moment| {
+                lock(&asked).push(moment.rev);
+                None::<()>
+            });
+            assert!(nothing.is_none());
+            asked.into_inner().expect("no panic")
+        };
+        assert_eq!(asked(), [0_u64; 0]);
+        let [one, other] = [3, 5].map(|rev| routes.begin(7, "a", &at(rev)));
+        // This one is on the file as it is on the disk, and follows no step.
+        let _on_disk = routes.begin(7, "a", &Moment::of_file(9));
+        let _elsewhere = routes.begin(7, "b", &at(8));
+        assert_eq!(asked(), [5, 3], "the newest first");
+        assert_eq!(routes.first_of(7, "a", |it| Some(it.rev)), Some(5));
+        drop(one.has_pass(Some(&at(6))));
+        assert_eq!(asked(), [6, 5]);
+        drop(one.has_pass(None));
+        assert_eq!(asked(), [5]);
+        drop(other);
+        assert_eq!(asked(), [0_u64; 0]);
     }
 
     #[test]
@@ -683,7 +763,7 @@ mod tests {
     #[test]
     fn a_stopped_count_holds_no_step_up() {
         let routes = Routes::default();
-        let [one, other] = [(); 2].map(|()| routes.begin(7, "a", 0));
+        let [one, other] = [(); 2].map(|()| routes.begin(7, "a", &Moment::of_file(0)));
         let is_late = |on: &OnRoute, at, rev| {
             let way = on.stops().way(on.view, at, &state(rev), &how(false)).0;
             matches!(way, Way::Later(_))
@@ -698,7 +778,7 @@ mod tests {
             assert!(!is_late(&one, rev - 1, rev));
         }
         // One that is closed does not stand for one that still counts.
-        let counts = routes.begin(7, "a", 19);
+        let counts = routes.begin(7, "a", &Moment::of_file(19));
         drop(one);
         counts.stops().pace.gap = GAP_MAX;
         assert!(is_late(&counts, 19, 20), "the closed one counts as stopped");

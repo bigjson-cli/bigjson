@@ -14,7 +14,7 @@ use directories::{ProjectDirs, UserDirs};
 use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::ErrorCode;
-use bigjson_text::terminal;
+use bigjson_text::{Text, terminal};
 
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
@@ -222,7 +222,7 @@ impl Folders {
     }
 
     /// Exports that wait for their download. The folder lies beside the copies,
-    /// and not among them: those stay for days, and every `--root` allows them.
+    /// and not among them: those stay for days.
     ///
     /// It is named from `index` and not from `copies`: that one is canonical, so
     /// when it is a link, what lies beside it is the user's.
@@ -244,7 +244,7 @@ impl Folders {
     /// A sentence for the user about each folder in the cache that is a link, or
     /// no folder at all, and is left alone for that.
     #[must_use]
-    pub fn left_alone(&self) -> Vec<String> {
+    pub fn left_alone(&self) -> Vec<Text> {
         [
             (&self.index, &terminal::NOT_EMPTIED),
             (&self.named_copies(), &terminal::NO_COPIES),
@@ -259,7 +259,7 @@ impl Folders {
             } else {
                 &terminal::NOT_A_FOLDER
             };
-            terminal::left_alone(effect, kind, folder.display()).into()
+            terminal::left_alone(effect, kind, folder.display())
         })
         .collect()
     }

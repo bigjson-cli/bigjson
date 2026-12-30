@@ -13,7 +13,6 @@ import type { DataView, GoTarget } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, until } from './backend.ts';
-import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, text } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -397,41 +396,6 @@ describe.each([
       counted({ elapsed: 2_000 });
       await until(() => !offer().hidden, `the offer in ${key}`);
     }
-  });
-
-  it('the indexes of a chain are named', async () => {
-    const { session, backend, counted, indexes } = await filtered('');
-    noteChains(backend);
-    const stages = [
-      { id: 1, text: 'level == "error"' },
-      // A pattern at the start is no division: what is in it is no field.
-      { id: 2, parent: 1, text: '/msg/ and exists(service)', rest: true },
-      { id: 3, parent: 1, text: 'service == "pay"' },
-    ];
-    const on = async (stage: number) => {
-      await putOnStage(session, stages, stage);
-      await settle();
-    };
-    await on(2);
-    const ready = (...paths: string[]) => paths.map((path) => ({ path, state: 'ready' }));
-    indexes(ready('msg', 'service', 'level'));
-    counted({ fromIndex: 1, elapsed: 2_000 });
-    await until(() => !fromIndex().hidden, 'the credit');
-    expect(fromIndex().title).toBe(statusBar.fromIndexesOn('service, level'));
-    expect(offer().hidden).toBe(true);
-
-    /** What is offered on a stage whose count was slow. */
-    const offered = async (stage: number) => {
-      await on(stage);
-      indexes(ready('level'));
-      counted({ elapsed: 2_000 });
-      await settle();
-      return offer().hidden ? null : offer().textContent;
-    };
-    expect(await offered(2)).toBe(statusBar.indexField('service'));
-    // Each stage has its own offer, and has it once.
-    expect(await offered(3)).toBe(statusBar.indexField('service'));
-    expect(await offered(2)).toBeNull();
   });
 
   it('the offer goes away when the index is made', async () => {

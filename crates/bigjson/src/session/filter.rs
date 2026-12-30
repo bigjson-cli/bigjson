@@ -16,7 +16,7 @@ use bigjson_core::container::{Chunk, Container, Direction, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::limits::{CHANGE_TEXT_MAX_BYTES, PROGRESS_EVENTS_PER_SECOND};
 use bigjson_core::overlay::changes::{Action, Step};
-use bigjson_core::pass::{Answered, Candidate, Count, Filtered, RecordTest, Verdict};
+use bigjson_core::pass::{Answered, Candidate, Count, Filtered, News, RecordTest, Verdict};
 use bigjson_core::rows::{RowPlace, RowSearch};
 use bigjson_text::{Text, editing, files as files_texts, filters};
 use tokio::sync::watch;
@@ -80,7 +80,8 @@ pub(crate) struct CompiledFilter {
     /// Two filters with one name give the same results.
     name: String,
     condition: Placed,
-    room: Room,
+    /// `None`: whoever has made it by [`again`](Self::again) keeps the room.
+    room: Option<Room>,
     /// As the page has sent it, for the list of changes.
     scope: BulkWhere,
 }
@@ -110,9 +111,19 @@ impl CompiledFilter {
         Ok(Self {
             name,
             condition,
-            room,
+            room: Some(room),
             scope,
         })
+    }
+
+    /// The same for one more list of a tally, which keeps this one and with it the room.
+    pub(super) fn again(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            condition: self.condition.clone(),
+            room: None,
+            scope: self.scope.clone(),
+        }
     }
 }
 
@@ -317,6 +328,44 @@ impl Filter {
         filter: CompiledFilter,
         moment: Moment,
     ) -> Result<Self, Failure> {
+        let open = |files: &Files, name: &str, test: Arc<dyn RecordTest>, news: News| {
+            let passes = files.passes();
+            let pass = passes.open_at(track, name, test, &moment, news)?;
+            Ok(Some((pass, moment)))
+        };
+        let opened = Self::opened_by(files, track, filter, open)?;
+        opened.ok_or_else(|| Error::Fault.into())
+    }
+
+    /// A filter that goes on from what another one of its name has counted, or from what is
+    /// kept of the moment `before`. `None`: nobody has counted anything. The caller then opens
+    /// one that begins anew.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the system gives no thread.
+    pub(super) fn go_on(
+        files: &Files,
+        track: &Arc<Track>,
+        filter: CompiledFilter,
+        before: Option<Moment>,
+    ) -> Result<Option<Self>, Failure> {
+        Self::opened_by(files, track, filter, |files, name, test, news| {
+            files.passes().go_on(track, name, &test, before, &news)
+        })
+    }
+
+    fn opened_by(
+        files: &Files,
+        track: &Arc<Track>,
+        filter: CompiledFilter,
+        open: impl FnOnce(
+            &Files,
+            &str,
+            Arc<dyn RecordTest>,
+            News,
+        ) -> Result<Option<(Filtered, Moment)>, Failure>,
+    ) -> Result<Option<Self>, Failure> {
         let CompiledFilter {
             name,
             condition,
@@ -337,13 +386,16 @@ impl Filter {
         let asked = Arc::<ByCondition>::clone(&test);
         let unindexed = files.unindexed(track, condition.condition().reads());
         let failures_before = track.index_failures();
+        let Some((pass, moment)) = open(files, &name, asked, tell)? else {
+            return Ok(None);
+        };
         let held = Held {
-            pass: Arc::new(passes.open_at(track, &name, asked, &moment, tell)?),
+            pass: Arc::new(pass),
             condition,
             in_use: passes.hold(),
         };
-        let route = passes.route(track, &name, moment.rev);
-        Ok(Self {
+        let route = passes.route(track, &name, &moment);
+        Ok(Some(Self {
             name,
             test,
             scope,
@@ -356,10 +408,10 @@ impl Filter {
             begins: Mutex::default(),
             turn: Mutex::default(),
             is_stopped: AtomicBool::new(false),
-            room: Mutex::new(Some(room)),
+            room: Mutex::new(room),
             news,
             told: Mutex::new(Told::Nothing),
-        })
+        }))
     }
 
     pub(super) fn highlights(&self) -> Vec<Highlight> {
@@ -594,6 +646,7 @@ pub(super) fn stop_counts(files: &Files, tab: &Tab, request: u64) {
             rev,
             is_quiet,
             is_late,
+            ..
         }) = filter.count(view.id)
         else {
             continue;
@@ -842,11 +895,11 @@ fn tell_failure(files: &Files, tab: &Tab, view: &View, filter: &Filter, seen: Se
         tell(tab, &mut told, count, Told::Failed);
     }
     *told = Told::Failed;
-    if failure.code != ErrorCode::Changed {
+    if failure.code() != ErrorCode::Changed {
         tab.tell(&Event::new(ServerEvent::Error(ErrorReport {
             re: None,
-            code: failure.code,
-            message: failure.message,
+            code: failure.code(),
+            message: failure.message().to_owned(),
             view: Some(view.id),
             file: None,
             span: None,
@@ -932,10 +985,11 @@ mod tests {
     use crate::files::conditions::Conditions;
     use crate::files::pending::pretend;
     use crate::folders::Folders;
-    use crate::protocol::{ContainerPath, FileId, PathStep};
+    use crate::protocol::{ContainerPath, FileId, PathStep, StageFilter};
     use crate::server::testing::{Hooks, PassGate, runtime};
     use crate::session::requests::show;
     use crate::session::tab::{Call, Stops};
+    use crate::session::tally::told_of;
     use futures_util::FutureExt;
     use serde_json::{Value, json};
 
@@ -955,7 +1009,7 @@ mod tests {
         };
         let room = Conditions::default().room(text, &chain_of(text), &list);
         let placed = room.expect("there is room").place(condition);
-        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message));
+        let placed = placed.unwrap_or_else(|failure| panic!("{}", failure.message()));
         let test = ByCondition::new(&placed, None);
         (placed, test)
     }
@@ -994,7 +1048,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let gate = hooks.pass_gate.clone();
             let hooks = Hooks {
                 no_watcher: true,
@@ -1030,16 +1084,28 @@ mod tests {
             path: &ContainerPath,
             text: &str,
         ) -> Result<CompiledFilter, Failure> {
+            self.compiled_of(path, chain_of(text)).await
+        }
+
+        async fn compiled_of(
+            &self,
+            path: &ContainerPath,
+            chain: Chain,
+        ) -> Result<CompiledFilter, Failure> {
             let list = List {
                 tab: self.tab.id,
                 file: self.file.id(),
                 container: path.clone(),
             };
-            CompiledFilter::new(&self.files, &self.work, chain_of(text), &list).await
+            CompiledFilter::new(&self.files, &self.work, chain, &list).await
         }
 
         async fn view_in(&self, call: &Call, path: ContainerPath, text: &str) -> View {
-            let condition = self.compiled(&path, text).await.expect("it compiles");
+            self.view_of(call, path, chain_of(text)).await
+        }
+
+        async fn view_of(&self, call: &Call, path: ContainerPath, chain: Chain) -> View {
+            let condition = self.compiled_of(&path, chain).await.expect("it compiles");
             let track = self.file.track(&path, &Cancel::new());
             let track = track.expect("a container");
             let moment = self.files.moment(&self.file, &track);
@@ -1308,6 +1374,7 @@ mod tests {
     fn seen(count: ViewCount) -> Seen {
         Seen {
             count,
+            bytes: 0,
             failure: None,
             rev: 0,
             is_quiet: false,
@@ -1731,18 +1798,33 @@ mod tests {
         });
     }
 
+    fn above_one() -> Chain {
+        chain_of(". > 1")
+    }
+
+    /// The same, and a search beside it.
+    fn above_one_with_a_seven() -> Chain {
+        let search = StageFilter {
+            text: "7".to_owned(),
+            rest: false,
+            search: true,
+        };
+        let chain = Chain::of(". > 1".to_owned(), vec![search]);
+        chain.expect("it is short").expect("it is not blank")
+    }
+
     /// A view of which one chunk is counted, another one that shares its pass, and threads that
     /// hang. They do so as long as the last one is held: it keeps the pass from before a step.
-    async fn with_one_chunk() -> (Place, Arc<View>, Arc<Call>, View, Shown) {
+    async fn with_one_chunk(chain: fn() -> Chain) -> (Place, Arc<View>, Arc<Call>, View, Shown) {
         let threads = crate::files::threads();
         let gate = PassGate::new();
         gate.let_through(1);
         let line = format!("7{}\n", " ".repeat((4 << 20) - 2));
         let place = Place::of(&line.repeat(2 * threads), Some(gate.clone()));
         let call = place.call();
-        let view = place.view(&call, ". > 1").await;
+        let view = place.view_of(&call, all(), chain()).await;
         let (view, _) = show(&mut place.files.hub(), &place.tab, &call, view);
-        let other = place.view(&place.call(), ". > 1").await;
+        let other = place.view_of(&place.call(), all(), chain()).await;
         let filter = view.filter.as_ref().expect("a filter");
         let until = Instant::now() + PATIENCE;
         // The index too: the total that it tells is news.
@@ -1814,14 +1896,30 @@ mod tests {
     fn a_stopped_count_has_no_old_numbers_after_a_step() {
         in_runtime(async {
             // What is told after each step: the records that are counted, and those that match.
-            type Case = (&'static str, fn(&Place), Option<(u64, u64)>);
-            let steps: [Case; 3] = [
-                ("no match", |place| all_lines(place, "0"), Some((1, 0))),
-                ("still a match", |place| all_lines(place, "8"), None),
-                ("one more", one_more, Some((2, 2))),
+            type Case = (&'static str, fn() -> Chain, fn(&Place), Option<(u64, u64)>);
+            let steps: [Case; 4] = [
+                (
+                    "no match",
+                    above_one,
+                    |place| all_lines(place, "0"),
+                    Some((1, 0)),
+                ),
+                (
+                    "still a match",
+                    above_one,
+                    |place| all_lines(place, "8"),
+                    None,
+                ),
+                ("one more", above_one, one_more, Some((2, 2))),
+                (
+                    "no match of the search",
+                    above_one_with_a_seven,
+                    |place| all_lines(place, "8"),
+                    Some((1, 0)),
+                ),
             ];
-            for (what, make, expected) in steps {
-                let (place, view, call, other, before) = with_one_chunk().await;
+            for (what, chain, make, expected) in steps {
+                let (place, view, call, other, before) = with_one_chunk(chain).await;
                 stop_counts(&place.files, &place.tab, call.id());
                 place.drain();
                 make(&place);
@@ -1853,7 +1951,7 @@ mod tests {
     #[test]
     fn a_count_that_is_stopped_with_old_numbers_is_put_right() {
         in_runtime(async {
-            let (place, view, call, other, before) = with_one_chunk().await;
+            let (place, view, call, other, before) = with_one_chunk(above_one).await;
             drop(other);
             all_lines(&place, "0");
             assert_eq!(go_on(&place, &view), Reached::Newest);
@@ -1865,6 +1963,89 @@ mod tests {
             let told = told_until_right(&place, &view, &mut None).await;
             assert_eq!((told.len(), &told[0]["matched"]), (1, &json!(0)));
             assert_eq!(told[0]["cancelled"], true);
+        });
+    }
+
+    /// A view has counted all and is on its way: it has left the state from which somebody else
+    /// comes, and the file is further already. Nobody reads the file again for that.
+    #[test]
+    fn a_filter_goes_on_from_wherever_another_one_is() {
+        in_runtime(async {
+            let gate = PassGate::new();
+            gate.open();
+            let place = Place::of("1\n2\n3\n", Some(gate.clone()));
+            let view = place.view(&place.call(), ". > 1").await;
+            place.files.start_track(&view.track);
+            place.counted(&view).await;
+            let read = gate.read();
+            gate.close();
+            let go_on_as = async |text: &str| {
+                let filter = place.compiled(&all(), text).await.expect("it compiles");
+                let opened = Filter::go_on(&place.files, &view.track, filter, None);
+                opened.expect("there are threads")
+            };
+            first_line(&place, "5");
+            go_on(&place, &view);
+            first_line(&place, "6");
+            let filter = go_on_as(". > 1").await.expect("the view has counted all");
+            assert_eq!((filter.rev(), place.file.rev()), (Some(1), 2));
+            let reached = filter.catch_up(&place.files, (&view.file, &view.track), true);
+            assert_eq!(reached.expect("it is open"), Reached::Newest);
+            let until = Instant::now() + PATIENCE;
+            loop {
+                let seen = filter.count(ViewId(0)).expect("it is open");
+                if seen.count.done {
+                    assert_eq!((seen.rev, seen.count.matched), (2, 3));
+                    break;
+                }
+                assert!(Instant::now() < until, "it reads the file again");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(gate.read(), read);
+            drop(filter);
+
+            // The gate is closed, so this one has begun and counted nothing.
+            let _begun = place.view(&place.call(), ". > 2").await;
+            assert!(go_on_as(". > 2").await.is_none(), "nothing is counted");
+            let filter = view.filter.as_ref().expect("a filter");
+            assert_eq!(filter.route_moments(), 1);
+            filter.end();
+            assert_eq!(
+                filter.route_moments(),
+                0,
+                "it still holds a state of the file"
+            );
+            assert!(go_on_as(". > 1").await.is_none(), "the view has ended");
+        });
+    }
+
+    /// A step comes while a file of a tally is counted: its row does not show the numbers from
+    /// before as those of the new state.
+    #[test]
+    fn a_tally_tells_no_old_numbers_after_a_step() {
+        in_runtime(async {
+            let (place, view, _, other, before) = with_one_chunk(above_one).await;
+            drop(other);
+            let filter = view.filter.as_ref().expect("a filter");
+            let told = || {
+                let seen = filter.count(view.id).expect("it is open");
+                let told = told_of(place.file.id(), &seen, place.file.rev());
+                told.map(|count| (count.rev, count.checked, count.matched, count.done))
+            };
+            assert_eq!(told(), Some((0, 1, 1, false)));
+            all_lines(&place, "0");
+            assert_eq!(go_on(&place, &view), Reached::Newest);
+            assert_eq!(told(), None);
+            drop(before);
+            let until = Instant::now() + PATIENCE;
+            let first = loop {
+                if let Some(first) = told() {
+                    break first;
+                }
+                assert!(Instant::now() < until, "nobody looks at the step");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!((first.0, first.2), (place.file.rev(), 0));
         });
     }
 
@@ -1880,7 +2061,7 @@ mod tests {
             std::thread::spawn(move || {
                 let filter = view.filter.as_ref().expect("a filter");
                 let counted = filter.counted(&files, (&view.file, &view.track), &signal);
-                let _ = sender.send(counted.map(|_| ()).map_err(|error| error.code));
+                let _ = sender.send(counted.map(|_| ()).map_err(|error| error.code()));
             });
             cancel.cancel();
             let ended = ended.recv_timeout(PATIENCE);

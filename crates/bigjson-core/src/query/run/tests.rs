@@ -1,5 +1,6 @@
 //! The parts of a run, and its limits.
 
+use std::cmp::Reverse;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -1774,35 +1775,86 @@ fn an_output_costs_no_steps() {
 /// How often an operation may take as long for a step as the slowest that is known.
 const SLOWER_MAX: u32 = 4;
 
-/// Whether an operation counts what it touches, is seen by the exact numbers above. This one
-/// looks at the clock, for an operation that costs far more than its steps say: honest ones
-/// differ by a factor of several hundred, so each is compared with the slowest of them.
-#[test]
-fn every_operation_ends_and_can_be_stopped() {
-    let text = worst_record(MIB_ / 8);
-    // A small part of the steps that a record has, so also of the time: a debug build is slow.
-    let steps = QUERY_MAX_STEPS / 5_000;
-    // The first output comes when the values are there, and the loop follows. It has no end
-    // that a test could wait for.
-    let prepare = |body: &str| {
+/// Honest operations that take the longest for a step.
+const SLOWEST: [&str; 4] = [
+    "Number(v.digits)",
+    "Math.round(v.d)",
+    "v.deep.length",
+    "is(v.json, \"json\")",
+];
+
+/// So many times both are measured before one is called quick, and before it is called slow.
+const ROUNDS_LEAST: usize = 3;
+const ROUNDS_MOST: usize = 12;
+
+/// The shortest times of some work and of the `known` one, when the work takes more than
+/// [`SLOWER_MAX`] times as long. Other tests run beside this one, and that only makes a time
+/// longer. So both are measured in turns, under the same load, and the shortest time of each
+/// counts: one that is slow by itself is slow each time.
+fn too_slow(
+    mut work: impl FnMut() -> Duration,
+    mut known: impl FnMut() -> Duration,
+) -> Option<(Duration, Duration)> {
+    let mut least = (Duration::MAX, Duration::MAX);
+    for round in 1..=ROUNDS_MOST {
+        least = (least.0.min(work()), least.1.min(known()));
+        if round >= ROUNDS_LEAST && least.0 <= SLOWER_MAX * least.1 {
+            return None;
+        }
+    }
+    Some(least)
+}
+
+/// Goes round and round with an operation, on a record in which each has much to do.
+struct Rounds {
+    text: String,
+}
+
+/// A query, and the steps that it takes to its first output.
+type Prepared = (Query, u64);
+
+/// One of [`SLOWEST`], and the time that it takes with nothing beside it in this test.
+struct Known {
+    body: &'static str,
+    prepared: Prepared,
+    calm: Duration,
+}
+
+impl Rounds {
+    /// A small part of the steps that a record has, so also of the time: a debug build is slow.
+    const STEPS: u64 = QUERY_MAX_STEPS / 5_000;
+
+    fn new() -> Self {
+        let text = worst_record(MIB_ / 8);
+        Self { text }
+    }
+
+    /// The first output comes when the values are there, and the loop follows. It has no end
+    /// that a test could wait for.
+    fn prepare(&self, body: &str) -> Prepared {
         let begin = format!("{}.flatMap(v => [1, v])", values_for(body));
-        let to_begin = cost_below(400_000, &format!("{begin}.map(v => 1)"), &text);
+        let to_begin = cost_below(400_000, &format!("{begin}.map(v => 1)"), &self.text);
         let query = read(&format!(
             "{begin}.map(v => v == 1 ? 1 : v.rounds.map(x => v.rounds.map(z => [{body}] == 1).length).length)"
         ));
         (query, to_begin)
-    };
-    let run = |(query, to_begin): &(Query, u64), steps: Option<u64>| {
+    }
+
+    /// How it ends, and when: from the first output on when it may take `steps`, and else from
+    /// the signal that stops it.
+    fn run(&self, prepared: &Prepared, steps: Option<u64>) -> (Result<Ran, Error>, Duration) {
+        let (query, to_begin) = prepared;
         let cancel = Cancel::new();
         let (started, start) = mpsc::channel();
         let signal = cancel.clone();
         thread::scope(|scope| {
             let stopper = scope.spawn(move || {
-                start.recv_timeout(3 * PATIENCE).expect("it starts");
-                if steps.is_none() {
-                    thread::sleep(Duration::from_millis(20));
-                    signal.cancel();
+                let first = start.recv_timeout(3 * PATIENCE).expect("it starts");
+                if steps.is_some() {
+                    return first;
                 }
+                thread::sleep(Duration::from_millis(20));
+                signal.cancel();
                 Instant::now()
             });
             let ran = query.run_with(
@@ -1810,10 +1862,11 @@ fn every_operation_ends_and_can_be_stopped() {
                     steps.map_or(QUERY_MAX_STEPS, |steps| to_begin + steps),
                     IDLE_MAX,
                 ),
-                &record(text.as_bytes()),
+                &record(self.text.as_bytes()),
                 &cancel,
                 &mut |_, _| {
-                    let _ = started.send(());
+                    // Taken here: the other thread may wake up late, and the time be too short.
+                    let _ = started.send(Instant::now());
                     Ok(())
                 },
             );
@@ -1821,26 +1874,58 @@ fn every_operation_ends_and_can_be_stopped() {
             let since = stopper.join().expect("it does not panic");
             (ran, now.saturating_duration_since(since))
         })
-    };
-    let slowest = [
-        "Number(v.digits)",
-        "Math.round(v.d)",
-        "v.deep.length",
-        "is(v.json, \"json\")",
-    ];
-    let slowest = on_a_thread(|| slowest.map(|body| run(&prepare(body), Some(steps)).1));
-    let most = SLOWER_MAX * slowest.into_iter().max().expect("there are some");
+    }
+
+    /// The time in which so many steps are taken.
+    fn time(&self, prepared: &Prepared, steps: u64) -> Duration {
+        let (ran, time) = self.run(prepared, Some(steps));
+        assert!(
+            matches!(ran, Ok(Ran::Failed)),
+            "it ends without them: {ran:?}"
+        );
+        time
+    }
+
+    /// All of [`SLOWEST`] with their shortest times. The one that takes the longest comes first.
+    fn slowest(&self) -> [Known; SLOWEST.len()] {
+        let mut all = SLOWEST.map(|body| {
+            let prepared = self.prepare(body);
+            let times = (0..ROUNDS_LEAST).map(|_| self.time(&prepared, Self::STEPS));
+            let calm = times.min().expect("there are some");
+            Known {
+                body,
+                prepared,
+                calm,
+            }
+        });
+        all.sort_by_key(|known| Reverse(known.calm));
+        all
+    }
+}
+
+/// Whether an operation counts what it touches, is seen by the exact numbers above. This one
+/// looks at the clock, for an operation that costs far more than its steps say: honest ones
+/// differ by a factor of several hundred, so each is compared with the slowest of the others.
+/// Compared with itself, the slowest one could take any time.
+#[test]
+fn every_operation_ends_and_can_be_stopped() {
+    let rounds = Rounds::new();
+    let slowest = on_a_thread(|| rounds.slowest());
     let wrong = Mutex::new(Vec::new());
     for_each(OPERATIONS, |&(body, ..)| {
-        let prepared = prepare(body);
-        // Other tests run beside this one, so a slow one is asked again.
-        let mut tries = (0..3).map(|_| run(&prepared, Some(steps)));
-        let is_quick = tries.any(|(ran, time)| matches!(ran, Ok(Ran::Failed)) && time <= most);
-        if !is_quick {
-            let line = format!("{body}: no end within {steps} steps and {most:?}");
+        let prepared = rounds.prepare(body);
+        let time = |prepared| rounds.time(prepared, Rounds::STEPS);
+        let mut others = slowest.iter().filter(|known| known.body != body);
+        let known = others.next().expect("there are more than one");
+        // Most are quicker than the slowest by far, and need no second look.
+        let slow = (time(&prepared) > known.calm)
+            .then(|| too_slow(|| time(&prepared), || time(&known.prepared)))
+            .flatten();
+        if let Some((time, slowest)) = slow {
+            let line = format!("{body}: {time:?} for steps that take {slowest:?} at most");
             wrong.lock().expect("no panic").push(line);
         }
-        let (ran, time) = run(&prepared, None);
+        let (ran, time) = rounds.run(&prepared, None);
         if !matches!(ran, Err(Error::Cancelled) | Ok(Ran::Failed)) || time > Duration::from_secs(1)
         {
             let line = format!("{body}: {ran:?} {time:?} after the signal");
@@ -1849,4 +1934,17 @@ fn every_operation_ends_and_can_be_stopped() {
     });
     let wrong = wrong.into_inner().expect("no panic");
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// One that costs ten times what its steps say is found, whatever runs beside this test.
+#[test]
+fn an_operation_with_too_few_steps_is_found() {
+    let rounds = Rounds::new();
+    on_a_thread(|| {
+        let [slowest, ..] = rounds.slowest();
+        let time = |steps| rounds.time(&slowest.prepared, steps);
+        let known = || time(Rounds::STEPS);
+        assert!(too_slow(|| time(10 * Rounds::STEPS), known).is_some());
+        assert_eq!(too_slow(known, known), None);
+    });
 }

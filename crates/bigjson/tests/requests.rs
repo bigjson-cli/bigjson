@@ -2,24 +2,23 @@
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bigjson::protocol::{ClientRequest, RequestMessage};
 use bigjson::server::testing::{Gate, Hooks, Load, load, opening, waiting_for_profiles};
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
     COPY_MAX_BYTES, DUPLICATE_MAX_BYTES, IDENTITY_PART_BYTES, KEPT_IDS_MAX, MESSAGE_MAX_BYTES,
-    RAW_EDIT_MAX_BYTES, WHOLE_TEXT_MAX_BYTES, WINDOW_MAX_RECORDS,
+    RAW_EDIT_MAX_BYTES, SAMPLE_AFTER_INDEX_UNDER_BYTES, TALLY_FILES_MAX, WHOLE_TEXT_MAX_BYTES,
+    WINDOW_MAX_RECORDS,
 };
 use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_core::profile::{Field, Profile, SeenType};
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{files, terminal};
 use serde_json::{Value, json};
-use support::examples;
 use support::server::{OpenAtEnd, Place, Server, numbered_lines, wait_until};
 use support::tab::{Tab, each, window};
 
@@ -52,10 +51,6 @@ fn hello_says_what_the_page_needs() {
     let server = place.start(&["a.jsonl"]);
     let (_tab, hello) = server.greeted_tab();
     assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(
-        (&hello["readOnly"], &hello["roots"]),
-        (&json!(false), &json!([]))
-    );
     assert_eq!(
         hello["limits"],
         json!({
@@ -314,6 +309,65 @@ fn reload_changes_the_kind() {
     assert_eq!(again["file"]["kind"], "jsonl");
 }
 
+/// A page that shows a list of a document has only an id for it, which leads elsewhere after a
+/// reload. It hears that, and asks by the name.
+#[test]
+fn a_reload_tells_that_the_lists_moved() {
+    const BEFORE: &str = r#"{"a":1,"orders":[1,2],"users":[3]}"#;
+    const GROWN: &str = r#"{"users":[3],"n":{"orders":[0]},"orders":[1,2,4],"b":{}}"#;
+    const TWICE: &str = r#"{"orders":[1],"users":"no list","orders":[5,6]}"#;
+    let at = |text: &str, name: &str| {
+        let key = text.rfind(&format!("\"{name}\"")).expect("it is there");
+        json!([key.to_string()])
+    };
+    let server = Server::new();
+    let path = server.write("a.json", BEFORE);
+    let (mut tab, mut other) = (server.tab(), server.tab());
+    let file = tab.open(&path);
+    assert!(file.get("moved").is_none(), "{file}");
+    let named = |tab: &mut Tab, name: &str| {
+        let fields = json!({ "file": file["id"], "name": name });
+        let request = tab.send("container.named", fields);
+        let answer = tab.answer(request);
+        answer.get("container").unwrap_or(&answer["code"]).clone()
+    };
+    let again = |tab: &mut Tab| {
+        let answer = tab.ask("file.reload", json!({ "file": file["id"] }));
+        answer["file"].get("moved").cloned()
+    };
+    assert_eq!(named(&mut tab, "orders"), at(BEFORE, "orders"));
+    // Nothing is elsewhere in the same file.
+    assert_eq!(again(&mut tab), None);
+
+    server.write("a.json", GROWN);
+    assert_eq!(again(&mut tab), Some(json!(1)));
+    other.next_that("the other tab hears it", |message| {
+        message["ev"] == "files.updated" && message["files"][0]["moved"] == 1
+    });
+    assert_eq!(named(&mut tab, "orders"), at(GROWN, "orders"));
+    // An object can be looked into, too; a number cannot, and `a` is not there any more.
+    assert_eq!(named(&mut tab, "b"), at(GROWN, "b"));
+    assert_eq!(named(&mut tab, "a"), "container_gone");
+
+    server.write("a.json", TWICE);
+    assert_eq!(again(&mut tab), Some(json!(2)));
+    // `at` gives the last one.
+    assert_eq!(named(&mut tab, "orders"), at(TWICE, "orders"));
+    assert_eq!(named(&mut tab, "users"), "container_gone");
+
+    // No names lead into a list, or into lines.
+    server.write("a.json", "[{\"orders\":[1]}]");
+    assert_eq!(again(&mut tab), Some(json!(3)));
+    assert_eq!(named(&mut tab, "orders"), "container_gone");
+    let lines = tab.open(&server.write("b.jsonl", "{\"orders\":[1]}\n"));
+    let fields = json!({ "file": lines["id"], "name": "orders" });
+    assert_eq!(tab.refused("container.named", fields), "container_gone");
+    // More lines move nothing.
+    server.write("b.jsonl", "{\"orders\":[1]}\n{}\n");
+    let answer = tab.ask("file.reload", json!({ "file": lines["id"] }));
+    assert!(answer["file"].get("moved").is_none(), "{answer}");
+}
+
 #[test]
 fn a_failed_reload_keeps_the_file() {
     let server = Server::new();
@@ -568,98 +622,56 @@ fn the_requests_of_this_phase_answer() {
     let mut tab = server.tab();
     let file = tab.open(&path);
     let id = file["id"].clone();
-    // This one is of phase 4.
-    let request = tab.send("schema.infer", json!({ "file": id, "container": [] }));
-    let error = tab.answer(request);
-    assert_eq!(error["code"], "internal", "{error}");
-    assert_eq!(error["message"], terminal::NOT_YET.as_str());
+    let view = tab.ask(
+        "view.open",
+        json!({ "file": id, "container": [], "spec": null }),
+    )["view"]["id"]
+        .clone();
+    for (op, fields) in [
+        // This one is of phase 4.
+        ("schema.infer", json!({ "file": id, "container": [] })),
+        // This one is of the simple view.
+        (
+            "export",
+            json!({ "view": view, "format": "jsonl", "more": [view] }),
+        ),
+    ] {
+        let request = tab.send(op, fields);
+        let error = tab.answer(request);
+        assert_eq!(error["code"], "internal", "{op}: {error}");
+        assert_eq!(error["message"], terminal::NOT_YET.as_str(), "{op}");
+    }
+    tab.ask("tally.close", json!({ "tally": 1 }));
     tab.settle();
 }
 
-/// Whether it changes something, so that `--read-only` refuses it. A new request does not
-/// compile until somebody has said it here.
-fn changes_something(request: &ClientRequest) -> bool {
-    match request {
-        ClientRequest::ChangeAdd(_)
-        | ClientRequest::ChangeUndo(_)
-        | ClientRequest::ChangeRedo(_)
-        | ClientRequest::ChangeDiscard(_)
-        | ClientRequest::ChangeRevert(_)
-        // It is refused by its name, like the others, and shows nothing that is not known:
-        // there are no changes.
-        | ClientRequest::ChangeList(_)
-        | ClientRequest::Save(_)
-        | ClientRequest::SaveAs(_) => true,
-        // With a path it writes a file, without one it becomes a download.
-        ClientRequest::Export(request) => request.path.is_some(),
-        ClientRequest::Hello(_)
-        | ClientRequest::PrefsGet(_)
-        | ClientRequest::PrefsSet(_)
-        | ClientRequest::FsList(_)
-        | ClientRequest::FsComplete(_)
-        | ClientRequest::FsRecent(_)
-        | ClientRequest::FsLocate(_)
-        | ClientRequest::FileOpen(_)
-        | ClientRequest::FileClose(_)
-        | ClientRequest::FileReload(_)
-        | ClientRequest::ViewOpen(_)
-        | ClientRequest::ViewWindow(_)
-        | ClientRequest::ViewHint(_)
-        | ClientRequest::ViewClose(_)
-        | ClientRequest::RecordGet(_)
-        | ClientRequest::ProfileGet(_)
-        | ClientRequest::Analyze(_)
-        | ClientRequest::QueryAnalyze(_)
-        | ClientRequest::ExportPreview(_)
-        | ClientRequest::Cancel(_)
-        // They write into the folders of bigjson, and never into a file of the user.
-        | ClientRequest::SessionList(_)
-        | ClientRequest::SessionOpen(_)
-        | ClientRequest::SessionCreate(_)
-        | ClientRequest::SessionRename(_)
-        | ClientRequest::SessionDuplicate(_)
-        | ClientRequest::SessionDelete(_)
-        | ClientRequest::SessionSave(_)
-        | ClientRequest::SessionMend(_)
-        | ClientRequest::IndexList(_)
-        | ClientRequest::IndexCreate(_)
-        | ClientRequest::IndexRebuild(_)
-        | ClientRequest::IndexStop(_)
-        | ClientRequest::IndexDelete(_)
-        | ClientRequest::StorageGet(_)
-        | ClientRequest::StorageClear(_)
-        | ClientRequest::StagesGet(_)
-        | ClientRequest::StagesChange(_)
-        | ClientRequest::StagesText(_)
-        | ClientRequest::ChangesExport(_)
-        | ClientRequest::BulkPreview(_)
-        | ClientRequest::ContainerFind(_)
-        | ClientRequest::SchemaInfer(_) => false,
-    }
-}
-
+/// What a file holds is known before a view of it is opened.
 #[test]
-fn read_only_refuses_every_change() {
-    let server = Place::new().start(&["--read-only"]);
+fn a_file_says_what_it_holds() {
+    let server = Server::new();
     let mut tab = server.tab();
-    let mut refused = BTreeSet::new();
-    for text in examples::all() {
-        let message: RequestMessage = serde_json::from_str(text).expect("an example is right");
-        let fields: Value = serde_json::from_str(text).expect("JSON");
-        let op = fields["op"].as_str().expect("a name").to_owned();
-        let request = tab.send(&op, fields.clone());
-        let answer = tab.answer(request);
-        let is_refused = answer["code"] == "read_only";
-        assert_eq!(
-            is_refused,
-            changes_something(&message.request),
-            "{text}: {answer}"
-        );
-        if is_refused {
-            refused.insert(op);
+    for (name, content, holds) in [
+        ("lines.jsonl", "{\"a\":1}\n{\"a\":2}\n", Some("list")),
+        ("empty.jsonl", "", Some("list")),
+        ("list.json", "[1,\n2]", Some("list")),
+        ("object.json", "{\"a\":1,\n\"b\":2}", Some("object")),
+        ("number.json", "7", None),
+        ("nothing.json", "", None),
+    ] {
+        let path = server.write(name, content);
+        let file = tab.open(&path);
+        let view = tab.view(&file);
+        assert_eq!(file["holds"], view["kind"], "{name}");
+        if let Some(holds) = holds {
+            assert_eq!(file["holds"], holds, "{name}");
         }
+        let again = tab.ask("file.reload", json!({ "file": file["id"] }));
+        assert_eq!(again["file"]["holds"], file["holds"], "{name}");
     }
-    assert_eq!(refused.len(), 9, "{refused:?}");
+    let told = server.tab().ask("hello", json!({}));
+    let files = told["files"].as_array().expect("a list");
+    let holds: Vec<_> = files.iter().map(|file| &file["holds"]).collect();
+    assert_eq!(holds[..4], ["list", "list", "list", "object"]);
 }
 
 /// Holds the requests about changes, each at the gate of its name and before it begins, and a
@@ -1220,12 +1232,157 @@ fn what_waits_for_a_slow_tab_is_bounded() {
     }
 }
 
-/// All that wait for the first profile are told at once.
+// ------------------------------------------------------- one profile of several files
+
+fn of_several(files: &[Value]) -> Value {
+    let ids: Vec<&Value> = files.iter().map(|file| &file["id"]).collect();
+    json!({ "file": ids[0], "container": [], "more": ids[1..] })
+}
+
 #[test]
-fn waiting_profiles_leave_room_for_each_other() {
-    const REQUESTS: usize = 10;
+fn several_files_have_one_profile() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let mut open = |name: &str, content: String| tab.open(&server.write(name, content));
+    let with = open("a.jsonl", "{\"a\":1}\n".repeat(1_000));
+    let without = open("b.json", format!("[{}{{}}]", "{\"b\":1},".repeat(8_999)));
+    let object = open("c.json", "{\"c\":1}".to_owned());
+    let answer = tab.ask("profile.get", of_several(&[with.clone(), without.clone()]));
+    assert_eq!(
+        (&answer["sampled"], &answer["whole"]),
+        (&json!(10_000), &json!(true))
+    );
+    assert_eq!(
+        each(&json!({ "records": answer["fields"] }), "presence"),
+        [0.1, 0.8999]
+    );
+
+    // Each of them once, also when the page names it twice.
+    let twice = of_several(&[with.clone(), without.clone(), with.clone()]);
+    let again = tab.ask("profile.get", twice);
+    assert_eq!(
+        (&again["sampled"], &again["fields"]),
+        (&answer["sampled"], &answer["fields"])
+    );
+    let alone = tab.ask("profile.get", of_several(&[with.clone(), with.clone()]));
+    assert_eq!(alone["sampled"], 1_000);
+
+    let mut inside = of_several(&[without.clone(), with.clone()]);
+    inside["container"] = json!([0]);
+    assert_eq!(tab.refused("profile.get", inside), "bad_request");
+    let with_object = of_several(&[with.clone(), object]);
+    assert_eq!(tab.refused("profile.get", with_object), "bad_request");
+    let many = |count: usize| {
+        let more: Vec<_> = (1_000..999 + count).collect();
+        json!({ "file": with["id"], "container": [], "more": more })
+    };
+    // Those that are not open are left out.
+    let answer = tab.ask("profile.get", many(TALLY_FILES_MAX));
+    assert_eq!(answer["sampled"], 1_000);
+    let refused = tab.refused("profile.get", many(TALLY_FILES_MAX + 1));
+    assert_eq!(refused, "bad_request");
+    let nobody = json!({ "file": 1_000, "container": [], "more": [1_001] });
+    assert_eq!(tab.refused("profile.get", nobody), "not_open");
+}
+
+/// The page hears of a better one once the index of the last file is there.
+#[test]
+fn profile_ready() {
     let gate = Gate::new();
-    let held = gate.clone();
+    let hooks = Hooks {
+        index_gate: Some(gate.clone()),
+        profile: Some(Arc::new(|container, _| {
+            let is_done = container.progress().done;
+            Ok(profile(1 + u64::from(is_done), !is_done))
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let _opened = OpenAtEnd(gate.clone());
+    // From this size on a profile does not wait for the index.
+    let bytes = usize::try_from(SAMPLE_AFTER_INDEX_UNDER_BYTES).expect("small");
+    let line = format!("\"{}\"\n", "x".repeat((1 << 20) - 3));
+    let content = line.repeat(bytes / line.len());
+    let mut tab = server.tab();
+    let files = ["a.jsonl", "b.jsonl"].map(|name| tab.open(&server.write(name, &content)));
+    let fields = of_several(&files);
+    let first = tab.ask("profile.get", fields.clone());
+    assert_eq!(first["sampled"], 1);
+    gate.open();
+    // Each file has two profiles of its own, and each old answer can bring news.
+    let is_better = (0..10).any(|_| {
+        tab.event("profile.ready");
+        tab.ask("profile.get", fields.clone())["sampled"] == 2
+    });
+    assert!(is_better, "it stays as it was");
+}
+
+/// The index can come to its end, and the news of it to the tab, while the answer is on its way.
+#[test]
+fn news_follow_an_answer_that_is_old() {
+    let is_old = Arc::new(AtomicBool::new(false));
+    let provisional = Arc::clone(&is_old);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| {
+            let is_old = provisional.load(Ordering::SeqCst);
+            Ok(profile(2 - u64::from(is_old), is_old))
+        })),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let mut tab = server.tab();
+    let files = ["a.jsonl", "b.jsonl"].map(|name| tab.open(&server.write(name, "1\n")));
+    // Each file has a profile of its own.
+    for _ in &files {
+        tab.event("profile.ready");
+    }
+    // The hook says that the index was not there, and it is.
+    is_old.store(true, Ordering::SeqCst);
+    let fields = of_several(&files);
+    assert_eq!(tab.ask("profile.get", fields.clone())["sampled"], 1);
+    let news = tab.event("profile.ready");
+    assert_eq!(
+        (&news["file"], &news["container"]),
+        (&files[0]["id"], &json!([]))
+    );
+    is_old.store(false, Ordering::SeqCst);
+    assert_eq!(tab.ask("profile.get", fields)["sampled"], 2);
+    tab.listen(QUIET);
+    assert!(!tab.names().contains(&"\"profile.ready\"".to_owned()));
+}
+
+#[test]
+fn profiles_of_several_files_leave_room_for_each_other() {
+    const REQUESTS: usize = 10;
+    let long = profile_of(2_500);
+    let hooks = Hooks {
+        profile: Some(Arc::new(move |_, _| Ok(long.clone()))),
+        ..Hooks::default()
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let (mut slow, mut quick) = (server.tab(), server.tab());
+    let files = ["a.jsonl", "b.jsonl"].map(|name| slow.open(&server.write(name, "1\n")));
+    let fields = of_several(&files);
+    let ids: Vec<u64> = (0..REQUESTS)
+        .map(|_| slow.send("profile.get", fields.clone()))
+        .collect();
+    let now = settled(&server);
+    // What was there when the last one began, and that one.
+    let most = ROOM_BYTES + 2_500 * 4_200;
+    assert!(now.unsent_bytes <= most, "{now:?}");
+    // Nobody else waits for the slow tab.
+    let answer = quick.ask("profile.get", fields);
+    assert_eq!(answer["fields"].as_array().map(Vec::len), Some(2_500));
+    for id in ids {
+        assert_eq!(
+            slow.answer(id)["fields"].as_array().map(Vec::len),
+            Some(2_500)
+        );
+    }
+}
+
+/// So many fields with a name of 4,000 bytes.
+fn profile_of(count: usize) -> Profile {
     let field = |number: usize| Field {
         path: FieldPath(vec![FieldStep::Key(format!(
             "{number}{}",
@@ -1237,10 +1394,19 @@ fn waiting_profiles_leave_room_for_each_other() {
         numbers: None,
         format: None,
     };
-    let long = Profile {
-        fields: (0..2_500).map(field).collect(),
+    Profile {
+        fields: (0..count).map(field).collect(),
         ..Profile::default()
-    };
+    }
+}
+
+/// All that wait for the first profile are told at once.
+#[test]
+fn waiting_profiles_leave_room_for_each_other() {
+    const REQUESTS: usize = 10;
+    let gate = Gate::new();
+    let held = gate.clone();
+    let long = profile_of(2_500);
     let hooks = Hooks {
         profile: Some(Arc::new(move |_, cancel| {
             held.wait(cancel);

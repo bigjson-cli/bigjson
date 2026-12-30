@@ -57,6 +57,44 @@ fn a_condition_has_its_tokens() {
 }
 
 #[test]
+fn analyze_gives_the_tree() {
+    let (_server, mut tab, file) = with_lines(Hooks::default());
+    let mut tree_of = |text: &str, tree: Option<bool>| {
+        let mut asked = fields(&file, text, 0);
+        if let Some(tree) = tree {
+            asked["tree"] = json!(tree);
+        }
+        tab.ask("analyze", asked).get("tree").cloned()
+    };
+    let text = "\"😀\" == x or not (level in [\"é\\n\", -1] and exists(a)) or a = b";
+    let expected = json!({
+        "start": 0, "end": 62, "kind": "level", "join": "or", "nodes": [
+            { "start": 0, "end": 9, "kind": "code", "text": "\"😀\" == x" },
+            { "start": 13, "end": 53, "not": true, "kind": "level", "join": "and", "nodes": [
+                { "start": 18, "end": 38, "kind": "row", "field": "level", "op": "in", "right": [
+                    { "is": "text", "text": "\"é\\n\"", "plain": "é\n" },
+                    { "is": "number", "text": "-1" },
+                ] },
+                { "start": 43, "end": 52, "kind": "row", "field": "a", "op": "exists",
+                  "right": [] },
+            ] },
+            { "start": 57, "end": 62, "kind": "row", "field": "a", "op": "==",
+              "right": [{ "is": "field", "text": "b" }] },
+        ],
+    });
+    assert_eq!(tree_of(text, Some(true)), Some(expected));
+    assert_eq!(tree_of(text, None), None);
+    assert_eq!(tree_of(text, Some(false)), None);
+    let rows = |count: usize| vec!["a"; count].join(" or ");
+    // The level is a node, too.
+    let most = tree_of(&rows(499), Some(true)).expect("a tree");
+    assert_eq!(most["nodes"].as_array().map(Vec::len), Some(499));
+    for text in ["a ==", "a matches /(/", "", " \t", &rows(500)] {
+        assert_eq!(tree_of(text, Some(true)), None, "{text}");
+    }
+}
+
+#[test]
 fn positions_count_utf16_units() {
     let (_server, mut tab, file) = with_lines(Hooks::default());
     let answer = analyze(&mut tab, &file, "a == \"😀\" and b");
@@ -101,6 +139,37 @@ fn fields_of_the_file_are_offered() {
     // Only what stands before the cursor counts.
     let answer = tab.ask("analyze", fields(&file, "level == n", 1));
     assert_eq!(answer["completions"][0]["to"], 1);
+}
+
+/// Those that only another file has, with their values, as soon as the page has asked for the
+/// fields of all.
+#[test]
+fn the_fields_of_all_files_are_offered() {
+    let (server, mut tab, one) = with_lines(Hooks::default());
+    let other = tab.open(&server.write("b.jsonl", "{\"left\":\"yes\"}\n"));
+    let several = json!({ "file": one["id"], "container": [], "more": [other["id"]] });
+    let with_more = |text: &str| {
+        let mut fields = fields(&one, text, text.len());
+        fields["more"] = several["more"].clone();
+        fields
+    };
+    // Until then, those of the first one.
+    tab.ask("profile.get", json!({ "file": one["id"], "container": [] }));
+    let answer = tab.ask("analyze", with_more("le"));
+    let alone = tab.ask("analyze", fields(&one, "le", 2));
+    assert_eq!(answer["completions"], alone["completions"]);
+    tab.ask("profile.get", several.clone());
+    let answer = tab.ask("analyze", with_more("le"));
+    assert_eq!(labels(&answer)[..2], ["level", "left"]);
+    assert_eq!(answer["completions"][1]["detail"], "str · 33.3%");
+    let answer = tab.ask("analyze", with_more("left == "));
+    assert_eq!(labels(&answer)[0], "\"yes\"");
+    let answer = analyze(&mut tab, &one, "le");
+    assert!(!labels(&answer).contains(&"left".to_owned()));
+
+    let mut inside = with_more("le");
+    inside["container"] = json!([0]);
+    assert_eq!(tab.refused("analyze", inside), "bad_request");
 }
 
 #[test]

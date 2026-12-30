@@ -1,18 +1,20 @@
-// The menu `Bulk edit` and its four dialogs. The export dialog is in `bulk.ts`.
+// The four dialogs of `Bulk edit`. The export dialog is in `bulk.ts`.
 import { PREVIEW_AGAIN, PREVIEW_PAUSE, viewLines, whyClosed } from './bulk.ts';
 import { RequestError } from './client.ts';
-import { $ } from './dom.ts';
-import { h, openDialog, openMenu, type StrictItem, say, sayAs, toast } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { Place } from './files.ts';
-import { togglePopover } from './layers.ts';
+import { shownText } from './format.ts';
+import { openDialog, toast } from './layers.ts';
 import { TESTED_RECORD_MAX_BYTES } from './limits.ts';
 import type { BulkAction, BulkPreviewAnswer, BulkSample } from './protocol/index.ts';
 import type { Session } from './session.ts';
-import { noRepeats, shownText } from './stagebar.ts';
-import { data, type Text, told } from './text.ts';
+import { data, type Text } from './text.ts';
 import * as texts from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
+import * as exportDialog from './texts/export_dialog.ts';
+import * as pending from './texts/pending.ts';
+import * as records from './texts/records.ts';
 
 type Kind = BulkAction['op'];
 
@@ -36,49 +38,23 @@ const isOfEach = (path: string): boolean => path.replace(/"(?:[^"\\]|\\.)*"/g, '
 const renamed = (path: string, to: string): string =>
   path.replace(/(?:"(?:[^"\\]|\\.)*"|[^.[\]"]*)$/, () => to);
 
-/** The button `Bulk edit` and its menu. */
-export function mountBulkEdit(session: Session, openExport: () => void): void {
-  const button = $('bulk-menu') as HTMLButtonElement;
-
-  /** Without a filter there is no count. A count that found nothing so far offers nothing. */
-  const canChange = (): boolean => {
-    const { place } = session;
-    return Boolean(place?.windows && place.count?.matched && place.file.pending.saving === null);
+/** The four dialogs, which the menu of the view opens. */
+export function mountBulkEdit(session: Session): { open(kind: Kind): void } {
+  return {
+    open(kind) {
+      const { place } = session;
+      // Without a filter there is no count. A count that found nothing so far offers nothing.
+      if (!session.canEditBulk || !place?.windows || !place.count?.matched) return;
+      if (place.file.pending.saving === null) openBulk(session, place, kind);
+    },
   };
+}
 
-  function show(): void {
-    const { place } = session;
-    button.hidden = !session.canEdit || !place;
-    button.disabled = !canChange();
-    if (place && !place.filter) sayAs(button, 'title', texts.applyFirst);
-    else button.removeAttribute('title');
-  }
-
-  const dialogOf = (kind: Kind) => () => {
-    const { place } = session;
-    if (place && canChange()) openBulk(session, place, kind);
-  };
-  button.onclick = () =>
-    togglePopover(button, () => {
-      const items: (StrictItem | '-')[] = [
-        { label: texts.setField, run: dialogOf('set') },
-        { label: texts.removeField, run: dialogOf('remove') },
-        { label: texts.renameField, run: dialogOf('rename') },
-        { label: texts.deleteMatches, run: dialogOf('delete') },
-        '-',
-        { label: texts.exportMatches, run: openExport },
-      ];
-      button.setAttribute('aria-expanded', 'true');
-      const menu = openMenu(button, items, {
-        align: 'right',
-        label: texts.bulkEdit,
-        onClose: () => button.setAttribute('aria-expanded', 'false'),
-      });
-      menu.el.querySelectorAll('button')[3]?.classList.add('bad');
-    });
-
-  session.on('filter count place files changes', show);
-  show();
+/** A key that is held presses nothing here again: what it presses changes something. */
+function noRepeats(element: HTMLElement): void {
+  element.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault();
+  });
 }
 
 /** What a dialog shows of one record, before and after. */
@@ -108,7 +84,7 @@ function sampleLines(kind: Kind, action: BulkAction, sample: BulkSample): HTMLEl
 function sampleOf(kind: Kind, action: BulkAction, sample: BulkSample): HTMLElement {
   const { number, id } = sample;
   const name =
-    number !== null ? texts.sampleNumber(number) : id.includes('+') ? texts.sampleNew : ('' as const);
+    number !== null ? records.numbered(number) : id.includes('+') ? pending.newRecord : ('' as const);
   return h(
     'div.bulk-sample',
     {},
@@ -161,7 +137,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     try {
       JSON.parse(second);
     } catch {
-      return { action: null, fault: texts.notJsonValue, at: value };
+      return { action: null, fault: exportDialog.notJson, at: value };
     }
     return { action: { op: kind, path: at, text: second }, fault: null };
   }
@@ -212,7 +188,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
         error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
       if (refused.code === 'cancelled' || refused.code === 'not_open') return;
       // The page has checked the other fields, so a change that cannot be made has a wrong path.
-      failure = { key, message: told(refused.message), isOfPath: refused.code === 'change_refused' };
+      failure = { key, message: refused.message, isOfPath: refused.code === 'change_refused' };
       answered = '';
       render();
       return;
@@ -329,7 +305,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       await session.changes.addBulk(place, action);
     } catch (error) {
       isAdding = false;
-      const message = told(error instanceof RequestError ? error.message : String(error));
+      const message = error instanceof RequestError ? error.message : data(String(error));
       if (isClosed) session.tell(message);
       else {
         addFailure = message;
@@ -381,7 +357,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   });
   const [cancel, add] = dialog.buttons;
   // The key that chose the item of the menu may still be held.
-  noRepeats(dialog.el, ['Enter']);
+  noRepeats(dialog.el);
   for (const input of [path, value, to]) input?.addEventListener('input', typed);
 
   const stops = [

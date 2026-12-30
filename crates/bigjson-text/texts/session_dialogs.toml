@@ -45,16 +45,6 @@ kind = "part"
 where = "the same"
 text = "open elsewhere"
 
-[state_damaged]
-kind = "part"
-where = "the same"
-text = "cannot be read"
-
-[pipe_question]
-kind = "question"
-where = "in Save as session and New session"
-text = "Piped data is still arriving. Save without it?"
-
 [not_savable]
 kind = "title"
 text = "The session cannot be saved"
@@ -182,10 +172,6 @@ text = "No session"
 kind = "reader"
 where = "the session button, for a reader"
 text = "Session: {name}"
-
-[opening]
-kind = "status"
-text = "Opening {name}…"
 
 [leave]
 kind = "action"

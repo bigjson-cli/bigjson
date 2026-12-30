@@ -13,17 +13,18 @@
 //
 // Records come from the server, so a neighbour may be `pending`. The frame then
 // draws what it has, and `changed` tells when to go on.
-import { h, say } from './doors.ts';
+import { h, say } from './dom.ts';
 import type { Anchor, LineRef } from './files.ts';
+import { shownText } from './format.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
 import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { Scrollbar } from './scrollbar.ts';
-import { shownText } from './stagebar.ts';
 import { data, type Text, told } from './text.ts';
 import * as editing from './texts/editing.ts';
 import * as reader from './texts/reader.ts';
+import { Touch } from './touch.ts';
 
 /** The height of a line that is not wrapped, as `--line` in tokens.css. */
 export const LINE = 22;
@@ -50,6 +51,15 @@ export interface Source {
   lines(id: RecordId): readonly Line[];
   draw(line: Line): HTMLElement;
   next(id: RecordId, dir: Direction): RecordId | 'pending' | 'end';
+  /** While `next` is `pending`: why what is beyond could not be read. A list of several files goes on behind it. */
+  failure(dir: Direction): Text | null;
+  /** What has failed is asked for again when `next` needs it. */
+  retry(): void;
+  /**
+   * `next` goes on behind this row, so that what is there stays drawn, but the place must not: what
+   * stands between the two is on its way.
+   */
+  waits?(id: RecordId, dir: Direction): boolean;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
   /** `found` gets `null` when there are no records. It is not called when the search fails or is replaced. */
@@ -86,6 +96,8 @@ export interface ScrollerEvents {
   tip(fraction: number): Text;
   /** The rows are out of date, or something stands over them: nothing is said of them. */
   isOff(): boolean;
+  /** What a reader hears of a line, when it is not only the line. */
+  told?(line: Line, said: Text): Text;
 }
 
 interface Row {
@@ -227,6 +239,7 @@ export class Scroller {
   /** The one way in which the records speak to a screen reader. */
   readonly #saidEl = h('div.said', { role: 'status' });
   readonly #bar: Scrollbar;
+  readonly #touch: Touch;
 
   #source: Source | null = null;
   #anchor: Anchor | null = null;
@@ -242,6 +255,8 @@ export class Scroller {
   #isDrawn = false;
   /** It is not, only because a row was held where `#layout` has it, and no frame was drawn since. */
   #isHeld = false;
+  /** Where the place waits, see `Source.waits`, and what stood behind that row. */
+  #waiting: { at: RecordId; behind: RecordId } | null = null;
   /** Pixels that were asked for and are not walked yet. */
   #wheel = 0;
   #dir: Direction = 1;
@@ -288,6 +303,13 @@ export class Scroller {
       tip: (fraction) => on.tip(fraction),
     });
     host.addEventListener('wheel', (event) => this.#wheeled(event), { passive: false });
+    this.#touch = new Touch(host, {
+      moveBy: (pixels) => this.moveBy(pixels),
+      stop: () => {
+        this.#wheel = 0;
+      },
+      rows: () => this.#layout.rows,
+    });
     // What was about to be said would come into the filter or a dialog.
     host.addEventListener('focusout', () => this.#hush());
     // Anywhere on the page: "Go to" has a field of its own.
@@ -368,6 +390,7 @@ export class Scroller {
     keepRows: boolean,
   ): void {
     this.#hush();
+    this.#touch.stop();
     this.#source = source;
     this.#search = null;
     this.#again = null;
@@ -439,9 +462,10 @@ export class Scroller {
   /**
    * Runs `change`, which alters lines or their look, and keeps the place: the line
    * at the top stays there, or the nearest one around it if it was folded away.
-   * With `pin` that line keeps its place on screen instead.
+   * With `pin` that line keeps its place on screen instead, or stands so many pixels lower: what is
+   * above the records can have gone.
    */
-  update(change: () => void, pin?: LineRef): void {
+  update(change: () => void, pin?: LineRef, lower = 0): void {
     const top = this.#lineAtAnchor();
     const pinned = pin && this.#rowOf(pin);
     change();
@@ -456,7 +480,7 @@ export class Scroller {
       const found = findLine(lines, pin);
       // A key that has another name now stands where it stood, and not where its record begins.
       const isRenamed = lines[found]?.key !== pin.key && pinned.index < lines.length;
-      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y);
+      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y + lower);
     } else if (top) {
       const lines = source.lines(anchor.id);
       const line = findLine(lines, top);
@@ -469,10 +493,19 @@ export class Scroller {
     this.schedule();
   }
 
-  /** Records, texts or the state of a search have changed. */
-  changed(): void {
+  /**
+   * Records, texts or the state of a search have changed. `hold`: a row that keeps its place on the
+   * screen, when it is there: something has come above it.
+   */
+  changed(hold?: RecordId): void {
     const source = this.#source;
     if (!source) return;
+    const held = hold === undefined ? undefined : this.#layout.rows.find(({ id }) => id === hold);
+    if (held && this.#anchor && source.has(held.id)) {
+      // What has come above it is part of the way up, and nobody has seen it.
+      if (this.#wheel < 0) this.#wheel = Math.min(0, this.#wheel + Math.max(0, held.y));
+      this.#place(held.id, held.index, held.y);
+    }
     if (!source.stopped) this.#again = null;
     if (this.#search && !source.seeking) {
       if (source.stopped) this.#again = this.#search.again;
@@ -712,6 +745,39 @@ export class Scroller {
   }
 
   /**
+   * On the way up the place is above the other rows already. When one of them waits, what is to come
+   * above it would be passed.
+   */
+  #waitsAbove(): boolean {
+    const source = this.#source as Source;
+    if (!source.waits) return false;
+    const ids = new Set(this.#layout.rows.map(({ id }) => id));
+    // `next` first: it is what asks.
+    return [...ids].some((id) => source.has(id) && source.next(id, -1) !== 'end' && source.waits?.(id, -1));
+  }
+
+  /**
+   * What the place has waited for is here, below the first row. The rest of the way down would pass
+   * its first rows, and nobody has seen them. On the way up all of them come into sight.
+   */
+  #hasNews(at: Anchor): boolean {
+    const waiting = this.#waiting;
+    if (waiting?.at !== at.id || this.#wheel < 0 || this.#source?.waits?.(at.id, 1)) return false;
+    this.#waiting = null;
+    const next = this.#step(at, 1);
+    return typeof next === 'string' || next.id !== waiting.behind;
+  }
+
+  /** A step of the place itself. See `Source.waits`. */
+  #go(at: { id: RecordId; line: number }, dir: Direction): Pick<Anchor, 'id' | 'line'> | 'pending' | 'end' {
+    const next = this.#step(at, dir);
+    if (typeof next === 'string' || next.id === at.id) return next;
+    if (!this.#source?.waits?.(at.id, dir)) return next;
+    this.#waiting = { at: at.id, behind: next.id };
+    return 'pending';
+  }
+
+  /**
    * Moves the anchor by pixels. What cannot be walked yet is kept for the next
    * frame, unless `keepsRest` is false. Says whether records above are waited for.
    */
@@ -722,7 +788,7 @@ export class Scroller {
     const height = () => this.#heightOf(source.lines(anchor.id)[anchor.line] as Line);
     anchor.px += pixels;
     while (anchor.px < 0) {
-      const previous = this.#step(anchor, -1);
+      const previous = this.#go(anchor, -1);
       if (typeof previous === 'string') {
         if (previous === 'pending' && keepsRest) this.#wheel += anchor.px;
         anchor.px = 0;
@@ -734,7 +800,7 @@ export class Scroller {
     for (;;) {
       const past = anchor.px - height();
       if (past < 0) return false;
-      const next = this.#step(anchor, 1);
+      const next = this.#go(anchor, 1);
       if (typeof next === 'string') {
         // One pixel of the last line stays, so that there is an anchor.
         if (next === 'pending' && keepsRest) this.#wheel += past + 1;
@@ -825,8 +891,10 @@ export class Scroller {
     // Lines may have become fewer or lower since the anchor was set.
     anchor.line = Math.min(anchor.line, source.lines(anchor.id).length - 1);
     if (anchor.px >= this.#heightOf(source.lines(anchor.id)[anchor.line] as Line)) anchor.px = 0;
-    if (this.#wheel) {
-      const pixels = this.#wheel;
+    if (this.#wheel < 0 && this.#waitsAbove()) {
+      isAboveWaited = true;
+    } else if (this.#wheel) {
+      const pixels = this.#hasNews(anchor) ? 0 : this.#wheel;
       this.#wheel = 0;
       isAboveWaited = this.#walk(pixels);
     }
@@ -1084,6 +1152,7 @@ export class Scroller {
       next = this.#step(here, dir); // which asks for what is beyond
       this.schedule();
     }
+    next = this.#go(here, dir);
     if (typeof next === 'string') return;
     const line = this.#source?.lines(next.id)[next.line] as Line;
     this.#setCurrent(line);
@@ -1111,7 +1180,8 @@ export class Scroller {
       const line = this.#current;
       const source = this.#source;
       if (!line || !source) return null;
-      return lineText(line, source.lines(line.id), source.record(line.id));
+      const said = lineText(line, source.lines(line.id), source.record(line.id));
+      return said && (this.#on.told?.(line, said) ?? said);
     });
   }
 

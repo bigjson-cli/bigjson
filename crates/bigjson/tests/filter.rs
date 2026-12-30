@@ -257,6 +257,18 @@ fn a_filter_that_is_too_heavy_is_not_compiled() {
     assert_eq!(answer["message"], filters::NEEDS_TOO_MUCH_MEMORY.as_str());
 }
 
+/// Each character of a search stands for itself, so what looks like an expression is none.
+#[test]
+fn a_search_is_not_as_heavy_as_a_filter() {
+    let (_server, mut tab, file) = opened("a.jsonl", numbered_lines(9), Hooks::default());
+    let text = "n matches /[a-c].{1400}x/ or ".repeat(100);
+    assert!(guessed_filter_bytes(&text, pass_threads()) > GIB);
+    let mut fields = with_filter(&file, json!([]), "");
+    fields["spec"]["within"] = json!([{ "text": text, "search": true }]);
+    let view = tab.ask("view.open", fields)["view"].take();
+    assert_eq!(tab.counted(&view)["matched"], 0);
+}
+
 /// The number of matches is on screen, and stays there.
 #[test]
 fn a_count_that_is_done_survives_a_change() {
@@ -291,6 +303,47 @@ fn a_count_that_is_done_survives_a_change() {
     let of_view = |message: &&Value| message["ev"] == "view.count" && message["view"] == view["id"];
     let more = tab.waiting.iter().filter(of_view).count();
     assert_eq!(more, 0, "{:?}", tab.names());
+}
+
+/// The result of a filter is kept by its name. It is never one of the file from before.
+#[test]
+fn a_filter_is_counted_anew_in_a_file_that_was_replaced() {
+    for name in ["a.jsonl", "a.json"] {
+        let list = |numbers: std::ops::Range<u64>| {
+            let lines: Vec<String> = numbers.map(|n| format!("{{\"n\":{n}}}")).collect();
+            match name {
+                "a.jsonl" => lines.join("\n") + "\n",
+                _ => format!("[{}]", lines.join(",\n")),
+            }
+        };
+        let (server, mut tab, mut file) = opened(name, list(1..500), Hooks::default());
+        for (from, to) in [(1_000, 1_600), (2_000, 2_500)] {
+            let old = tab.filter(&file, "n > 3");
+            let before = tab.counted(&old)["matched"].take();
+            tab.window(&old, start(), 1, 10);
+            let new = server.write("new", list(from..to));
+            std::fs::rename(new, server.path(name)).expect("it is replaced");
+            assert_eq!(tab.event("file.changed")["what"], "changed");
+            // The view of before gives no more. Applied again, the filter is counted again: over
+            // the old file, which can still be read.
+            let id = tab.send("view.window", window(&old, start(), 1, 10));
+            assert_eq!(tab.answer(id)["code"], "changed", "{name}");
+            let again = tab.filter(&file, "n > 3");
+            assert_eq!(tab.counted(&again)["matched"], before, "{name}");
+            file = tab.ask("file.reload", json!({ "file": file["id"] }))["file"].take();
+            let new = tab.filter(&file, "n > 3");
+            let id = tab.send("view.window", window(&new, start(), 1, 200));
+            let first: Vec<u64> = (from..from + 200).collect();
+            assert_eq!(numbers(&tab.whole_window(id).0), first, "{name}");
+            let id = tab.send(
+                "view.window",
+                window(&new, json!({ "fraction": 1 }), -1, 100),
+            );
+            let last: Vec<u64> = (to - 100..to).collect();
+            assert_eq!(numbers(&tab.whole_window(id).0), last, "{name}");
+            assert_eq!(tab.counted(&new)["matched"], to - from, "{name}");
+        }
+    }
 }
 
 #[test]

@@ -4,6 +4,7 @@ use bigjson::protocol::{
     ClientRequest, ErrorCode, FileOpen, Held, Hello, MendHow, MissingFile, MissingWhy, OpenSession,
     SessionCreate, SessionDelete, SessionDuplicate, SessionId, SessionList, SessionMend,
     SessionOpen, SessionPlace, SessionRename, SessionSave, SessionState, SessionView,
+    SessionWanted,
 };
 use serde_json::{Value, json};
 
@@ -50,6 +51,26 @@ fn sessions_are_answered() {
     answer::<SessionDelete>(r#"{"re": 9}"#);
     answer::<SessionSave>(r#"{"re": 10}"#);
     answer::<SessionMend>(r#"{"re": 11}"#);
+}
+
+#[test]
+fn a_view_has_what_narrows_it() {
+    let view = round_trip::<SessionView>(
+        r#"{"active": "/a", "places": [{"file": "/a", "container": ["0"], "search": "x",
+            "fraction": 0.0}], "chosen": ["/a", "/b"], "wanted": {"search": " s", "filter": "f"}}"#,
+    );
+    assert_eq!(view.places[0].search.as_deref(), Some("x"));
+    assert_eq!(view.chosen, ["/a", "/b"]);
+    let wanted = SessionWanted {
+        search: " s".to_owned(),
+        filter: "f".to_owned(),
+    };
+    assert_eq!(view.wanted.as_deref(), Some(&wanted));
+    // Neither search nor filter is not the same as a state of an older bigjson.
+    let view = round_trip::<SessionView>(r#"{"active": null, "places": [], "wanted": {}}"#);
+    assert_eq!(view.wanted, Some(Box::default()));
+    let old = round_trip::<SessionView>(r#"{"active": null, "places": []}"#);
+    assert_eq!((old.chosen, old.wanted), (Vec::new(), None));
 }
 
 #[test]
@@ -180,7 +201,7 @@ fn a_place_leaves_out_what_it_has_not() {
 fn hello_has_the_session() {
     let hello = |session: Option<&str>| {
         let mut text = json!({
-            "re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": false, "roots": [],
+            "re": 1, "version": "0.1.0", "run": "b7c1",
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": [],
@@ -225,7 +246,7 @@ fn a_file_tells_what_its_indexes_take() {
     let indexes = |more: &str| {
         let text = format!(
             r#"{{"re": 15, "file": {{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl",
-                "kind": "jsonl", "size": 52, "pending": 0, "records": 4{more}}}}}"#
+                "kind": "jsonl", "holds": "list", "size": 52, "pending": 0, "records": 4{more}}}}}"#
         );
         answer::<FileOpen>(&text).file.indexes
     };

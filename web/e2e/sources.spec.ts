@@ -67,7 +67,7 @@ test('shows what is piped in while it arrives', async ({ page, run }) => {
   await expect(record(page, '2')).toContainText('number 2');
   await expect(page.locator('#file-name')).toHaveText('stdin');
   const info = page.locator('#files .file .info');
-  await expect(info).toContainText('JSONL · 2 records');
+  await expect(info).toContainText('2 records');
   const before = await screen(page);
   program.input?.write(line(3) + line(4).slice(0, 9));
   await expect(record(page, '3')).toContainText('number 3');
@@ -86,8 +86,8 @@ test('500 files can be used', async ({ page, run }, testInfo) => {
   write(cwd, all);
   const program = await run({ cwd, files: ['--from-dir', '.', '--yes'] });
   await openPage(page, program);
-  await expect(page.locator('#file-count')).toHaveText('500');
-  await expect(page.locator('#files .file .info', { hasText: '· 1 record ·' })).toHaveCount(500);
+  await expect(names(page)).toHaveCount(500);
+  await expect(page.locator('#files .file .info', { hasText: '1 record ·' })).toHaveCount(500);
   // The last one is far below, and the fields under the list keep their place.
   await expect(page.locator('#field-search')).toBeInViewport();
   await page.getByRole('button', { name: /^f499\.jsonl/ }).click();

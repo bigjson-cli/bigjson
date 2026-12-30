@@ -6,14 +6,15 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exporting from '../src/texts/exporting.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as queries from '../src/texts/queries.ts';
 import {
+  applyFilter,
   expect,
-  filterBy,
   matches,
   openPage,
+  openExport as pressExport,
   saveAs,
   savedSessions,
   sessionButton,
@@ -38,11 +39,10 @@ const below = (page: Page): Locator => dialog(page).locator('.preview-status');
 const format = (page: Page): Locator => dialog(page).getByRole('combobox', { name: exportTexts.formatLabel });
 const button = (page: Page, name: string): Locator => dialog(page).getByRole('button', { name, exact: true });
 const completions = (page: Page): Locator => dialog(page).getByRole('listbox').getByRole('option');
-const told = (page: Page): Locator =>
-  page.getByText(new RegExp(`^${exportTexts.exported(0).split('0')[0]}\\d`));
+const told = (page: Page): Locator => page.getByText(new RegExp(`^${exporting.wrote(0).split('0')[0]}\\d`));
 
 async function openExport(page: Page): Promise<void> {
-  await page.getByRole('button', { name: layout.exportButton }).click();
+  await pressExport(page);
   await expect(dialog(page)).toBeVisible();
 }
 
@@ -91,14 +91,14 @@ test('writes a query with completion', async ({ page, run }, testInfo) => {
   await page.keyboard.press('ControlOrMeta+Enter');
   const broken = 2_000 - events.length;
   await expect(told(page)).toContainText(
-    exportTexts.exported(events.length) + exportTexts.exportedTo(path) + exportTexts.exportedBroken(broken),
+    exporting.wrote(events.length) + exportTexts.exportedTo(path) + exportTexts.exportedBroken(broken),
   );
   expect(linesOf(path)).toEqual(outputs);
 });
 
 test('exports a table for a spreadsheet', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, 'level == "error"');
+  await applyFilter(page, 'level == "error"');
   const found = await matches(page);
   await openExport(page);
   await button(page, START).click();
@@ -120,7 +120,7 @@ test('exports a table for a spreadsheet', async ({ page, run }, testInfo) => {
   const path = testInfo.outputPath('errors.csv');
   await writeTo(page, path);
   await button(page, exportTexts.doExport).click();
-  await expect(told(page)).toContainText(exportTexts.exported(found) + exportTexts.exportedTo(path));
+  await expect(told(page)).toContainText(exporting.wrote(found) + exportTexts.exportedTo(path));
   const bytes = readFileSync(path);
   expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
   const rows = bytes.subarray(3).toString().split('\r\n');
@@ -216,7 +216,8 @@ test('stops an export with a query', async ({ page, run }, testInfo) => {
 test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await openPage(page, await run({ files: [twoThousand()] }));
   const press = (key: string) => page.keyboard.press(key);
-  await page.getByRole('button', { name: layout.exportButton }).focus();
+  await page.locator('#view-menu').focus();
+  await press('Enter');
   await press('Enter');
   await expect(dialog(page).getByRole('textbox', { name: exportTexts.writeTo })).toBeFocused();
   await format(page).focus();
@@ -287,7 +288,8 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   expect(linesOf(path)[0]).toBe('level,late\r');
 
   // What was exported last is in the field again. The clock and its star, by keyboard.
-  await page.getByRole('button', { name: layout.exportButton }).focus();
+  await page.locator('#view-menu').focus();
+  await press('Enter');
   await press('Enter');
   await expect(field(page)).toHaveValue(/latency_ms/);
   await button(page, exportTexts.recentQueries).focus();
@@ -301,13 +303,13 @@ test('is used by keyboard alone', async ({ page, run }, testInfo) => {
   await expect(recent).toHaveCount(0);
   await press('Escape');
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: layout.exportButton })).toBeFocused();
+  await expect(page.locator('#view-menu')).toBeFocused();
 });
 
 test('fits a narrow window', async ({ page, run }) => {
   await page.setViewportSize({ width: 380, height: 720 });
   await openPage(page, await run({ files: [twoThousand()] }));
-  await filterBy(page, `level == "error" or msg contains "${'long '.repeat(20)}"`);
+  await applyFilter(page, `level == "error" or msg contains "${'long '.repeat(20)}"`);
   await matches(page);
   await openExport(page);
   await button(page, START).click();
@@ -407,7 +409,7 @@ for (const { name, open, filter } of [
   }, testInfo) => {
     await open(page, run, testInfo);
     const inQuery = await exported(page, `$.filter(${filter})`, testInfo.outputPath('query.jsonl'));
-    await filterBy(page, filter);
+    await applyFilter(page, filter);
     const found = await matches(page);
     const inBar = await exported(page, '', testInfo.outputPath('bar.jsonl'));
     expect(found).toBeGreaterThan(0);

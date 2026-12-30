@@ -10,6 +10,9 @@ export const bar: Text = /* @__PURE__ */ made(`Pending changes`);
 /** status: {count:change} */
 export const barCount = (count: number): Text => made(`${plural(count, 'pending change', 'pending changes')}`);
 
+/** status: {file:data} · {state:text} */
+export const barOf = (file: string, state: Text): Text => made(`${file} · ${state}`);
+
 /** label: Delete {count:record} where */
 export const bulkDelete = (count: number): Text => made(`Delete ${plural(count, 'record', 'records')} where`);
 
@@ -127,9 +130,6 @@ export const pathMissing: Text = /* @__PURE__ */ made(`Type a path`);
 /** question: Read {file:apart} again? */
 export const readAgain = (file: string): Text => made(`Read ${`\u2068${file}\u2069`} again?`);
 
-/** label: Record {number:number} */
-export const record = (number: number): Text => made(`Record ${formatCount(number)}`);
-
 /** part: deleted */
 export const recordDeleted: Text = /* @__PURE__ */ made(`deleted`);
 
@@ -138,9 +138,6 @@ export const recordNotShown: Text = /* @__PURE__ */ made(`This record is gone, o
 
 /** part: renamed */
 export const recordRenamed: Text = /* @__PURE__ */ made(`renamed`);
-
-/** label: Record */
-export const recordSomewhere: Text = /* @__PURE__ */ made(`Record`);
 
 /** action: Redo */
 export const redo: Text = /* @__PURE__ */ made(`Redo`);
@@ -162,9 +159,6 @@ export const revert: Text = /* @__PURE__ */ made(`Revert`);
 
 /** reader: Revert this change */
 export const revertChange: Text = /* @__PURE__ */ made(`Revert this change`);
-
-/** action: Save */
-export const save: Text = /* @__PURE__ */ made(`Save`);
 
 /** action: Save anyway */
 export const saveAnyway: Text = /* @__PURE__ */ made(`Save anyway`);
@@ -195,9 +189,6 @@ export const stillPending: Text = /* @__PURE__ */ made(`Your file is unchanged a
 
 /** action: Stop the save and switch */
 export const stopAndSwitch: Text = /* @__PURE__ */ made(`Stop the save and switch`);
-
-/** action: Stop */
-export const stopSaving: Text = /* @__PURE__ */ made(`Stop`);
 
 /** action: Switch anyway */
 export const switchAnyway: Text = /* @__PURE__ */ made(`Switch anyway`);

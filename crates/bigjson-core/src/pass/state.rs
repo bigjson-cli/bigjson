@@ -10,6 +10,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,12 @@ pub(super) struct State {
     pub(super) is_stopped: bool,
     /// Goes up when a waiting search may have a new answer.
     pub(super) version: u64,
+    /// Only [`insert`](Self::insert) and [`remove`](Self::remove) add one or take one out.
     pub(super) passes: BTreeMap<u64, Pass>,
+    /// The passes of each container, by its address: hundreds of files can have some.
+    by_container: BTreeMap<usize, OfContainer>,
+    /// The bytes that all of them take: see [`Weight`].
+    weight: Arc<AtomicU64>,
     /// Counts passes, holds, wishes and turns.
     clock: u64,
     /// How far the line of the searches has come: where the one that got the last
@@ -116,6 +122,31 @@ pub(super) struct Pass {
     /// Since when a chunk is in work.
     since: Option<Instant>,
     worked: Duration,
+    weight: Weight,
+}
+
+/// The part of a pass in the sum of the bytes of all. It is put right wherever a pass changes
+/// its size, so that nobody has to ask all passes when one is opened or left. It changes only
+/// under the lock.
+#[derive(Default)]
+struct Weight {
+    all: Arc<AtomicU64>,
+    own: u64,
+}
+
+impl Weight {
+    fn set(&mut self, own: u64) {
+        self.all.fetch_add(own, Ordering::Relaxed);
+        self.all.fetch_sub(self.own, Ordering::Relaxed);
+        self.own = own;
+    }
+}
+
+/// The passes of one container.
+struct OfContainer {
+    /// Whether it is closed is asked at each look, so it is here and not only in the passes.
+    container: Weak<dyn Container>,
+    ids: BTreeSet<u64>,
 }
 
 /// A chunk of a pass.
@@ -157,6 +188,7 @@ enum NewSlot {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tally {
     pub(super) matched: u64,
+    pub(super) matched_bytes: u64,
     pub(super) checked: u64,
     pub(super) too_large: u64,
     pub(super) large: u64,
@@ -256,6 +288,7 @@ pub(super) enum Here {
 impl Tally {
     fn add(&mut self, checked: &Checked) {
         self.matched += u64::from(checked.matched);
+        self.matched_bytes += checked.matched_bytes;
         self.checked += u64::from(checked.left());
         self.too_large += checked.too_large.len() as u64;
         self.large += checked.large.len() as u64;
@@ -271,6 +304,7 @@ impl Tally {
 
     fn remove(&mut self, checked: &Checked) {
         self.matched -= u64::from(checked.matched);
+        self.matched_bytes -= checked.matched_bytes;
         self.checked -= u64::from(checked.left());
         self.too_large -= checked.too_large.len() as u64;
         self.large -= checked.large.len() as u64;
@@ -292,7 +326,7 @@ impl Tally {
 
 /// An address that tells containers apart. As long as there is a [`Weak`] to one,
 /// no other one can have it.
-fn address(container: *const dyn Container) -> *const () {
+pub(super) fn address(container: *const dyn Container) -> *const () {
     container.cast()
 }
 
@@ -332,6 +366,15 @@ impl State {
         self.clock
     }
 
+    /// Whether [`open`](Self::open) would go on with a pass that has counted something.
+    pub(super) fn has_counted(&self, container: &Arc<dyn Container>, name: &str, rev: u64) -> bool {
+        let mut known = self.passes_of(address(Arc::as_ptr(container)).addr());
+        known.any(|(_, pass)| {
+            let is_it = pass.name == name && pass.rev == rev && pass.failure.is_none();
+            is_it && pass.tally.chunks > 0
+        })
+    }
+
     /// The pass for this container, name and `rev`, with one more hold: its number
     /// and that of the hold. The test comes back when it is not needed.
     pub(super) fn open(
@@ -344,13 +387,13 @@ impl State {
         news: News,
     ) -> (u64, u64, Option<Asked>) {
         // To open again after a fault is to try again.
-        let known = self.passes.iter().filter(|(_, pass)| {
-            pass.is_for(container) && pass.name == name && pass.rev == rev && pass.failure.is_none()
-        });
+        let known = self.passes_of(address(Arc::as_ptr(container)).addr());
+        let known = known
+            .filter(|(_, pass)| pass.name == name && pass.rev == rev && pass.failure.is_none());
         // One that a view with the same filter had before the last change knows all, too.
         let known = known
             .max_by_key(|(_, pass)| (pass.since_rev == rev, pass.done))
-            .map(|(&id, pass)| (id, pass.since_rev == rev));
+            .map(|(id, pass)| (id, pass.since_rev == rev));
         let (id, spare) = match known {
             Some((id, true)) => (id, Some(test)),
             Some((id, false)) => {
@@ -370,8 +413,16 @@ impl State {
         (id, hold, spare)
     }
 
-    fn insert(&mut self, pass: Pass) -> u64 {
+    fn insert(&mut self, mut pass: Pass) -> u64 {
         let id = self.tick();
+        pass.weight.all = Arc::clone(&self.weight);
+        pass.weigh();
+        let of = self.by_container.entry(pass.address().addr());
+        let of = of.or_insert_with(|| OfContainer {
+            container: Weak::clone(&pass.container),
+            ids: BTreeSet::new(),
+        });
+        of.ids.insert(id);
         self.passes.insert(id, pass);
         id
     }
@@ -405,15 +456,14 @@ impl State {
         let counts = pass.holds.get(&hold).is_some_and(|hold| hold.counts);
         let focus = pass.focus;
         let since_rev = if is_settled { rev } else { pass.since_rev };
-        let known = self.passes.iter().find(|(_, other)| {
-            other.address() == pass.address()
-                && other.name == pass.name
+        let known = self.passes_of(pass.address().addr()).find(|(_, other)| {
+            other.name == pass.name
                 && (other.rev, other.since_rev) == (rev, since_rev)
                 && other.failure.is_none()
         });
         let news = Arc::clone(&change.news);
         let (id, spare) = match known {
-            Some((&known, _)) if pass.failure.is_none() => (known, Some(change)),
+            Some((known, _)) if pass.failure.is_none() => (known, Some(change)),
             _ => {
                 let (pass, shed) = pass.after(change.laid, change.differs, rev, since_rev);
                 self.shed.join(shed);
@@ -428,7 +478,9 @@ impl State {
     pub(super) fn leave(&mut self, id: u64, hold_or_wish: u64, limit: u64) -> Gone {
         let now = self.tick();
         let mut hold = None;
+        let mut address = None;
         if let Some(pass) = self.passes.get_mut(&id) {
+            address = Some(pass.address().addr());
             hold = pass.holds.remove(&hold_or_wish);
             pass.wishes.remove(&hold_or_wish);
             if !pass.is_used() {
@@ -436,20 +488,54 @@ impl State {
                 pass.last_use = now;
             }
         }
-        (hold, self.clean(limit))
+        let gone = address.map(|address| self.clean(address, limit));
+        (hold, gone.unwrap_or_default())
     }
 
-    /// Takes out the results that are no longer kept.
-    pub(super) fn clean(&mut self, limit: u64) -> Vec<Pass> {
-        let mut unused: Vec<(u64, u64)> = Vec::new();
-        let mut gone = Vec::new();
-        // The newest `rev` of each container, also of a pass in use.
-        let mut newest: BTreeMap<*const (), u64> = BTreeMap::new();
-        for pass in self.passes.values() {
-            let rev = newest.entry(pass.address()).or_default();
-            *rev = pass.rev.max(*rev);
+    /// The passes of the container with this address, in the order in which they came.
+    fn passes_of(&self, address: usize) -> impl Iterator<Item = (u64, &Pass)> {
+        let of = self.by_container.get(&address).into_iter();
+        of.flat_map(|of| &of.ids)
+            .filter_map(|&id| Some((id, self.passes.get(&id)?)))
+    }
+
+    fn remove(&mut self, id: u64) -> Option<Pass> {
+        let mut pass = self.passes.remove(&id)?;
+        // At once, and not when it is dropped.
+        pass.weight.set(0);
+        let address = pass.address().addr();
+        if let Some(of) = self.by_container.get_mut(&address) {
+            of.ids.remove(&id);
+            if of.ids.is_empty() {
+                self.by_container.remove(&address);
+            }
         }
-        for (&id, pass) in &self.passes {
+        Some(pass)
+    }
+
+    /// Takes out the results of a container that are no longer kept, after something has
+    /// changed there, and of those that are closed. The others are looked at only when all
+    /// together take too much.
+    pub(super) fn clean(&mut self, address: usize, limit: u64) -> Vec<Pass> {
+        let mut gone = self.clean_at(address);
+        let all = self.by_container.iter();
+        let closed = all.filter(|(_, of)| of.container.strong_count() == 0);
+        let closed: Vec<usize> = closed.map(|(&address, _)| address).collect();
+        for address in closed {
+            gone.extend(self.clean_at(address));
+        }
+        if self.bytes() > limit {
+            gone.extend(self.clean_all(limit));
+        }
+        gone
+    }
+
+    fn clean_at(&mut self, address: usize) -> Vec<Pass> {
+        // Also that of a pass in use.
+        let newest = self.passes_of(address).map(|(_, pass)| pass.rev).max();
+        let mut unused = Vec::new();
+        let mut gone = Vec::new();
+        for (id, pass) in self.passes_of(address) {
             if pass.is_used() {
                 continue;
             }
@@ -457,7 +543,7 @@ impl State {
                 || !pass.is_kept
                 || pass.tally.chunks == 0
                 || pass.container.strong_count() == 0
-                || pass.rev < newest[&pass.address()];
+                || Some(pass.rev) < newest;
             if is_useless {
                 gone.push(id);
             } else {
@@ -466,38 +552,62 @@ impl State {
         }
         // From the one that was used last to the one that was used longest ago.
         unused.sort_unstable();
-        unused.reverse();
-        let mut seen: BTreeMap<*const (), usize> = BTreeMap::new();
-        unused.retain(|&(_, id)| {
-            let count = seen.entry(self.passes[&id].address()).or_default();
-            *count += 1;
-            let stays = *count <= KEPT_EARLIER_RESULTS;
-            if !stays {
-                gone.push(id);
-            }
-            stays
-        });
-        let mut removed: Vec<Pass> = gone
-            .iter()
-            .filter_map(|id| self.passes.remove(id))
-            .collect();
-        while self.bytes() > limit
-            && let Some((_, id)) = unused.pop()
-        {
-            removed.extend(self.passes.remove(&id));
+        let earlier = unused.iter().rev().skip(KEPT_EARLIER_RESULTS);
+        gone.extend(earlier.map(|&(_, id)| id));
+        gone.into_iter().filter_map(|id| self.remove(id)).collect()
+    }
+
+    /// The same for all containers, those included that are closed. When what is left takes
+    /// too much, the results go that were used longest ago.
+    pub(super) fn clean_all(&mut self, limit: u64) -> Vec<Pass> {
+        let all: Vec<usize> = self.by_container.keys().copied().collect();
+        let mut gone = Vec::new();
+        for address in all {
+            gone.extend(self.clean_at(address));
         }
-        removed
+        if self.bytes() <= limit {
+            return gone;
+        }
+        let unused = self.passes.iter().filter(|(_, pass)| !pass.is_used());
+        let mut unused: Vec<(u64, u64)> = unused.map(|(&id, pass)| (pass.last_use, id)).collect();
+        unused.sort_unstable();
+        for (_, id) in unused {
+            if self.bytes() <= limit {
+                break;
+            }
+            gone.extend(self.remove(id));
+        }
+        gone
     }
 
     pub(super) fn bytes(&self) -> u64 {
-        self.passes.values().map(Pass::bytes).sum()
+        let bytes = self.weight.load(Ordering::Relaxed);
+        debug_assert_eq!(
+            bytes,
+            self.passes.values().map(Pass::bytes).sum::<u64>(),
+            "a pass has changed its size unnoticed"
+        );
+        bytes
+    }
+
+    /// Whether the passes by container are all passes.
+    #[cfg(test)]
+    pub(super) fn is_in_order(&self) -> bool {
+        let known = self.by_container.iter().flat_map(|(address, of)| {
+            assert!(!of.ids.is_empty(), "nobody is left there");
+            of.ids.iter().map(move |id| (*id, *address))
+        });
+        let known: BTreeMap<u64, usize> = known.collect();
+        let all = self.passes.iter();
+        let all: BTreeMap<u64, usize> =
+            all.map(|(&id, pass)| (id, pass.address().addr())).collect();
+        known == all
     }
 
     fn take_out(&mut self, is_gone: impl Fn(&Pass) -> bool) -> Vec<Pass> {
-        self.passes
-            .extract_if(.., |_, pass| is_gone(pass))
-            .map(|(_, pass)| pass)
-            .collect()
+        let gone = self.passes.iter().filter(|(_, pass)| is_gone(pass));
+        let gone: Vec<u64> = gone.map(|(&id, _)| id).collect();
+        gone.into_iter().filter_map(|id| self.remove(id)).collect()
     }
 
     /// After the file has grown.
@@ -727,6 +837,7 @@ impl State {
                 error => pass.fail(error),
             }
         }
+        pass.weigh();
         pass.news()
     }
 }
@@ -788,6 +899,7 @@ impl Pass {
             running: 0,
             since: None,
             worked: Duration::ZERO,
+            weight: Weight::default(),
         }
     }
 
@@ -893,6 +1005,7 @@ impl Pass {
             running: 0,
             since: None,
             worked: self.worked(),
+            weight: Weight::default(),
         };
         (next, shed)
     }
@@ -1005,6 +1118,11 @@ impl Pass {
     fn news(&self) -> Vec<News> {
         let news = self.holds.values().map(|hold| Arc::clone(&hold.news));
         news.collect()
+    }
+
+    /// To be called after its size may have changed.
+    fn weigh(&mut self) {
+        self.weight.set(self.bytes());
     }
 
     fn bytes(&self) -> u64 {
@@ -1141,6 +1259,8 @@ impl Pass {
     /// Asks the container for chunks that are new.
     pub(super) fn refresh(&mut self, container: &dyn Container) {
         self.ask(|pass| pass.take_new(container));
+        // Also after a panic in there.
+        self.weigh();
     }
 
     fn take_new(&mut self, container: &dyn Container) {

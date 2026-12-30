@@ -4,10 +4,10 @@
 import { startDownload } from './changes.ts';
 import { RequestError } from './client.ts';
 import { cut } from './completion.ts';
-import { $, icon } from './dom.ts';
-import { h, openDialog, openPopover, say, sayAs } from './doors.ts';
+import { h, icon, say, sayAs } from './dom.ts';
 import type { Place } from './files.ts';
-import { arrowKeys, closePopover, type Dialog, togglePopover } from './layers.ts';
+import { shownText } from './format.ts';
+import { arrowKeys, closePopover, type Dialog, openDialog, openPopover, togglePopover } from './layers.ts';
 import { suggestedName } from './paths.ts';
 import type {
   ExportAnswer,
@@ -20,15 +20,15 @@ import type {
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
-import { shownLabel, shownText } from './stagebar.ts';
-import { wayTo } from './stages.ts';
-import { data, type Text } from './text.ts';
+import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import * as texts from './texts/export_dialog.ts';
+import * as exporting from './texts/exporting.ts';
 import * as filterBar from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
 import * as queries from './texts/queries.ts';
 import * as saving from './texts/saving.ts';
+import * as viewBar from './texts/view_bar.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -88,18 +88,19 @@ function amountOf(place: Place): { records: number; broken: number | null; isWho
 function reasonOf({ code, message }: RequestError, isDownload: boolean): Text | null {
   if (code === 'cancelled') return null;
   if (!isDownload) return message;
-  if (code === 'no_space') return texts.noSpaceDownload;
-  const isAboutPath = ['exists', 'outside_root', 'not_found', 'no_permission', 'read_only'];
+  if (code === 'no_space') return exporting.noSpaceForDownload;
+  const isAboutPath = ['exists', 'not_found', 'no_permission'];
   return isAboutPath.includes(code) ? texts.notWritten : message;
 }
 
-function resultOf(answer: ExportAnswer): string {
-  const where = 'path' in answer ? texts.exportedTo(answer.path) : '';
-  const leftOut = answer.skipped > 0 ? texts.exportedBroken(answer.skipped) : '';
-  const { failed, firstFailed } = answer;
-  const first = firstFailed === undefined ? '' : texts.firstNotFinished(firstFailed);
-  const unfinished = failed > 0 ? `${texts.exportedNotFinished(failed)}${first}` : '';
-  return `${texts.exported(answer.records)}${where}${leftOut}${unfinished}`;
+function resultOf(answer: ExportAnswer): Text {
+  const { records, skipped, failed, firstFailed } = answer;
+  const parts = [exporting.wrote(records)];
+  if ('path' in answer) parts.push(texts.exportedTo(answer.path));
+  if (skipped > 0) parts.push(texts.exportedBroken(skipped));
+  if (failed > 0) parts.push(texts.exportedNotFinished(failed));
+  if (failed > 0 && firstFailed !== undefined) parts.push(texts.firstNotFinished(firstFailed));
+  return joined(parts, '');
 }
 
 /** The line below a preview, in its parts. */
@@ -209,10 +210,7 @@ async function openQueries(
   openPopover(anchor, list, { align: 'right', width: 420, cls: 'has-menu', label: texts.recentQueries });
 }
 
-// not a text: the sign between two stages
-const SEPARATOR = ' › ';
-
-/** So much of the label of a stage, and of the filter of the bar, stands at the top, as in the chain. */
+/** So much of the search and of the filter stands at the top. */
 const LABEL_SHOWN = 200;
 
 /**
@@ -229,18 +227,13 @@ export function whyClosed(session: Session, place: Place): () => Text | null {
 }
 
 /**
- * The lines at the top of a dialog that say which records it is about: the stage, the filter of
- * the bar, or all records.
+ * The lines at the top of a dialog that say which records it is about: the search and the filter,
+ * or all records.
  */
 export function viewLines(place: Place): (HTMLElement | null)[] {
-  const filter = place.filter?.text ?? '';
-  /** The way to the stage: `All records › errors › pay`. Each part is isolated from the others. */
-  const way = [
-    filterBar.allRecords,
-    ...wayTo(place.stages, place.stage).map((one) => data(shownLabel(place.stages, one, LABEL_SHOWN))),
-  ].flatMap((label, at) => [...(at > 0 ? [data(SEPARATOR)] : []), h('bdi', {}, label)]);
+  const { text: filter = '', search = '' } = place.filter ?? {};
   return [
-    place.stage !== null ? h('p.where-line.stage-line', {}, texts.inStage, h('strong', {}, ...way)) : null,
+    search ? h('p.where-line', {}, viewBar.wasSearched(shownText(search, LABEL_SHOWN))) : null,
     filter
       ? h(
           'p.where-line',
@@ -256,22 +249,17 @@ export function viewLines(place: Place): (HTMLElement | null)[] {
 /** What a preview of these settings is about. The mark for Excel is no part of it. */
 const previewOf = ({ excel: _, ...of }: ExportSettings): string => JSON.stringify(of);
 
-/** The dialog of an export, and its button `#bulk-edit`. */
+/** The dialog of an export. */
 export function mountExport(session: Session): { open(): void } {
-  const button = $('bulk-edit') as HTMLButtonElement;
   // A filter that matches nothing has nothing to write; all records of a list always have.
   const canExport = () => {
     const { place } = session;
-    return Boolean(place?.windows && (!place.filter || place.count?.matched));
+    return Boolean(session.canExport && place?.windows && (!place.filter || place.count?.matched));
   };
 
   const open = () => {
     if (session.place && canExport()) openExport(session, session.place);
   };
-  button.onclick = open;
-  session.on('filter count place files', () => {
-    button.disabled = !canExport();
-  });
   return { open };
 }
 
@@ -280,6 +268,7 @@ function openExport(session: Session, place: Place): void {
   const why = whyClosed(session, place);
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
+    // not a text: the ending of a file
     value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
     ...{ autocomplete: 'off', spellcheck: false },
   });
@@ -640,12 +629,11 @@ function openExport(session: Session, place: Place): void {
     ...[missingRow, switches, notes],
     h('div.export-preview', {}, h('p.form-note', {}, texts.preview), preview, below),
     ...[amount, broken],
-    session.readOnly ? null : field(texts.writeTo, path),
+    field(texts.writeTo, path),
     ...[state, problem],
   );
   const download = {
     label: common.download,
-    primary: session.readOnly,
     run: () => {
       void write(null);
       return false;
@@ -663,7 +651,7 @@ function openExport(session: Session, place: Place): void {
     title: isFiltered ? texts.titleMatching : texts.title,
     cls: 'wide',
     body,
-    actions: [{ label: common.cancel, run: cancel }, download, ...(session.readOnly ? [] : [toPath])],
+    actions: [{ label: common.cancel, run: cancel }, download, toPath],
     onClose: () => {
       isClosed = true;
       for (const stop of stops) stop();
@@ -742,7 +730,8 @@ function openExport(session: Session, place: Place): void {
         startDownload(answer.download);
       }
       // A message in a dialog would go with it.
-      session.tell(resultOf(answer) + (isStopped ? texts.beforeStopped : ''));
+      const result = resultOf(answer);
+      session.tell(isStopped ? joined([result, texts.beforeStopped], '') : result);
     } catch (error) {
       running = null;
       if (run.signal.aborted) {
@@ -768,7 +757,7 @@ function openExport(session: Session, place: Place): void {
       // A browser takes the focus from what is turned off, so it is given back.
       if (!dialog.el.contains(document.activeElement)) {
         if (refused.code === 'query') query.focus();
-        else (session.readOnly ? downloadButton : path)?.focus();
+        else path.focus();
       }
       if (refused.code === 'exists' && to !== null) askToReplace(to);
       else if (refused.code === 'query') refuse(refused.message, refused.span);
@@ -819,8 +808,7 @@ function openExport(session: Session, place: Place): void {
     // not a text: a selector of elements
     if ((event.target as Element).closest('.popover, .dialog') !== dialog.el) return;
     event.preventDefault();
-    const main = session.readOnly ? downloadButton : exportButton;
-    if (main && !main.disabled) main.click();
+    if (exportButton && !exportButton.disabled) exportButton.click();
   });
   const stops = [
     session.on('count index files', () => {
@@ -847,5 +835,5 @@ function openExport(session: Session, place: Place): void {
   showAmount();
   showState();
   refresh();
-  (session.readOnly ? downloadButton : path)?.focus();
+  path.focus();
 }

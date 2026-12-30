@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 use super::common::{Empty, FileId};
 use super::sessions::OpenSession;
+use super::views::ViewKind;
 
 /// `hello`: the first request of a page. Phase 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -18,10 +19,6 @@ pub struct HelloAnswer {
     pub version: String,
     /// A random name for this run of the server.
     pub run: String,
-    /// Started with `--read-only`.
-    pub read_only: bool,
-    /// The folders given with `--root`. Empty when there is no such limit.
-    pub roots: Vec<String>,
     pub limits: Limits,
     /// The files that are open already, in the order they were opened.
     pub files: Vec<OpenFile>,
@@ -75,8 +72,8 @@ pub struct Prefs {
     pub colours: bool,
     /// The depth that records open to. `null` means "All".
     pub depth: Option<u32>,
-    /// The suggestion strip is folded.
-    pub strip_folded: bool,
+    /// How the popup shows the filter.
+    pub filter_view: FilterView,
     /// The filters used, newest first.
     pub history: Vec<HistoryEntry>,
     /// The queries used, newest first.
@@ -102,7 +99,7 @@ pub enum PrefsSet {
     Wrap(bool),
     Colours(bool),
     Depth(Option<u32>),
-    StripFolded(bool),
+    FilterView(FilterView),
     HistoryUse(String),
     HistoryStar(HistoryEntry),
     HistoryClear(Empty),
@@ -116,6 +113,15 @@ pub enum PrefsSet {
 pub enum Theme {
     Dark,
     Light,
+}
+
+/// The filter in the popup: as its text, or as levels and rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterView {
+    Code,
+    #[default]
+    Tree,
 }
 
 /// A filter or a query in its history.
@@ -267,6 +273,9 @@ pub struct OpenFile {
     /// dropped with.
     pub name: String,
     pub kind: FileKind,
+    /// Whether the file is a list of records. `object`: it is looked at on its own, and no other
+    /// file can be in view beside it.
+    pub holds: ViewKind,
     /// In bytes, as on disk.
     pub size: u64,
     /// The number of pending changes.
@@ -283,6 +292,12 @@ pub struct OpenFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub indexes: Option<u64>,
+    /// How often it was read again and was another one: a record id, and so a container path,
+    /// leads elsewhere since. What had a name is found by `container.named`. A save is not
+    /// counted, it tells the new ids. Absent: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved: Option<u64>,
 }
 
 /// Whether more of standard input can come.

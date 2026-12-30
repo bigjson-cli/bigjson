@@ -328,7 +328,7 @@ mod tests {
     fn a_failed_write_cannot_be_finished() {
         let data = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(data.path(), data.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access);
         let mut upload = browser.begin_upload("a.json").expect("a copy begins");
         upload.write(b"[1,").expect("the first part");
@@ -337,7 +337,7 @@ mod tests {
         let reading = File::open(&upload.path).expect("the copy is there");
         let writing = upload.file.replace(reading);
         let failure = upload.write(b"2,").expect_err("it cannot be written");
-        assert_eq!(failure.code, ErrorCode::Upload);
+        assert_eq!(failure.code(), ErrorCode::Upload);
 
         // The disk works again, but a part is missing.
         upload.file = writing;

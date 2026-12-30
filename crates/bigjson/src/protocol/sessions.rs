@@ -193,8 +193,29 @@ pub struct SessionView {
     /// The file on the screen.
     pub active: Option<String>,
     /// The containers that were looked at, at most 20 for each file, the newest
-    /// first. The first one of a file is the one that it shows.
+    /// first. The first one of a file is the one that it shows. The file on the screen can
+    /// have 21: its list of the whole file stays when 20 lists with stages take all the room.
     pub places: Vec<SessionPlace>,
+    /// The files in view, in the order of the list. Absent: `active` alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub chosen: Vec<String>,
+    /// What narrows the lists of whole files. Absent: a state of an older bigjson, in which each
+    /// file has a filter of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wanted: Option<Box<SessionWanted>>,
+}
+
+/// Search and filter of the files in view.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SessionWanted {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub search: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(as = "Option<String>", optional)]
+    pub filter: String,
 }
 
 /// A container and the place in it.
@@ -206,6 +227,11 @@ pub struct SessionPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub filter: Option<String>,
+    /// The search that is applied. Of a whole file only while each file has one of its own;
+    /// otherwise it is in `wanted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search: Option<String>,
     /// The query of the last export of this container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -284,10 +310,9 @@ pub struct SessionAnchor {
 pub struct MissingFile {
     pub path: String,
     pub name: String,
-    /// `not_found`, `no_permission`, `outside_root`, `encoding`, `read_failed` and so
-    /// on. `held`: somebody else named this file. `link`: the session is the user's own, and a
-    /// link leads to a file out of its project now. For both, the user has not said yet that it
-    /// may be opened.
+    /// `not_found`, `no_permission`, `encoding`, `read_failed` and so on. `held`: somebody
+    /// else named this file. `link`: the session is the user's own, and a link leads to a file
+    /// out of its project now. For both, the user has not said yet that it may be opened.
     pub why: MissingWhy,
     pub message: String,
 }

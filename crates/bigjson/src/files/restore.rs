@@ -494,7 +494,7 @@ impl Files {
     /// follows when that is on the disk.
     fn keep_later(current: &Current, file: &Arc<File>, moved: &Moved) {
         for name in &moved.lost {
-            current.say(sessions::list_not_found(&file.name, name).as_str());
+            current.say(sessions::list_not_found(&file.name, name));
         }
         if moved.since == Since::Changed
             && let Some(key) = file.key()
@@ -502,7 +502,7 @@ impl Files {
             current.has_changed(&key);
         }
         if moved.is_unsure {
-            current.say(sessions::lists_unsure(&file.name).as_str());
+            current.say(sessions::lists_unsure(&file.name));
         }
         // Without its state on the disk, the next start looks for the lists again.
         if file.is_unkept() {
@@ -927,6 +927,7 @@ impl Files {
                 let is_other = |path: &str| path != after;
                 state.view.places.retain(|place| is_other(&place.file));
                 state.view.active = state.view.active.take().filter(|path| is_other(path));
+                state.view.chosen.retain(|path| is_other(path));
                 tidy_names(state, current);
             }
         });
@@ -987,12 +988,8 @@ impl Files {
         why: Failure,
     ) -> Added {
         let full = self.shared.folders.start.join(path);
-        let path = match self.shared.access.resolve(path) {
-            Ok(real) => real,
-            // Its links would tell what is there.
-            Err(failure) if failure.code == ErrorCode::OutsideRoot => full,
-            Err(_) => canonical(&full),
-        };
+        let real = self.shared.access.resolve(path);
+        let path = real.unwrap_or_else(|_| canonical(&full));
         // It is open all the same, whatever has failed.
         if self.hub().file_at(&path).is_some() {
             return Added::Known;
@@ -1026,11 +1023,12 @@ impl Files {
         Added::New
     }
 
-    /// This file is on the screen of the next page.
+    /// This file is on the screen of the next page, and no other one is in view with it.
     pub(crate) fn show_first(&self, current: &Current, path: &Path) {
-        current
-            .locked()
-            .change(|state| state.view.active = Some(shown_path(path)));
+        current.locked().change(|state| {
+            state.view.active = Some(shown_path(path));
+            state.view.chosen = vec![shown_path(path)];
+        });
     }
 
     /// The end of the open session, if there is one. Blocks. Gives what the user has to
@@ -1075,17 +1073,17 @@ impl File {
             return Home::Nowhere;
         };
         let Some(folder) = folder.filter(|folder| !is_given_up(folder)) else {
-            return Home::Never(indexes::OLD_NOT_DELETED.as_str());
+            return Home::Never(&indexes::OLD_NOT_DELETED);
         };
         if let Some(stand_in) = stand_in
             && !is_same_content(&stand_in.identity, &self.identity())
         {
-            return Home::Never(indexes::OTHER_COPY.as_str());
+            return Home::Never(&indexes::OTHER_COPY);
         }
         if folder.identity().is_some() {
             Home::Folder(folder)
         } else if self.indexes_are_homeless() {
-            Home::Never(indexes::SESSION_NOT_WRITTEN.as_str())
+            Home::Never(&indexes::SESSION_NOT_WRITTEN)
         } else if self.is_unkept() {
             Home::Later
         } else {
@@ -1459,6 +1457,7 @@ fn move_places(state: &mut State, old: &str, new: &str, key: &FileKey, moved: &M
     if state.view.active.as_deref() == Some(old) {
         state.view.active = Some(new.to_owned());
     }
+    follow_choice(state, old, new);
     let mut seen: HashSet<ContainerPath> = HashSet::new();
     state.view.places.retain_mut(|place| {
         if place.file != old {
@@ -1511,6 +1510,7 @@ fn hand_over(state: &mut State, current: &Current, file: &SavedFile, path: &Path
     if state.view.active.as_ref() == Some(&old) {
         state.view.active = Some(new.clone());
     }
+    follow_choice(state, &old, &new);
     if state.view.places.iter().any(|place| place.file == new) {
         return;
     }
@@ -1529,6 +1529,22 @@ fn hand_over(state: &mut State, current: &Current, file: &SavedFile, path: &Path
             named.file = to.clone();
         }
     }
+}
+
+/// Gives a file in view its path of now. One that is in view already stays there once.
+fn follow_choice(state: &mut State, old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    let chosen = &mut state.view.chosen;
+    let is_there = chosen.iter().any(|file| file == new);
+    chosen.retain_mut(|file| {
+        if file != old {
+            return true;
+        }
+        new.clone_into(file);
+        !is_there
+    });
 }
 
 fn tidy_names(state: &mut State, current: &Current) {
@@ -1620,6 +1636,8 @@ mod tests {
 
     use tempfile::TempDir;
 
+    use bigjson_text::Text;
+
     use super::*;
     use crate::browse::Access;
     use crate::files::Histories;
@@ -1642,7 +1660,7 @@ mod tests {
 
     fn with_hooks(folder: &TempDir, hooks: Hooks) -> Files {
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = match sessions.find("a").expect("it can be read") {
             Some(id) => sessions.open(&id),
@@ -1672,7 +1690,7 @@ mod tests {
                 fs::write(path, "[1]").expect("it is written");
             }
             let folders = Folders::under(&root.join("data"), &root);
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let given = root.join("p/sessions");
             let sessions = SavedSessions::new(&folders, Some(&given)).expect("a folder");
             let locked = sessions.create("a", State::default()).expect("a session");
@@ -1719,7 +1737,7 @@ mod tests {
                 (Held::Held, &files::MADE_BY_ANOTHER)
             };
             assert_eq!(rows[0].1.why, crate::protocol::MissingWhy::Held(why));
-            assert_eq!(rows[0].1.message, message.as_str());
+            assert_eq!(rows[0].1.message, *message);
             let file = &current.locked().state().files[0];
             assert_eq!((file.is_held, file.is_link), (true, is_own));
             files.stop();
@@ -1846,6 +1864,21 @@ mod tests {
             before.len() - left.len() <= 1,
             "only what was at its path goes"
         );
+
+        // It was closed before it came, and a missing file at its path was on the screen.
+        let shown = shown_path(&new_path);
+        current.locked().change(|state| {
+            state.files.truncate(1);
+            state.files[0].place = FilePlace::Path(new_path.clone());
+            state.view.active = Some(shown.clone());
+            state.view.chosen = vec![shown];
+        });
+        let seat = Seat::new(late.key.clone(), false);
+        seat.has_left.store(true, Ordering::Release);
+        Files::moves_to(&current, &file, (&late, Some(&seat)), &Moved::nothing());
+        let state = current.locked().state();
+        assert_eq!(state.files.len(), 1);
+        assert_eq!((state.view.active, state.view.chosen), (None, Vec::new()));
         files.stop();
     }
 
@@ -2321,7 +2354,7 @@ mod tests {
         let _entered = runtime.enter();
         let files = with_session(&folder);
         let current = files.current().expect("a session");
-        let why = Failure::new(ErrorCode::NotFound, "It is gone");
+        let why = Failure::said(ErrorCode::NotFound, Text::data("It is gone"));
         files.add_missing(&current, &path, None, Origin::Named, why);
         let state = current.locked().state();
         let wanted = Wanted {
@@ -2338,7 +2371,7 @@ mod tests {
         assert_eq!((new.len(), files.list().len(), entries(&files)), (0, 0, 0));
         // One that is open is not missing, whatever is said of it.
         files.open(&path, None).expect("it opens");
-        let why = Failure::new(ErrorCode::ReadFailed, "There is no handle");
+        let why = Failure::said(ErrorCode::ReadFailed, Text::data("There is no handle"));
         files.add_missing(&current, &path, None, Origin::Named, why);
         assert_eq!(current.open_session().missing, []);
         files.stop();
@@ -2404,6 +2437,7 @@ mod tests {
             stages: vec![stage(1), stage(2)],
             stage: Some(StageId(2)),
             check: None,
+            search: None,
         }
     }
 
@@ -2495,7 +2529,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let hooks = Hooks {
             no_watcher: true,
             ..Hooks::default()

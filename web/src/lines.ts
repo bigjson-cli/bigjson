@@ -29,7 +29,7 @@ const LONG_NAME = 4 * 1024;
 const DEEPEST = 500;
 
 /** What a click on the marked part of a line does: the attribute `data-act`. */
-export type Action = 'fold' | 'zoom' | 'more' | 'open' | 'copy' | 'reopen';
+export type Action = 'fold' | 'zoom' | 'more' | 'open' | 'copy' | 'reopen' | 'again';
 
 export class Line implements LineRef {
   readonly id: RecordId;
@@ -95,6 +95,8 @@ export interface LinesOf {
   record: ViewRecord | null;
   /** Only needed without a record. */
   id?: RecordId;
+  /** The id of its lines, when it is not that of the record: see `rowkey.ts`. */
+  name?: string;
   folds: FoldState;
   /** `Windows.opened` for this record. Only called for what must be unfolded. */
   opened(path: ValuePath): Opened;
@@ -107,8 +109,8 @@ export interface LinesOf {
 }
 
 export function buildLines(source: LinesOf): Line[] {
-  const { record, folds, id = '' } = source;
-  if (!record) return [new Line(id, ROOT, 'gone')];
+  const { record, folds, id = '', name = id } = source;
+  if (!record) return [new Line(name, ROOT, 'gone')];
   const builder = new Builder(source, record);
   if (record.valid === false) builder.addBroken();
   else if (/^\s*[[{]/.test(record.text)) builder.addContainer(folds.isOpen(record.id, []));
@@ -273,7 +275,7 @@ class Builder {
   }
 
   #add(at: At, kind: LineKind, suffix?: string, depth?: number): Line {
-    const line = new Line(this.#record.id, at, kind, suffix, depth);
+    const line = new Line(this.#source.name ?? this.#record.id, at, kind, suffix, depth);
     this.#lines.push(line);
     return line;
   }
@@ -374,7 +376,7 @@ class Builder {
         if (line.depth >= DEEPEST) {
           line.kind = 'lazy';
           line.action = 'zoom';
-        } else if (this.#source.folds.isOpen(line.id, line.path)) {
+        } else if (this.#source.folds.isOpen(this.#record.id, line.path)) {
           line.isOpen = true;
           frames.push({ line, names: new Set() });
         } else {

@@ -63,12 +63,6 @@ pub struct Options {
     #[arg(long, help = terminal::HELP_NO_OPEN.as_str())]
     pub no_open: bool,
 
-    #[arg(long, help = terminal::HELP_READ_ONLY.as_str())]
-    pub read_only: bool,
-
-    #[arg(long, value_name = "DIR", help = terminal::HELP_ROOT.as_str())]
-    pub root: Vec<PathBuf>,
-
     #[arg(long = "as", value_name = "KIND", help = terminal::HELP_KIND_OF_FILES.as_str())]
     pub kind: Option<FileKind>,
 
@@ -95,7 +89,7 @@ pub struct Options {
 }
 
 fn session_name(name: &str) -> Result<String, String> {
-    checked_name(name).map_err(|failure| failure.message)
+    checked_name(name).map_err(|failure| failure.message().to_owned())
 }
 
 // Section 11a of the design spec. The texts of `--help` are in the catalogue, area

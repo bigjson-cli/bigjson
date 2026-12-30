@@ -32,23 +32,11 @@ pub static BADGE_TYPE: Text = Text::fixed("type");
 /// part: val
 pub static BADGE_VALUE: Text = Text::fixed("val");
 
-/// hint: Clear
-pub static CLEAR: Text = Text::fixed("Clear");
-
-/// action: Clear the filter
-pub static CLEAR_FILTER: Text = Text::fixed("Clear the filter");
-
-/// action: Collapse all
-pub static COLLAPSE_ALL: Text = Text::fixed("Collapse all");
-
 /// action: Colors
 pub static COLOURS: Text = Text::fixed("Colors");
 
 /// reader: Completions
 pub static COMPLETIONS: Text = Text::fixed("Completions");
-
-/// reader: Expand levels
-pub static DEPTH: Text = Text::fixed("Expand levels");
 
 /// status: JSON, JSONL, NDJSON · any size
 pub static DROP_FORMATS: Text = Text::fixed("JSON, JSONL, NDJSON · any size");
@@ -62,17 +50,8 @@ pub static DROP_HINT: Text = Text::fixed("Drop files anywhere to open");
 /// status: Drop to open
 pub static DROP_TO_OPEN: Text = Text::fixed("Drop to open");
 
-/// action: Expand all
-pub static EXPAND_ALL: Text = Text::fixed("Expand all");
-
-/// action: Export…
-pub static EXPORT_BUTTON: Text = Text::fixed("Export…");
-
 /// title: Fields
 pub static FIELDS: Text = Text::fixed("Fields");
-
-/// title: Files
-pub static FILES: Text = Text::fixed("Files");
 
 /// reader: Filter
 pub static FILTER: Text = Text::fixed("Filter");
@@ -88,9 +67,6 @@ pub static GO_TO_RECORD: Text = Text::fixed("Go to a record");
 
 /// reader: Keyboard shortcuts
 pub static KEYBOARD_SHORTCUTS: Text = Text::fixed("Keyboard shortcuts");
-
-/// action: Next stage
-pub static NEXT_STAGE: Text = Text::fixed("Next stage");
 
 /// reader: No open files
 pub static NO_OPEN_FILES: Text = Text::fixed("No open files");
@@ -116,20 +92,8 @@ pub static RECORDS: Text = Text::fixed("Records");
 /// reader: Files and fields
 pub static SIDEBAR: Text = Text::fixed("Files and fields");
 
-/// title: Stages
-pub static STAGES: Text = Text::fixed("Stages");
-
-/// label: Suggested
-pub static SUGGESTED: Text = Text::fixed("Suggested");
-
 /// reader: Switch theme
 pub static SWITCH_THEME: Text = Text::fixed("Switch theme");
 
 /// reader: Toggle sidebar
 pub static TOGGLE_SIDEBAR: Text = Text::fixed("Toggle sidebar");
-
-/// reader: Show or hide suggestions
-pub static TOGGLE_SUGGESTIONS: Text = Text::fixed("Show or hide suggestions");
-
-/// action: Wrap
-pub static WRAP: Text = Text::fixed("Wrap");

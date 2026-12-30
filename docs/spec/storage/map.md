@@ -3,7 +3,7 @@ release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 
 ## about
 storage | what bigjson keeps on the disk, where, how large it may grow, and how it is cleared
-preferences | theme, `Wrap`, `Colors`, the depth of `Expand levels`, hidden suggestions, the histories of filters and queries, recent files
+preferences | theme, `Wrap long lines`, `Colors`, the depth of `Expand levels`, whether the filter is shown as `Tree` or `Code`, the histories of filters and queries, recent files
 dialog "Storage" | `Storage…` in the menu of the session button and in the drawer `Indexes`
 index cache | saved record indexes of large files that are open without a session
 copies | dropped files and data from a pipe, stored by bigjson itself
@@ -15,8 +15,6 @@ command line | --clear-cache, --no-cache, --session-dir; the variable BIGJSON_DA
 --session-dir | moves only the sessions; a relative folder counts from the folder of the start; index cache, copies, preferences and secret stay where they are
 --no-cache | a file without a session: no saved index is read or written; the indexes of a session are saved as without it; also for `bigjson export`
 --clear-cache | empties the index cache, the copies outside of sessions and the downloads; without files, --session and --sessions it then ends the program
---read-only | forbids nothing here: preferences are saved and the dialog clears as without it
---root | does not move any folder of bigjson; the copies can be opened whatever it names
 --from-pipe | data is stored as a copy: in the open session, else with the copies, where it is deleted at the end; a list of paths is not stored
 --sessions | lists the sessions of the folder; before that, leftovers in that folder are deleted
 
@@ -167,12 +165,12 @@ g1 * read_failed | the preferences are read and written within 10 seconds | pref
 g2 * internal | the file of preferences can be read and written | prefs | text files.setting_not_stored | fn prefs::Store::store
 w: prefs.theme=<dark or light>
 
-### A-7 none "Wrap"
+### A-7 none "Wrap long lines"
 actor: person
 api: prefs.set
 perm: any
 who: any tab
-screen: the buttons `Wrap` and `Colors` above the records; a click changes one of the two
+screen: the entries `Wrap long lines` and `Colors` in the menu `More` of the bar above the records; a click changes one of the two
 fn: session::requests::set_pref; prefs::Store::set
 read: prefs.get [wrap, colours]
 look: the records
@@ -185,7 +183,7 @@ actor: person
 api: prefs.set
 perm: any
 who: any tab
-screen: the buttons `1`, `2`, `3` and `All` above the records; `Expand all` stores the depth that the list has
+screen: the buttons `1`, `2`, `3` and `All` in the menu `More` of the bar above the records
 fn: session::requests::set_pref; prefs::Store::set
 read: prefs.get [depth]
 look: the records
@@ -193,26 +191,26 @@ g1 * read_failed | the preferences are read and written within 10 seconds | pref
 g2 * internal | the file of preferences can be read and written | prefs | text files.setting_not_stored | fn prefs::Store::store
 w: prefs.depth=<1, 2, 3 or none for `All`>
 
-### A-9 none "Hide suggestions"
+### A-9 none "Tree"
 actor: person
 api: prefs.set
 perm: any
 who: any tab
-screen: the button beside the suggested filters; it reads `Show suggestions` when they are hidden
-fn: session::requests::set_pref; prefs::Store::set
-read: prefs.get [stripFolded]
-look: the strip of suggestions
+screen: the tabs `Tree` and `Code` of the filter popup; choosing the other one stores it, and so does a click on a field in the list of fields, which opens `Tree`
+fn: filterpopup#mountFilterPopup; session#Session.setFilterView; session::requests::set_pref; prefs::Store::set
+read: prefs.get [filterView]
+look: the filter in the popup
 g1 * read_failed | the preferences are read and written within 10 seconds | prefs | text files.folder_silent | fn server::work::Work::run_in_time
 g2 * internal | the file of preferences can be read and written | prefs | text files.setting_not_stored | fn prefs::Store::store
-w: prefs.stripFolded=<hidden or shown>
+w: prefs.filterView=<code or tree>
 
 ### A-10 none
 actor: system
-when: a filter was applied, or a query was exported
+when: a filter was applied, a query was exported, or a session had a filter that has no other place any more (sessions)
 api: prefs.set
 perm: any
 who: any tab
-fn: session#Session.#remember; session::requests::set_pref; prefs::Store::set; session::saved::Current::change_history
+fn: session#Session.#remember; session#Session.#keepFilters; session::requests::set_pref; prefs::Store::set; session::saved::Current::change_history
 read: prefs.get [history, queries]
 look: the lists of recent filters and queries
 g1 * filter | a filter has at most 1 MiB | - | text filters.too_long | fn prefs::check_length
@@ -246,7 +244,7 @@ screen: below the list of recent filters, and below that of queries
 fn: session::requests::set_pref; prefs::Store::set; session::saved::Current::change_history
 read: prefs.get [history, queries]
 look: the lists of recent filters and queries
-g1 * page | the list has an entry without a star | prefs.history; prefs.queries | text - | fn filterbar#mountHistory; bulk#openQueries
+g1 * page | the list has an entry without a star | prefs.history; prefs.queries | text - | fn filterlists#filterLists; bulk#openQueries
 g2 * page | the page is connected to bigjson | - | text common.connection_lost | fn client#ProtocolClient.#send
 g3 * read_failed | without a session: the preferences are read and written within 10 seconds | prefs | text files.folder_silent | fn server::work::Work::run_in_time
 g4 * internal | without a session: the file of preferences can be read and written | prefs | text files.setting_not_stored | fn prefs::Store::store
@@ -311,10 +309,10 @@ R-6 | an index goes to the index cache only for a JSON Lines file of 256 MiB or 
 R-7 | the index cache holds at most 1 GiB of indexes; an index that is larger alone is not saved | fn core::jsonl::cache::save_in_cache
 R-8 | a cached index that is read is marked as used now, so the trimming takes it last; a damaged one is deleted | fn core::jsonl::cache::load
 R-9 | a saved index in the cache that cannot be written, and a cache folder that cannot be used, are no error: the index is built again | fn core::jsonl::cache::save_in_cache
-R-10 | the copy of a dropped file outside of sessions has no limit of size or number, and stays when the file is closed and when bigjson ends; its age ends it at a start or, when it was open once, at `bigjson export -`, or somebody clears it | fn folders::Folders::remove_old_copies; folders::Folders::remove_old_pipes | at A-4; A-5; A-14; A-18
-R-11 | nothing is used or deleted in a folder of copies or of downloads that is a link or a file; the terminal says so at the start | fn folders::Folders::left_alone | at A-4; A-5; A-14; A-15
+R-10 | the copy of a dropped file outside of sessions has no limit of size or number, and stays when the file is closed and when bigjson ends; its age ends it at a start or, when it was open once, at `bigjson export -`, or somebody clears it | fn folders::Folders::remove_old_copies; folders::Folders::remove_old_pipes | at A-4; A-5; A-13; A-17
+R-11 | nothing is used or deleted in a folder of copies or of downloads that is a link or a file; the terminal says so at the start | fn folders::Folders::left_alone | at A-4; A-5; A-13; A-14
 R-12 | the size of the copies counts also those that are needed and that `Clear` keeps, but not those that another bigjson has locked | fn session::storage::get; session::storage::Copies::clear | at A-1; A-4
-R-13 | a bigjson that has a copy of a dropped file open without a session keeps its lock file locked, and several can do so at once; `Clear`, --clear-cache and, after 7 days, a start of another bigjson leave the copy; on a drive that knows no locks they delete it | fn folders::Folders::hold_copy; session::storage::Copies::look; folders::is_in_use | at A-4; A-5; A-14; A-18
+R-13 | a bigjson that has a copy of a dropped file open without a session keeps its lock file locked, and several can do so at once; `Clear`, --clear-cache and, after 7 days, a start of another bigjson leave the copy; on a drive that knows no locks they delete it | fn folders::Folders::hold_copy; session::storage::Copies::look; folders::is_in_use | at A-4; A-5; A-13; A-17
 R-14 | the indexes of a session are deleted only for the open one and for free ones, a free one under its lock | fn session::storage::clear_unused | at A-2
 R-15 | the dialog shows "Adding up…" until the sizes are there; `storage.get` and `storage.clear` have no time limit, and one such job runs at a time | fn session::storage::in_background | at A-1; A-2; A-3; A-4
 R-16 | the dialog reads the sizes again after a clear, and when the session, the files or the connection change; a clear in another tab is not told | fn storagepanel#showStorage | at A-1; A-2; A-3; A-4
@@ -323,16 +321,16 @@ R-18 | a failure of a clear stands in the dialog; when the dialog is closed mean
 R-19 | the rows of sessions are sorted by size, the largest first; the size of a session is its indexes and its copies only; zero is written `–` | fn storagepanel#showStorage | at A-1
 R-20 | the menu of a row has `Open` and `Delete…`; `Open` is off for one that is open elsewhere, a damaged one has only `Delete…`, the open one has no menu | fn storagepanel#showStorage | at A-1
 R-21 | the dialog shows "Indexes on fields: {used:bytes} of {max:bytes}", at most 50 000 000 000 bytes, and "In {path}" with the folder of sessions | fn session::storage::get; storagepanel#showStorage | at A-1
-R-22 | without a file of preferences: the theme of the system, `Wrap` off, `Colors` on, two levels, suggestions shown | fn prefs::Store::prefs; boot#boot
-R-23 | a value in the file that cannot be understood counts as the default; a history entry that cannot be understood or is too long is left out; keys that are unknown stay in the file | fn prefs::value; prefs::list
+R-22 | without a file of preferences: the theme of the system, `Wrap long lines` off, `Colors` on, two levels, the filter as `Tree` | fn prefs::Store::prefs; boot#boot
+R-23 | a value in the file that cannot be understood counts as the default; a history entry that cannot be understood or is too long is left out; keys that are unknown stay in the file, only `stripFolded` of an older version is left out at the next write | fn prefs::value; prefs::list; prefs::Store::write
 R-24 | a file of preferences that is damaged at the start gives the defaults and a warning; the next change writes the file anew without what was in it | fn prefs::Store::open; prefs::Store::read_again
 R-25 | the file of preferences is read again before each read and each change, written under another name and renamed; two programs do not lock it | fn prefs::Store::read_again; prefs::Store::write | at A-6; A-7; A-8; A-9; A-10; A-11; A-12; A-13
 R-26 | a change that cannot be stored counts for this run, and the next change stores it too | fn prefs::Store::store; prefs::Store::change | at A-6; A-7; A-8; A-9; A-10; A-11; A-12
-R-27 | the page says nothing when theme, `Wrap`, `Colors`, depth or suggestions cannot be stored | fn session#Session.#store | at A-6; A-7; A-8; A-9
+R-27 | the page says nothing when theme, `Wrap long lines`, `Colors`, depth or the view of the filter cannot be stored | fn session#Session.#store | at A-6; A-7; A-8; A-9
 R-28 | when a used filter or query is not stored, the page tells only that the history is full, and once until a change succeeds | fn session#Session.#remember | at A-10
 R-29 | a history keeps at most 200 entries without a star; filters with their starred ones take at most 4 MiB, queries at most 2 MiB | fn prefs::drop_oldest | at A-10; A-11; A-12
 R-30 | a star for a text that is not in the history changes nothing | fn prefs::Store::change_history | at A-11
-R-31 | a filter that is blank, and a query that asks for all records, do not go into the history | fn prefs::Step::of | at A-10
+R-31 | a filter that is blank, a query that asks for all records, and a search do not go into the history | fn prefs::Step::of; session#Session.setSearch | at A-10
 R-32 | a tab reads the preferences once, when it starts; a change in one tab does not reach the others, and no event tells of it | fn session#Session.start | at A-6; A-7; A-8; A-9
 R-33 | the lists of filters and queries are asked for each time one is opened, so they show what another tab has done | fn session#Session.#askHistories | at A-10; A-11; A-12
 R-34 | the requests about preferences of one tab are answered in the order in which they were sent | fn session::requests::Reader::start | at A-6; A-12
@@ -345,7 +343,7 @@ R-40 | a clear that has begun goes on when the dialog or the tab is closed or th
 R-41 | without a connection the dialog says "The connection to bigjson was lost"; when it is back, the message goes and the sizes are read again | fn storagepanel#showStorage | at A-1; A-2; A-3; A-4
 R-42 | a file of preferences that is there and cannot be read is not overwritten: each change is refused | fn prefs::Store::store | at A-6; A-7; A-8; A-9; A-10; A-11; A-12; A-13
 R-43 | with a session, a change of a history is in its state at once and is written within a second; a failure of that is told later, as of every change of the session | fn session::saved::Current::change_history | at A-10; A-11; A-12
-R-44 | a list of filters or queries shows those with a star first, then the newest first | fn filterbar#mountHistory; bulk#openQueries | at A-10; A-11
+R-44 | a list of filters or queries shows those with a star first, then the newest first; in that of filters the applied one stands above them | fn filterlists#recentEntries; filterlists#filterLists; bulk#openQueries | at A-10; A-11
 R-45 | when the recent files cannot be stored, the page says nothing | fn server::remember; server::open_all | at A-13
 R-46 | --clear-cache deletes what it can and tells only the first failure; a link or a file in the place of a folder gives "{path} is not a folder but a link or a file, so it is left as it is" | fn folders::Folders::clear_cache; folders::empty | at A-5
 R-47 | at a start the terminal says "{path} is {kind:text}, so {effect:text}" for each folder of the cache that is a link or a file | fn folders::Folders::left_alone | at A-3; A-4; A-5
@@ -372,7 +370,7 @@ Prefs.theme | Theme or nothing | dark or light; nothing means that of the system
 Prefs.wrap | boolean | long lines wrap
 Prefs.colours | boolean | values have colors
 Prefs.depth | number or nothing | how many levels are expanded; nothing means all
-Prefs.stripFolded | boolean | the suggestions are hidden
+Prefs.filterView | code or tree | how the popup shows the filter
 Prefs.history | list of HistoryEntry | filters, newest first
 Prefs.queries | list of HistoryEntry | queries, newest first
 HistoryEntry.text | string | the filter or query

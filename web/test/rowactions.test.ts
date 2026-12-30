@@ -10,6 +10,7 @@ import { $, h } from '../src/dom.ts';
 import type { Editors } from '../src/editing.ts';
 import type { FileTab, LineKind, LineRef } from '../src/files.ts';
 import { keyOf } from '../src/folds.ts';
+import { closePopover } from '../src/layers.ts';
 import { buildLayout } from '../src/layout.ts';
 import { UI_ONE_LINE_CHARS } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
@@ -17,6 +18,7 @@ import type { Change, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -55,11 +57,11 @@ async function withRow(kind: LineKind = 'compact', options: { lines?: boolean; f
   });
   await until(() => id !== '', 'the record');
   const value = (path: ValuePath, text: string) => {
-    const span = h('span', {}, text);
+    const span = h('span', {}, data(text));
     span.dataset.path = keyOf(path);
     return span;
   };
-  const fold = h('button', {}, '>');
+  const fold = h('button', {}, data('>'));
   fold.dataset.act = 'fold';
   row.append(
     fold,
@@ -505,6 +507,23 @@ it('the menu unfolds all levels, and not a line inside', async () => {
   expect(await open(6)).toBeDefined();
 });
 
+it('show in context says what it ends', async () => {
+  const { session, pick, items } = await withRecords(numbered(50));
+  const hint = async (filter: string, search: string) => {
+    await session.setSearch(search, { isNow: true });
+    await session.setFilter(filter);
+    await settle();
+    await pick(0);
+    button(common.more, $('viewport')).click();
+    const entry = items().find((item) => item.textContent.startsWith(records.showInContext));
+    closePopover();
+    return entry?.querySelector('.hint')?.textContent;
+  };
+  expect(await hint('odd == true', '')).toBe(records.clearsFilter);
+  expect(await hint('odd == true', '1')).toBe(records.clearsBoth);
+  expect(await hint('', '1')).toBe(records.clearsSearch);
+});
+
 it('show in context needs a filter', async () => {
   const { pick, items } = await withRecords(numbered(5));
   await pick(0);
@@ -541,31 +560,6 @@ it('a picked list behind the cut can be zoomed', async () => {
   const empty = await zoom('');
   expect(empty.rows()).toEqual([]);
   expect(empty.session.view.nothing).toBe('empty');
-});
-
-it('show in context shows the stage above when the bar is empty', async () => {
-  const { session, rows, pick, items } = await withRecords(numbered(100));
-  const open = async () => {
-    await pick(1);
-    button(common.more, $('viewport')).click();
-    return items().find((item) => item.textContent.startsWith(records.showInContext));
-  };
-  const hint = async () => (await open())?.querySelector('.hint')?.textContent;
-  await session.setFilter('odd == true');
-  await session.stages.next();
-  await settle();
-  expect(await hint()).toBe(records.stageAbove);
-  // With a filter in the bar it is that which goes.
-  await session.setFilter('n > 10');
-  await settle();
-  expect(await hint()).toBe(records.clearsFilter);
-  await session.setFilter('');
-  await settle();
-  const entry = await open();
-  entry?.click();
-  await until(() => session.place?.stage === null, 'the top');
-  await settle();
-  expect(rows().length).toBeGreaterThan(1);
 });
 
 /** The rows with the first one current, and what the keys pick there. */
@@ -1229,7 +1223,7 @@ describe('the menu knows what is possible', () => {
     expect(await page.offers(3)).toEqual(ON);
   });
 
-  it('while a save runs, and with --read-only', async () => {
+  it('while a save runs', async () => {
     const step = new Stepper();
     const page = await withMenu(numbered(50), { saving: { steps: 3, step } });
     await page.change({ kind: 'delete', container: [], id: page.id(1) });
@@ -1254,16 +1248,6 @@ describe('the menu knows what is possible', () => {
     expect(page.notices).toEqual(Array(7).fill(editing.waitForSave));
     for (const spy of opened) expect(spy).not.toHaveBeenCalled();
     expect(page.sent()).toHaveLength(before);
-
-    const reader = await withMenu(numbered(50));
-    vi.spyOn(reader.session, 'readOnly', 'get').mockReturnValue(true);
-    expect(await reader.offers(0)).toEqual({});
-    expect(reader.buttons()).toEqual([records.filterByThis, records.copyValue, common.more]);
-    const { editing: none, editor: closed } = reader.session.editors as Editors;
-    const insert = vi.spyOn(closed, 'insert');
-    none.insertBelow(line);
-    none.insertAbove(line);
-    expect(insert).not.toHaveBeenCalled();
   });
 });
 
@@ -1591,4 +1575,16 @@ it('the actions leave room for the words beside a line', async () => {
   expect(group()?.style.right).toBe('18px');
   await page.change({ kind: 'set', container: [], id: page.id(0), path: ['n'], text: '9' });
   expect(group()?.style.right).toBe('128px');
+});
+
+it('the actions leave room for the button behind a long text', async () => {
+  const page = await withMenu(fileOf([`{"s":${JSON.stringify('x'.repeat(500))},"n":1}`]));
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(110);
+  const right = () => $('viewport').querySelector<HTMLElement>('.row-actions')?.style.right;
+  page.session.toggleFold(page.session.view.lineAt(page.rows()[0] as Element) as LineRef);
+  await settle();
+  await page.pick(2);
+  expect(right()).toBe('18px');
+  await page.pick(1);
+  expect(right()).toBe('128px');
 });

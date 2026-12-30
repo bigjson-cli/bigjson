@@ -2,80 +2,6 @@
 /* What the panels put into the frame: the rows of the sidebar, the breadcrumb,
    the message in the place of the records, the row actions and the banner. */
 
-/* ------------------------------------------------------------------ files */
-.file {
-  position: relative;
-  height: 42px;
-}
-.file > .open {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0 12px;
-  text-align: left;
-}
-.file > .open:focus-visible {
-  outline-offset: -2px;
-}
-.file:hover {
-  background: var(--bg-hover);
-}
-.file.active {
-  background: var(--bg-active);
-}
-.file.active::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--accent);
-}
-.file .name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.file .name span,
-.file .info {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file .info {
-  display: block;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.file:hover .info,
-.file:focus-within .info,
-.file:hover .name,
-.file:focus-within .name {
-  padding-right: 48px;
-}
-/* Invisible, not gone: the Tab key reaches them. */
-.file .row-button {
-  position: absolute;
-  top: 8px;
-  opacity: 0;
-}
-.file .more {
-  right: 32px;
-}
-.file .close {
-  right: 6px;
-}
-.file:hover .row-button,
-.file:focus-within .row-button {
-  opacity: 1;
-}
-.file .progress {
-  position: absolute;
-  inset: auto auto 0 0;
-  height: 2px;
-  background: var(--accent);
-}
-
 /* ----------------------------------------------------------------- fields */
 .field {
   display: flex;
@@ -146,9 +72,6 @@
 }
 
 /* --------------------------------------------------------------- the count */
-.filterbar {
-  position: relative;
-}
 .count-progress {
   position: absolute;
   bottom: -1px;
@@ -203,6 +126,12 @@
 .row-actions .icon-btn {
   width: 26px;
   height: 24px;
+}
+.row-actions [aria-disabled="true"] {
+  color: var(--text-faint);
+}
+.row-actions [aria-disabled="true"] .i {
+  stroke: var(--border-field);
 }
 /* The conditions for a value: a long one is cut, and its tooltip has it whole. */
 .conditions {

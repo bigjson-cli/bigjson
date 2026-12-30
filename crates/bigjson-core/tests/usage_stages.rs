@@ -27,7 +27,11 @@ fn matches(condition: &Condition) -> Vec<usize> {
 
 #[test]
 fn sort_records_by_stages() {
-    let stage = |text, is_rest| Link { text, is_rest };
+    let stage = |text, is_rest| Link {
+        text,
+        is_rest,
+        is_search: false,
+    };
     let errors = stage(r#"level == "error""#, false);
     let pay = r#"service == "pay""#;
     for (chain, expected, text) in [
@@ -62,6 +66,7 @@ fn an_error_names_its_stage() {
     let link = |text| Link {
         text,
         is_rest: false,
+        is_search: false,
     };
     let chain = [link("a == 1"), link("b ==")];
     let ChainError { link, error } = joined_text(&chain).expect_err("it does not compile");

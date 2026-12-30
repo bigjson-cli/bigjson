@@ -8,10 +8,12 @@ import type { Editing } from '../src/editing.ts';
 import type { FileTab, Place } from '../src/files.ts';
 import type { Change, ErrorCode } from '../src/protocol/index.ts';
 import type { DataView as RowsView } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import { ofFile } from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import { waitForSave } from '../src/texts/editing.ts';
 import * as pending from '../src/texts/pending.ts';
+import { wasSearched } from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
 import { button, closePages, openPage, text } from './panels-page.ts';
@@ -130,12 +132,6 @@ describe('the bar', () => {
     await until(() => session.active?.pending.saving !== null, 'the other save');
     expect(off()).toEqual([...all, 'pending-discard', 'pending-save']);
     expect(isShown('pending-stop')).toBe(false);
-    closePages();
-
-    const reads = await page();
-    Object.assign(reads.session.client.hello as object, { readOnly: true });
-    pushed(reads.backend, 3);
-    expect(isShown('pending')).toBe(false);
   });
 
   it('discard asks', async () => {
@@ -219,10 +215,10 @@ describe('the bar', () => {
     await until(() => session.active?.pending.saving === null, 'the end');
     expect(document.activeElement).toBe($('pending-review'));
     // Who is elsewhere stays there.
-    $('query').focus();
+    $('search').focus();
     await session.changes.undo();
     await until(() => !isShown('pending'), 'no change');
-    expect(document.activeElement).toBe($('query'));
+    expect(document.activeElement).toBe($('search'));
   });
 });
 
@@ -499,12 +495,12 @@ describe('the drawer', () => {
       [
         {
           ...{ kind: 'bulk', action: { op: 'rename', path: 'a', to: 'b' }, count: 2 },
-          ...filter('n > 3', [{ text: 'm' }, { text: 'k', rest: true }]),
+          ...filter('n > 3', [{ text: 'm' }, { text: 'k', rest: true }, { text: 'Pay', search: true }]),
         },
         pending.bulkRename(2, 'b', 'a'),
         undefined,
         undefined,
-        ['m', 'The rest of k', 'n > 3'],
+        ['m', 'The rest of k', wasSearched('Pay'), 'n > 3'],
       ],
     ];
     await listing(...cases.map(([more], index) => entry(index + 1, more)));
@@ -571,7 +567,7 @@ describe('the drawer', () => {
     inserted?.click();
     await until(() => session.notice === pending.recordNotShown, 'the sentence');
     // Of two only the last one tells.
-    session.tell('before');
+    session.tell(data('before'));
     let answer = (_isThere: boolean): void => {};
     goTo.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
     goTo.mockResolvedValueOnce(true);
@@ -590,7 +586,7 @@ describe('the drawer', () => {
     // Nor when another list came instead: the session has told why.
     session.zoomTo([id(0), 'items']);
     await settle();
-    session.tell('before');
+    session.tell(data('before'));
     first?.click();
     await settle();
     expect(session.notice).toBe('before');
@@ -992,7 +988,7 @@ describe('Save', () => {
       ['disconnected', true],
       ['bad_request', false],
     ] as const) {
-      session.tell('before');
+      session.tell(data('before'));
       answer(code as ErrorCode, `It was ${code}`);
       const before = backend.count('save');
       save();
@@ -1002,7 +998,7 @@ describe('Save', () => {
     }
     // Nobody here has stopped it. The program says the second when another session is opened.
     for (const code of ['cancelled', 'not_open'] as const) {
-      session.tell('before');
+      session.tell(data('before'));
       answer(code, `It was ${code}`);
       save();
       await until(() => session.notice !== 'before', code);
@@ -1109,15 +1105,10 @@ describe('Save', () => {
 
   it('nothing to save', async () => {
     const one = await page();
-    const { session, backend, id } = one;
+    const { session, backend } = one;
     save();
     await settle();
     expect([backend.count('save'), session.notice, dialog()]).toEqual([0, null, undefined]);
-    await change(one, set(id(0)));
-    Object.assign(session.client.hello as object, { readOnly: true });
-    save();
-    await settle();
-    expect([backend.count('save'), session.notice]).toEqual([0, null]);
   });
 });
 

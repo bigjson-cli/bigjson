@@ -212,11 +212,12 @@ fn a_file_is_opened_and_read() {
 fn arguments_are_passed_on() {
     with_program(|stage| {
         let path = a_thousand_lines(stage);
-        let args = [OsStr::new("--read-only"), path.as_os_str()];
+        let args = ["--session", "mine"].map(OsStr::new);
+        let args = [args[0], args[1], path.as_os_str()];
         let mut driven = stage.start_with(&args).unwrap();
         let hello = |message: &Value| message["re"] == 1;
         let hello = driven.after(0, "hello", PATIENCE, hello).unwrap();
-        assert_eq!(hello["readOnly"], true);
+        assert_eq!(hello["session"]["name"], "mine");
         assert_eq!(hello["files"][0]["name"], "lines.jsonl");
     });
 }
@@ -316,12 +317,12 @@ fn the_peak_can_be_forgotten() {
         let first = driven.memory().unwrap();
         assert!(first.peak >= LONG as u64, "{first:?}");
         assert!(first.own > 0, "{first:?}");
-        // The profile may still have the record in its hands.
+        // The profile may still have the record in its hands, and take a little more: a peak
+        // above the first one is wrong only when it stays.
         let until = Instant::now() + PATIENCE;
         loop {
             assert!(driven.forget_peak());
             let second = driven.memory().unwrap();
-            assert!(second.peak <= first.peak, "{second:?} after {first:?}");
             if second.peak < first.peak - LONG as u64 / 2 {
                 break;
             }

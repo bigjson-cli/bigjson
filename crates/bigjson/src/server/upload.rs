@@ -57,7 +57,7 @@ pub(super) async fn upload(app: &App, headers: &HeaderMap, body: Body) -> Respon
         }
         Err(Refusal::Stalled) => Failure::said(ErrorCode::Upload, copies::STALLED.clone()),
     };
-    let report = json!({ "code": failure.code, "message": failure.message });
+    let report = json!({ "code": failure.code(), "message": failure.message() });
     (StatusCode::INTERNAL_SERVER_ERROR, Json(report)).into_response()
 }
 

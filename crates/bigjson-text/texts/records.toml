@@ -53,11 +53,6 @@ text = "You can zoom in as soon as the number of the record is known"
 
 # The view of the records, `dataview.ts`.
 
-[search_on]
-kind = "action"
-where = "after a search that was stopped"
-text = "Continue"
-
 [searching_checked]
 kind = "status"
 where = "a note over the records"
@@ -84,20 +79,6 @@ text = "Search stopped · {count:record} checked"
 kind = "hint"
 where = "beside the thumb of the scrollbar while it is dragged"
 text = "Record {number} · {share}"
-
-[no_match]
-kind = "empty"
-text = "No record matches the filter"
-
-[no_records_left]
-kind = "empty"
-where = "in the place of the records of a stage"
-text = "No records are left at this stage"
-
-[back_to]
-kind = "action"
-where = "before the name of the stage above"
-text = "Back to "
 
 # The rows of the records, `render.ts`.
 
@@ -184,12 +165,17 @@ kind = "action"
 where = "menu `More` of a line, under a filter"
 text = "Show in context"
 
-[stage_above]
-kind = "part"
-where = "behind `Show in context`, when the stage is what hides the neighbours"
-text = "shows the stage above"
-
 [clears_filter]
 kind = "part"
 where = "behind `Show in context`"
 text = "clears the filter"
+
+[clears_search]
+kind = "part"
+where = "the same, when only a search is on"
+text = "clears the search"
+
+[clears_both]
+kind = "part"
+where = "the same, when both are on"
+text = "clears the search and the filter"

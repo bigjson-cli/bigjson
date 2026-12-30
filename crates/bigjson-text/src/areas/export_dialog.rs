@@ -32,9 +32,6 @@ pub static DO_EXPORT: Text = Text::fixed("Export");
 /// question: {name} exists. Replace it?
 pub fn exists(name: impl Display) -> Text { Text::made(format!("{name} exists. Replace it?")) }
 
-/// notification: Exported {count:record}
-pub fn exported(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("Exported {count}")) }
-
 /// part: , {count:number} broken record left out | , {count:number} broken records left out
 pub fn exported_broken(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!(", {count} broken record left out")) } else { Text::made(format!(", {count} broken records left out")) } }
 
@@ -62,9 +59,6 @@ pub fn goes_into_query(count: u64) -> Text { let is_one = count == 1; let count 
 /// warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet
 pub static GUARD_NOTE: Text = Text::fixed("Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet");
 
-/// label: In 
-pub static IN_STAGE: Text = Text::fixed("In ");
-
 /// label: JSON array
 pub static JSON: Text = Text::fixed("JSON array");
 
@@ -76,9 +70,6 @@ pub static LEAVE_OUT: Text = Text::fixed("Leave them out");
 
 /// label: Values that are not there
 pub static MISSING: Text = Text::fixed("Values that are not there");
-
-/// error: There is not enough space for the download
-pub static NO_SPACE_DOWNLOAD: Text = Text::fixed("There is not enough space for the download");
 
 /// error: These records have too many fields for this, or too long names. Write a query with those that you want.
 pub static NO_START: Text = Text::fixed("These records have too many fields for this, or too long names. Write a query with those that you want.");

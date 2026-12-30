@@ -1321,6 +1321,36 @@ fn undo_and_redo_walk_the_states() {
 }
 
 #[test]
+fn the_last_step_is_taken_back_only_when_it_is_the_named_one() {
+    let mut open = lines("1\n2\n");
+    let root = open.root();
+    let refused = |open: &mut Opened, seq: u64| {
+        let refused = open.step(Step::UndoOf(seq));
+        assert!(matches!(refused, Err(Refused::NoSuchChange)), "{refused:?}");
+    };
+    refused(&mut open, 0);
+    refused(&mut open, 1);
+    let first = open.change(&root, 0, replace("10"));
+    let second = open.change(&root, 2, replace("20"));
+    refused(&mut open, first);
+    refused(&mut open, second + 1);
+    assert!(open.step(Step::UndoOf(second)).expect("undone").is_changed);
+    refused(&mut open, second);
+    // One that was done again has its number.
+    assert!(open.redo());
+    assert!(open.step(Step::UndoOf(second)).expect("undone").is_changed);
+    // The last step took the change away, and did not make it.
+    open.step(Step::Revert(first)).expect("reverted");
+    refused(&mut open, first);
+    assert!(open.undo());
+    open.step(Step::Discard).expect("discarded");
+    refused(&mut open, first);
+    assert!(open.undo());
+    assert!(open.step(Step::UndoOf(first)).expect("undone").is_changed);
+    assert!(!open.undo());
+}
+
+#[test]
 fn a_new_step_ends_redo() {
     let mut open = lines("1\n2\n");
     let root = open.root();

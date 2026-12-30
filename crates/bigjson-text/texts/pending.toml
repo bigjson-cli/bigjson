@@ -10,6 +10,11 @@ kind = "status"
 where = "in the bar"
 text = "{count:change}"
 
+[bar_of]
+kind = "status"
+where = "the same with several files in view: it is about the file of the first row"
+text = "{file:data} · {state:text}"
+
 [changes]
 kind = "action"
 where = "opens and closes the drawer with the changes"
@@ -41,16 +46,6 @@ text = "{step:text}, nothing is pending"
 [discard_all]
 kind = "action"
 text = "Discard all"
-
-[stop_saving]
-kind = "action"
-where = "in place of `Discard all` while a save runs"
-text = "Stop"
-
-[save]
-kind = "action"
-where = "with its key behind it"
-text = "Save"
 
 [has_changes]
 kind = "hint"
@@ -127,16 +122,6 @@ text = "Show older"
 kind = "notification"
 where = "after a click on a change whose record is not in the list"
 text = "This record is gone, or it does not match the filter"
-
-[record]
-kind = "label"
-where = "the title of a change in the drawer, up to the `·`"
-text = "Record {number:number}"
-
-[record_somewhere]
-kind = "label"
-where = "the same, when the number of the record is not known"
-text = "Record"
 
 [new_record_after]
 kind = "label"

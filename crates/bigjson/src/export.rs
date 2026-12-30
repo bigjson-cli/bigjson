@@ -616,7 +616,7 @@ pub(crate) async fn beside_index<T>(
     let was_stopped = cancel.is_cancelled();
     cancel.cancel();
     match export.await {
-        Err(error) if error.code == ErrorCode::Cancelled && !was_stopped => Err(failure),
+        Err(error) if error.code() == ErrorCode::Cancelled && !was_stopped => Err(failure),
         done => done,
     }
 }
@@ -793,7 +793,7 @@ mod tests {
             let content = "1\n".repeat(2 * RECORDS_AT_ONCE);
             std::fs::write(&path, &content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()
@@ -821,7 +821,7 @@ mod tests {
             let path = folder.path().join("a.json");
             std::fs::write(&path, "[1]").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 index_failure: Some(std::io::ErrorKind::TimedOut),
@@ -861,7 +861,7 @@ mod tests {
                     async { tokio::join!(beside_index(&files, &track, &cancel, export), fails) };
                 let both = tokio::time::timeout(Duration::from_secs(20), both).await;
                 let (told, ()) = both.expect("in time");
-                assert_eq!(told.expect_err("it has failed").code, code);
+                assert_eq!(told.expect_err("it has failed").code(), code);
             }
             files.stop();
         });

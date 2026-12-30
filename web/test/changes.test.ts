@@ -301,7 +301,7 @@ it('a change while saving is not sent', async () => {
   ];
   const done = await Promise.all(calls.map((call) => call()));
   expect(done).toEqual([null, false, false, undefined, undefined, undefined]);
-  expect(changes.mayEdit('0')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(false);
   expect(notices).toEqual(new Array(calls.length + 1).fill(editing.waitForSave));
   await expect(changes.addBulk(one.place, { op: 'delete' })).rejects.toMatchObject({
     ...{ code: 'saving', message: editing.waitForSave },
@@ -313,50 +313,6 @@ it('a change while saving is not sent', async () => {
   session.activate(two);
   void changes.undo();
   expect(sent()).toEqual(['change.undo']);
-});
-
-it('with `--read-only` nothing is asked for', async () => {
-  const { changes, client, session, backend, one, sent, notices } = await show();
-  Object.assign(client.hello as object, { readOnly: true });
-  one.pending = { ...one.pending, count: 1 };
-  expect(changes.mayEdit('0')).toBe(false);
-  expect(await changes.add(set('0'))).toBeNull();
-  await Promise.all([
-    changes.undo(),
-    changes.redo(),
-    changes.discard(),
-    changes.revert(1),
-    changes.restore('0'),
-    changes.addBulk(one.place, { op: 'delete' }),
-  ]);
-  await changes.save(one);
-  expect([sent(), notices]).toEqual([[], []]);
-  // There is no save for which anything would have to be kept.
-  session.toggleFold(lineOf('0'));
-  one.place.windows?.look('0', '0', 1);
-  one.place.windows?.hintNow();
-  expect(backend.requests('view.hint').every(({ keep }) => keep === undefined)).toBe(true);
-  expect(one.place.kept()).toEqual(['0']);
-});
-
-it('with `--read-only`, a connection that comes back is not asked about changes', async () => {
-  const { client, backend, one, sent } = await show();
-  one.place.anchor = { id: '0', line: 0, px: 0 };
-  const [connect] = [backend.connect];
-  backend.connect = () => {
-    const transport = connect.call(backend);
-    const { onMessage } = transport;
-    transport.onMessage = (listener) =>
-      onMessage.call(transport, (message) =>
-        listener('limits' in message ? { ...message, readOnly: true } : message),
-      );
-    return transport;
-  };
-  backend.lose();
-  await until(() => client.state === 'reconnecting', 'the loss');
-  await until(() => client.state === 'open', 'the connection');
-  await settle();
-  expect(sent()).not.toContain('change.list');
 });
 
 it('the line of a change keeps its place once', async () => {
@@ -689,12 +645,12 @@ describe('an editor lives with its place', () => {
 it('what can be edited', async () => {
   const { changes, one, notices } = await show();
   const { windows } = one.place;
-  expect(changes.mayEdit('0')).toBe(true);
-  expect(changes.mayEdit('no such record')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(true);
+  expect(changes.mayEdit({ id: 'no such record' })).toBe(false);
   expect(notices).toEqual([]);
   const record = windows?.record('0') as ViewRecord;
   vi.spyOn(windows as NonNullable<typeof windows>, 'record').mockReturnValue({ ...record, state: 'deleted' });
-  expect(changes.mayEdit('0')).toBe(false);
+  expect(changes.mayEdit({ id: '0' })).toBe(false);
   expect(notices).toEqual([editing.isDeleted]);
 });
 
@@ -1143,10 +1099,8 @@ describe('after a save each place is where it was', () => {
     session.toggleFold(lineOf(idAt(page, 201)));
     const { fraction } = place;
     expect(fraction).toBeGreaterThan(0.5);
-    place.left.set(1, { anchor: { id: '5', line: 1, px: 1 }, fraction: 0.25 });
     progress(100, { done: true, anchors: [anchorOf(viewId, [], null)] });
     expect(place).toMatchObject({ anchor: null, current: null, fraction });
-    expect(place.left.get(1)).toEqual({ anchor: null, fraction: 0.25 });
     expect(place.folds.isOpen(idAt(page, 201), [])).toBe(false);
     await topIs(page, 200);
   });
@@ -1892,7 +1846,7 @@ describe('a file that another tab has read again', () => {
     backend.push({ ev: 'files.updated', files: [two.info] });
     isSame(false);
     expect(await added).toBeNull();
-    expect([sent(), notices]).toEqual([[], [editing.recordsNotOpen]]);
+    expect([sent(), notices]).toEqual([[], [records.notOpen]]);
   });
   it('a question that comes while a change waits is waited for, too', async () => {
     const { changes, one, sent, notices } = await show();

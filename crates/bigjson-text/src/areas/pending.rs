@@ -14,6 +14,9 @@ pub static BAR: Text = Text::fixed("Pending changes");
 /// status: {count:change}
 pub fn bar_count(count: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); Text::made(count) }
 
+/// status: {file:data} · {state:text}
+pub fn bar_of(file: impl Display, state: &Text) -> Text { Text::made(format!("{file} · {state}")) }
+
 /// label: Delete {count:record} where
 pub fn bulk_delete(count: u64) -> Text { let count = format::counted(count, "record", "records"); Text::made(format!("Delete {count} where")) }
 
@@ -131,9 +134,6 @@ pub static PATH_MISSING: Text = Text::fixed("Type a path");
 /// question: Read {file:apart} again?
 pub fn read_again(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Read {file} again?")) }
 
-/// label: Record {number:number}
-pub fn record(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record {number}")) }
-
 /// part: deleted
 pub static RECORD_DELETED: Text = Text::fixed("deleted");
 
@@ -142,9 +142,6 @@ pub static RECORD_NOT_SHOWN: Text = Text::fixed("This record is gone, or it does
 
 /// part: renamed
 pub static RECORD_RENAMED: Text = Text::fixed("renamed");
-
-/// label: Record
-pub static RECORD_SOMEWHERE: Text = Text::fixed("Record");
 
 /// action: Redo
 pub static REDO: Text = Text::fixed("Redo");
@@ -166,9 +163,6 @@ pub static REVERT: Text = Text::fixed("Revert");
 
 /// reader: Revert this change
 pub static REVERT_CHANGE: Text = Text::fixed("Revert this change");
-
-/// action: Save
-pub static SAVE: Text = Text::fixed("Save");
 
 /// action: Save anyway
 pub static SAVE_ANYWAY: Text = Text::fixed("Save anyway");
@@ -199,9 +193,6 @@ pub static STILL_PENDING: Text = Text::fixed("Your file is unchanged and your ch
 
 /// action: Stop the save and switch
 pub static STOP_AND_SWITCH: Text = Text::fixed("Stop the save and switch");
-
-/// action: Stop
-pub static STOP_SAVING: Text = Text::fixed("Stop");
 
 /// action: Switch anyway
 pub static SWITCH_ANYWAY: Text = Text::fixed("Switch anyway");

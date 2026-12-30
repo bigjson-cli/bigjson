@@ -39,6 +39,7 @@ import type {
   ViewRecord,
   ViewWindowAnswer,
 } from '../src/protocol/index.ts';
+import * as editing from '../src/texts/editing.ts';
 import * as files from '../src/texts/files.ts';
 import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
@@ -2305,4 +2306,70 @@ describe.each([
       if (kind === 'lines' && index + 1 < after.length) expect(next).toBe(at + (bytes ?? 0) + 1);
     }
   }
+});
+
+describe('one change is taken back', () => {
+  const undo = (tab: TestTab, seq: number) => tab.ask('change.undo', { file: 1, seq });
+  const refused = expect.objectContaining({
+    code: 'change_refused',
+    message: editing.noSuchChange,
+  });
+
+  it('by its number, when it is the last step', async () => {
+    const { tab } = start([lines()]);
+    const before = textsOf(await read(tab));
+    const view = await openAndCount(tab, [], 'n >= 0');
+    const { seq } = await add(tab, {
+      kind: 'bulk',
+      view: view.id,
+      action: { op: 'set', path: 'n', text: '7' },
+    });
+    expect(textsOf(await read(tab))).not.toEqual(before);
+    await undo(tab, seq);
+    expect(textsOf(await read(tab))).toEqual(before);
+    // It is undone already.
+    await expect(undo(tab, seq)).rejects.toEqual(refused);
+    // Done again it keeps its number.
+    await tab.ask('change.redo', { file: 1 });
+    await undo(tab, seq);
+    expect(textsOf(await read(tab))).toEqual(before);
+  });
+
+  it('and nothing changes when it is not', async () => {
+    const { tab, other } = start([lines()]);
+    const [first = '', second = ''] = (await read(tab)).map((record) => record.id);
+    const { seq } = await add(tab, { kind: 'delete', container: [], id: first });
+    const later = await add(other, { kind: 'delete', container: [], id: second });
+    const now = async () => {
+      const { changes, rev } = await tab.ask('change.list', { file: 1 });
+      return [await read(tab), changes, rev];
+    };
+    const same = async (number: number) => {
+      const before = await now();
+      forget(tab);
+      await expect(undo(tab, number)).rejects.toEqual(refused);
+      await settle();
+      expect(tab.events.map(({ ev }) => ev)).toEqual(['error']);
+      expect(await now()).toEqual(before);
+    };
+    await same(seq);
+    await same(0);
+    await same(later.seq + 1);
+    // To revert a change is a step, too, and none that has made one.
+    await tab.ask('change.revert', { file: 1, seq });
+    await same(seq);
+    await same(later.seq);
+    await tab.ask('change.undo', { file: 1 });
+    await undo(other, later.seq);
+    await undo(tab, seq);
+    expect((await tab.ask('change.list', { file: 1 })).changes).toEqual([]);
+  });
+
+  it('not one of an older state of the file', async () => {
+    const { tab, server } = start([lines()]);
+    const [id = ''] = (await read(tab)).map((record) => record.id);
+    const { seq } = await add(tab, { kind: 'delete', container: [], id });
+    server.readAgain(server.file(1));
+    await expect(undo(tab, seq)).rejects.toEqual(refused);
+  });
 });

@@ -303,7 +303,7 @@ async function opened() {
   await take(page, 'switch');
   held.release();
   await row(page).waitFor();
-  await page.locator('#file-count').filter({ hasText: '3' }).waitFor();
+  await page.locator('#files .file').nth(2).waitFor();
   await page.locator('#session-button').click();
   await page.getByRole('menuitem', { name: 'Leave the session' }).waitFor();
   await take(page, 'open');
@@ -313,7 +313,7 @@ async function opened() {
   await page.keyboard.press('Escape');
   if (has('not-saved', 'ask-unsaved')) {
     mkdirSync(block(folderOf('opened', 'api errors')), { recursive: true });
-    await page.locator('#query').fill('price > 20');
+    await page.locator('#search').fill('sku-');
     await page.keyboard.press('Enter');
     // The filter goes into the state within some seconds.
     await page

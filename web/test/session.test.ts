@@ -22,6 +22,7 @@ import { told } from '../src/text.ts';
 import * as recordTexts from '../src/texts/records.ts';
 import * as stageTexts from '../src/texts/stages.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { endTimers } from './view.ts';
@@ -233,6 +234,9 @@ function lateList(): RecordId {
 
 describe('a list that the index has not reached', () => {
   const path = LATE.dir + LATE.name;
+  /** The stage and the filter below it. */
+  const JOINED = '(total > 1) and (total > 2)';
+
   /**
    * A session that was on a stage of the list `orders`. Until `reached` says so, the server
    * does not know the list, as the program while it reads.
@@ -241,10 +245,18 @@ describe('a list that the index has not reached', () => {
     steps = 4,
     knowsTexts = true,
     treeOf: () => 'hold' | object | undefined = () => undefined,
+    isOnStage = true,
   ) {
     const list = lateList();
     const stages = [{ id: 1, text: 'total > 1', fraction: 0.5 }];
-    const place = { file: path, container: [list], filter: 'total > 2', fraction: 0.5, stages, stage: 1 };
+    const place = {
+      file: path,
+      container: [list],
+      filter: 'total > 2',
+      fraction: 0.5,
+      stages,
+      ...(isOnStage && { stage: 1 }),
+    };
     const step = new Stepper();
     let isReached = false;
     const sessions = [
@@ -287,58 +299,103 @@ describe('a list that the index has not reached', () => {
   it('is opened as it was left when the index is there', async () => {
     const { session, notices, asked, step, list } = await restart();
     expect(notices).toEqual([NOT_READ_YET]);
-    const isAsLeft = { path: [list], stage: 1, fraction: 0.5, filter: { text: 'total > 2' }, windows: null };
+    const isAsLeft = { path: [list], joins: 1, fraction: 0.5, filter: { text: 'total > 2' }, windows: null };
     expect(session.place).toMatchObject(isAsLeft);
-    expect(session.place?.stages).toHaveLength(1);
     for (let at = 0; at < 3; at++) await step();
     expect(session.place).toMatchObject(isAsLeft);
     expect(notices.every((notice) => notice === NOT_READ_YET)).toBe(true);
     await step(true);
     await until(() => session.place?.windows != null, 'the view');
-    expect(session.place).toMatchObject({ path: [list], stage: 1, filter: { text: 'total > 2' } });
+    expect(session.place).toMatchObject({ path: [list], joins: null, filter: { text: JOINED } });
+    expect(notices.at(-1)).toBe(viewBar.stagesJoined);
     expect(new Set(asked).size).toBe(1);
   });
 
+  it('has the search that is typed meanwhile', async () => {
+    const { session, asked, step } = await restart();
+    const search = session.setSearch('total');
+    for (let at = 0; at < 4; at++) await step(true);
+    expect(await search).toBe(true);
+    expect(session.place).toMatchObject({ filter: { text: JOINED, search: 'total' } });
+    expect(JSON.parse(asked.at(-1) as string)[1].within).toEqual([{ text: 'total', search: true }]);
+  });
+
+  for (const [filter, first] of [
+    ['total > 5', 'filter'],
+    ['total > 5', 'search'],
+    ['', 'filter'],
+    ['', 'search'],
+  ] as const) {
+    for (const isNow of [true, false]) {
+      const how = `${first} first, ${isNow ? 'at once' : 'after the pause'}`;
+      it(`has the filter that is entered meanwhile beside the search: "${filter}", ${how}`, async () => {
+        const { session, asked, step } = await restart();
+        const enter = async () => {
+          await session.setFilter(filter);
+          await settle();
+        };
+        if (first === 'filter') await enter();
+        await session.setSearch('total', { isNow });
+        if (first === 'search') await enter();
+        for (let at = 0; at < 4; at++) await step(true);
+        await isOpen(session);
+        // Not `total > 2`, which stood below the stage.
+        const text = filter ? `(total > 1) and (${filter})` : 'total > 1';
+        expect(session.place).toMatchObject({ joins: null, filter: { text, search: 'total' } });
+        expect(session.place?.draft).toBe(text);
+        expect(JSON.parse(asked.at(-1) as string)[1].text).toBe(text);
+      });
+    }
+  }
+
+  for (const filter of ['total > 5', '']) {
+    for (const search of ['', 'total']) {
+      for (const isBefore of [true, false]) {
+        const when = isBefore ? 'before' : 'after';
+        it(`has what was entered when the user comes back ${when} the index: "${filter}", "${search}"`, async () => {
+          const { session, asked, step, list } = await restart();
+          await session.setFilter(filter);
+          if (search) await session.setSearch(search, { isNow: true });
+          session.zoomTo([]);
+          await settle();
+          if (isBefore) session.zoomTo([list]);
+          for (let at = 0; at < 4; at++) await step(true);
+          if (!isBefore) session.zoomTo([list]);
+          await isOpen(session);
+          // The stage of the session with this filter, and not with `total > 2`.
+          const text = filter ? `(total > 1) and (${filter})` : 'total > 1';
+          expect(session.place).toMatchObject({ joins: null, filter: { text }, search, draft: text });
+          expect(session.place?.filter?.search ?? '').toBe(search);
+          const within = search ? { within: [{ text: search, search: true }] } : {};
+          expect(JSON.parse(asked.at(-1) as string)[1]).toEqual({ mode: 'filter', text, ...within });
+        });
+      }
+    }
+  }
+
   it('keeps its stage also when a message had no room for the filters', async () => {
     const { session, step, list } = await restart(4, false);
-    expect(session.place).toMatchObject({ path: [list], stage: 1, stages: [{ text: 'total > 1' }] });
+    expect(session.place).toMatchObject({ path: [list], joins: 1 });
     for (let at = 0; at < 4; at++) await step(true);
     await isOpen(session);
-    expect(session.place).toMatchObject({ stage: 1, filter: { text: 'total > 2' } });
+    expect(session.place).toMatchObject({ joins: null, filter: { text: JOINED } });
   });
 
   it('goes to the top when its stage is gone since', async () => {
-    const { session, backend, step, list, notices } = await restart(4, false, () => ({ stages: [] }));
-    expect(backend.count('stages.get')).toBe(1);
-    const isAtTop = { path: [list], stage: null, stages: [], filter: null, draft: 'total > 2' };
-    expect(session.place).toMatchObject({ ...isAtTop, anchor: null, fraction: 0 });
+    const { session, step, list, notices } = await restart(4, false, () => ({ stages: [] }));
+    const isAtTop = { path: [list], joins: null, filter: null, draft: 'total > 2' };
     for (let at = 0; at < 4; at++) await step(true);
     await isOpen(session);
     expect(session.place).toMatchObject(isAtTop);
     expect(notices.at(-1)).toBe(stageTexts.fileChanged);
   });
 
-  it('goes to the top when its stage is deleted while it waits', async () => {
-    const { session, backend, step, list, asked } = await restart();
-    backend.push({ ev: 'stages.updated', file: session.active?.info.id, container: [list], stages: [] });
+  it('says nothing of stages that are gone when it showed none', async () => {
+    const { session, step, notices } = await restart(4, false, () => ({ stages: [] }), false);
     for (let at = 0; at < 4; at++) await step(true);
     await isOpen(session);
-    expect(session.place).toMatchObject({ stage: null, filter: null, draft: 'total > 2' });
-    expect(JSON.parse(asked.at(-1) as string)).toEqual([[list], null]);
-  });
-
-  it('takes the tree of an event that is faster than the answer', async () => {
-    const { session, backend, list, notices } = await restart(4, false, () => 'hold');
-    const stages = [
-      { id: 1, text: 'total > 1' },
-      { id: 2, text: 'total > 9' },
-    ];
-    backend.push({ ev: 'stages.updated', file: session.active?.info.id, container: [list], stages });
-    backend.release();
-    await until(() => backend.count('view.open') > 0 && Boolean(session.place?.windows), 'the view');
-    expect(session.place).toMatchObject({ stage: 1, filter: { text: 'total > 2' }, stages });
-    expect(backend.count('view.open')).toBe(1);
-    expect(notices).toEqual([]);
+    expect(session.place).toMatchObject({ filter: { text: 'total > 2' } });
+    expect(notices.every((notice) => notice === NOT_READ_YET)).toBe(true);
   });
 
   it('is gone when the whole file has none', async () => {
@@ -358,15 +415,15 @@ describe('a list that the index has not reached', () => {
     expect(asked).toHaveLength(1);
     session.zoomTo([list]);
     await isOpen(session);
-    expect(session.place).toMatchObject({ path: [list], stage: 1 });
+    expect(session.place).toMatchObject({ path: [list], joins: null, filter: { text: JOINED } });
   });
 });
 
 describe('a list whose stages a message had no room for', () => {
-  const STAGE_GONE = stageTexts.shownGone;
+  const STAGE_GONE = stageTexts.fileChanged;
   const FIRST = { id: 1, text: 'total > 1' };
   const SECOND = { id: 2, text: 'total > 4' };
-  const isAtTop = { stage: null, anchor: null, fraction: 0, filter: null, windows: expect.anything() };
+  const isAtTop = { joins: null, filter: null, windows: expect.anything() };
 
   /** The page on the file itself. The list was left at its first stage, with a filter in the bar. */
   async function besideList() {
@@ -395,16 +452,14 @@ describe('a list whose stages a message had no room for', () => {
     await session.start();
     await isOpen(session);
     const place = (session.active as TabFile).knownPlace(container) as TabPlace;
-    expect(place).toMatchObject({ stage: 1, stages: [], outline: [{ text: '' }, { text: '' }] });
+    expect(place).toMatchObject({ joins: 1 });
     const other = connect(backend.server);
     const change = async (change: StageChange) => {
       await other.ask('stages.change', { file: 1, container, change });
       await settle();
     };
-    const treeOf = (stages: object[]) => ({ ev: 'stages.updated', file: 1, container, stages });
     return {
       ...{ session, backend, place, notices, change, container },
-      push: (stages: object[]) => backend.push(treeOf(stages)),
       /** The answers to all questions for the tree, the oldest first. */
       answer: (stages: object[]) => {
         for (const { id: re } of backend.requests('stages.get')) backend.push({ re, stages });
@@ -420,96 +475,61 @@ describe('a list whose stages a message had no room for', () => {
           .map(({ spec }) => spec),
     };
   }
-  const inFirst = (text = FIRST.text) => ({ mode: 'filter', text: 'total > 2', within: [{ text }] });
+  const inFirst = (text = FIRST.text, bar = 'total > 2') => ({
+    mode: 'filter',
+    text: `(${text}) and (${bar})`,
+  });
 
-  it('another tab deletes the one that was shown', async () => {
+  it('the one that was shown is gone', async () => {
     const { session, place, notices, change, go, opened } = await besideList();
     await change({ kind: 'delete', stage: 1 });
-    expect(place.left.has(1)).toBe(false);
     expect(notices).toEqual([]); // nobody looks at it
     await go();
     expect(opened()).toEqual([null]);
     // What stood in the bar still does, and is not applied: as in a list that was open.
-    expect(place).toMatchObject({ ...isAtTop, stages: [SECOND], draft: 'total > 2', isDraft: true });
+    expect(place).toMatchObject({ ...isAtTop, draft: 'total > 2', isDraft: true });
     expect(notices).toEqual([STAGE_GONE]);
     session.up();
     await go();
     expect(notices).toEqual([STAGE_GONE]);
-    await session.setFilter('total > 6');
-    expect(await session.stages.next()).toBe(true);
-    expect(place.stages.at(-1)).toMatchObject({ text: 'total > 6' });
-    expect(place.stage).toBe(place.stages.at(-1)?.id);
   });
 
-  it('another tab edits the one that was shown', async () => {
+  it('the one that was shown is another one now', async () => {
     const { place, notices, change, go, opened } = await besideList();
     await change({ kind: 'edit', stage: 1, text: 'total > 3' });
     await go();
     expect(opened()).toEqual([inFirst('total > 3')]);
-    expect(place).toMatchObject({
-      stage: 1,
-      draft: 'total > 2',
-      filter: { text: 'total > 2' },
-      fraction: 0.5,
-    });
-    expect(notices).toEqual([]);
+    const { text } = inFirst('total > 3');
+    expect(place).toMatchObject({ joins: null, draft: text, filter: { text }, fraction: 0.5 });
+    expect(notices).toEqual([viewBar.stagesJoined]);
   });
 
-  it('another tab renames the one that was shown', async () => {
-    const { place, notices, change, go, opened } = await besideList();
-    await change({ kind: 'rename', stage: 1, name: 'more' });
-    await go();
-    expect(opened()).toEqual([inFirst()]);
-    expect(place).toMatchObject({ stage: 1, stages: [{ name: 'more' }, SECOND], isDraft: false });
-    expect(notices).toEqual([]);
-  });
-
-  it('another tab deletes another one', async () => {
-    const { place, notices, change, go, opened } = await besideList();
-    await change({ kind: 'delete', stage: 2 });
-    expect([...place.left.keys()]).toEqual([1]);
-    await go();
-    expect(opened()).toEqual([inFirst()]);
-    expect(place).toMatchObject({ stage: 1, stages: [FIRST], filter: { text: 'total > 2' } });
-    expect(notices).toEqual([]);
-  });
-
-  for (const [who, isEvent] of [
-    ['an event', true],
-    ['the answer', false],
-  ] as const) {
-    it(`what the user enters stays when ${who} says that the stage is gone`, async () => {
-      const { session, backend, place, notices, push, answer, go, opened } = await besideList();
-      backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
-      await go();
-      const entered = session.setFilter('total > 5');
-      await settle();
-      if (isEvent) push([SECOND]);
-      answer([SECOND]);
-      expect(await entered).toBe(false);
-      await isOpen(session);
-      await settle();
-      expect(opened()).toEqual([null]);
-      expect(place).toMatchObject({ ...isAtTop, draft: 'total > 5', isDraft: true });
-      expect(notices).toEqual([STAGE_GONE]);
-      expect(await session.history()).not.toContainEqual({ text: 'total > 5', starred: false });
-    });
-  }
-
-  it('it is asked for the tree once, and tells of it', async () => {
-    const { session, backend, place, push, go } = await besideList();
+  it('what the user enters stays when the stage is gone', async () => {
+    const { session, backend, place, notices, answer, go, opened } = await besideList();
     backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
     await go();
-    const told = vi.fn();
-    session.on('stages', told);
-    push([FIRST]);
-    expect(told).toHaveBeenCalled();
-    backend.release();
+    const entered = session.setFilter('total > 5');
+    await settle();
+    answer([SECOND]);
+    expect(await entered).toBe(false);
     await isOpen(session);
-    session.up();
+    await settle();
+    expect(opened()).toEqual([null]);
+    expect(place).toMatchObject({ ...isAtTop, draft: 'total > 5', isDraft: true });
+    expect(notices).toEqual([STAGE_GONE]);
+    expect(await session.history()).not.toContainEqual({ text: 'total > 5', starred: false });
+  });
+
+  it('a search stays when its stage is gone', async () => {
+    const { session, backend, place, answer, go, opened } = await besideList();
+    backend.reply = ({ op }) => (op === 'stages.get' ? 'hold' : undefined);
     await go();
-    expect(backend.requests('stages.get').filter(({ container }) => container.length > 0)).toHaveLength(1);
-    expect(place.stages).toEqual([FIRST]);
+    const search = session.setSearch('total', { isNow: true });
+    await settle();
+    answer([SECOND]);
+    expect(await search).toBe(true);
+    expect(opened()).toEqual([{ mode: 'filter', text: '', within: [{ text: 'total', search: true }] }]);
+    expect(place).toMatchObject({ joins: null, filter: { text: '', search: 'total' } });
   });
 
   it('a filter that is entered while the tree is on its way is the one that counts', async () => {
@@ -520,8 +540,9 @@ describe('a list whose stages a message had no room for', () => {
     await settle();
     backend.release();
     expect(await entered).toBe(true);
-    expect(opened()).toEqual([{ ...inFirst(), text: 'total > 5' }]);
-    expect(place).toMatchObject({ stage: 1, filter: { text: 'total > 5' } });
+    const spec = inFirst(FIRST.text, 'total > 5');
+    expect(opened()).toEqual([spec]);
+    expect(place).toMatchObject({ joins: null, filter: { text: spec.text } });
   });
 
   it('only the newest question for the tree can fail', async () => {
@@ -533,7 +554,7 @@ describe('a list whose stages a message had no room for', () => {
     const [older, newer] = backend.requests('stages.get').filter(({ container }) => container.length > 0);
     backend.push({ ...failure('internal'), re: older?.id });
     await settle();
-    expect(place).toMatchObject({ failed: null, opening: { text: 'total > 5' } });
+    expect(place).toMatchObject({ failed: null, opening: { wanted: { filter: 'total > 5' } } });
     backend.push({ ...failure('internal'), re: newer?.id });
     expect(await entered).toBe(false);
     expect(place.failed).toMatchObject({ code: 'internal' });
@@ -769,32 +790,6 @@ describe('how often a list is asked for that the index has not reached', () => {
       expect(notices).toEqual([NOT_READ_YET]);
     });
   });
-});
-
-it('text that was typed back stays', async () => {
-  const { session, backend } = await start();
-  const filter = 'level == "error"';
-  /** "Show in context", and before its view is there a letter is typed and taken away. */
-  const showInContext = async (typed: string) => {
-    const id = await recordAt(session, 0);
-    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
-    const asked = backend.count('view.open');
-    const shown = session.showInContext(line(id));
-    await until(() => backend.count('view.open') > asked, 'the view');
-    session.draftFilter(`${typed}x`);
-    session.draftFilter(typed);
-    backend.release();
-    await shown;
-  };
-  await session.setFilter(filter);
-  await showInContext(filter);
-  expect(session.place).toMatchObject({ filter: null, draft: filter });
-  // With an empty bar it is the stage that is left, for the one above.
-  await session.setFilter(filter);
-  await session.stages.next();
-  session.draftFilter('total');
-  await showInContext('total');
-  expect(session.place).toMatchObject({ stage: null, draft: 'total' });
 });
 
 it('a changed file is told once in each tab', async () => {
@@ -1068,13 +1063,25 @@ describe('settings are stored', () => {
     expect(notices).toEqual([]);
   });
 
+  it('the view of the filter too', async () => {
+    const { session, backend } = await start();
+    const look = vi.fn();
+    session.on('look', look);
+    expect(session.filterView).toBe('tree');
+    session.setFilterView('tree');
+    session.setFilterView('code');
+    expect(session.filterView).toBe('code');
+    expect(look).toHaveBeenCalledTimes(1);
+    expect(backend.requests('prefs.set')).toMatchObject([{ key: 'filterView', value: 'code' }]);
+  });
+
   it('and read at the start', async () => {
     const prefs: Prefs = {
       theme: 'light',
       wrap: true,
       colours: false,
       depth: null,
-      stripFolded: false,
+      filterView: 'code',
       history: [],
       queries: [],
     };
@@ -1083,6 +1090,7 @@ describe('settings are stored', () => {
     });
     expect([session.look, session.theme]).toEqual([{ wrap: true, colours: false }, 'light']);
     expect(session.place?.folds.depth).toBe(Number.POSITIVE_INFINITY);
+    expect(session.filterView).toBe('code');
   });
 });
 
@@ -1387,7 +1395,7 @@ describe('exports with queries', () => {
   it('the queries are asked for each time', async () => {
     const { session, answers, used, notices } = await page();
     const queries: HistoryEntry[] = [{ text: QUERY, starred: true }];
-    const prefs = { theme: null, wrap: false, colours: true, depth: 2, stripFolded: false };
+    const prefs = { theme: null, wrap: false, colours: true, depth: 2 };
     answers['prefs.get'] = { ...prefs, history: [{ text: 'n > 1', starred: false }], queries };
     expect(await session.queries()).toEqual(queries);
     answers['prefs.get'] = failure('internal');

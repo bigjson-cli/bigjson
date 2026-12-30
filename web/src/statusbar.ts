@@ -1,15 +1,15 @@
 // The status bar, and "Go to".
-import { $ } from './dom.ts';
-import { h, openPopover, say, sayAs } from './doors.ts';
+import { $, h, say, sayAs } from './dom.ts';
 import { formatBytes, formatPercent } from './format.ts';
 import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
-import { closePopover, togglePopover } from './layers.ts';
+import { closePopover, openPopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
 import type { GoTarget, Session } from './session.ts';
-import { chainOf, conditionsOf } from './stages.ts';
-import { data, type Text } from './text.ts';
+import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
+import * as files from './texts/files_in_view.ts';
+import * as pending from './texts/pending.ts';
 import * as statusBar from './texts/status_bar.ts';
 
 /** A count that took longer than this is slow. In milliseconds. */
@@ -49,7 +49,7 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
   }
   if (skipped > 0) facts.push(statusBar.tooLarge(skipped));
   // The facts are whole texts and numbers; the dots only part them.
-  return data(facts.join(' · '));
+  return joined(facts, ' · ');
 }
 
 /** Without a session, `addIndexes` asks for one first. */
@@ -91,7 +91,26 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     return place.found > 0 ? place.found : null;
   }
 
+  /** Several files in view: their sums. */
+  function showSums(): void {
+    const { inView } = session;
+    const kinds = new Set(inView.map(({ info }) => info.kind.toUpperCase()));
+    say(format, data(kinds.size === 1 ? [...kinds].join('') : ''));
+    const bytes = inView.reduce((sum, { info }) => sum + info.size, 0);
+    const found = inView.map((file) => file.place.windows?.view.records ?? file.found);
+    say(records, statusBar.records(found.reduce((sum, one) => sum + one, 0)));
+    say(size, data(formatBytes(bytes)));
+    const read = inView.reduce((sum, { info, indexed }) => sum + info.size * indexed, 0);
+    const isRead = inView.every(({ indexed }) => indexed === 1);
+    const percent = Math.min(99, Math.floor((100 * read) / Math.max(1, bytes)));
+    say(index, isRead ? statusBar.indexed : statusBar.indexingPercent(percent));
+  }
+
   function showFacts(): void {
+    if (session.isOneOfSeveral) {
+      showSums();
+      return;
+    }
     const { active, place } = session;
     const info = active?.info;
     say(format, data(info?.kind.toUpperCase() ?? ''));
@@ -108,7 +127,42 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     else say(index, statusBar.indexingPercent(Math.floor(place.indexed * 100)));
   }
 
+  /** Where the mouse is over the records, in the window. */
+  let mouse: { x: number; y: number; over: Element } | null = null;
+
+  /** With several files in view: the file and the record under the mouse, else those of the first row. */
+  function pointedPlace(): Text {
+    const { active, view } = session;
+    // The rows move under a mouse that stands still.
+    const at = mouse && (document.elementFromPoint?.(mouse.x, mouse.y) ?? mouse.over);
+    const line = at?.isConnected ? view.lineAt(at) : null;
+    const place = line && session.placeOf(line);
+    const file = place?.file ?? active;
+    const record = line ? (place?.windows?.record(line.id) ?? null) : (view.top?.record ?? null);
+    const name = file?.info.name ?? '';
+    if (!record) return data(name);
+    if (record.number !== null) return files.recordOf(name, record.number);
+    if (record.estimate === undefined || !view.top) return data(name);
+    return pending.barOf(name, statusBar.recordAbout(record.estimate, view.top.fraction));
+  }
+
+  const viewport = $('viewport');
+  viewport.addEventListener('pointermove', ({ clientX: x, clientY: y, target }) => {
+    if (!session.isOneOfSeveral) return;
+    mouse = { x, y, over: target as Element };
+    showPosition();
+  });
+  viewport.addEventListener('pointerleave', () => {
+    mouse = null;
+    if (session.isOneOfSeveral) showPosition();
+  });
+
   function showPosition(): void {
+    if (session.isOneOfSeveral) {
+      const text = pointedPlace();
+      if (position.textContent !== text) say(position, text);
+      return;
+    }
     const top = session.active ? session.view.top : null;
     let text: Text | '' = '';
     if (top) {
@@ -130,7 +184,32 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     waiting.replaceChildren(...(going ? [waitingText, cancel] : []));
   }
 
+  /** Several files in view: what is counted of all of them. */
+  function showSum(): void {
+    const sum = session.countInView;
+    // The files are counted for the list at the side, too, and go on. A search for records can be stopped.
+    stop.hidden = !session.placesInView.some(({ windows }) => windows?.searching);
+    progress.hidden = !sum?.isCounting;
+    let text: Text | '' = '';
+    if (sum?.isWhole) {
+      const matches = statusBar.matches(sum.matched);
+      const share = data(formatPercent(sum.matched / Math.max(1, sum.checked), 2));
+      text = sum.hasFailed ? matches : joined([matches, share], ' · ');
+    } else if (sum?.isCounting) {
+      const all = session.inView.reduce((sum, { found }) => sum + found, 0);
+      const percent = Math.min(99, Math.floor((100 * sum.checked) / Math.max(1, all)));
+      progress.style.width = `${percent}%`;
+      text = statusBar.counting(percent);
+    }
+    filter.hidden = !text && stop.hidden;
+    say(count, text);
+  }
+
   function showCount(): void {
+    if (session.isOneOfSeveral) {
+      showSum();
+      return;
+    }
     const facts = session.place?.count ?? null;
     const isRunning = facts !== null && !facts.done && !facts.cancelled;
     filter.hidden = !facts;
@@ -144,13 +223,14 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   /** `· index`, when the indexes answered a good part of a count. */
   function showFromIndex(): void {
     const facts = session.place?.count;
-    const helped = facts?.done && !facts.cancelled && (facts.fromIndex ?? 0) >= INDEXES_HELPED;
+    const helped =
+      !session.isOneOfSeveral && facts?.done && !facts.cancelled && (facts.fromIndex ?? 0) >= INDEXES_HELPED;
     fromIndex.hidden = !helped;
     say(fromIndex, helped ? statusBar.indexMark : '');
     if (!helped) return;
     // What is built of an index answers, also of one that is not ready.
     const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
-    const text = session.place ? conditionsOf(session.place) : '';
+    const text = session.place?.filter?.text ?? '';
     const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
     const answered = named.length === 1 ? statusBar.fromIndexOn : statusBar.fromIndexesOn;
     sayAs(fromIndex, 'title', named.length === 0 ? statusBar.fromIndexes : answered(named.join(', ')));
@@ -175,12 +255,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     const { active, place } = session;
     if (fields.length > 0 && facts && active && place?.filter) {
       // A filter belongs to a container of a file.
-      const filter = JSON.stringify([
-        active.info.path,
-        place.path,
-        chainOf(place.stages, place.stage),
-        place.filter.text,
-      ]);
+      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
       if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
       else offered.set(filter, facts.view);
     }
@@ -196,8 +271,16 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   }
 
   function showUnmarked(): void {
-    const applied = session.place?.filter;
-    unmarked.hidden = !applied || !isGivenUp(applied);
+    unmarked.hidden = !session.placesInView.some(({ filter }) => filter && isGivenUp(filter));
+  }
+
+  /** A number is one of the file of the first row. The other places are those of all files in view. */
+  function hintInFiles(known: number | null): Text {
+    const { active, inView } = session;
+    const name = active?.info.name ?? '';
+    return known === null
+      ? statusBar.goHintInFilesUnread(name, inView.length)
+      : statusBar.goHintInFiles(known, name, inView.length);
   }
 
   function openGoTo(): void {
@@ -209,7 +292,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     });
     const known = total();
     const hinted = known === null ? statusBar.goHint : statusBar.goHintUpTo(known);
-    const note = h('p.form-note', {}, hinted);
+    const note = h('p.form-note', {}, session.isOneOfSeveral ? hintInFiles(known) : hinted);
     const form = h(
       'form.goto',
       {
@@ -238,7 +321,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   position.onclick = goTo;
   stop.onclick = () => session.stopCount();
   session.on('files index place', showFacts);
-  session.on('count place files frame', showCount);
+  session.on('count counts place files frame', showCount);
   session.on('frame filter place files', showUnmarked);
   session.on('frame place files', showPosition);
   session.on('count place files frame filter indexes session', () => {

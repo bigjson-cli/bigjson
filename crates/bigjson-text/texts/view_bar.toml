@@ -1,0 +1,157 @@
+# The bar above the records: search, filter, schema and the menu, with the line below them.
+
+[search]
+kind = "placeholder"
+where = "the field in the bar above the records"
+text = "Search the records"
+
+[search_name]
+kind = "reader"
+where = "the name of that field"
+text = "Search the records"
+
+[no_search_in_object]
+kind = "hint"
+where = "in the empty field, which is off there, and its tooltip"
+text = "An object has no records to search"
+
+[search_too_long]
+kind = "notification"
+where = "the text stays in the field, and the search of before stays applied"
+text = "This search is too long"
+
+[clear_search]
+kind = "action"
+text = "Clear the search"
+
+[filter_button]
+kind = "action"
+text = "Filter"
+
+[filter_hint]
+kind = "hint"
+where = "tooltip of the button, with its key"
+text = "Filter ({key:data})"
+
+[more]
+kind = "reader"
+where = "the button `⋮` of the menu"
+text = "More"
+
+[matched]
+kind = "status"
+where = "the count in the search field"
+text = "{count:number} match · {share:percent}"
+
+[so_far]
+kind = "status"
+where = "the count while bigjson still reads"
+text = "{count:number} so far"
+
+[filter_line]
+kind = "label"
+where = "in front of the filter, in the second line"
+text = "Filter"
+
+[edit_filter]
+kind = "hint"
+text = "Edit the filter"
+
+[remove_filter]
+kind = "action"
+text = "Remove the filter"
+
+[not_applied]
+kind = "status"
+text = "Changes not applied"
+
+[export_dialog]
+kind = "action"
+text = "Export…"
+
+[export_records]
+kind = "action"
+text = "Export {count:record}…"
+
+[bulk_edit]
+kind = "action"
+text = "Bulk edit"
+
+[bulk_edit_records]
+kind = "action"
+text = "Bulk edit {count:record}"
+
+[narrow_first]
+kind = "part"
+where = "behind `Bulk edit` when all records are shown"
+text = "search or filter first"
+
+[still_counting]
+kind = "part"
+where = "behind `Bulk edit`"
+text = "still counting"
+
+[expand_levels]
+kind = "label"
+text = "Expand levels"
+
+[collapse_all]
+kind = "action"
+text = "Collapse all"
+
+[wrap_lines]
+kind = "action"
+text = "Wrap long lines"
+
+[zoom_into]
+kind = "action"
+text = "Zoom into a list"
+
+[no_match_in]
+kind = "empty"
+text = "No record matches in {file:data}"
+
+[no_match_in_files]
+kind = "empty"
+text = "No record matches in these {files:number} files"
+
+[look_in_all]
+kind = "action"
+text = "Look in all files, {count:number} match"
+
+[show_all]
+kind = "action"
+text = "Show all records"
+
+[found_at]
+kind = "reader"
+where = "the place of the first match, at the right of a closed record"
+text = "Found at {path:data}: {value:data}"
+
+[found_name]
+kind = "reader"
+where = "the same, when the name was found and not the value"
+text = "Found at {path:data}"
+
+[found_near]
+kind = "reader"
+where = "the same, in a broken record, which has no paths"
+text = "Found: {value:data}"
+
+[was_searched]
+kind = "label"
+where = "a change of all matches, in the list of changes"
+text = "Search: {typed:apart}"
+
+[stages_joined]
+kind = "status"
+text = "The stages of this file are one filter now. The others are in Recent."
+
+[stages_not_joined]
+kind = "status"
+text = "The stages of this file are too long for one filter. They are in Recent."
+
+[recent_stages]
+kind = "title"
+where = "a group of the filters of before, from a session with stages"
+text = "Stages of before"

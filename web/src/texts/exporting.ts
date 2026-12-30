@@ -7,9 +7,6 @@ import { made, type Text } from '../text.ts';
 /** error: {sentence}. Add --overwrite to replace it. */
 export const addOverwrite = (sentence: string): Text => made(`${sentence}. Add --overwrite to replace it.`);
 
-/** error: {message} (line {line:plain}, column {column:plain}) */
-export const atPlace = (column: number, line: number, message: string): Text => made(`${message} (line ${line}, column ${column})`);
-
 /** hint: The columns are the fields of a sample. Name them with --query to be sure. */
 export const columnsSampled: Text = /* @__PURE__ */ made(`The columns are the fields of a sample. Name them with --query to be sure.`);
 
@@ -66,6 +63,9 @@ export const notInFolder: Text = /* @__PURE__ */ made(`the file is not in its fo
 
 /** error: {option}: {name} is not UTF-8 text */
 export const notUtf8File = (name: string, option: string): Text => made(`${option}: ${name} is not UTF-8 text`);
+
+/** error: {option}: {problem:text} */
+export const ofOption = (option: string, problem: Text): Text => made(`${option}: ${problem}`);
 
 /** error: --out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -. */
 export const outDash: Text = /* @__PURE__ */ made(`--out does not take -. Leave out --out to write to standard output, or give ./- for a file with the name -.`);

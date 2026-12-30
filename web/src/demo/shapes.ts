@@ -60,7 +60,12 @@ const inFile = { file: count };
 const inList = { file: count, container: path };
 const as = maybe(oneOf('jsonl', 'json'));
 const format = oneOf('jsonl', 'json', 'csv', 'tsv');
-const within = listOf(object({ text, rest: absentOr(flag) }));
+const within = listOf(object({ text, rest: absentOr(flag), search: absentOr(flag) }));
+const spec = tagged('mode', {
+  filter: { text, within: absentOr(within) },
+  schema: { schema: text, show: oneOf('violations', 'matches'), kind: maybe(text), within: absentOr(within) },
+});
+const more = absentOr(listOf(count));
 const query = { query: maybe(text), missing: maybe(either(oneOf('omit'), single({ value: text }))) };
 
 const action = tagged('op', {
@@ -97,7 +102,8 @@ const stage = {
   fraction: real,
 };
 const place = {
-  ...{ file: text, container: path, filter: maybe(text), query: maybe(text), anchor, fraction: real },
+  ...{ file: text, container: path, filter: maybe(text), search: maybe(text), query: maybe(text) },
+  ...{ anchor, fraction: real },
   ...{ stages: absentOr(listOf(object(stage))), stage: maybe(count) },
 };
 
@@ -105,7 +111,8 @@ const entry = object({ text, starred: flag });
 const nothing = object({});
 const depth = maybe((value) => count(value) && (value as number) < 2 ** 32);
 const PREFS: Fields = {
-  ...{ theme: oneOf('dark', 'light'), wrap: flag, colours: flag, depth, stripFolded: flag },
+  ...{ theme: oneOf('dark', 'light'), wrap: flag, colours: flag, depth },
+  filterView: oneOf('code', 'tree'),
   ...{ historyUse: text, historyStar: entry, historyClear: nothing },
   ...{ queryUse: text, queryStar: entry, queryClear: nothing },
 };
@@ -123,12 +130,7 @@ const SHAPES: Record<Op, Fields> = {
   'file.reload': { ...inFile, drop: maybe(count), as },
   'view.open': {
     ...inList,
-    spec: orNull(
-      tagged('mode', {
-        filter: { text, within: absentOr(within) },
-        schema: { schema: text, show: oneOf('violations', 'matches'), kind: maybe(text) },
-      }),
-    ),
+    spec: orNull(spec),
   },
   'view.window': {
     ...{ view: count, from: single({ id: text, fraction: real, number: count }) },
@@ -136,10 +138,13 @@ const SHAPES: Record<Op, Fields> = {
   },
   'view.hint': { view: count, anchor: orNull(text), keep: absentOr(listOf(text)), focus: absentOr(flag) },
   'view.close': { view: count },
+  'tally.open': { files: listOf(object({ ...inFile, schema: maybe(text) })), spec },
+  'tally.close': { tally: count },
   'record.get': { ...inList, record: text, path: absentOr(path), full: absentOr(flag) },
-  'profile.get': inList,
-  analyze: { ...inList, text, cursor: count },
+  'profile.get': { ...inList, more },
+  analyze: { ...inList, more, text, cursor: count, tree: absentOr(flag) },
   export: {
+    more,
     ...{ view: count, format, path: maybe(text), overwrite: absentOr(flag), ...query },
     ...{ guard: maybe(flag), excel: absentOr(flag) },
   },
@@ -154,7 +159,13 @@ const SHAPES: Record<Op, Fields> = {
   'session.delete': { session: text },
   'session.save': {
     session: maybe(text),
-    view: object({ active: maybe(text), places: listOf(object(place)) }),
+    view: object({
+      ...{ active: maybe(text), places: listOf(object(place)) },
+      ...{
+        chosen: absentOr(listOf(text)),
+        wanted: maybe(object({ search: absentOr(text), filter: absentOr(text) })),
+      },
+    }),
   },
   'session.mend': { files: listOf(text), how: oneOf('open', 'move', 'remove'), path: maybe(text) },
   'index.list': inList,
@@ -168,7 +179,7 @@ const SHAPES: Record<Op, Fields> = {
   'storage.get': {},
   'storage.clear': { what: oneOf('cache', 'copies', 'unused') },
   'change.add': { ...inFile, change, rev: maybe(count) },
-  'change.undo': inFile,
+  'change.undo': { ...inFile, seq: maybe(count) },
   'change.redo': inFile,
   'change.discard': inFile,
   'change.revert': { ...inFile, seq: count, rev: maybe(count) },
@@ -176,6 +187,7 @@ const SHAPES: Record<Op, Fields> = {
   'changes.export': inFile,
   'bulk.preview': { view: count, action },
   'container.find': { ...inList, record: text, path, rev: maybe(count) },
+  'container.named': { ...inFile, name: text },
   save: { ...inFile, force: absentOr(flag) },
   'save.as': { ...inFile, path: text, overwrite: absentOr(flag) },
   'schema.infer': inList,

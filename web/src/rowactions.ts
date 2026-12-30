@@ -1,12 +1,11 @@
 // The one floating group of actions. It follows the line under the pointer, else
 // the current line. The data view handles everything else in a row.
 import { conditionsFor, type Picked } from './conditions.ts';
-import { $, icon } from './dom.ts';
-import { h, openMenu, openPopover, type StrictItem } from './doors.ts';
-import type { LineKind, LineRef } from './files.ts';
+import { $, h, icon, sayAs } from './dom.ts';
+import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
-import { arrowKeys, closePopover, togglePopover } from './layers.ts';
+import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
@@ -35,7 +34,7 @@ const NO_VALUE: ReadonlySet<LineKind> = new Set([
 const FILLED: ReadonlySet<LineKind> = new Set(['open', 'close', 'folded', 'lazy']);
 
 /** An item of the menu of a line. */
-type RowItem = StrictItem & { isDanger?: true };
+type RowItem = MenuItem & { isDanger?: true };
 
 /** Lines of a record with something to unfold. In a line with a path it is a value inside. */
 const UNFOLDS: ReadonlySet<LineKind> = new Set(['compact', 'open', 'close']);
@@ -165,12 +164,13 @@ export function findValue(session: Session, line: LineRef, path: ValuePath): Fou
   let times = 1;
   let isUnclear = false;
   const found = (value: Picked | null): Found => ({ value, times, isUnclear });
-  const windows = session.place?.windows;
+  const place = session.placeOf(line);
+  const windows = place?.windows;
   const record = windows?.record(line.id);
   if (!windows || !record) return found(null);
   if (record.valid === false) return found({ is: 'broken' });
   if (line.kind === 'lazy' && line.path.length === 0) {
-    const member = session.place?.profile?.members?.find(({ id }) => id === line.id);
+    const member = place?.profile?.members?.find(({ id }) => id === line.id);
     return found(partOf({ kind: 'array', children: member?.children ?? null }));
   }
   const readText = (parts: string | readonly OutlinePart[], isCut: boolean, steps: ValuePath) => {
@@ -293,14 +293,31 @@ export function mountRowActions(session: Session): void {
     if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
   });
 
-  const windows = (): Windows | null => session.place?.windows ?? null;
+  /** That of the line: several files can be in view, and their records have the same ids. */
+  const placeNow = (): Place | null => (target ? session.placeOf(target) : session.place);
+  const windows = (): Windows | null => placeNow()?.windows ?? null;
+  const isSameRecord = (one: LineRef | undefined, other: LineRef): boolean =>
+    one?.id === other.id && one.file === other.file;
 
   /** The value the actions are about: the picked one, else that of the line. */
   const pathOf = (line: LineRef): ValuePath =>
-    line.kind === 'compact' && picked?.line.id === line.id ? picked.path : line.path;
+    line.kind === 'compact' && picked && isSameRecord(picked.line, line) ? picked.path : line.path;
 
   const isMarkedDeleted = (line: LineRef | null): boolean =>
     line !== null && windows()?.record(line.id)?.state === 'deleted';
+
+  /** Off with several files in view. A press says why, also to whoever sees no tooltip. */
+  function turnEditing(): void {
+    const isOff = !session.canEditRows;
+    for (const button of [edit, restore]) {
+      if (isOff) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+    sayAs(edit, 'title', isOff ? editing.oneFileToEdit : editing.edit);
+    // Its word stands on it.
+    if (isOff) sayAs(restore, 'title', editing.oneFileToEdit);
+    else restore.removeAttribute('title');
+  }
 
   function place(): void {
     const element = target && !settling && !session.view.waiting ? session.view.elementOf(target) : null;
@@ -310,12 +327,14 @@ export function mountRowActions(session: Session): void {
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
     filter.hidden = isDeleted;
-    edit.hidden = isDeleted || !session.canEdit;
-    restore.hidden = !isDeleted || !session.canEdit;
-    // Beside the reason and the words `no longer matches`, which stay readable.
+    edit.hidden = isDeleted;
+    restore.hidden = !isDeleted;
+    turnEditing();
+    // Beside the reason, the words `no longer matches` and the button of a long text, which stay seen.
     let notes = 0;
     // not a text: the classes of what stands beside a line
-    for (const note of element.querySelectorAll<HTMLElement>('.why, .stray')) notes += note.offsetWidth;
+    for (const note of element.querySelectorAll<HTMLElement>('.why, .stray, .behind'))
+      notes += note.offsetWidth;
     group.style.right = `${BESIDE + notes}px`;
     const view = viewport.getBoundingClientRect();
     const top = Math.max(0, element.getBoundingClientRect().top - view.top) - 2;
@@ -339,11 +358,11 @@ export function mountRowActions(session: Session): void {
     target = line && !NO_VALUE.has(line.kind) ? line : null;
     // Asks what stands above it, if nobody knows: the menu tells by that whether it is the first.
     // Not under a filter: that would search through the file.
-    if (target && session.canEdit && !session.place?.filter) windows()?.next(target.id, -1);
+    if (target && !placeNow()?.filter) windows()?.next(target.id, -1);
     place();
   }
 
-  const current = () => session.place?.current ?? null;
+  const current = () => session.view.current ?? session.place?.current ?? null;
 
   filter.onclick = () => togglePopover(filter, openConditions);
 
@@ -385,7 +404,7 @@ export function mountRowActions(session: Session): void {
     if (!target) return;
     if (target.kind === 'lazy') session.tell(records.zoomToCopy);
     // Inside the click: the write to the clipboard has to start here.
-    else session.copyValue(target.id, pathOf(target), 'value');
+    else session.copyValue(target.id, pathOf(target), 'value', ...inFile(target));
   };
 
   edit.onclick = () => {
@@ -403,16 +422,16 @@ export function mountRowActions(session: Session): void {
     const view = windows()?.view;
     const record = windows()?.record(line.id);
     const rows = session.editors?.editing;
-    if (!view || !record || !rows || !session.canEdit) return [];
-    const isSaving = session.active?.pending.saving !== null;
+    if (!view || !record || !rows) return [];
+    const isSaving = placeNow()?.file.pending.saving !== null;
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;
     const isInObject = view.kind === 'object';
     const isLazy = line.kind === 'lazy' && line.path.length === 0;
     const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
-    const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): StrictItem => ({
+    const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): MenuItem => ({
       label,
-      disabled: isSaving || !isPossible,
+      disabled: isSaving || !isPossible || !session.canEditRows,
       run() {
         session.view.focus(); // the button goes away with its line
         run(line);
@@ -442,7 +461,7 @@ export function mountRowActions(session: Session): void {
   /** Nothing stands above it, also not hidden by a filter. */
   function isAtStart(id: RecordId): boolean {
     const isFirst = windows()?.record(id)?.number === 1;
-    if (session.place?.filter && !isFirst) return false;
+    if (placeNow()?.filter && !isFirst) return false;
     const above = windows()?.next(id, -1);
     return above === 'end' || (above === 'pending' && isFirst);
   }
@@ -481,7 +500,7 @@ export function mountRowActions(session: Session): void {
   more.onclick = () => {
     const view = windows()?.view;
     if (!target || !view) return;
-    const isPicked = target.kind === 'compact' && picked?.line.id === target.id;
+    const isPicked = target.kind === 'compact' && isSameRecord(picked?.line, target);
     // Kept as it is now: while the menu is open, the file can be read again or saved.
     const line = { ...session.changes.seen(target), ...(isPicked && { nth: nthPicked() }) };
     const path = pathOf(line);
@@ -495,24 +514,27 @@ export function mountRowActions(session: Session): void {
       {
         label: records.copyRecord,
         disabled: line.kind === 'lazy' && line.path.length === 0,
-        run: () => session.copyValue(line.id, [], 'json'),
+        run: () => session.copyValue(line.id, [], 'json', ...inFile(line)),
       },
     ];
     const ofRecord = changesOf(line, path);
+    // One reason for all of them, at the first.
+    if (ofRecord[0] && !session.canEditRows) ofRecord[0].hint = editing.oneFileFirst;
     if (ofRecord.length > 0) items.push('-', ...ofRecord);
-    const views: StrictItem[] = [];
+    const views: MenuItem[] = [];
     if (path.length === 0 && UNFOLDS.has(line.kind)) {
       const unfold = () => {
         session.view.focus();
         session.toggleFold(line, true);
         session.view.sayCurrent?.();
       };
-      const item: StrictItem = { label: records.unfoldFully, run: unfold };
+      const item: MenuItem = { label: records.unfoldFully, run: unfold };
       views.push(item);
     }
     if (canZoom(line, path)) {
       const zoomed: LineRef = {
         id: line.id,
+        ...(line.file !== undefined && { file: line.file }),
         key: path === line.path ? line.key : keyOf(path),
         path,
         kind: line.kind,
@@ -520,13 +542,15 @@ export function mountRowActions(session: Session): void {
       };
       views.push({ label: suggestions.zoomIn, run: () => session.zoomIn(zoomed) });
     }
-    if (session.place?.filter) {
+    const applied = placeNow()?.filter;
+    if (applied) {
       const show = () => {
         session.view.focus();
         void session.showInContext(line);
       };
-      // With an empty bar it is the stage that hides the neighbours.
-      const hint = session.place.filter.text === '' ? records.stageAbove : records.clearsFilter;
+      const { text, search } = applied;
+      const alone = search ? records.clearsSearch : records.clearsFilter;
+      const hint = search && text ? records.clearsBoth : alone;
       views.push({ label: records.showInContext, hint, run: show });
     }
     if (views.length > 0) items.push('-', ...views);
@@ -571,7 +595,7 @@ export function mountRowActions(session: Session): void {
     const parts = partsOf(row);
     // By its position: the row can have been drawn anew, and a name can occur twice. Without
     // `Wrap` the line can end before it by now.
-    const isHere = picked?.line.id === line.id;
+    const isHere = isSameRecord(picked?.line, line);
     const from = picked && isHere ? Math.min(picked.at, parts.length) : dir > 0 ? -1 : parts.length;
     let at = from + dir;
     while (parts[at] && !isValue(parts[at] as HTMLElement)) at += dir;
@@ -621,7 +645,7 @@ export function mountRowActions(session: Session): void {
     const element = event.target as Element;
     if (element.closest('.row-actions') || (event as PointerEvent).buttons) return;
     const line = session.view.lineAt(element);
-    if (line && (line.id !== target?.id || line.key !== target.key)) setTarget(line);
+    if (line && (!target || !isSameRecord(target, line) || line.key !== target.key)) setTarget(line);
   });
   viewport.addEventListener('pointerleave', () => {
     if (!group.contains(document.activeElement)) setTarget(current());
@@ -651,7 +675,8 @@ export function mountRowActions(session: Session): void {
   session.on('current', () => {
     const line = current();
     // The pick goes with its record, also when that is unfolded.
-    if (picked && (line?.id !== picked.line.id || line.kind !== 'compact')) pick(picked.line, null);
+    if (picked && (!line || !isSameRecord(picked.line, line) || line.kind !== 'compact'))
+      pick(picked.line, null);
     setTarget(line);
   });
   let width = 0;

@@ -10,12 +10,13 @@ import type { Change, ViewCount } from '../src/protocol/index.ts';
 import { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
-import * as filterBar from '../src/texts/filter_bar.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as records from '../src/texts/records.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
+
+const NO_MATCH = viewBar.noMatchIn('test.jsonl');
 
 const open: Shown[] = [];
 beforeEach(giveSizes);
@@ -171,16 +172,26 @@ describe('when nothing is there', () => {
     await session.setFilter('n < 0');
     await until(() => said() !== null, 'the message');
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     expect(rows()).toEqual([]);
     expect(view.nothing).toBeNull(); // the container is not empty
     const asked = backend.count('view.window');
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    await press(layout.clearFilter);
+    await press(viewBar.showAll);
     await until(() => numbers()[0] === '500', 'the place of before');
     expect(session.place).toMatchObject({ filter: null, draft: '' });
     expect(said()).toBeNull();
+  });
+
+  it('all records are shown again after a search and a filter', async () => {
+    const { session, said, press } = await show();
+    await session.setFilter('n >= 0');
+    await session.setSearch('nowhere', { isNow: true });
+    await until(() => said() === NO_MATCH, 'the message');
+    await press(viewBar.showAll);
+    await until(() => said() === null, 'all records');
+    expect(session.place).toMatchObject({ filter: null, search: '' });
   });
 
   it('an empty file is not a filter without a match', async () => {
@@ -202,7 +213,7 @@ describe('when nothing is there', () => {
     expect(session.place?.windows?.seeking).toBe(true);
     count({ checked: 1_000, total: 1_000, share: 1, done: true });
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     expect(session.place?.windows?.seeking).toBe(false);
     expect(backend.count('cancel')).toBe(1);
     // It is known before anything is looked for.
@@ -211,7 +222,7 @@ describe('when nothing is there', () => {
     session.goTo({ number: 7 });
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     // The file grew, and now there is something.
     backend.reply = ({ op }) =>
       op === 'view.window' ? { records: [record], end: 'end', checked: 1, rev: 0 } : undefined;
@@ -265,15 +276,6 @@ describe('records that were changed under a filter', () => {
     await session.setFilter('n == 7 and even == false');
     await settle();
     expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
-
-    // In a stage, too.
-    await changes.undo();
-    await session.stages.next();
-    await until(() => session.place?.count?.matched === 1, 'the stage');
-    await changes.add({ kind: 'delete', container: [], id });
-    await until(() => session.place?.count?.matched === 0, 'the count');
-    await settle();
-    expect([said(), texts()]).toEqual([null, ['{"n":7,"even":false}']]);
   });
 
   it('they leave when the same filter is applied again', async () => {
@@ -308,7 +310,7 @@ describe('records that were changed under a filter', () => {
     const other = connect(backend.server);
     await session.setFilter('n == 99');
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     const file = session.active?.info.id ?? 0;
     const change = { kind: 'set', container: [], id: at(shown, 3), path: ['n'], text: '99' } satisfies Change;
     const one = () => until(() => texts()[0]?.startsWith('{"n":99,') === true && said() === null, 'the row');
@@ -326,12 +328,12 @@ describe('records that were changed under a filter', () => {
       expect([said(), texts().length, session.active?.pending.count]).toEqual([null, 1, 0]);
       await session.setFilter(next);
       await settle();
-      expect([said(), texts()]).toEqual([records.noMatch, []]);
+      expect([said(), texts()]).toEqual([NO_MATCH, []]);
     }
     // Another change of the file brings nothing to this list.
     await session.changes.add({ ...change, text: '5' });
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     // Nor does the server hear the same question again and again.
     const asked = backend.count('view.window');
     await settle();
@@ -361,7 +363,7 @@ describe('records that were changed under a filter', () => {
     // It has a record, so it is the filter that finds none.
     await session.setFilter('n == 2');
     await settle();
-    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(records.noMatch);
+    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(NO_MATCH);
     expect(view.nothing).toBeNull();
   });
 
@@ -397,7 +399,7 @@ describe('records that were changed under a filter', () => {
         await settle();
         const rows = await listed(shown);
         expect(texts(), `seed ${seed}: ${steps.join('; ')}`).toEqual(rows);
-        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(rows.length > 0 ? null : records.noMatch);
+        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(rows.length > 0 ? null : NO_MATCH);
       }
       other.transport.close();
     }
@@ -487,77 +489,6 @@ describe('the place stays', () => {
     expect(top()).toEqual(before);
     expect(new Set(tops.map((place) => JSON.stringify(place)))).toEqual(new Set([JSON.stringify(before[0])]));
   });
-});
-
-describe('a stage', () => {
-  it('says when no records are left, and goes back', async () => {
-    const { session, message, said, press, host } = await show(numbered(100));
-    await session.setFilter('even == true');
-    await session.stages.next();
-    await settle();
-    expect(message()).toBeNull();
-    await session.setFilter('n == 1');
-    await settle();
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    host.focus();
-    message()?.querySelector('button')?.focus();
-    await press(`${records.backTo}even == true`);
-    await until(() => message() === null, 'the parent');
-    expect(session.place?.stage).toBe(1);
-    expect(document.activeElement).toBe(host);
-  });
-
-  it('goes back to all records from a stage of the top', async () => {
-    const { session, said, press } = await show(numbered(100));
-    await session.setFilter('n > 1000');
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    await press(`${records.backTo}${filterBar.allRecords}`);
-    await until(() => said() === null, 'all records');
-    expect(session.place?.stage).toBeNull();
-  });
-
-  it('says that no record matches when a filter stands in the bar', async () => {
-    const { session, said, press } = await show(numbered(100));
-    await session.setFilter('even == true');
-    await session.stages.next();
-    await settle();
-    await session.setFilter('n > 1000');
-    await until(() => said() === records.noMatch, 'the message');
-    await press(layout.clearFilter);
-    await until(() => said() === null, 'the stage');
-    expect(session.place?.stage).toBe(1);
-  });
-
-  it('does not say that of a stage that is not counted yet', async () => {
-    const { session, said, backend } = await show(numbered(100));
-    await session.setFilter('n > 1000');
-    await session.stages.next();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-    await session.stages.show(null);
-    await settle();
-    // Nothing is known of the new view until its count is there.
-    backend.keepsBack = (message) => 'ev' in message && message.ev === 'view.count';
-    await session.stages.show(1);
-    await settle();
-    expect(said()).not.toBe(records.noRecordsLeft);
-    backend.letIn();
-    await until(() => said() === records.noRecordsLeft, 'the message');
-  });
-});
-
-it('the way back names a stage without the marks that turn text around', async () => {
-  const { session, message } = await show(numbered(100));
-  await session.setFilter('even == true');
-  await session.stages.next();
-  await settle();
-  await session.stages.rename(1, '\u202egnp.x');
-  await session.setFilter('n == 1');
-  await session.stages.next();
-  await until(() => message()?.querySelector('button') != null, 'the message');
-  expect(message()?.querySelector('button')?.textContent).toBe(`${records.backTo}\ufffdgnp.x`);
-  expect(message()?.querySelector('button bdi')?.textContent).toBe('\ufffdgnp.x');
 });
 
 describe('the keys of the current line', () => {
@@ -791,36 +722,41 @@ it('reading the file as JSONL loses no pending change', async () => {
   expect(session.active?.info.kind).toBe('json');
 });
 
-it('the records take the focus that went with the empty screen', async () => {
-  const { session, backend } = await show(numbered(10));
-  const [file] = session.files;
-  if (!file) throw new Error('no file');
-  await session.close(file);
-  // A page that begins without a file: the records are hidden, and a button has the focus.
-  const [content, button, host] = ['main', 'button', 'div'].map((name) => document.createElement(name)) as [
-    HTMLElement,
-    HTMLElement,
-    HTMLElement,
-  ];
-  host.tabIndex = 0;
-  content.hidden = true;
-  content.append(host);
-  document.body.replaceChildren(content, button);
-  const client = testClient(backend);
-  open.push({ client } as Shown);
-  const page = new Session(client);
-  page.attach(mountDataView(host, page));
-  await page.start();
-  button.focus();
-  await page.openFiles([file.info.path ?? '']);
-  await until(() => page.place !== null, 'the file');
-  await settle();
-  expect(document.activeElement).toBe(button);
-  button.remove(); // with its screen
-  content.hidden = false;
-  page.emit('frame');
-  expect(document.activeElement).toBe(host);
-});
+it.each([false, true])(
+  'the records take the focus that went with the empty screen, with counts: %s',
+  async (isCounted) => {
+    const { session, backend } = await show(numbered(10));
+    const [file] = session.files;
+    if (!file) throw new Error('no file');
+    await session.close(file);
+    // A page that begins without a file: the records are hidden, and a button has the focus.
+    const [content, button, host] = ['main', 'button', 'div'].map((name) => document.createElement(name)) as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    host.tabIndex = 0;
+    content.hidden = true;
+    content.append(host);
+    document.body.replaceChildren(content, button);
+    const client = testClient(backend);
+    open.push({ client } as Shown);
+    const page = new Session(client);
+    page.attach(mountDataView(host, page));
+    await page.start();
+    button.focus();
+    await page.openFiles([file.info.path ?? '']);
+    await until(() => page.place !== null, 'the file');
+    await settle();
+    expect(document.activeElement).toBe(button);
+    content.hidden = false;
+    // The files are counted at any moment. That is no reason to look for the focus.
+    if (isCounted) page.emit('counts');
+    button.remove(); // with its screen
+    page.emit('frame');
+    expect(document.activeElement).toBe(host);
+  },
+);
 
 describe('when the last file has gone and another one comes', () => {
   /** Closes the only file, does something, and shows a file again. */

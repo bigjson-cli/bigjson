@@ -11,11 +11,14 @@ use crate::{Text, format};
 /// label: Record ≈{number:number}
 pub fn about(number: u64) -> Text { let number = format::number(number); Text::made(format!("Record ≈{number}")) }
 
-/// action: Back to 
-pub static BACK_TO: Text = Text::fixed("Back to ");
+/// part: clears the search and the filter
+pub static CLEARS_BOTH: Text = Text::fixed("clears the search and the filter");
 
 /// part: clears the filter
 pub static CLEARS_FILTER: Text = Text::fixed("clears the filter");
+
+/// part: clears the search
+pub static CLEARS_SEARCH: Text = Text::fixed("clears the search");
 
 /// empty: Click on a value in the record to filter by it
 pub static CLICK_VALUE: Text = Text::fixed("Click on a value in the record to filter by it");
@@ -53,12 +56,6 @@ pub fn more_bytes(size: u64) -> Text { let size = format::bytes(size); Text::mad
 /// error: No file is open
 pub static NO_FILE_OPEN: Text = Text::fixed("No file is open");
 
-/// empty: No record matches the filter
-pub static NO_MATCH: Text = Text::fixed("No record matches the filter");
-
-/// empty: No records are left at this stage
-pub static NO_RECORDS_LEFT: Text = Text::fixed("No records are left at this stage");
-
 /// error: These records are not open
 pub static NOT_OPEN: Text = Text::fixed("These records are not open");
 
@@ -86,9 +83,6 @@ pub static READING_FILE: Text = Text::fixed("Reading the file…");
 /// hint: Record {number} · {share}
 pub fn scroll_tip(number: impl Display, share: impl Display) -> Text { Text::made(format!("Record {number} · {share}")) }
 
-/// action: Continue
-pub static SEARCH_ON: Text = Text::fixed("Continue");
-
 /// status: Search stopped
 pub static SEARCH_STOPPED: Text = Text::fixed("Search stopped");
 
@@ -106,9 +100,6 @@ pub static SHOW_IN_CONTEXT: Text = Text::fixed("Show in context");
 
 /// action: Show more
 pub static SHOW_MORE: Text = Text::fixed("Show more");
-
-/// part: shows the stage above
-pub static STAGE_ABOVE: Text = Text::fixed("shows the stage above");
 
 /// error: Syntax error at byte {offset:number}: {reason}
 pub fn syntax_error(offset: u64, reason: impl Display) -> Text { let offset = format::number(offset); Text::made(format!("Syntax error at byte {offset}: {reason}")) }

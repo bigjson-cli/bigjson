@@ -12,8 +12,7 @@ use bigjson_core::save::{Counted, To};
 use bigjson_text::{exporting, saving};
 use tokio::sync::OwnedSemaphorePermit;
 
-use super::message::refused_in_read_only;
-use super::requests::Context;
+use super::requests::{Context, not_yet};
 use super::tab::Holder;
 use crate::browse::shown_path;
 use crate::export::{Plan, Settings, Taken, beside_index};
@@ -27,6 +26,7 @@ use crate::server::work::Work;
 pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Failure> {
     let Export {
         view,
+        more,
         format,
         path,
         overwrite,
@@ -35,10 +35,10 @@ pub(super) async fn answer(context: &Context, request: Export) -> Result<(), Fai
         guard,
         excel,
     } = request;
-    let app = &context.app;
-    if app.read_only && path.is_some() {
-        return Err(refused_in_read_only());
+    if !more.is_empty() {
+        return Err(not_yet());
     }
+    let app = &context.app;
     let settings = Settings {
         format,
         query,
@@ -397,7 +397,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, content).expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()
@@ -515,10 +515,10 @@ mod tests {
                 } else {
                     taken.failure_of(error)
                 };
-                assert_eq!(failure.code, ErrorCode::TooLarge);
+                assert_eq!(failure.code(), ErrorCode::TooLarge);
                 let limit = CURRENT_SPLICES_MAX as u64;
                 let words = exporting::too_many_changes(limit);
-                assert_eq!(failure.message, words.as_str());
+                assert_eq!(failure.message(), words.as_str());
                 // Neither the file nor a part of it.
                 let left = std::fs::read_dir(folder.path()).expect("the folder");
                 assert_eq!(left.count(), 0);

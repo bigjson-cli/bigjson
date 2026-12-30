@@ -2,7 +2,7 @@
 import { appendFileSync, copyFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { count, dialog, expect, filterBy, matches, openPage, pickSession, saveAs, test } from './page.ts';
+import { applyFilter, count, dialog, expect, matches, openPage, pickSession, saveAs, test } from './page.ts';
 import { large, type Program } from './program.ts';
 
 const IN_SESSION = ['--session', 'work'];
@@ -25,7 +25,7 @@ function indexFiles(program: Program): string[] {
 
 /** The records of the file on the screen are all found. */
 const indexed = (page: Page) =>
-  expect(page.locator('#files .file .info').first()).toHaveText(/^JSONL · [\d,]+ records/);
+  expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
 
 /** Indexes a field by keyboard, and waits until it is ready. */
 async function indexField(page: Page, field: string): Promise<void> {
@@ -40,7 +40,7 @@ async function indexField(page: Page, field: string): Promise<void> {
 test('indexes a field and uses it', async ({ page, run }) => {
   await openPage(page, await run({ args: IN_SESSION, files: [large()] }));
   await indexed(page);
-  await filterBy(page, IS_ERROR);
+  await applyFilter(page, IS_ERROR);
   const before = await matches(page);
   expect(before).toBeGreaterThan(10_000);
   await expect(fromIndex(page)).toBeHidden();
@@ -49,7 +49,7 @@ test('indexes a field and uses it', async ({ page, run }) => {
   await expect(drawer(page).locator('.idx-usage')).toHaveText(/^[\d.]+ [KM]B of 50 GB used$/);
   await page.keyboard.press('Escape');
   await expect(drawer(page)).toBeHidden();
-  await filterBy(page, IS_ERROR_TOO);
+  await applyFilter(page, IS_ERROR_TOO);
   await expect(fromIndex(page)).toHaveText('· index');
   expect(await matches(page)).toBe(before);
   await expect(fromIndex(page)).toHaveAttribute('title', 'Answered from the index on level');
@@ -61,7 +61,7 @@ test('keeps an index over a new start', async ({ page, run }) => {
   await indexed(page);
   await indexField(page, 'level');
   await page.keyboard.press('Escape');
-  await filterBy(page, IS_ERROR);
+  await applyFilter(page, IS_ERROR);
   await expect(fromIndex(page)).toHaveText('· index');
   const before = await matches(page);
   await first.stop();
@@ -70,7 +70,7 @@ test('keeps an index over a new start', async ({ page, run }) => {
 
   const second = await run({ args: IN_SESSION });
   await openPage(page, second);
-  await filterBy(page, IS_ERROR_TOO);
+  await applyFilter(page, IS_ERROR_TOO);
   await expect(fromIndex(page)).toHaveText('· index');
   expect(await matches(page)).toBe(before);
   await page.locator('#viewport').focus();
@@ -88,7 +88,7 @@ test('follows a growing file with an index', async ({ page, run }, testInfo) => 
     await indexed(page);
     await indexField(page, 'level');
     await page.keyboard.press('Escape');
-    await filterBy(page, IS_ERROR);
+    await applyFilter(page, IS_ERROR);
     await expect(fromIndex(page)).toHaveText('· index');
     let expected = await matches(page);
     for (const lines of [1, 3]) {

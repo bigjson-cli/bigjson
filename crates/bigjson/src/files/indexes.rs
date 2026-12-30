@@ -492,9 +492,9 @@ impl Field {
         }
     }
 
-    fn fail(&mut self, message: &str) {
+    fn fail(&mut self, message: &Text) {
         self.state = IndexState::Failed;
-        self.message = Some(message.to_owned());
+        self.message = Some(message.to_string());
     }
 
     /// It has lost chunks.
@@ -606,7 +606,7 @@ pub(super) enum Home {
     /// The file is in no session.
     Nowhere,
     /// They cannot be kept, and why.
-    Never(&'static str),
+    Never(&'static Text),
 }
 
 /// What was taken back from an [`Indexed`], to be dropped without a lock.
@@ -935,16 +935,6 @@ impl File {
 
 // ------------------------------------------------------------------- what is refused
 
-impl IndexRefused {
-    fn sentence(self) -> Text {
-        match self {
-            Self::Session => texts::NOT_IN_A_SESSION.clone(),
-            Self::Small => texts::FILE_IS_SMALL.clone(),
-            Self::Inside => texts::LIST_IN_RECORD.clone(),
-        }
-    }
-}
-
 fn refuse(reason: Text) -> Failure {
     Failure::said(ErrorCode::IndexRefused, reason)
 }
@@ -966,11 +956,11 @@ fn field_to_index(text: &str) -> Result<FieldPath, Failure> {
 }
 
 /// Why a build has failed, for the user.
-fn failure_of_build(error: Error) -> String {
+fn failure_of_build(error: Error) -> Text {
     match error {
-        Error::NoSpace { .. } => texts::NO_SPACE.as_str().to_owned(),
-        Error::Write { reason, .. } => texts::cannot_be_written(reason).into(),
-        error => Failure::from(error).message,
+        Error::NoSpace { .. } => texts::NO_SPACE.clone(),
+        Error::Write { reason, .. } => texts::cannot_be_written(reason),
+        error => Failure::from(error).text().clone(),
     }
 }
 
@@ -1046,7 +1036,7 @@ impl Files {
                 built_at: saved.map(|(_, time)| milliseconds(time)),
                 message: failure
                     .filter(|_| !progress.done)
-                    .map(|failure| failure.message),
+                    .map(|failure| failure.message().to_owned()),
             },
             fields: Vec::new(),
             refused: self.refusal(file, track),
@@ -1369,7 +1359,7 @@ impl Files {
         let track = match self.track_of(file, indexed) {
             Ok(Some(track)) => track,
             Ok(None) => return Next::Wait,
-            Err(failure) => return Self::give_up(indexed, epoch, &failure.message),
+            Err(failure) => return Self::give_up(indexed, epoch, failure.text()),
         };
         if self.is_small(&track) {
             return self.is_too_small(file, indexed, epoch);
@@ -1422,7 +1412,7 @@ impl Files {
     }
 
     /// Why a build that waits for its file will never begin. It is said at once.
-    fn never_begins(file: &File, indexed: &Indexed) -> Option<&'static str> {
+    fn never_begins(file: &File, indexed: &Indexed) -> Option<&'static Text> {
         let is_waiting = {
             let state = lock(&indexed.state);
             state.is_paused && state.is_building()
@@ -1451,7 +1441,7 @@ impl Files {
         match track {
             Ok(track) => Ok(Some(track)),
             // It is told in another way.
-            Err(failure) if failure.code == ErrorCode::Changed => {
+            Err(failure) if failure.code() == ErrorCode::Changed => {
                 self.check(file);
                 Ok(None)
             }
@@ -1460,7 +1450,7 @@ impl Files {
     }
 
     /// Marks what is being built as failed.
-    fn give_up(indexed: &Indexed, epoch: u64, message: &str) -> Next {
+    fn give_up(indexed: &Indexed, epoch: u64, message: &Text) -> Next {
         let gone = indexed.at(epoch, |state| {
             let is_building = state.is_building();
             for field in &mut state.fields {
@@ -1522,7 +1512,7 @@ impl Files {
         let failures_before = track.index_failures();
         let filtered = match self.passes().open(track, &name, test, 0, news) {
             Ok(filtered) => filtered,
-            Err(failure) => return Self::give_up(indexed, epoch, &failure.message),
+            Err(failure) => return Self::give_up(indexed, epoch, failure.text()),
         };
         let run = Run {
             filtered,
@@ -1693,14 +1683,14 @@ impl Files {
         let next = match error {
             Error::Changed => {
                 let failure = track.failure_of_pass(Error::Changed, failures_before);
-                if failure.code == ErrorCode::Changed {
+                if failure.code() == ErrorCode::Changed {
                     // That is no failure to show: the file is closed, or the page hears
                     // that it is another one.
                     indexed.pause();
                     self.check(file);
                     Next::Wait
                 } else {
-                    Self::give_up(indexed, opened.epoch, &failure.message)
+                    Self::give_up(indexed, opened.epoch, failure.text())
                 }
             }
             Error::Cancelled => Next::Wait,
@@ -1711,7 +1701,7 @@ impl Files {
                     .into_iter()
                     .map(|it| it.field)
                     .collect();
-                self.is_refused(file, indexed, opened.epoch, &there, reason.as_str())
+                self.is_refused(file, indexed, opened.epoch, &there, &reason)
             }
             error => Self::give_up(indexed, opened.epoch, &failure_of_build(error)),
         };
@@ -1727,7 +1717,7 @@ impl Files {
         indexed: &Indexed,
         epoch: u64,
         there: &[FieldPath],
-        reason: &str,
+        reason: &Text,
     ) -> Next {
         let refused = indexed.at(epoch, |state| {
             let mut too_large = Vec::new();
@@ -1902,7 +1892,8 @@ impl Files {
                 return Err(refuse(texts::FILE_NOT_IN_SESSION.clone()));
             }
             Some(IndexRefused::Session) => return Err(no_session()),
-            Some(refused) => return Err(refuse(refused.sentence())),
+            Some(IndexRefused::Small) => return Err(refuse(texts::FILE_IS_SMALL.clone())),
+            Some(IndexRefused::Inside) => return Err(refuse(texts::LIST_IN_RECORD.clone())),
             None => {}
         }
         let mut wanted: Vec<FieldPath> = Vec::new();
@@ -2094,7 +2085,7 @@ async fn follow(files: WeakFiles, file: Weak<File>, indexed: Weak<Indexed>) {
             // A panic is told by the thread itself.
             let Ok((next, facts)) = work.run(&looks, look).await else {
                 let epoch = lock(&indexed.state).epoch;
-                Files::give_up(&indexed, epoch, texts::FAULT.as_str());
+                Files::give_up(&indexed, epoch, &texts::FAULT);
                 continue;
             };
             let due = facts.and_then(|facts| {
@@ -2214,7 +2205,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, content).expect("it is written");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let sessions = SavedSessions::new(&folders, None).expect("a folder");
         let locked = sessions.create("a", SessionState::default());
         let (notices, _) = tokio::sync::mpsc::unbounded_channel();
@@ -2364,7 +2355,7 @@ mod tests {
             &indexed,
             epoch,
             std::slice::from_ref(&b),
-            "Too large",
+            &Text::data("Too large"),
         );
         assert_eq!(next, Next::Again);
         indexed.wake();
@@ -2617,10 +2608,10 @@ mod tests {
         files.settle_with(&file, &opened, &indexed, &file.root);
         indexed.serve(&opened);
         assert_eq!(
-            files.is_refused(&file, &indexed, opened.epoch, &[], "Old"),
+            files.is_refused(&file, &indexed, opened.epoch, &[], &Text::data("Old")),
             Next::Again
         );
-        Files::give_up(&indexed, opened.epoch, "Old");
+        Files::give_up(&indexed, opened.epoch, &Text::data("Old"));
         let fields = indexed.fields();
         let IndexInfo {
             state,

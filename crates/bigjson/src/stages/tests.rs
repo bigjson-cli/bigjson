@@ -162,8 +162,8 @@ impl One {
         let before = self.stages();
         let failure = self.change(change).expect_err("it is refused");
         assert!(self.stages() == before, "it has changed something");
-        assert_eq!((failure.span, failure.link), (None, None));
-        (failure.code, failure.message)
+        assert_eq!((failure.span(), failure.link()), (None, None));
+        (failure.code(), failure.message().to_owned())
     }
 
     fn stages(&self) -> Vec<Stage> {
@@ -402,6 +402,7 @@ fn place_with(stages: Vec<Stage>, shown: Option<u32>) -> SessionPlace {
         rest: stage.rest,
     });
     SessionPlace {
+        search: None,
         file: "/data/a.json".to_owned(),
         container: list("a"),
         filter: Some("c".to_owned()),
@@ -625,7 +626,7 @@ fn random_steps_keep_a_sound_tree() {
             match one.change(change.clone()) {
                 Err(failure) => {
                     assert!(one.stages() == before, "{shown}");
-                    messages.insert(failure.message);
+                    messages.insert(failure.message().to_owned());
                 }
                 Ok(changed) => {
                     assert_eq!(changed.is_changed, one.stages() != before, "{shown}");
@@ -676,6 +677,8 @@ fn a_place_gets_the_tree_from_here() {
         place("closed", "a", 1),
     ];
     let mut view = SessionView {
+        chosen: Vec::new(),
+        wanted: None,
         active: None,
         places: told.to_vec(),
     };
@@ -721,7 +724,7 @@ fn a_place_gets_the_tree_from_here() {
 fn a_file_has_so_many_trees() {
     let mut trees = Trees::default();
     let name = |number: usize| list(&number.to_string());
-    let say = |failure: Failure| (failure.code, failure.message);
+    let say = |failure: Failure| (failure.code(), failure.message().to_owned());
     for number in 0..TREES_MAX {
         trees
             .change(FILE, &name(number), add(None, "a"))

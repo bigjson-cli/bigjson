@@ -7,11 +7,14 @@ import { made, type Text } from '../text.ts';
 /** label: Record ≈{number:number} */
 export const about = (number: number): Text => made(`Record ≈${formatCount(number)}`);
 
-/** action: Back to  */
-export const backTo: Text = /* @__PURE__ */ made(`Back to `);
+/** part: clears the search and the filter */
+export const clearsBoth: Text = /* @__PURE__ */ made(`clears the search and the filter`);
 
 /** part: clears the filter */
 export const clearsFilter: Text = /* @__PURE__ */ made(`clears the filter`);
+
+/** part: clears the search */
+export const clearsSearch: Text = /* @__PURE__ */ made(`clears the search`);
 
 /** empty: Click on a value in the record to filter by it */
 export const clickValue: Text = /* @__PURE__ */ made(`Click on a value in the record to filter by it`);
@@ -49,12 +52,6 @@ export const moreBytes = (size: number): Text => made(`… +${formatBytes(size)}
 /** error: No file is open */
 export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open`);
 
-/** empty: No record matches the filter */
-export const noMatch: Text = /* @__PURE__ */ made(`No record matches the filter`);
-
-/** empty: No records are left at this stage */
-export const noRecordsLeft: Text = /* @__PURE__ */ made(`No records are left at this stage`);
-
 /** error: These records are not open */
 export const notOpen: Text = /* @__PURE__ */ made(`These records are not open`);
 
@@ -82,9 +79,6 @@ export const readingFile: Text = /* @__PURE__ */ made(`Reading the file…`);
 /** hint: Record {number} · {share} */
 export const scrollTip = (number: string, share: string): Text => made(`Record ${number} · ${share}`);
 
-/** action: Continue */
-export const searchOn: Text = /* @__PURE__ */ made(`Continue`);
-
 /** status: Search stopped */
 export const searchStopped: Text = /* @__PURE__ */ made(`Search stopped`);
 
@@ -102,9 +96,6 @@ export const showInContext: Text = /* @__PURE__ */ made(`Show in context`);
 
 /** action: Show more */
 export const showMore: Text = /* @__PURE__ */ made(`Show more`);
-
-/** part: shows the stage above */
-export const stageAbove: Text = /* @__PURE__ */ made(`shows the stage above`);
 
 /** error: Syntax error at byte {offset:number}: {reason} */
 export const syntaxError = (offset: number, reason: string): Text => made(`Syntax error at byte ${formatCount(offset)}: ${reason}`);

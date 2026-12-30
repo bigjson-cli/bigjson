@@ -74,7 +74,7 @@ it('a narrow window', async () => {
   $('toggle-side').click();
   expect(open()).toBe(true);
   // Opening a file from the list closes it again.
-  button('events-2026-12.jsonlJSONL · 1,000,000 records · 560 MB').click();
+  button('events-2026-12.jsonl1,000,000 records · 560 MB').click();
   expect(open()).toBe(false);
   setWidth(1000);
   await until(open, 'the sidebar to open');

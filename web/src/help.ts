@@ -1,8 +1,8 @@
 // The keyboard shortcuts: the global ones are handled here, all are listed here.
 // The keys of the records are handled by the data view.
-import { $, isMac, keyLabel } from './dom.ts';
-import { h, openDialog } from './doors.ts';
+import { $, h, isMac, keyLabel } from './dom.ts';
 import type { Editing } from './editing.ts';
+import { openDialog } from './layers.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -11,19 +11,18 @@ import * as pending from './texts/pending.ts';
 
 type Group = [Text, [Text, Text][]];
 
-const shortcuts = (canEdit: boolean): Group[] => [
+const shortcuts = (): Group[] => [
   [
     helpDialog.groupFilter,
     [
-      [data('/'), helpDialog.focusFilter], // not a text: the name of a key
-      [data('Enter'), helpDialog.applyFilter], // not a text: the name of a key
+      [data('/'), helpDialog.goToSearch], // not a text: the name of a key
+      [data('Enter'), helpDialog.searchToRecords], // not a text: the name of a key
+      [data('F'), helpDialog.openFilter], // not a text: the name of a key
+      [data(keyLabel('Enter')), helpDialog.applyFilter], // not a text: the name of a key
       [data('Tab'), helpDialog.acceptCompletion], // not a text: the name of a key
       [data('↓'), helpDialog.openCompletion], // not a text: the name of a key
       [data('Ctrl Space'), helpDialog.openCompletion], // not a text: the name of a key
       [data('↑ ↓ Enter'), helpDialog.moveInCompletions], // not a text: the names of keys
-      [data('Esc'), helpDialog.backToApplied], // not a text: the name of a key
-      [data('N'), helpDialog.makeStage], // not a text: the name of a key
-      [data(keyLabel('Enter')), helpDialog.applyAndStage], // not a text: the name of a key
     ],
   ],
   [
@@ -36,7 +35,6 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [data('Home End'), helpDialog.firstLast], // not a text: the names of keys
       [data('G'), helpDialog.goTo], // not a text: the name of a key
       [data('Backspace'), helpDialog.backToParent], // not a text: the name of a key
-      [data('T'), helpDialog.treeOfStages], // not a text: the name of a key
     ],
   ],
   [
@@ -47,7 +45,7 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [isMac ? helpDialog.optionClick : helpDialog.altClick, helpDialog.unfoldRecord],
     ],
   ],
-  ...(canEdit ? [editing()] : []),
+  editing(),
   [
     helpDialog.groupGeneral,
     [
@@ -56,7 +54,7 @@ const shortcuts = (canEdit: boolean): Group[] => [
       [data('Shift S'), helpDialog.allSessions], // not a text: the name of a key
       [data('I'), helpDialog.indexes], // not a text: the name of a key
       [data('?'), helpDialog.thisList], // not a text: the name of a key
-      [helpDialog.shiftClick, helpDialog.addConditionWithAnd],
+      [helpDialog.shiftClick, helpDialog.addWithAnd],
       [data('Shift Enter'), helpDialog.addWithAnd], // not a text: the name of a key
       [data('Esc'), helpDialog.closeMenu], // not a text: the name of a key
       [data('↑ ↓ Home End'), helpDialog.moveInMenu], // not a text: the names of keys
@@ -65,7 +63,6 @@ const shortcuts = (canEdit: boolean): Group[] => [
   ],
 ];
 
-/** Only where the page offers editing. */
 const editing = (): Group => [
   helpDialog.edit,
   [
@@ -78,18 +75,18 @@ const editing = (): Group => [
     [data(keyLabel('Z')), pending.undo], // not a text: the name of a key
     [data(keyLabel('Z', true)), pending.redo], // not a text: the name of a key
     [data(keyLabel('Y')), pending.redo], // not a text: the name of a key
-    [data(keyLabel('S')), pending.save], // not a text: the name of a key
+    [data(keyLabel('S')), common.save], // not a text: the name of a key
   ],
 ];
 
-function openHelp(canEdit: boolean): void {
+function openHelp(): void {
   openDialog({
     title: helpDialog.title,
     cls: 'wide',
     body: h(
       'div.shortcuts',
       {},
-      ...shortcuts(canEdit).map(([title, keys]) =>
+      ...shortcuts().map(([title, keys]) =>
         h(
           'section',
           {},
@@ -116,15 +113,14 @@ export interface Actions {
 }
 
 /**
- * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `Shift S`, `I`, `N`, `T`, `⌘S`,
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `I`, `⌘S`,
  * `⌘Z` and `⇧⌘Z`.
  */
 export interface HelpActions {
+  openFilter(): void;
   openSessions(): void;
   openIndexes(): void;
-  nextStage(): void;
-  focusStages(): void;
-  /** `⌘S` / `Ctrl S`, also while typing and without a file. Never where the page offers no editing. */
+  /** `⌘S` / `Ctrl S`, also while typing and without a file. */
   save(): void;
   undo(): void;
   redo(): void;
@@ -132,15 +128,14 @@ export interface HelpActions {
   editing: Editing;
 }
 
-function focusFilter(): void {
-  const input = $('query') as HTMLInputElement;
+function focusSearch(): void {
+  const input = $('search') as HTMLInputElement;
   input.focus();
   input.select();
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {
-  const showHelp = () => openHelp(session.canEdit);
-  $('show-help').onclick = showHelp;
+  $('show-help').onclick = openHelp;
 
   /** The same for a key with `⌘` or `Ctrl`. */
   function commandOf(event: KeyboardEvent): (() => void) | null {
@@ -149,11 +144,9 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     const key = event.key.toLowerCase();
     if (key === 'o') return actions.openFiles;
     // Otherwise the browser saves the page, also when nothing can be saved here.
-    if (key === 's' && !shiftKey) return session.canEdit ? actions.save : () => {};
+    if (key === 's' && !shiftKey) return actions.save;
     // An input has an undo of its own.
     if (isTyping(event.target) || !session.active) return null;
-    // Without editing they do nothing: the browser would take back what was typed into a field before.
-    if (!session.canEdit) return key === 'z' || (key === 'y' && !shiftKey) ? () => {} : null;
     if (key === 'z') return shiftKey ? actions.redo : actions.undo;
     return key === 'y' && !shiftKey ? actions.redo : null;
   }
@@ -162,16 +155,13 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
   function actionOf(event: KeyboardEvent): (() => void) | null {
     if (event.metaKey || event.ctrlKey) return commandOf(event);
     if (event.altKey || isTyping(event.target)) return null;
-    if (event.key === '?') return showHelp;
+    if (event.key === '?') return openHelp;
     // With Caps Lock, `Shift S` gives a small letter.
     if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
     if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
-    if (event.key === '/') return session.active ? focusFilter : null;
+    if (event.key === '/') return session.active ? focusSearch : null;
+    if (event.key === 'f' || event.key === 'F') return session.active ? actions.openFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;
-    if (event.key === 'n' || event.key === 'N') return session.active ? actions.nextStage : null;
-    if (event.key === 't' || event.key === 'T') {
-      return session.place?.stages.length ? actions.focusStages : null;
-    }
     const isZoomed = (session.place?.path.length ?? 0) > 0;
     return event.key === 'Backspace' && isZoomed ? () => session.up() : null;
   }

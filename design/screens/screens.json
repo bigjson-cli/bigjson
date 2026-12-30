@@ -2,6 +2,7 @@
   {
     "section": "Read",
     "screens": [
+      { "name": "SimpleView", "title": "The records, with nothing on" },
       { "name": "Main", "title": "Records of a file" },
       { "name": "Unfolded", "title": "A record unfolded, with the actions of a line" },
       { "name": "Wrap", "title": "Long lines wrapped, matches marked" },
@@ -16,13 +17,18 @@
   {
     "section": "Find",
     "screens": [
+      { "name": "SimpleSearch", "title": "A search, with a filter" },
+      { "name": "FilterTree", "title": "The filter as a tree" },
+      { "name": "FilterCode", "title": "The filter as code" },
+      { "name": "FilterHelp", "title": "Help for the filter, with the usage of an operator" },
       { "name": "Completion", "title": "Completion while typing" },
       { "name": "Filtered", "title": "A filter with its count" },
       { "name": "QueryError", "title": "A filter with an error" },
       { "name": "History", "title": "Earlier filters" },
-      { "name": "CheatSheet", "title": "Help for the filter language" },
-      { "name": "Stages", "title": "A second stage on the matches" },
-      { "name": "NoMatch", "title": "No record matches" }
+      { "name": "NoMatch", "title": "No record matches" },
+      { "name": "SimpleNone", "title": "No match in the file in view, but in others" },
+      { "name": "SimpleFiles", "title": "Two files in view as one list, with a filter" },
+      { "name": "SimpleMenu", "title": "The menu of the view, after a search" }
     ]
   },
   {
@@ -79,15 +85,7 @@
   {
     "section": "Not built yet: simple view",
     "screens": [
-      { "name": "SimpleView", "title": "Simple view: the records first" },
-      { "name": "SimpleSearch", "title": "Simple view: a search, with a filter" },
       { "name": "SimpleSchema", "title": "Simple view: the schema check, with its schema" },
-      { "name": "SimpleMenu", "title": "Simple view: the menu, with the bulk edits" },
-      { "name": "SimpleFiles", "title": "Simple view: some files in view, with a filter" },
-      { "name": "SimpleNone", "title": "Simple view: no match in the file in view" },
-      { "name": "FilterTree", "title": "Filter popup: the filter as a tree" },
-      { "name": "FilterCode", "title": "Filter popup: the filter as code" },
-      { "name": "FilterHelp", "title": "Filter popup: help, with the usage of an operator" },
       { "name": "ExportFilterTree", "title": "Export: the same filter, as a tree" },
       { "name": "ExportFilterCode", "title": "Export: the same filter, as code" }
     ]

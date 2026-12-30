@@ -348,12 +348,7 @@ fn save_as_moves_the_file() {
 #[test]
 fn some_targets_are_refused() {
     let place = Place::new();
-    let out = place.data().join("elsewhere.jsonl");
-    let root = place.folders().start;
-    let server = place.start_with(
-        &["--root", root.to_str().expect("a path")],
-        quiet(Hooks::default()),
-    );
+    let server = place.start_with(&[], quiet(Hooks::default()));
     let mut page = Page::new(&server, "a.jsonl", "1\n2\n");
     let open = server.write("open.jsonl", "7\n");
     page.tab.open(&open);
@@ -401,11 +396,6 @@ fn some_targets_are_refused() {
         (gone.clone(), false, said("write_failed", &without_a_folder)),
         (below_a_file.clone(), true, said("write_failed", &in_a_file)),
         (
-            shown(&out),
-            false,
-            said("outside_root", &paths::outside_root(shown(&out))),
-        ),
-        (
             at("folder/."),
             true,
             // Windows leaves the point out.
@@ -422,7 +412,6 @@ fn some_targets_are_refused() {
         assert_eq!(page.not_saved_as(&path, overwrite), expected, "{path}");
         assert_eq!(names(&server), before, "{path}");
     }
-    assert!(!out.exists());
     assert_eq!(read(&server.path("a.jsonl")), "1\n2\n");
     assert_eq!(read(Path::new(&open)), "7\n");
     assert_eq!(page.pending(), 1);

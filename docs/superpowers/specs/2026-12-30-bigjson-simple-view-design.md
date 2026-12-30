@@ -8,7 +8,7 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 
 ## 1. What it is
 
-- One bar stands above the records: search, `Filter`, `Schema`, and a menu with three dots.
+- One bar stands above the records: search, `Filter`, `Schema`, and a menu with three dots. `Schema` comes with the schema check in Release 3 and is not shown before.
 - The strip of suggestions and the view bar go away. The records start 45px below the top bar instead of 110px.
 - A second line comes only while a filter or a schema check is on.
 
@@ -20,7 +20,7 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 | Count, in the search field | `N match · P%`, or `N do not fit · P%` and `N fit · P%` in a schema check. Empty while nothing narrows the list. While it counts: `N so far` |
 | `×` in the search field | Empties the search |
 | `Filter` | Opens the filter popup. It has the accent while a filter is applied |
-| `Schema` | Turns the schema check on and off. It has the accent while it is on |
+| `Schema` | Turns the schema check on and off. It has the accent while it is on. The button comes with the schema check in Release 3 and is not shown before |
 | Three dots, `More` | Opens the menu, see section 6 |
 
 ## 3. Search
@@ -102,7 +102,10 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **[filled in]** A file that is one object has no records. It is viewed on its own, and its box is off with the reason.
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
+- **Release 1:** editing, `Bulk edit…` and `Export…` are off while several files are in view, with the reason `show one file first`. They come with Release 2.
+- **Release 1:** after several files were opened at once, one of them is in view, and `All files` shows them all.
 - **[filled in]** The session keeps which files are in view.
+- **[filled in]** Known limit: a file that is one object has a filter of its own. When it is on the screen while the lists have a search or a filter, the session keeps those of the lists, and the filter of the object is gone after the next start. A state has room for one filter of the file on the screen, and by it bigjson knows a state that an older version has changed.
 - The menu of a file stays at the end of its row.
 
 ## 8. Where the rest goes
@@ -110,7 +113,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **The suggested filters** are in the filter popup.
 - **A click on a field** in the sidebar opens the popup with a new row for that field, and the focus in its value. **[filled in]** In an object it goes to that member, as today.
 - **The breadcrumb** comes back only inside a list of a record, as a line above the records. `Backspace` goes back, as today.
-- **In an object container [filled in]** search, `Filter` and `Schema` are off. The line of the breadcrumb has a menu of the lists to zoom into.
+- **In an object container [filled in]** search is off, with its reason, and so is `Schema` from Release 3 on. `Filter` stays on, with what it can do there: `$key startswith "user_"`. The line of the breadcrumb has a menu of the lists to zoom into.
 - The top bar, the sidebar, the status bar and the bar of the pending changes stay as they are.
 
 ## 9. Keyboard
@@ -130,7 +133,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 
 ## 10. Narrow windows
 
-At 520px and less `Filter` and `Schema` show only their icons, and keep their names for screen readers. For a finger every button in the bar is 40px high.
+At 520px and less `Filter`, and `Schema` from Release 3 on, show only their icons, and keep their names for screen readers. For a finger every button in the bar is 40px high.
 
 ## 11. How it is proved
 

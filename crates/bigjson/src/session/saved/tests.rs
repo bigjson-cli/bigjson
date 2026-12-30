@@ -7,7 +7,8 @@ use super::*;
 use crate::browse::Access;
 use crate::folders::Folders;
 use crate::protocol::{
-    FileKind, PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionStage, StageId,
+    FileKind, PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionStage,
+    SessionWanted, StageId, ViewKind,
 };
 use crate::saved_sessions::{Origin, SavedSessions};
 use crate::server::testing::runtime;
@@ -38,7 +39,7 @@ fn with_session(folder: &TempDir) -> (Files, Arc<Current>) {
         ..Hooks::default()
     };
     let folders = Folders::under(&folder.path().join("data"), folder.path());
-    let access = Access::new(&[], &folders).expect("no roots");
+    let access = Access::new(&folders);
     let sessions = SavedSessions::new(&folders, None).expect("a folder");
     let locked = sessions.create("a", State::default()).expect("a session");
     let (notices, _) = tokio::sync::mpsc::unbounded_channel();
@@ -86,6 +87,7 @@ fn place_in(file: &str, name: &str) -> SessionPlace {
         stages: Vec::new(),
         stage: None,
         check: None,
+        search: None,
     }
 }
 
@@ -125,6 +127,8 @@ fn view(places: Vec<SessionPlace>) -> SessionView {
     SessionView {
         active: None,
         places,
+        chosen: Vec::new(),
+        wanted: None,
     }
 }
 
@@ -407,7 +411,7 @@ fn a_dropped_tree_is_told_once() {
         let first: Vec<_> = names[..20].iter().map(|name| list(name)).collect();
         assert_eq!(left, first);
     }
-    let told: Vec<_> = told.iter().map(|it| (it.code, &*it.message)).collect();
+    let told: Vec<_> = told.iter().map(|it| (it.code(), it.message())).collect();
     let sentence = "The session has no room for the stages of 1 list in /data/x.json. They are gone \
                     when you close the file, leave the session or end bigjson.";
     assert_eq!(told, [(ErrorCode::TooLarge, sentence)]);
@@ -496,7 +500,7 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
     );
     let state = current.locked().state();
     for file in &state.files {
-        let why = Failure::new(ErrorCode::NotFound, "There is no such file");
+        let why = Failure::said(ErrorCode::NotFound, Text::data("There is no such file"));
         current.is_missing(file, why);
     }
     let many = (0..8).map(|number| SessionPlace {
@@ -522,11 +526,13 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
             path: odd[0].clone(),
             name: "a".to_owned(),
             kind: FileKind::Json,
+            holds: ViewKind::List,
             size: 1,
             pending: 0,
             records: None,
             input: None,
             indexes: None,
+            moved: None,
         })
         .collect();
     let fewer = current.session_to_send(&open);
@@ -800,5 +806,101 @@ fn a_check_goes_with_its_list() {
         ..itself
     };
     assert_eq!(places(&current), [expected]);
+    files.stop();
+}
+
+// ----------------------------------------------------------- the files in view
+
+/// The files in view, and what narrows them.
+fn choice(current: &Current) -> (Vec<String>, Option<Box<SessionWanted>>) {
+    let view = current.locked().state().view;
+    (view.chosen, view.wanted)
+}
+
+fn wanted(search: &str, filter: &str) -> Option<Box<SessionWanted>> {
+    Some(Box::new(SessionWanted {
+        search: search.to_owned(),
+        filter: filter.to_owned(),
+    }))
+}
+
+/// Each file once, and none that is not open. The names are those that the page knows, also in
+/// what it gets back.
+#[test]
+fn a_page_names_the_files_in_view() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    has_files(&current, &[X, Y, "/data/missing.json"]);
+    let elsewhere = "/elsewhere/x.json";
+    let key = current.locked().state().files[0].key.clone();
+    current.is_open_at(&key, Path::new(elsewhere));
+    let names = [Y, elsewhere, Y, "/data/missing.json", "/none.json"];
+    let shown = SessionView {
+        active: Some(Y.to_owned()),
+        chosen: names.map(str::to_owned).into(),
+        wanted: wanted(" a", "b == 1"),
+        ..view(Vec::new())
+    };
+    let open = open_at(&[Y, elsewhere]);
+    current.show(1, shown, open.clone(), KnownTrees::default(), Vec::new());
+    let expected = (vec![Y.to_owned(), X.to_owned()], wanted(" a", "b == 1"));
+    assert_eq!(choice(&current), expected);
+    let sent = current.open_session().view;
+    assert_eq!(sent.chosen, [Y, elsewhere]);
+    assert_eq!(sent.wanted, expected.1);
+
+    // It is out of the session, and the other one stays in view.
+    current.take_out(&[key]);
+    assert_eq!(choice(&current), (vec![Y.to_owned()], expected.1));
+    // A page of before says nothing of both.
+    current.show(2, view(Vec::new()), open, KnownTrees::default(), Vec::new());
+    assert_eq!(choice(&current), (Vec::new(), None));
+    files.stop();
+}
+
+/// No view takes such a search, and a state would keep it for ever.
+#[test]
+fn a_search_that_is_too_long_is_not_saved() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    fs::write(&path, "[1,2]").expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let file = files.open(&path, None).expect("it opens");
+    let shown = shown_path(file.path());
+    let long = |more: usize| "x".repeat(prefs::FILTER_MAX_BYTES + more);
+    for (search, filter, stays) in [
+        (long(0), long(0), true),
+        (long(1), String::new(), false),
+        (String::new(), long(1), false),
+    ] {
+        let tab = files.hub().add_tab().expect("it runs");
+        let asked = Asked {
+            files: &files,
+            work: files.work(),
+            tab: &tab,
+            cancel: &Cancel::new(),
+            number: files.number_of_view(),
+        };
+        let place = SessionPlace {
+            search: Some(search.clone()),
+            ..place_in(&shown, "")
+        };
+        let request = SessionSave {
+            session: None,
+            view: SessionView {
+                wanted: wanted(&search, &filter),
+                ..view(vec![place])
+            },
+        };
+        assert_eq!(runtime.block_on(keep_view(asked, request)), Ok(()));
+        // Not with the texts in the message.
+        assert!(choice(&current).1.is_some() == stays);
+        let kept = places(&current)[0].search.clone();
+        assert!(kept == Some(search).filter(|search| search.len() <= prefs::FILTER_MAX_BYTES));
+    }
     files.stop();
 }

@@ -59,6 +59,16 @@ code = "saving"
 where = "a step, a close or a second save while a save runs"
 text = "Wait until the save is done"
 
+[one_file_first]
+kind = "part"
+where = "behind what changes or exports records, while several files are in view"
+text = "show one file first"
+
+[one_file_to_edit]
+kind = "error"
+where = "an edit while several files are in view; also the tooltip of `Edit` then"
+text = "Show one file to edit its records"
+
 [would_be_lost]
 kind = "error"
 code = "busy"
@@ -117,12 +127,6 @@ text = "The record that you were editing is gone, and your text for it is lost"
 kind = "notification"
 where = "another list was opened while a field was open"
 text = "Another list was opened, and your text for a record is lost"
-
-[records_not_open]
-kind = "error"
-code = "not_open"
-where = "a bulk change or its preview while the records are being opened again"
-text = "These records are not open"
 
 [still_counting]
 kind = "error"

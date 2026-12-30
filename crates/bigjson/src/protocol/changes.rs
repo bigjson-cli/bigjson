@@ -108,6 +108,10 @@ pub enum BulkAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ChangeUndo {
     pub file: FileId,
+    /// From the answer to `change.add`: refused unless the last step is this change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub seq: Option<u64>,
 }
 
 /// `change.redo`: does the last undone step again. Phase 3.
@@ -373,7 +377,18 @@ pub struct ContainerFind {
     pub rev: Option<u64>,
 }
 
-/// The answer to `container.find`. A value that is not in the file: error `container_gone`.
+/// `container.named`: where the array or object with this name is, in the object that a document
+/// is. For a page that has a list open while the file is read again: see [`OpenFile::moved`]. When
+/// the name stands twice, the member counts that also a path with the name leads to.
+///
+/// [`OpenFile::moved`]: super::OpenFile::moved
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContainerNamed {
+    pub file: FileId,
+    pub name: String,
+}
+
+/// The answer to `container.find` and `container.named`. A value that is not in the file: error `container_gone`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ContainerFindAnswer {
     pub container: ContainerPath,
@@ -395,6 +410,10 @@ pub struct SaveAs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Export {
     pub view: ViewId,
+    /// Views of other files, whose records come behind those of `view`, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ViewId>>", optional)]
+    pub more: Vec<ViewId>,
     pub format: ExportFormat,
     /// Absent: the answer has a download.
     #[serde(default, skip_serializing_if = "Option::is_none")]

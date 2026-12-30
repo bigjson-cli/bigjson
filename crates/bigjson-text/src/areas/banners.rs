@@ -11,9 +11,6 @@ use crate::{Text, format};
 /// warning: {name:apart} changed on the disk. Reload it to see the new content.
 pub fn changed(name: impl Display) -> Text { let name = format!("\u{2068}{name}\u{2069}"); Text::made(format!("{name} changed on the disk. Reload it to see the new content.")) }
 
-/// action: Close
-pub static CLOSE: Text = Text::fixed("Close");
-
 /// status: Connecting again…
 pub static CONNECTING: Text = Text::fixed("Connecting again…");
 
@@ -64,6 +61,3 @@ pub static START_AGAIN: Text = Text::fixed("Start it again: ");
 
 /// hint: Start it again with this session
 pub static START_WITH_SESSION: Text = Text::fixed("Start it again with this session");
-
-/// error: bigjson has stopped
-pub static STOPPED: Text = Text::fixed("bigjson has stopped");

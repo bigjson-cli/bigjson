@@ -6,7 +6,7 @@
 //! sends its last message. What the others still have to say is dropped.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use axum::extract::ws::Utf8Bytes;
@@ -15,12 +15,13 @@ use bigjson_core::limits::{MESSAGE_MAX_BYTES, TOUCHED_IDS_MAX};
 use bigjson_text::{files, format, sessions};
 use serde::Serialize;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::task::JoinHandle;
 
 use crate::failure::Failure;
 use crate::files::{File, NotOpen, lock, not_open};
 use crate::protocol::{
     AnswerMessage, ChangesUpdated, ErrorCode, ErrorReport, FieldIndexInfo, FileChange, FileChanged,
-    FileId, IndexState, RecordId, ServerEvent, ViewId,
+    FileId, IndexState, RecordId, ServerEvent, TallyCounts, ViewId,
 };
 use crate::server::work::internal;
 
@@ -62,6 +63,27 @@ pub(crate) struct Tab {
     calls: Mutex<Calls>,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
+    /// Its tally. Whoever tells of one holds this.
+    tally: watch::Sender<TallyNow>,
+    last_tally: AtomicU64,
+    /// Its task. Whoever begins or ends one holds this until the one before has ended.
+    pub tally_task: tokio::sync::Mutex<Option<JoinHandle<()>>>,
+    /// See [`news_of_files`](Self::news_of_files).
+    files: watch::Sender<()>,
+}
+
+/// Which `tally.open` of a tab counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TallyNow {
+    /// The number of the newest one that has begun.
+    number: u64,
+    is_open: bool,
+}
+
+impl TallyNow {
+    pub fn is(self, number: u64) -> bool {
+        self.is_open && self.number == number
+    }
 }
 
 /// What a tab costs at a moment. Both numbers change under one lock: a request
@@ -201,7 +223,61 @@ impl Tab {
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
+            tally: watch::Sender::default(),
+            last_tally: AtomicU64::new(0),
+            tally_task: tokio::sync::Mutex::default(),
+            files: watch::Sender::default(),
         }
+    }
+
+    // ---------------------------------------------------------------- tallies
+
+    /// The number for a `tally.open` that was read. The newer one wins, however long it takes
+    /// to read the filter of the other.
+    pub fn new_tally(&self) -> u64 {
+        self.last_tally.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Ends the tally that runs: nothing is told of it from now on. This one is not open when a
+    /// newer one has begun already.
+    pub fn begin_tally(&self, number: u64) -> watch::Receiver<TallyNow> {
+        self.tally.send_if_modified(|now| {
+            let is_newest = now.number < number;
+            if is_newest {
+                *now = TallyNow {
+                    number,
+                    is_open: true,
+                };
+            }
+            is_newest
+        });
+        self.tally.subscribe()
+    }
+
+    /// `false` when it had ended already.
+    pub fn end_tally(&self, number: u64) -> bool {
+        self.tally.send_if_modified(|now| {
+            let is_this = now.is(number);
+            now.is_open &= !is_this;
+            is_this
+        })
+    }
+
+    /// `false` when this tally has ended.
+    pub fn tell_of_tally(&self, number: u64, event: &Event) -> bool {
+        // Held until the event is in line, so that none comes behind the answer to the next one.
+        let now = self.tally.borrow();
+        let is_open = now.is(number);
+        if is_open {
+            self.tell(event);
+        }
+        is_open
+    }
+
+    /// Changes when the tab was told that a file, its changes or its place on the disk is
+    /// another one.
+    pub fn news_of_files(&self) -> watch::Receiver<()> {
+        self.files.subscribe()
     }
 
     // --------------------------------------------------------------- requests
@@ -395,6 +471,9 @@ impl Tab {
 
     pub fn tell(&self, event: &Event) {
         self.push(Line::Event(event.clone()));
+        if event.topic.is_about_files() {
+            self.files.send_replace(());
+        }
     }
 
     pub fn push_failure(&self, re: Option<u64>, failure: &Failure) {
@@ -458,6 +537,11 @@ impl Tab {
         self.news.notify_one();
         let goes_on = Stops::WhenItCanAndOnlyIfTold;
         self.stop_all(&not_open(NotOpen::Tab), |call| call.stops != goes_on);
+        // None begins after this.
+        self.tally.send_replace(TallyNow {
+            number: u64::MAX,
+            is_open: false,
+        });
         // Whoever waits for room finds out that its request has ended.
         self.load.send_modify(|load| load.unsent_bytes = 0);
     }
@@ -568,12 +652,22 @@ enum Topic {
     /// The pending changes of a file. A newer one names the records of both. One that is in
     /// line before an answer stays.
     Changes(Arc<ChangesUpdated>),
+    /// The counts of a tally. A newer one has the files of both.
+    Tally(Arc<TallyCounts>),
     /// The same failure again says nothing new.
     Error(ErrorReport),
     Other,
 }
 
 impl Topic {
+    /// Whether a file can have another state than before.
+    fn is_about_files(&self) -> bool {
+        matches!(
+            self,
+            Self::Files | Self::Disk(_) | Self::Changes(_) | Self::Saving { is_last: true, .. }
+        )
+    }
+
     /// Whether nobody needs `old` any more once this one is sent.
     fn replaces(&self, old: &Self) -> bool {
         match (self, old) {
@@ -622,6 +716,8 @@ impl Topic {
             ) => file == old_file,
             (Self::Disk(new), Self::Disk(old)) => new.file == old.file,
             (Self::Changes(new), Self::Changes(old)) => new.file == old.file,
+            // There is one at a time, so an older one has ended.
+            (Self::Tally(_), Self::Tally(_)) => true,
             (Self::Saving { .. } | Self::Other, _) => false,
             (new, old) => new == old,
         }
@@ -666,6 +762,7 @@ impl Event {
             ServerEvent::SessionUpdated(_) => Topic::Session,
             ServerEvent::FileChanged(changed) => Topic::Disk(changed.clone()),
             ServerEvent::ChangesUpdated(changes) => Topic::Changes(Arc::new(changes.clone())),
+            ServerEvent::TallyCounts(counts) => Topic::Tally(Arc::new(counts.clone())),
             ServerEvent::Error(report) => Topic::Error(report.clone()),
             _ => Topic::Other,
         };
@@ -676,7 +773,7 @@ impl Event {
     }
 
     /// This event when `old`, which it replaces, was never sent: the records
-    /// that were added, or touched, are those of both.
+    /// that were added, or touched, are those of both, and so are the files of a tally.
     fn after(&self, old: &Self) -> Self {
         if let (Topic::Disk(new), Topic::Disk(old)) = (&self.topic, &old.topic)
             && new.what == FileChange::Grown
@@ -692,6 +789,18 @@ impl Event {
             return Self::new(ServerEvent::ChangesUpdated(ChangesUpdated {
                 touched: touched_by_both(old.touched.as_deref(), new.touched.as_deref()),
                 ..ChangesUpdated::clone(new)
+            }));
+        }
+        if let (Topic::Tally(new), Topic::Tally(old)) = (&self.topic, &old.topic)
+            && new.tally == old.tally
+        {
+            let is_known = |file| new.counts.iter().any(|count| count.file == file);
+            let mut counts = old.counts.clone();
+            counts.retain(|count| !is_known(count.file));
+            counts.extend(new.counts.iter().cloned());
+            return Self::new(ServerEvent::TallyCounts(TallyCounts {
+                counts,
+                ..TallyCounts::clone(new)
             }));
         }
         self.clone()
@@ -716,12 +825,12 @@ fn text_of<T: Serialize>(message: &T) -> Utf8Bytes {
 fn failure_text(re: Option<u64>, failure: &Failure) -> Utf8Bytes {
     text_of(&ServerEvent::Error(ErrorReport {
         re,
-        code: failure.code,
-        message: failure.message.clone(),
+        code: failure.code(),
+        message: failure.message().to_owned(),
         view: None,
         file: None,
-        span: failure.span,
-        link: failure.link,
+        span: failure.span(),
+        link: failure.link(),
     }))
 }
 
@@ -745,10 +854,12 @@ fn written<T: Serialize>(call: &Call, answer: &T) -> Result<Utf8Bytes, Failure> 
 mod tests {
     use futures_util::FutureExt;
 
+    use bigjson_text::Text;
+
     use super::*;
     use crate::protocol::{
-        ContainerIndexes, ContainerPath, FilesUpdated, IndexInfo, IndexProgress, PathStep,
-        SaveProgress, Stage, StageId, StagesUpdated, TextRange, ViewCount,
+        ContainerIndexes, ContainerPath, FileCount, FilesUpdated, IndexInfo, IndexProgress,
+        PathStep, SaveProgress, Stage, StageId, StagesUpdated, TallyId, TextRange, ViewCount,
     };
 
     fn progress(records: u64, done: bool) -> Event {
@@ -760,6 +871,69 @@ mod tests {
             done,
             size: None,
         }))
+    }
+
+    fn counts(tally: u64, files: &[(u64, u64)], done: bool) -> Event {
+        let count = |&(file, matched): &(u64, u64)| FileCount {
+            file: FileId(file),
+            rev: 0,
+            matched,
+            bytes: 0,
+            checked: matched,
+            done: true,
+            failed: false,
+        };
+        Event::new(ServerEvent::TallyCounts(TallyCounts {
+            tally: TallyId(tally),
+            counts: files.iter().map(count).collect(),
+            done,
+        }))
+    }
+
+    #[test]
+    fn a_slow_tab_has_one_event_of_its_tally() {
+        let tab = Tab::new(1);
+        let is_told =
+            |tally, files: &[_], done| tab.tell_of_tally(tally, &counts(tally, files, done));
+        tab.begin_tally(1);
+        assert!(is_told(1, &[(1, 5), (2, 6)], false));
+        assert!(is_told(1, &[(3, 7), (1, 8)], true));
+        let next = || tab.next().now_or_never().flatten();
+        let text = |event: &Event| event.text.clone();
+        let both = counts(1, &[(2, 6), (3, 7), (1, 8)], true);
+        assert_eq!(next(), Some(text(&both)));
+        assert_eq!(next(), None);
+
+        // Those of the one before are of no use.
+        assert!(is_told(1, &[(1, 5)], true));
+        tab.begin_tally(3);
+        assert!(!is_told(1, &[(2, 5)], true));
+        assert_eq!(next(), Some(text(&counts(1, &[(1, 5)], true))));
+        assert_eq!(next(), None);
+        tab.tell(&counts(1, &[(1, 5)], true));
+        assert!(is_told(3, &[(2, 9)], true));
+        assert_eq!(next(), Some(text(&counts(3, &[(2, 9)], true))));
+        assert_eq!(next(), None);
+    }
+
+    /// The filter of an older request can take longer to read than that of the next one.
+    #[test]
+    fn the_newest_tally_wins() {
+        let tab = Tab::new(1);
+        let (first, second) = (tab.new_tally(), tab.new_tally());
+        let now = tab.begin_tally(second);
+        assert!(now.borrow().is(second));
+        tab.begin_tally(first);
+        assert!(now.borrow().is(second));
+        assert!(!tab.end_tally(first));
+        assert!(now.borrow().is(second));
+        assert!(tab.end_tally(second));
+        assert!(!now.borrow().is(second));
+        tab.begin_tally(first);
+        assert!(!now.borrow().is(first));
+        tab.close();
+        let late = tab.new_tally();
+        assert!(!tab.begin_tally(late).borrow().is(late));
     }
 
     fn grown(added: Option<u64>) -> Event {
@@ -952,6 +1126,7 @@ mod tests {
 
     fn listed(size: u64) -> Event {
         let file = crate::protocol::OpenFile {
+            holds: crate::protocol::ViewKind::Object,
             id: FileId(1),
             path: String::new(),
             name: String::new(),
@@ -961,6 +1136,7 @@ mod tests {
             records: None,
             input: None,
             indexes: None,
+            moved: None,
         };
         Event::new(ServerEvent::FilesUpdated(FilesUpdated {
             files: vec![file],
@@ -1139,9 +1315,9 @@ mod tests {
     #[test]
     fn a_failure_is_sent_with_its_span() {
         let tab = Tab::new(1);
-        let mut failure = Failure::new(ErrorCode::Filter, "Expected a value");
+        let failure = Failure::said(ErrorCode::Filter, Text::data("Expected a value"));
         tab.push_failure(Some(7), &failure);
-        failure.span = Some(TextRange { start: 3, end: 7 });
+        let failure = failure.with_span(Some(TextRange { start: 3, end: 7 }));
         tab.push_failure(Some(8), &failure);
         let lines = in_line(&tab);
         assert_eq!(lines[0].get("span"), None);
@@ -1160,9 +1336,9 @@ mod tests {
         let around = serde_json::json!({ "re": 7, "text": "" }).to_string();
         let bytes = MESSAGE_MAX_BYTES + around.len() as u64;
         let failure = written(&call, &answer).expect_err("it is too large");
-        assert_eq!(failure.code, ErrorCode::TooLarge);
+        assert_eq!(failure.code(), ErrorCode::TooLarge);
         assert_eq!(
-            failure.message,
+            failure.message(),
             format!(
                 "This needs a message of {} B. The limit is 41,943,040 B.",
                 format::number(bytes)

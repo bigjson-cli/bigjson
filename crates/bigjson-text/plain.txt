@@ -3,7 +3,6 @@ about
 above
 absent
 accept
-access
 actions
 actual
 add
@@ -11,6 +10,7 @@ added
 adding
 addr
 address
+adds
 affected
 after
 ago
@@ -22,6 +22,7 @@ alone
 already
 also
 alt
+always
 an
 and
 another
@@ -33,7 +34,6 @@ anyway
 anywhere
 appear
 applied
-applying
 are
 around
 arr
@@ -92,6 +92,7 @@ clearing
 clears
 click
 closing
+code
 collapsed
 colors
 columns
@@ -101,6 +102,8 @@ coming
 command
 commas
 compare
+compares
+comparison
 comparisons
 complete
 completion
@@ -166,9 +169,9 @@ encrypted
 end
 ending
 ends
-endswith
 enough
 enter
+equal
 equals
 error
 esc
@@ -177,7 +180,6 @@ every
 everything
 example
 excel
-existence
 exists
 exit
 expanded
@@ -186,6 +188,7 @@ exported
 exporting
 exports
 expressions
+f
 failed
 false
 far
@@ -199,12 +202,12 @@ filtered
 filtering
 filters
 find
+finds
 first
 fixed
 flag
 flatmap
 fn
-focus
 folders
 followed
 follows
@@ -230,7 +233,6 @@ goes
 gone
 got
 greater
-group
 had
 half
 handler
@@ -238,7 +240,6 @@ has
 have
 here
 hidden
-hide
 higher
 holds
 home
@@ -248,13 +249,10 @@ how
 http
 hyphen
 i
-icontains
 if
-ignores
 indexed
 indexes
 indexing
-info
 input
 inside
 install
@@ -266,6 +264,7 @@ it
 items
 its
 itself
+join
 joined
 jsonl
 just
@@ -283,6 +282,7 @@ language
 large
 larger
 last
+lay
 leads
 least
 leaves
@@ -326,6 +326,7 @@ maximum
 may
 mb
 mean
+means
 meanwhile
 median
 memory
@@ -476,6 +477,7 @@ schemas
 screen
 search
 searching
+second
 secret
 see
 seen
@@ -483,7 +485,6 @@ server
 service
 sessions
 set
-sets
 settings
 several
 shift
@@ -498,6 +499,7 @@ single
 size
 slower
 small
+smaller
 so
 some
 somebody
@@ -512,7 +514,6 @@ standard
 stands
 starred
 start
-started
 starts
 startswith
 state
@@ -563,6 +564,7 @@ this
 those
 three
 through
+tidy
 time
 to
 today
@@ -575,6 +577,7 @@ treat
 tried
 ts
 tsv
+turn
 twice
 two
 typeof
@@ -590,12 +593,14 @@ url
 urls
 use
 used
-uuid
+utc
+v
 val
 valid
 values
 version
 very
+viewed
 wait
 waiting
 want
@@ -638,3 +643,4 @@ you
 your
 yours
 zero
+zone

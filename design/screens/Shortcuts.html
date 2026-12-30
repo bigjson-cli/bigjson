@@ -24,6 +24,8 @@
   <symbol id="i-collapse" viewBox="0 0 16 16"><path d="M5 2.500l3 3 3-3M5 13.500l3-3 3 3M3 8h10"></path></symbol>
   <symbol id="i-expand" viewBox="0 0 16 16"><path d="M5 5l3-3 3 3M5 11l3 3 3-3M3 8h10"></path></symbol>
   <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"></path></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.250"></circle><path d="M10.200 10.200l3.300 3.300"></path></symbol>
+  <symbol id="i-dots" viewBox="0 0 16 16"><path d="M8 3.500v.01M8 8v.01M8 12.500v.01" stroke-width="2"></path></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"></rect><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500"></path></symbol>
   <symbol id="i-edit" viewBox="0 0 16 16"><path d="M3 13l.6-2.900 7-7 2.300 2.300-7 7zM9.300 4.400l2.300 2.300"></path></symbol>
   <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.500 8v.01M8 8v.01M12.500 8v.01" stroke-width="2"></path></symbol>
@@ -60,61 +62,84 @@
 
 <div class="main" id="main">
   <aside class="sidebar" aria-label="Files and fields">
-    <div class="side-head">
-<h2>Files</h2>
-<span class="count" id="file-count">4</span>
-<span class="grow"></span>
-<button class="icon-btn" id="add-file" aria-label="Open files" title="Open files">
-<svg class="i"><use href="#i-plus"></use></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value="">
-    <ul class="files" id="files">
-<li class="file active">
-<button class="open" type="button" aria-current="true" title="/var/log/shop/events-2026-12.jsonl">
+    <div id="files" class="file-list">
+<div class="file-head">
+<div class="head-row">
+<div>
+<h2 hidden></h2>
+<div class="listed all-files">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="View all files" aria-label="All files in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View all files">
 <span class="name">
-<span>events-2026-12.jsonl</span>
+<span class="of-file">All files</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 1,000,000 records · 560 MB</span></button>
+<small class="info">1.2 billion records · 413 GB</small></button>
+<i class="progress" style="width: 0px;"></i></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
+<svg class="i"><use href="#i-plus"></use></svg></button></div>
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files">
+<li class="listed file on">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="One file always stays in view" aria-label="events-2026-12.jsonl in view">
+<i class="tick">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="In view" aria-current="true">
+<span class="name">
+<span class="of-file" id="listed-name-1" title="/var/log/shop/events-2026-12.jsonl">events-2026-12.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">1,000,000 records · 560 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
-<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-1" aria-labelledby="listed-more-1 listed-name-1">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close events-2026-12.jsonl">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/data/exports/orders.json">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="one object, so it is viewed on its own" aria-label="orders.json in view" aria-disabled="true">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>orders.json</span>
+<span class="of-file" id="listed-name-2" title="/data/exports/orders.json">orders.json</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSON · 3 records · 312 MB</span></button>
+<small class="info">3 keys · 312 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
-<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-2" aria-labelledby="listed-more-2 listed-name-2">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close orders.json">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/data/exports/users.jsonl">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="users.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>users.jsonl</span>
+<span class="of-file" id="listed-name-3" title="/data/exports/users.jsonl">users.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 48,210 records · 19 MB</span></button>
+<small class="info">48,210 records · 19 MB</small></button>
 <i class="progress" style="width: 0px;"></i>
-<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-3" aria-labelledby="listed-more-3 listed-name-3">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close users.jsonl">
 <svg class="i"><use href="#i-close"></use></svg></button></li>
-<li class="file">
-<button class="open" type="button" aria-current="false" title="/mnt/archive/clickstream-2026.jsonl">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="clickstream-2026.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
 <span class="name">
-<span>clickstream-2026.jsonl</span>
+<span class="of-file" id="listed-name-4" title="/mnt/archive/clickstream-2026.jsonl">clickstream-2026.jsonl</span>
 <i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
-<span class="info">JSONL · 1.2 billion records · 412 GB</span></button>
+<small class="info">1.2 billion records · 412 GB</small></button>
 <i class="progress" style="width: 0px;"></i>
-<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-4" aria-labelledby="listed-more-4 listed-name-4">
 <svg class="i"><use href="#i-more"></use></svg></button>
 <button class="icon-btn row-button close" type="button" title="Close" aria-label="Close clickstream-2026.jsonl">
-<svg class="i"><use href="#i-close"></use></svg></button></li></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
     <div class="drop-hint">Drop files anywhere to open</div>
-    <section class="stages-panel" id="stages-panel" hidden></section>
     <div class="side-head fields-head">
 <h2>Fields</h2>
 <span class="count" id="field-count">23</span></div>
@@ -238,92 +263,21 @@
   </aside>
 
   <main class="content" id="content">
-    <div class="filterbar">
-      <nav class="stage-chain" id="stage-chain" aria-label="Stages" hidden></nav>
-      <div class="filter-row">
-        <div class="query" id="query-box">
-          <div class="query-field">
-            <div class="query-mirror" id="query-mirror" aria-hidden="true" style="transform: translateX(0px);"></div>
-            <input class="query-input" id="query" aria-label="Filter" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter records, such as level == &quot;error&quot; and latency_ms &gt; 500" role="combobox" aria-controls="completion" aria-autocomplete="list" aria-expanded="false" value="">
-          </div>
-          <span class="summary" id="filter-summary"></span>
-          <button class="icon-btn" id="filter-clear" aria-label="Clear the filter" title="Clear" hidden></button>
-          <button class="icon-btn" id="filter-history" aria-label="Recent filters" title="Recent filters">
-<svg class="i"><use href="#i-clock"></use></svg></button>
-          <button class="icon-btn" id="filter-help" aria-label="Filter syntax" title="Filter syntax">
-<svg class="i"><use href="#i-help"></use></svg></button>
-        </div>
-        <button class="btn" id="next-stage" type="button" disabled title="Make this filter a stage (N)">Next stage</button>
-        <button class="btn" id="bulk-edit">Export…</button>
-        <button class="btn" id="bulk-menu" type="button" aria-haspopup="menu" aria-expanded="false" disabled title="Apply a filter first">Bulk edit <svg class="i"><use href="#i-down"></use></svg></button>
-      </div>
-      <div class="filter-error" id="filter-error" role="alert" hidden></div>
-      <i class="count-progress" id="count-progress" hidden style="width: 0px;"></i>
-    </div>
-    <div class="suggest" id="suggest">
-      <span class="label">Suggested</span>
-      <div class="chips" id="chips">
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">level == "debug"</span>
-<span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">missing(user.id)</span>
-<span class="est">≈1.4%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">latency_ms is string</span>
-<span class="est">≈0.3%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">not (user.email is email)</span>
-<span class="est">≈0.4%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">latency_ms &gt; 897</span>
-<span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">user.email == ""</span>
-<span class="est">≈0.1%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">$bytes &gt; 748</span>
-<span class="est">≈0.9%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">level == "error"</span>
-<span class="est">≈3.8%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">missing(trace_id)</span>
-<span class="est">≈17.2%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">bytes &gt; 8361</span>
-<span class="est">≈5%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">user.plan == null</span>
-<span class="est">≈8.5%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">level == "warn"</span>
-<span class="est">≈5.1%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">missing(items)</span>
-<span class="est">≈89.7%</span></button>
-<button class="chip" type="button" title="Click to use it. Shift click to add it with &quot;and&quot;.">
-<span class="text">len(tags) == 0</span>
-<span class="est">≈21.9%</span></button>
-<button class="chip more" type="button">More…</button></div>
-      <button class="icon-btn" id="fold-strip" aria-label="Show or hide suggestions" aria-expanded="true" title="Hide suggestions">
-<svg class="i"><use href="#i-up"></use></svg></button>
-    </div>
-    <div class="toolbar">
-      <nav class="crumbs" id="crumbs" aria-label="Place in the file">
-<button type="button" aria-current="true">events-2026-12.jsonl</button></nav>
-      <span class="grow"></span>
-      <button class="icon-btn" id="collapse-all" aria-label="Collapse all" title="Collapse all">
-<svg class="i"><use href="#i-collapse"></use></svg></button>
-      <button class="icon-btn" id="expand-all" aria-label="Expand all" title="Expand all">
-<svg class="i"><use href="#i-expand"></use></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="Expand levels">
-        <button data-depth="1" aria-pressed="false">1</button><button data-depth="2" aria-pressed="true">2</button><button data-depth="3" aria-pressed="false">3</button><button data-depth="all" aria-pressed="false">All</button>
-      </div>
-      <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">Colors</button>
-      <button class="toggle" id="toggle-wrap" aria-pressed="false">Wrap</button>
-    </div>
+    <div class="search-bar" id="search-bar" role="search">
+<div class="search-field">
+<svg class="i"><use href="#i-search"></use></svg>
+<input class="search-input" id="search" type="search" placeholder="Search the records" aria-label="Search the records" autocomplete="off" autocapitalize="off" autocorrect="on" spellcheck="false" value="">
+<span class="search-count" id="search-count" role="status" aria-busy="false"></span>
+<button class="icon-btn" id="search-clear" type="button" aria-label="Clear the search" title="Clear the search" hidden></button></div>
+<button class="btn" id="filter-button" type="button" aria-haspopup="dialog" aria-expanded="false" title="Filter (F)">
+<svg class="i"><use href="#i-filter"></use></svg>
+<span>Filter</span></button>
+<i class="count-progress" id="count-progress" hidden style="width: 0px;"></i>
+<button class="icon-btn" id="view-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">
+<svg class="i"><use href="#i-dots"></use></svg></button></div>
+    <div class="lines" id="lines">
+<div class="place-line" id="place-line" hidden></div>
+<div class="filter-line" id="filter-line" hidden></div></div>
     <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 9;">
 <div class="flow" style="transform: translateY(0px);">
 <div class="rows" role="list">
@@ -518,7 +472,25 @@
 <span class="num">32</span>
 <i class="fold">
 <svg class="i"><use href="#i-chevron"></use></svg></i></div>
-<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:01:21.856Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/suggest"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">45</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2668</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"42e161cf-3502-432f-877b-9a64d77d9330"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"noor.haddad@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"58f1a5ee523b1bc7"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div></div></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:01:21.856Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/suggest"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">45</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">2668</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"42e161cf-3502-432f-877b-9a64d77d9330"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"noor.haddad@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"58f1a5ee523b1bc7"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">33</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:01:23.960Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/orders/2658"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">107</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">1407</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"9e66c327-51aa-4445-a84c-f16bd93eb98b"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"mai.tran87@example.org"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"2a3aec96319fee4e"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"items"</span><span class="p gap">:</span><span class="p">[</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"NBK-0450"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">2</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">12.8</span><span class="p">}</span><span class="p gap">,</span><span class="p">{</span><span class="k">"sku"</span><span class="p gap">:</span><span class="s">"LMP-1903"</span><span class="p gap">,</span><span class="k">"qty"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"price"</span><span class="p gap">:</span><span class="n">64.95</span><span class="p">}</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">34</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:01:27.454Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"api"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"GET"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/cart"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">3</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">1347</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"a6b7e4a4-ab02-4de4-b53f-dea85c99efd3"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"soren.holm@mail.example.net"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"free"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"13c0ae28d12e113c"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"request completed"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">35</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"ts"</span><span class="p gap">:</span><span class="s">"2026-12-01T00:01:28.948Z"</span><span class="p gap">,</span><span class="k">"level"</span><span class="p gap">:</span><span class="s">"info"</span><span class="p gap">,</span><span class="k">"service"</span><span class="p gap">:</span><span class="s">"search"</span><span class="p gap">,</span><span class="k">"method"</span><span class="p gap">:</span><span class="s">"POST"</span><span class="p gap">,</span><span class="k">"path"</span><span class="p gap">:</span><span class="s">"/v1/search?q=mug"</span><span class="p gap">,</span><span class="k">"status"</span><span class="p gap">:</span><span class="n">200</span><span class="p gap">,</span><span class="k">"latency_ms"</span><span class="p gap">:</span><span class="n">8</span><span class="p gap">,</span><span class="k">"bytes"</span><span class="p gap">:</span><span class="n">4561</span><span class="p gap">,</span><span class="k">"user"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="s">"a6e7ad37-034c-42f4-9aef-b09568c1910b"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"mai.tran4@shop.example"</span><span class="p gap">,</span><span class="k">"plan"</span><span class="p gap">:</span><span class="s">"pro"</span><span class="p">}</span><span class="p gap">,</span><span class="k">"trace_id"</span><span class="p gap">:</span><span class="s">"2467e4c18e2b4490"</span><span class="p gap">,</span><span class="k">"tags"</span><span class="p gap">:</span><span class="p">[</span><span class="s">"checkout"</span><span class="p gap">,</span><span class="s">"eu"</span><span class="p gap">,</span><span class="s">"promo"</span><span class="p">]</span><span class="p gap">,</span><span class="k">"msg"</span><span class="p gap">:</span><span class="s">"session refreshed"</span><span class="p">}</span></div></div></div>
 <div class="edge-note" hidden></div></div>
 <div class="edge-note head" hidden></div>
 <div class="rows measure" aria-hidden="true"></div>
@@ -527,7 +499,7 @@
 <div class="thumb-tip" hidden></div></div>
 <div class="said" role="status"></div></div>
     <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
-  <div class="completion" role="listbox" id="completion" hidden aria-label="Completions"></div></main>
+  </main>
   <main class="empty" id="empty" aria-label="No open files" hidden></main>
   <aside class="drawer" id="drawer" hidden></aside>
 <div class="opening-session" role="status" hidden></div></div>
@@ -560,11 +532,17 @@
 <section>
 <h3>Filter</h3>
 <div class="shortcut">
-<span>Focus the filter</span>
+<span>Go to the search</span>
 <kbd>/</kbd></div>
 <div class="shortcut">
-<span>Apply the filter</span>
+<span>Go to the records</span>
 <kbd>Enter</kbd></div>
+<div class="shortcut">
+<span>Open the filter</span>
+<kbd>F</kbd></div>
+<div class="shortcut">
+<span>Apply the filter</span>
+<kbd>Ctrl Enter</kbd></div>
 <div class="shortcut">
 <span>Accept a completion</span>
 <kbd>Tab</kbd></div>
@@ -576,16 +554,7 @@
 <kbd>Ctrl Space</kbd></div>
 <div class="shortcut">
 <span>Move in the completion list, accept</span>
-<kbd>↑ ↓ Enter</kbd></div>
-<div class="shortcut">
-<span>Back to the applied filter</span>
-<kbd>Esc</kbd></div>
-<div class="shortcut">
-<span>Make the filter a stage</span>
-<kbd>N</kbd></div>
-<div class="shortcut">
-<span>Apply and make it a stage</span>
-<kbd>Ctrl Enter</kbd></div></section>
+<kbd>↑ ↓ Enter</kbd></div></section>
 <section>
 <h3>Move</h3>
 <div class="shortcut">
@@ -608,10 +577,7 @@
 <kbd>G</kbd></div>
 <div class="shortcut">
 <span>Back to the parent list</span>
-<kbd>Backspace</kbd></div>
-<div class="shortcut">
-<span>All stages</span>
-<kbd>T</kbd></div></section>
+<kbd>Backspace</kbd></div></section>
 <section>
 <h3>Collapse and expand</h3>
 <div class="shortcut">

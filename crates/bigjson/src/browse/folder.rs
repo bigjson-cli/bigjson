@@ -27,7 +27,7 @@ impl Browser {
     /// # Errors
     ///
     /// `not_found` when there is no folder, or no JSON-like file in it;
-    /// `outside_root`, `no_permission`, `read_failed`.
+    /// `no_permission`, `read_failed`.
     pub(crate) fn json_files(
         &self,
         asked: &Path,
@@ -80,7 +80,7 @@ impl Browser {
 fn real_folder(access: &Access, asked: &Path) -> Result<PathBuf, Failure> {
     match access.resolve(asked) {
         Ok(folder) if folder.is_dir() => Ok(folder),
-        Err(failure) if failure.code != ErrorCode::NotFound => Err(failure),
+        Err(failure) if failure.code() != ErrorCode::NotFound => Err(failure),
         _ => Err(not_a_folder(asked)),
     }
 }

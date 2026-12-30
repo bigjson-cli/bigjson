@@ -123,7 +123,7 @@ export interface StartOptions {
   text?: string;
   /** `null`: the program chooses, as for a user. */
   port?: number | null;
-  /** Further options of the command line, such as `--read-only`. */
+  /** Further options of the command line, such as `--no-cache`. */
   args?: string[];
   /** Further variables of its environment. */
   env?: Record<string, string>;

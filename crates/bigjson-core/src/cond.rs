@@ -12,6 +12,7 @@ mod eval;
 mod facts;
 mod fan;
 mod figures;
+mod form;
 pub(crate) mod inside;
 mod lexer;
 mod moment;
@@ -51,6 +52,7 @@ pub(crate) use complete::{
     About, KnownName, Shape, Surroundings, complete_within, quoted, share_text, type_name,
 };
 pub(crate) use figures::figures;
+pub use form::{Form, Operand, OperandKind, Part};
 pub(crate) use lexer::Arithmetic;
 pub use number::Number;
 pub(crate) use pattern::Pattern;
@@ -492,6 +494,22 @@ fn analyze_with<O: Outside>(
         error,
         completions: complete::complete(&text[..byte_at(text, cursor)], container, profile),
     }
+}
+
+/// The form of a condition: levels of `and` and `or`, with one test in each row. `None`: it
+/// does not compile, or has more than
+/// [`FORM_NODES_MAX`](crate::limits::FORM_NODES_MAX) nodes.
+///
+/// Like compiling, this needs a stack of [`STACK_BYTES`].
+#[must_use]
+pub fn form(text: &str) -> Option<Form> {
+    let tokens = lexer::tokens(text);
+    parser::parse(text, &tokens, Core::DAY_EXISTS).ok()?;
+    let units = colours(text, &tokens)
+        .into_iter()
+        .map(|token| token.span)
+        .collect();
+    form::form(&tokens, units)
 }
 
 /// The place of a cursor in bytes.

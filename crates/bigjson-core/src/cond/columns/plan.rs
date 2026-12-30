@@ -149,7 +149,9 @@ impl Reads {
             | TestKind::Matches(value, _)
             | TestKind::Is { value, .. }
             | TestKind::Bare(value) => self.operand(value, in_item),
-            TestKind::Search(_) | TestKind::SearchPattern(_) => self.record |= !in_item,
+            TestKind::Search(_) | TestKind::SearchPattern(_) | TestKind::Seen(_) => {
+                self.record |= !in_item;
+            }
         }
     }
 

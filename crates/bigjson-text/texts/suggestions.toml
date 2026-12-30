@@ -44,22 +44,11 @@ text = "{count:item} · Zoom in"
 kind = "status"
 text = "Reading a sample…"
 
-[more_suggestions]
-kind = "action"
-text = "More…"
-
 [not_listed]
 kind = "hint"
 text = "{count:number} more are not listed"
 
-[all_suggestions]
-kind = "reader"
-text = "All suggestions"
-
-[show_suggestions]
-kind = "hint"
-text = "Show suggestions"
-
-[hide_suggestions]
-kind = "hint"
-text = "Hide suggestions"
+[none]
+kind = "empty"
+where = "in `Suggested` of the filter popup"
+text = "No suggestions for these records"

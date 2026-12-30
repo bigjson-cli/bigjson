@@ -13,6 +13,7 @@ import type {
   SessionPlace,
   SessionStorage,
   SessionView,
+  SessionWanted,
 } from '../protocol/index.ts';
 import * as files from '../texts/files.ts';
 import * as texts from '../texts/sessions.ts';
@@ -93,6 +94,72 @@ interface Stored {
 }
 
 const NO_VIEW: SessionView = { active: null, places: [] };
+/** The files in view, and what narrows them. What is empty is left out, as the program writes it. */
+function wantedOf({
+  chosen = [],
+  wanted,
+}: {
+  chosen?: string[] | undefined;
+  wanted: SessionWanted | undefined;
+}) {
+  const { search, filter } = wanted ?? {};
+  return {
+    ...(chosen.length > 0 && { chosen: [...new Set(chosen)] }),
+    ...(wanted && { wanted: { ...(search && { search }), ...(filter && { filter }) } }),
+  };
+}
+
+/**
+ * As `is_of_one_time` in the program: whether the files in view and what narrows them belong to the
+ * rest of the view. An older bigjson keeps both, and changes the file on the screen and its filter.
+ */
+function ofOneTime(view: SessionView): SessionView {
+  const { active, places, chosen = [], wanted } = view;
+  const whole = places.find(({ file, container }) => file === active && container.length === 0);
+  const isSame = active !== null && chosen.includes(active) && wanted !== undefined;
+  if (isSame && (whole?.filter ?? '') === (wanted.filter ?? '')) return view;
+  return { active, places };
+}
+
+/**
+ * As `bring_together` in the program, after each change of a view: files move, open and close
+ * without a page, and then the file on the screen can be another one. It gets the filter of the
+ * files in view, or the view would be taken for one that an older bigjson has changed.
+ */
+function broughtTogether(view: SessionView): SessionView {
+  const { chosen = [], wanted } = view;
+  if (!wanted) return view;
+  const active = view.active ?? chosen[0] ?? null;
+  if (active === null || !chosen.includes(active)) return { ...view, active };
+  const { filter = '' } = wanted;
+  const said = filter !== '' && { filter };
+  const at = view.places.findIndex(({ file, container }) => file === active && container.length === 0);
+  const whole = view.places[at];
+  if (!whole) {
+    const made = said ? [{ file: active, container: [], ...said, fraction: 0 }] : [];
+    return { ...view, active, places: [...view.places, ...made] };
+  }
+  if ((whole.filter ?? '') === filter) return { ...view, active };
+  // The stage was about the filter of before.
+  const { filter: _, stage: __, ...rest } = whole;
+  return { ...view, active, places: view.places.with(at, { ...rest, ...said }) };
+}
+
+/** As `keep_anchors` in the program: a page does not say where a stage was left, and then that stays. */
+function keepLeft(places: readonly SessionPlace[], before: readonly SessionPlace[]): SessionPlace[] {
+  const known = new Map(before.map((place) => [listOf(place), place.stages]));
+  return places.map((place) => {
+    const old = known.get(listOf(place));
+    if (!place.stages || !old) return place;
+    const stages = place.stages.map((stage) => {
+      const left = old.find(({ id }) => id === stage.id);
+      if (!left || stage.anchor || stage.fraction > 0) return stage;
+      return { ...stage, ...(left.anchor && { anchor: left.anchor }), fraction: left.fraction };
+    });
+    return { ...place, stages };
+  });
+}
+
 /** Says which list of which file it is. */
 const listOf = ({ file, container }: SessionPlace): string => JSON.stringify([file, container]);
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -227,9 +294,10 @@ export class DemoSessions {
       }));
       return now ? [{ path: now, run: null, fields: again }] : [];
     });
-    const { active, places } = session.view;
-    session.view = {
+    const { active, places, chosen, wanted } = session.view;
+    session.view = broughtTogether({
       active: active === from ? to : active,
+      ...wantedOf({ chosen: chosen?.map((path) => (path === from ? to : path)), wanted }),
       places: places.flatMap((place) => {
         if (place.file !== from) return place.file === to ? [] : [place];
         const container = follow(place.container);
@@ -238,7 +306,7 @@ export class DemoSessions {
         const settled = stages?.map(({ anchor: __, ...stage }) => stage);
         return [{ ...rest, file: to, container, ...(settled && { stages: settled }) }];
       }),
-    };
+    });
   }
 
   /** A file was closed: the session has it no longer. */
@@ -246,11 +314,12 @@ export class DemoSessions {
     const session = this.#current;
     if (!session) return;
     session.files = session.files.filter((file) => file.path !== path);
-    const { active, places } = session.view;
-    session.view = {
+    const { active, places, chosen, wanted } = session.view;
+    session.view = broughtTogether({
       active: active === path ? null : active,
+      ...wantedOf({ chosen: chosen?.filter((file) => file !== path), wanted }),
       places: places.filter(({ file }) => file !== path),
-    };
+    });
   }
 
   /** `id` is the session that the tab means. It may not have heard yet that another one is open. */
@@ -263,7 +332,7 @@ export class DemoSessions {
     const isMissing = (path: string) => files.some((file) => file.path === path && file.missing);
     // The trees in the same three steps as in the program.
     const { stages } = this.#server;
-    const places = stages.fill(view).places.filter(({ file }) => isKnown(file));
+    const places = keepLeft(stages.fill(view).places, old.places).filter(({ file }) => isKnown(file));
     const named = new Set(places.map(({ file }) => file));
     const lists = new Set(places.map(listOf));
     // A tab never names a file that is missing, and it can have missed that one was
@@ -274,10 +343,11 @@ export class DemoSessions {
       .filter((place) => !named.has(place.file) || (place.stages?.length && !lists.has(listOf(place))));
     const all = stages.addMissing([...places, ...others]);
     const active = view.active !== null && isKnown(view.active) ? view.active : null;
-    this.#current.view = {
+    this.#current.view = broughtTogether({
       active: active ?? (old.active !== null && isMissing(old.active) ? old.active : null),
+      ...wantedOf({ chosen: view.chosen?.filter(isKnown), wanted: view.wanted }),
       places: all.filter((place) => files.some(({ path }) => path === place.file)),
-    };
+    });
   }
 
   // ------------------------------------------------------- opening, leaving
@@ -331,6 +401,7 @@ export class DemoSessions {
     if (!next) return;
     next.usedAt = this.#now();
     next.isCleared = false;
+    next.view = ofOneTime(next.view);
     for (const file of next.files) this.#openFile(file, file.path);
     this.#server.fields.resume();
   }
@@ -376,11 +447,12 @@ export class DemoSessions {
       if (isOpen(path)) {
         this.removed(file.path);
       } else if (this.#openFile(file, path) && path !== file.path) {
-        const { active, places } = session.view;
-        session.view = {
+        const { active, places, chosen, wanted } = session.view;
+        session.view = broughtTogether({
           active: active === file.path ? path : active,
+          ...wantedOf({ chosen: chosen?.map((one) => (one === file.path ? path : one)), wanted }),
           places: places.map((place) => (place.file === file.path ? { ...place, file: path } : place)),
-        };
+        });
         file.path = path;
       }
     }

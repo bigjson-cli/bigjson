@@ -5,8 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ChangeHost } from '../src/changes.ts';
 import type { Editors } from '../src/editing.ts';
 import type { LineRef, TabFile, TabPlace } from '../src/files.ts';
-import type { Limits, RecordId, Stage, ViewRecord } from '../src/protocol/index.ts';
+import type { Limits, RecordId, ViewRecord } from '../src/protocol/index.ts';
 import type { Topic } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import { Windows } from '../src/windows.ts';
 import { until } from './backend.ts';
 import { connect, settle } from './connect.ts';
@@ -121,7 +122,7 @@ it('what the changes can ask of the session', async () => {
   expect([host.fileOf(two.info.id), host.fileOf(NO_FILE)]).toEqual([two, null]);
   host.changed(two);
   expect(told).toEqual(['changes']);
-  host.tell('Wait until the save is done');
+  host.tell(data('Wait until the save is done'));
   expect(session.notice).toBe('Wait until the save is done');
 
   // A second place of the first file, which keeps its view.
@@ -223,21 +224,6 @@ it('new and deleted rows keep the place', async () => {
   expect(y(pin)).toBe(height + LINE);
 });
 
-it('a change ends what was counted of other stages', async () => {
-  const { session, one, host } = await show();
-  const { place } = one;
-  place.stageCounts.set(1, 5);
-  let told = 0;
-  session.on('stages', () => {
-    told += 1;
-  });
-  host.refresh(one, 1, []);
-  expect(session.stages.countOf(place, 1)).toBe(5); // no record is another one
-  host.refresh(one, 2, ['0']);
-  expect(session.stages.countOf(place, 1)).toBeNull();
-  expect(told).toBe(1);
-});
-
 it('a list without records can get some', async () => {
   const page = await show();
   const { host, one, texts } = page;
@@ -283,12 +269,9 @@ it('a place that was saved keeps its share', async () => {
   const { one } = await show();
   const place = one.place as TabPlace;
   const anchor = { id: '7', line: 1, px: 2 };
-  place.stages = [{ id: 1, text: 'n > 1' }] satisfies Stage[];
-  place.left.set(1, { anchor, fraction: 0.75 });
   Object.assign(place, { anchor, fraction: 0.25, current: { id: '7', key: '', path: [], kind: 'compact' } });
   place.moveTo([]);
   expect(place).toMatchObject({ anchor: null, fraction: 0.25, current: null });
-  expect(place.left.get(1)).toEqual({ anchor: null, fraction: 0.75 });
 });
 
 it('the rev of the windows never goes down', async () => {

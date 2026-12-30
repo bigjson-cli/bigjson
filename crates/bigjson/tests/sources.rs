@@ -5,7 +5,6 @@ mod support;
 
 use std::fs;
 
-use bigjson::browse::shown_path;
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Hooks, lists_told};
 use bigjson_text::{paths, terminal};
@@ -42,7 +41,7 @@ fn failures(place: Place, args: &[&str]) -> Vec<String> {
     match refusal(place, args) {
         StartError::NoFileOpened(failures) => failures
             .into_iter()
-            .map(|failure| failure.message)
+            .map(|failure| failure.message().to_owned())
             .collect(),
         other => panic!("{other}"),
     }
@@ -249,8 +248,8 @@ fn faults_of_a_source_do_not_stop_the_others() {
         assert_eq!(hello.get("openDialog"), None, "{args:?}");
         let failures = server.running().failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(failures[0].message.contains(&message), "{failures:?}");
-        assert_eq!(tab.event("error")["message"], failures[0].message);
+        assert!(failures[0].message().contains(&message), "{failures:?}");
+        assert_eq!(tab.event("error")["message"], failures[0].message());
     }
 }
 
@@ -303,7 +302,7 @@ fn a_subfolder_that_cannot_be_read_is_told() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(
         failures[0]
-            .message
+            .message()
             .starts_with("You are not allowed to read")
     );
 }
@@ -449,57 +448,6 @@ fn no_file_is_left_out_without_a_word() {
         let refused = refusal(links(501), &args);
         assert!(matches!(refused, StartError::TooManyFiles), "{refused}");
     }
-}
-
-#[test]
-fn nothing_outside_the_roots_is_opened() {
-    let place = || {
-        let place = Place::new();
-        write_all(&place, &["in/a.json", "in/b/c.txt", "out/x.json"]);
-        place.write(
-            "in/m.json",
-            "[\"a.json\", \"../out/x.json\", \"../out/none.json\"]",
-        );
-        place.write("out/m.json", "[\"../in/a.json\"]");
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("../out", place.path("in/link")).expect("a link");
-            std::os::unix::fs::symlink("../../out/x.json", place.path("in/b/y.json"))
-                .expect("a link");
-        }
-        place
-    };
-    let root = ["--root", "in"];
-    let server = place().start(&[&root[..], &["--from-file", "in/m.json"]].concat());
-    assert_eq!(names(&server), ["a.json"]);
-    let codes: Vec<Value> = server
-        .running()
-        .failures()
-        .iter()
-        .map(|failure| json!(failure.code))
-        .collect();
-    // The second one is not there, which is not told.
-    assert_eq!(codes, ["outside_root", "outside_root"]);
-
-    for source in [["--from-file", "out/m.json"], ["--from-dir", "out"]] {
-        let found = failures(place(), &[root, source].concat());
-        assert!(
-            found[0].ends_with("is outside the folders given with --root"),
-            "{found:?}"
-        );
-    }
-    // A link that leads outside is not even there.
-    let found = failures(place(), &["--root", "in", "--from-dir", "in/b"]);
-    assert_eq!(found, [paths::no_json_files("in/b").as_str()]);
-
-    let full = shown_path(&Place::new().path("a.json"));
-    let list = format!("out/x.json\nin/../out/x.json\n{full}\n");
-    let args = ["--root", "in", "--from-pipe=paths"];
-    let (code, _, errors) = Program::fed(place(), &args, list.as_bytes()).end();
-    assert_eq!(code, Some(1));
-    let outside = errors.matches("is outside the folders").count();
-    // On Windows the first two are one name: `..` goes before the disk is asked.
-    assert_eq!(outside, if cfg!(windows) { 2 } else { 3 }, "{errors}");
 }
 
 #[test]

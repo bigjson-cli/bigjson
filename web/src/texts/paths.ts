@@ -40,8 +40,5 @@ export const notJson = (error: string): Text => made(`it is not JSON (${error})`
 /** reason: it is not UTF-8 */
 export const notUtf8: Text = /* @__PURE__ */ made(`it is not UTF-8`);
 
-/** error: {path} is outside the folders given with --root */
-export const outsideRoot = (path: string): Text => made(`${path} is outside the folders given with --root`);
-
 /** error: The path is too long */
 export const tooLong: Text = /* @__PURE__ */ made(`The path is too long`);

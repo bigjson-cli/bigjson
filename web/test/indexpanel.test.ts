@@ -14,7 +14,6 @@ import * as indexTexts from '../src/texts/indexes.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sessionDialogs from '../src/texts/session_dialogs.ts';
 import { failure, type TestBackend, until } from './backend.ts';
-import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
 import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
@@ -216,24 +215,6 @@ describe.each([
     expect(input().list?.options[0]?.value).toBe('latency_ms');
   });
 
-  it('the indexes of a chain are named', async () => {
-    const { panel, session, backend, push } = await page();
-    noteChains(backend);
-    const stages = [
-      { id: 1, text: 'level == "error"' },
-      { id: 2, parent: 1, text: '/level/ and user.id != null' },
-    ];
-    await putOnStage(session, stages, 2);
-    panel.open();
-    const options = () => [...(input().list?.options ?? [])].map(({ value }) => value);
-    await until(() => options().length > 2, 'the names');
-    expect(options().slice(0, 3).toSorted()).toEqual(['level', 'user', 'user.id']);
-    push([field('level', 'ready')]);
-    await until(() => !options().includes('level'), 'what is left');
-    expect(options().slice(0, 2).toSorted()).toEqual(['user', 'user.id']);
-    expect(options()).toContain('latency_ms');
-  });
-
   it('a field in a list names the list', async () => {
     const { panel, backend } = await page();
     panel.open();
@@ -280,16 +261,16 @@ describe.each([
       button(texts.moreFor('level'), drawer()).click();
       return menuLabels();
     };
-    expect(await menuOf('building')).toEqual([texts.stop, common.doDelete]);
+    expect(await menuOf('building')).toEqual([common.stop, common.doDelete]);
     expect(await menuOf('ready')).toEqual([common.doDelete]);
-    expect(await menuOf('stopped')).toEqual([texts.goOn, common.doDelete]);
-    button(texts.goOn).click();
+    expect(await menuOf('stopped')).toEqual([common.goAhead, common.doDelete]);
+    button(common.goAhead).click();
     await until(() => backend.count('index.create') === 1, 'go on');
     expect(backend.requests('index.create')[0]?.fields).toEqual(['level']);
     await settle();
-    expect(await menuOf('failed')).toEqual([texts.goOn, common.doDelete]);
-    expect(await menuOf('building')).toEqual([texts.stop, common.doDelete]);
-    inMenu(texts.stop).click();
+    expect(await menuOf('failed')).toEqual([common.goAhead, common.doDelete]);
+    expect(await menuOf('building')).toEqual([common.stop, common.doDelete]);
+    inMenu(common.stop).click();
     await until(() => backend.count('index.stop') === 1, 'stop');
     await menuOf('ready');
     expect(document.querySelector('.menu .danger')?.textContent).toBe(common.doDelete);
@@ -512,7 +493,7 @@ describe.each([
     press('Enter', input());
     await until(() => input().value === 'latency_ms', 'the text is back');
     button(texts.moreFor('level'), drawer()).click();
-    inMenu(texts.stop).click();
+    inMenu(common.stop).click();
     button(texts.moreFor('level'), drawer()).click();
     button(common.doDelete).click();
     button(texts.rebuildAll, drawer()).click();

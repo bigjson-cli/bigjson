@@ -222,34 +222,6 @@ describe('a value becomes a field', () => {
     page.type('1'.repeat(79));
     expect(width()).toBe(80);
   });
-
-  it('not with --read-only', async () => {
-    const page = await show(TEXTS, {}, (backend) => {
-      const connected = backend.connect.bind(backend);
-      vi.spyOn(backend, 'connect').mockImplementation(() => {
-        const transport = connected();
-        const listen = transport.onMessage.bind(transport);
-        transport.onMessage = (listener) =>
-          listen((message) => listener('limits' in message ? { ...message, readOnly: true } : message));
-        return transport;
-      });
-    });
-    expect(page.session.readOnly).toBe(true);
-    // The word that a double-click selects stays selected.
-    const unselect = vi.spyOn(Selection.prototype, 'removeAllRanges');
-    await page.edit(['n']);
-    expect(unselect).not.toHaveBeenCalled();
-    page.viewport.focus();
-    await page.key('ArrowDown');
-    await page.key('Enter');
-    expect(page.input()).toBeNull();
-    const open = vi.spyOn(page.editor, 'open');
-    page.editing.edit(page.line(0), []);
-    page.editing.edit(page.line(0), ['n']);
-    await settle();
-    expect([page.input(), open.mock.calls, page.notices]).toEqual([null, [], []]);
-    expect(document.querySelector<HTMLElement>('.row-actions [aria-label="Edit"]')?.hidden).toBe(true);
-  });
 });
 
 it('Enter commits, Esc does not', async () => {
@@ -322,17 +294,17 @@ describe('leaving the field', () => {
     const page = await show();
     await page.edit(['n']);
     page.type('13');
-    $('query').focus();
+    $('search').focus();
     await settle();
     expect(page.changes()).toEqual([setOf(page, ['n'], '13')]);
-    expect([page.input(), document.activeElement]).toEqual([null, $('query')]);
+    expect([page.input(), document.activeElement]).toEqual([null, $('search')]);
     await page.edit(['n']);
     page.type('1x');
-    $('query').focus();
+    $('search').focus();
     await settle();
     expect([page.input(), page.changes().length]).toEqual([null, 1]);
     await page.edit(['n']);
-    $('query').focus();
+    $('search').focus();
     await settle();
     expect([page.input(), page.changes().length, page.notices]).toEqual([null, 1, []]);
     // Another value: the first one is left.
@@ -359,7 +331,7 @@ describe('leaving the field', () => {
     page.type('13');
     page.backend.reply = ({ op }) =>
       op === 'change.add' ? { ev: 'error', code: 'saving', message: editing.waitForSave } : undefined;
-    $('query').focus();
+    $('search').focus();
     await settle();
     expect([page.input(), page.notices]).toEqual([null, [editing.waitForSave]]);
   });
@@ -617,7 +589,7 @@ describe('save commits first', () => {
         if (op !== 'change.add') return undefined;
         return code ? { ev: 'error', code, message: 'no' } : 'hold';
       };
-      $('query').focus();
+      $('search').focus();
       const saved = page.editing.commit();
       if (!code) page.backend.release();
       expect(await saved).toBe(isMade);
@@ -775,7 +747,7 @@ describe('a long value', () => {
     expect(page.field().value).toBe(textOf(10_000));
     await page.key('Escape', {}, page.field());
     // The user does something else before the text is there.
-    for (const end of [() => $('query').focus(), () => void page.editing.commit()]) {
+    for (const end of [() => $('search').focus(), () => void page.editing.commit()]) {
       page.viewport.focus();
       page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
       page.editing.edit(page.line(0), ['s']);
@@ -838,7 +810,7 @@ it('of two values that were left, a save waits for the newer one', async () => {
   for (const text of ['13', '14']) {
     await page.edit(['n']);
     page.type(text);
-    $('query').focus();
+    $('search').focus();
   }
   answers[0]?.('');
   await settle();
@@ -923,7 +895,7 @@ describe('a value that is gone is not added as a new one', () => {
         await doOther(page, made);
         await settle();
         if (how === 'Enter') await page.key('Enter', {}, page.field());
-        if (how === 'a click') $('query').focus();
+        if (how === 'a click') $('search').focus();
         await settle();
         expect(page.changes()).toEqual([]);
         page.backend.release();
@@ -969,7 +941,7 @@ describe('a value that is gone is not added as a new one', () => {
     page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     await doOther(page, { kind: 'set', container: [], id: '0', path: ['m'], text: '5' });
     await settle();
-    $('query').focus();
+    $('search').focus();
     await settle();
     expect(page.input()).toBeNull();
     await page.other.ask('save', { file: page.file });
@@ -986,7 +958,7 @@ describe('a value that is gone is not added as a new one', () => {
     page.field().focus();
     page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
     await doOther(page, { kind: 'set', container: [], id: '0', path: ['m'], text: '5' });
-    $('query').focus();
+    $('search').focus();
     await settle();
     await page.other.ask('save', { file: page.file });
     await settle();

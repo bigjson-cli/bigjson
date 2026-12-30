@@ -29,9 +29,6 @@ pub static FIELD_TO_INDEX: Text = Text::fixed("Field to index");
 /// label: Fields
 pub static FIELDS: Text = Text::fixed("Fields");
 
-/// action: Continue
-pub static GO_ON: Text = Text::fixed("Continue");
-
 /// action: Index this field
 pub static INDEX_THIS_FIELD: Text = Text::fixed("Index this field");
 
@@ -76,9 +73,6 @@ pub static RECORD_STARTS: Text = Text::fixed("Where each record starts");
 
 /// label: Records
 pub static RECORDS: Text = Text::fixed("Records");
-
-/// action: Stop
-pub static STOP: Text = Text::fixed("Stop");
 
 /// part: stopped at {percent:plain}%
 pub fn stopped_at(percent: u64) -> Text { Text::made(format!("stopped at {percent}%")) }

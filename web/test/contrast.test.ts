@@ -237,7 +237,8 @@ it('every field has the edge that can be seen', () => {
   const fields = [
     ['layers.css', '.text-input'],
     ['layout.css', '.field-search'],
-    ['filter.css', '.query'],
+    ['bar.css', '.search-field'],
+    ['popup.css', '.code-lines'],
     ['export.css', '.query-lines'],
     // The JSON editor, whose box is the edge of its text area, and the field for a new name.
     ['recordeditor.css', '.editor-box'],
@@ -266,11 +267,17 @@ describe('small targets are 24 pixels large', () => {
 
   it('the buttons for the depth', () => {
     // The group less its two borders is the height of a button, when it has no padding.
-    expect(declared('layout.css', '.stepper').get('padding')).toBe('0');
-    expect(size('layout.css', '.stepper', 'height') - 2).toBeGreaterThanOrEqual(24);
-    expect(size('layout.css', '.stepper button', 'min-width')).toBeGreaterThanOrEqual(24);
-    // The group of this height must fit into the bar of the view.
-    expect(size('layout.css', '.stepper', 'height')).toBeLessThan(size('layout.css', '.toolbar', 'height'));
+    expect(declared('bar.css', '.levels .seg').get('padding')).toBe('0');
+    expect(size('bar.css', '.levels .seg', 'height') - 2).toBeGreaterThanOrEqual(24);
+    expect(size('bar.css', '.levels .seg button', 'min-width')).toBeGreaterThanOrEqual(24);
+  });
+
+  it('the buttons of the bar and its lines', () => {
+    for (const selector of ['.search-field .icon-btn', '.filter-line .icon-btn']) {
+      expect(size('bar.css', selector, 'width'), selector).toBeGreaterThanOrEqual(24);
+      expect(size('bar.css', selector, 'height'), selector).toBeGreaterThanOrEqual(24);
+    }
+    expect(size('bar.css', '.filter-text', 'height')).toBeGreaterThanOrEqual(24);
   });
 
   it('the parts of the folder path', () => {
@@ -284,14 +291,13 @@ describe('small targets are 24 pixels large', () => {
 
 /** What may be below 1, and why: nothing of it is text that is there to be read. */
 const FADED: Record<string, string> = {
+  'filelist.css .listed .row-button': 'hidden until hovered or focused',
   'data.css .viewport .flow.waiting': 'placeholder: rows that the next frame replaces',
   'editing.css .value-input.away': 'its row is off the screen, and it keeps the focus',
   'editing.css .edit-note.away': 'the same',
   'export.css .query-lines:has(.query-area:disabled)': 'disabled',
   'layout.css button:disabled': 'disabled',
   'layers.css from': 'the first moment of a box that fades in',
-  'panels.css .file .row-button': 'hidden until hovered or focused',
-  'stages.css .stage .more': 'hidden until hovered or focused',
 };
 
 it('no text is made transparent', () => {
@@ -364,7 +370,7 @@ it('selected text in the filter and the query is readable', () => {
     .flatMap((rule) => /^var\((--[\w-]+)\)$/.exec(rule.declarations.get('color') ?? '')?.[1] ?? []);
   expect(colored.length).toBeGreaterThanOrEqual(8);
   const words = [...new Set(['--text', ...colored])];
-  const pairs = (['filter.css .query-input', 'export.css .query-area'] as const).flatMap((field) => {
+  const pairs = (['popup.css .code-area', 'export.css .query-area'] as const).flatMap((field) => {
     const [file, selector] = field.split(' ') as [string, string];
     const paint = declared(file, `${selector}::selection`).get('background') ?? '';
     const share = /^color-mix\(in srgb, var\(--accent\) (\d+)%, transparent\)$/.exec(paint)?.[1];
@@ -394,7 +400,7 @@ describe('what has been changed is told by its color and by something else', () 
     ['editing.css', '.bar.edited', 'background', '--modified'],
     ['editing.css', '.bar.inserted', 'background', '--added'],
     ['editing.css', '.bar.deleted', 'background', '--deleted'],
-    ['pending.css', '.file .changed', 'border', '--modified'],
+    ['filelist.css', '.pick .changed', 'border', '--modified'],
     ['pending.css', 'code.before', 'border-left-color', '--deleted'],
     ['pending.css', 'code.after', 'border-left-color', '--added'],
     ['bulkedit.css', '.bulk-sample code.before', 'border-left-color', '--deleted'],
@@ -444,7 +450,7 @@ describe('what has been changed is told by its color and by something else', () 
   it('the bars stay where the system sets the colors', () => {
     expect(declared('editing.css', '.bar').get('forced-color-adjust')).toBe('none');
     // The dot is all border, which stays by itself.
-    const dot = declared('pending.css', '.file .changed');
+    const dot = declared('filelist.css', '.pick .changed');
     expect([dot.get('width'), dot.get('border')]).toEqual(['6px', '3px solid var(--modified)']);
     expect(dot.has('background')).toBe(false);
   });

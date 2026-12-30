@@ -372,7 +372,11 @@ fn a_chain_as_one_text() {
     ];
     let within = json!(chain.map(|(text, rest)| json!({ "text": text, "rest": rest })));
     let text = tab.ask("stages.text", json!({ "within": within }))["text"].take();
-    let links = chain.map(|(text, is_rest)| Link { text, is_rest });
+    let links = chain.map(|(text, is_rest)| Link {
+        text,
+        is_rest,
+        is_search: false,
+    });
     assert_eq!(text, joined_text(&links).expect("a text"));
 
     let file = tab.open(&path);
@@ -428,18 +432,25 @@ fn a_wrong_link_of_a_copy_is_named() {
     assert_eq!(error.get("link"), None);
 }
 
+/// The language of filters cannot say exactly what a search finds.
 #[test]
-fn read_only_has_stages() {
-    let place = Place::new();
-    place.write("a.jsonl", "1\n");
-    let server = place.start_with(&["--read-only", "a.jsonl"], hooks());
-    let (mut tab, hello) = server.greeted_tab();
-    assert_eq!(hello["readOnly"], true);
-    let file = &hello["files"][0];
-    assert_eq!(add(&mut tab, file, &top(), None, "a == 1"), 1);
-    assert_eq!(texts(&get(&mut tab, file, &top())), ["a == 1"]);
-    let within = json!({ "within": [{ "text": " a == 1 " }] });
-    assert_eq!(tab.ask("stages.text", within)["text"], "a == 1");
+fn a_chain_as_text_has_no_search() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let filter = json!({ "text": "a == 1" });
+    for text in ["x", " "] {
+        let search = json!({ "text": text, "search": true });
+        for within in [
+            json!([search]),
+            json!([search, filter]),
+            json!([filter, search]),
+        ] {
+            let code = tab.refused("stages.text", json!({ "within": within }));
+            assert_eq!(code, "bad_request", "{within}");
+        }
+    }
+    let answer = tab.ask("stages.text", json!({ "within": [filter] }));
+    assert_eq!(answer["text"], "a == 1");
 }
 
 // ------------------------------------------------------------------------ in a session
@@ -794,6 +805,8 @@ fn a_reload_keeps_the_tree() {
     // The answer of a reload comes just before the session knows where its lists are.
     hello_that(&mut tab, "the places of the new file", |hello| {
         hello["session"]["view"]["places"] == json!(expected)
+            // And the pages look for theirs.
+            && hello["files"][0]["moved"] == 1
     });
     drop(tab);
     let place = server.stop();

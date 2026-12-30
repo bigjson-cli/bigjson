@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 // The menu `Bulk edit` and its four dialogs, on the demo server.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mountBulkEdit } from '../src/bulkedit.ts';
 import { RequestError } from '../src/client.ts';
 import type { SampleFile, SampleRecord } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { BulkPreviewAnswer, RecordId, Stage, ViewCount } from '../src/protocol/index.ts';
+import type { BulkPreviewAnswer, RecordId, ViewCount } from '../src/protocol/index.ts';
 import { told } from '../src/text.ts';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
 import * as common from '../src/texts/common.ts';
@@ -13,10 +14,10 @@ import * as editing from '../src/texts/editing.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
 import * as filters from '../src/texts/filters.ts';
 import * as pending from '../src/texts/pending.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
-import { putOnStage } from './chains.ts';
 import { connect, settle } from './connect.ts';
-import { button, closePages, openPage, press } from './panels-page.ts';
+import { button, canUse, closePages, menuEntry, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 afterEach(closePages);
@@ -34,28 +35,15 @@ interface Options {
   /** Files besides the first one. */
   others?: SampleFile[];
   filter?: string;
-  isReadOnly?: boolean;
   /** The count is told by the test. */
   isCounting?: boolean;
 }
 
 async function page(options: Options = {}) {
-  const { records, filter = 'n >= 0', isReadOnly, isCounting } = options;
+  const { records, filter = 'n >= 0', isCounting } = options;
   const file = options.file ?? lines(records);
   const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
-  const made = await openPage({ samples: [file, ...(options.others ?? [])], ...filtering }, (backend) => {
-    if (!isReadOnly) return;
-    const { connect: opened } = backend;
-    backend.connect = () => {
-      const transport = opened.call(backend);
-      const { onMessage } = transport;
-      transport.onMessage = (listener) =>
-        onMessage.call(transport, (message) =>
-          listener('limits' in message ? { ...message, readOnly: true } : message),
-        );
-      return transport;
-    };
-  });
+  const made = await openPage({ samples: [file, ...(options.others ?? [])], ...filtering });
   const { backend, session } = made;
   if (filter) await session.setFilter(filter);
   const count = (facts: Partial<ViewCount>) => {
@@ -66,13 +54,13 @@ async function page(options: Options = {}) {
   if (filter && !isCounting) await until(() => session.place?.count?.done === true, 'the count');
   if (isCounting) count({ matched: 5 });
 
-  const menu = () => $('bulk-menu') as HTMLButtonElement;
-  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover button.item')];
+  /** The four changes, in the menu that is open. */
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.menu-inside button.item')];
   const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
   const one = <E extends HTMLElement>(selector: string) => dialog().querySelector(selector) as E;
   const open = async (label: string) => {
-    menu().click();
-    button(label, document.querySelector('.popover') as HTMLElement).click();
+    menuEntry('Bulk edit').click();
+    menuEntry(label).click();
     await settle();
   };
   const input = (name: 'path' | 'value' | 'to') => one<HTMLInputElement>(`input.bulk-${name}`);
@@ -94,7 +82,7 @@ async function page(options: Options = {}) {
   const toast = () => document.querySelector('.toast')?.textContent ?? null;
   return {
     ...made,
-    ...{ count, menu, items, dialog, one, open, input, type, add, samples, shown, problem },
+    ...{ count, items, dialog, one, open, input, type, add, samples, shown, problem },
     ...{ previews, adds, toast },
   };
 }
@@ -125,56 +113,27 @@ const TITLES = {
   delete: bulkEdit.deleteMatches,
 };
 
-it('the menu', async () => {
-  const filtered = await page();
-  expect([filtered.menu().hidden, filtered.menu().disabled]).toEqual([false, false]);
-  expect(filtered.menu().title).toBe('');
-  filtered.menu().click();
-  expect(filtered.items().map(({ textContent }) => textContent)).toEqual([
-    bulkEdit.setField,
-    bulkEdit.removeField,
-    bulkEdit.renameField,
-    bulkEdit.deleteMatches,
-    bulkEdit.exportMatches,
-  ]);
-  expect(document.querySelector('.popover')?.getAttribute('aria-label')).toBe(bulkEdit.bulkEdit);
-  expect(filtered.items()[3]?.classList.contains('bad')).toBe(true);
-  expect(filtered.menu().getAttribute('aria-expanded')).toBe('true');
-  press('Escape');
-  expect(filtered.menu().getAttribute('aria-expanded')).toBe('false');
-  // A save.
-  const { file } = filtered.session.place as { file: { pending: object } };
-  file.pending = { ...file.pending, saving: 0.5 };
-  filtered.session.emit('changes');
-  expect(filtered.menu().disabled).toBe(true);
-  file.pending = { ...file.pending, saving: null };
-  filtered.session.emit('changes');
-  expect(filtered.menu().disabled).toBe(false);
-  // No record matches.
-  await filtered.session.setFilter('n > 100');
-  await until(() => filtered.session.place?.count?.done === true, 'the count of nothing');
-  expect([filtered.menu().disabled, filtered.menu().title]).toEqual([true, '']);
-  closePages();
-
+it('the menu opens each of the four, after a search too', async () => {
   const all = await page({ filter: '' });
-  expect([all.menu().hidden, all.menu().disabled, all.menu().title]).toEqual([
-    false,
-    true,
-    bulkEdit.applyFirst,
-  ]);
-  // A stage with an empty bar has a filter.
-  await putOnStage(all.session, [{ id: 1, parent: null as never, text: 'n >= 0', rest: false }], 1);
-  expect([all.menu().disabled, all.menu().title]).toEqual([false, '']);
-  closePages();
-
-  const readOnly = await page({ isReadOnly: true });
-  expect(readOnly.menu().hidden).toBe(true);
+  expect(canUse('Bulk edit')).toBe(false);
+  await all.session.setSearch('n', { isNow: true });
+  await until(() => Boolean(all.session.place?.count?.matched), 'the count');
+  expect(canUse('Bulk edit')).toBe(true);
+  menuEntry('Bulk edit').click();
+  expect(all.items().map(({ textContent }) => textContent)).toEqual(Object.values(TITLES));
 });
 
-it('the menu opens the export', async () => {
+it('nothing opens where nothing may be edited', async () => {
   const of = await page();
-  await of.open(bulkEdit.exportMatches);
-  expect(of.dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
+  vi.spyOn(of.session, 'canEdit', 'get').mockReturnValue(false);
+  of.session.emit('changes');
+  expect(() => menuEntry('Bulk edit')).toThrow();
+  mountBulkEdit(of.session).open('set');
+  expect(of.dialog()).toBeNull();
+  // The same where it may be.
+  const other = await page();
+  mountBulkEdit(other.session).open('set');
+  expect(other.dialog()).not.toBeNull();
 });
 
 describe('each dialog sends its action', () => {
@@ -186,7 +145,6 @@ describe('each dialog sends its action', () => {
   ] as const;
   it.each(cases)('%s', async (kind, action) => {
     const of = await page();
-    of.menu().focus();
     await of.open(TITLES[kind]);
     if (kind !== 'delete') of.type('path', ' user.plan ');
     if (kind === 'set') of.type('value', ' "pro" ');
@@ -196,7 +154,7 @@ describe('each dialog sends its action', () => {
     of.add().click();
     await until(() => of.dialog() === null, 'the dialog has closed');
     expect(of.adds()).toEqual([{ kind: 'bulk', view: of.session.place?.windows?.view.id, action }]);
-    // The button that has opened it can be off now: no record may match any more.
+    // The entry that has opened it can be off now: no record may match any more.
     expect(document.activeElement).toBe($('viewport'));
     expect(of.toast()).toBe(bulkEdit.added);
   });
@@ -225,10 +183,10 @@ it('a dialog that was left takes no focus when the answer comes', async () => {
   of.add().click();
   await settle();
   of.dialog()?.close();
-  $('query').focus();
+  $('search').focus();
   of.backend.release();
   await until(() => of.toast() === bulkEdit.added, 'the toast');
-  expect(document.activeElement).toBe($('query'));
+  expect(document.activeElement).toBe($('search'));
 });
 
 it('the toast waits for the answer', async () => {
@@ -408,7 +366,7 @@ describe('the fields say what is wrong', () => {
     of.type('path', 'n');
     of.type('value', 'pro');
     await settled();
-    expect([of.problem(), of.add().disabled]).toEqual([bulkEdit.notJsonValue, true]);
+    expect([of.problem(), of.add().disabled]).toEqual([exportTexts.notJson, true]);
     expect(of.previews().at(-1)).toEqual({ op: 'delete' });
   });
 
@@ -443,7 +401,7 @@ it('an error is tied to the field that it is about', async () => {
   expect(marked()).toEqual([none, none]);
   of.type('path', 'n');
   of.type('value', 'x');
-  expect(of.one('#bulk-problem').textContent).toBe(bulkEdit.notJsonValue);
+  expect(of.one('#bulk-problem').textContent).toBe(exportTexts.notJson);
   expect(marked()).toEqual([none, wrong]);
   of.type('value', '1');
   of.type('path', 'a..b');
@@ -598,10 +556,11 @@ it('a refusal of a dialog that was closed is told at the bottom', async () => {
 
 it('an item of the menu that is out of date does nothing', async () => {
   const of = await page();
-  of.menu().click();
+  menuEntry('Bulk edit').click();
+  const change = menuEntry(bulkEdit.deleteMatches);
   const { file } = of.session.place as { file: { pending: object } };
   file.pending = { ...file.pending, saving: 0.5 };
-  button(bulkEdit.deleteMatches, document.querySelector('.popover') as HTMLElement).click();
+  change.click();
   expect(of.dialog()).toBeNull();
 });
 
@@ -747,7 +706,7 @@ it('the where line', async () => {
   // Each dialog names the sentences that describe it.
   const htmlOf = (line: Element) => line.outerHTML.replace(/ id="[^"]*"/, '');
   const lineOfExport = async () => {
-    $('bulk-edit').click();
+    menuEntry('Export').click();
     const lines = [...of.dialog().querySelectorAll('.where-line')].map(htmlOf);
     button('Cancel', of.dialog()).click();
     return lines;
@@ -763,22 +722,20 @@ it('the where line', async () => {
   expect(expected.join('')).toContain(exportTexts.whereFilter);
   expect(expected.join('')).not.toContain('\u202e');
   expect(expected.join('').length).toBeLessThan(400);
-  // A chain of stages.
-  const stages = [
-    { id: 1, parent: null as never, text: 'n >= 0', rest: false, name: 'errors\u2066' },
-    { id: 2, parent: 1, text: 'n >= 1', rest: false },
-  ] as Stage[];
-  await putOnStage(of.session, stages, 2);
-  const chain = await lineOfExport();
-  expect(chain[0]).toContain('In ');
-  expect(chain[0]).toContain('›');
-  expect(await lineOfBulk()).toEqual(chain);
+  // The search stands there like the filter.
+  await of.session.setSearch('user', { isNow: true });
+  const both = await lineOfExport();
+  expect(both).toHaveLength(2);
+  expect(both[0]).toContain(viewBar.wasSearched('user'));
+  expect(both[1]).toEqual(expected[0]);
+  expect(await lineOfBulk()).toEqual(both);
 });
 
 it('by keyboard', async () => {
   const of = await page();
-  of.menu().focus();
-  of.menu().click();
+  menuEntry('Bulk edit').click();
+  menuEntry('Bulk edit').focus();
+  press('ArrowDown');
   expect(document.activeElement).toBe(of.items()[0]);
   press('ArrowDown');
   press('ArrowDown');
@@ -990,7 +947,7 @@ it('a message that stays is not written again', async () => {
   of.type('value', 'x');
   const node = of.one('.dialog-error').firstChild;
   of.type('value', 'xy');
-  expect(of.problem()).toBe(bulkEdit.notJsonValue);
+  expect(of.problem()).toBe(exportTexts.notJson);
   expect(of.one('.dialog-error').firstChild).toBe(node);
 });
 
@@ -1086,7 +1043,7 @@ it('a new record is called so above its preview', async () => {
     (one) => one.querySelector('span')?.textContent ?? null,
   );
   // A record with no number that is not new has no title.
-  expect(titles).toEqual([bulkEdit.sampleNew, null]);
+  expect(titles).toEqual([pending.newRecord, null]);
 });
 
 it('a new name is taken letter by letter', async () => {

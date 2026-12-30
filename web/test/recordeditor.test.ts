@@ -15,6 +15,7 @@ import { mountPanels } from '../src/panels.ts';
 import type { Change, RecordId, ValuePath } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { Session } from '../src/session.ts';
+import { data } from '../src/text.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import type { Windows } from '../src/windows.ts';
@@ -933,7 +934,7 @@ describe('a lone surrogate', () => {
 
   it('a refusal that nothing tells has a sentence of its own, never an older one', async () => {
     const page = await show();
-    page.session.tell('An older sentence.');
+    page.session.tell(data('An older sentence.'));
     await page.openOn(0);
     await page.type('{"mine":1}');
     page.backend.reply = (message) =>
@@ -1389,7 +1390,7 @@ describe('a key gets a new name', () => {
 
   it('a refusal that nothing tells has a sentence of its own, never an older one', async () => {
     const page = await show();
-    page.session.tell('An older sentence.');
+    page.session.tell(data('An older sentence.'));
     await rename(page, 0, ['level']);
     page.backend.reply = (message) =>
       message.op === 'change.add' ? { ev: 'error', code: 'bad_request', message: 'x' } : undefined;

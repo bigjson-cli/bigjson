@@ -4,14 +4,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
-import type { FileTab, TabPlace } from '../src/files.ts';
-import type { ContainerPath, SessionStage, SessionView, ViewSpec } from '../src/protocol/index.ts';
+import { joinedText } from '../src/demo/stages.ts';
+import type { FileTab } from '../src/files.ts';
+import type { ContainerPath, SessionStage, SessionView } from '../src/protocol/index.ts';
 import { placesFor, viewOf } from '../src/savestate.ts';
 import { Session } from '../src/session.ts';
 import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
-import { noteChains } from './chains.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -145,26 +145,15 @@ describe.each([
       { id: 4, parent: 3, text: 'n > 50', fraction: 0 },
     ];
     const place = { file: NUMBERS, container: [], anchor: at(401), fraction: 0.4, stages, stage: 3 };
-    let specs: (ViewSpec | null)[] = [];
-    const { session, numbers } = await show(
-      { sessions: [{ ...WORK, view: { active: NUMBERS, places: [place] }, state: 'open' }] },
-      (backend) => {
-        specs = noteChains(backend);
-      },
-    );
-    const within = [{ text: 'odd == true' }, { text: 'n > 500', rest: true }];
-    expect(specs[0]).toEqual({ mode: 'filter', text: '', within });
+    const { session, numbers, backend } = await show({
+      sessions: [{ ...WORK, view: { active: NUMBERS, places: [place] }, state: 'open' }],
+    });
+    const text = joinedText([{ text: 'odd == true' }, { text: 'n > 500', rest: true }]);
+    expect(backend.requests('view.open').map(({ spec }) => spec)).toEqual([{ mode: 'filter', text }]);
     expect(numbers()[0]).toBe('402');
     expect(session.place).toMatchObject({
-      ...{ stage: 3, draft: '', isDraft: false, filter: { text: '' }, count: { matched: 250 } },
-      stages: [{ id: 1, name: 'odd ones', text: 'odd == true' }, { id: 3 }, { id: 4 }],
+      ...{ joins: null, draft: text, isDraft: false, filter: { text }, count: { matched: 250 } },
     });
-    const { left } = session.place as TabPlace;
-    expect([1, 3, 4].map((id) => left.get(id))).toEqual([
-      { anchor: at(301), fraction: 0.3 },
-      { anchor: at(401), fraction: 0.4 },
-      { anchor: null, fraction: 0 },
-    ]);
   });
 
   it('other files come back when they are activated', async () => {
@@ -484,52 +473,6 @@ describe.each([
     expect((sent[1]?.at ?? 0) - (sent[0]?.at ?? 0)).toBeGreaterThanOrEqual(5_000);
   });
 
-  it('new stages are sent at once', async () => {
-    const shown = await show();
-    const { session } = shown;
-    await until(() => session.place?.count?.done === true, 'the count');
-    const { sent, pass } = await clock(shown.backend);
-    const texts = () =>
-      sent
-        .at(-1)
-        ?.view.places.find(({ stages }) => stages)
-        ?.stages?.map(({ text }) => text);
-    const next = session.stages.next();
-    await pass(20);
-    await next;
-    expect(sent).toHaveLength(1);
-    expect(texts()).toEqual(['n >= 100']);
-    // So soon after it the next one waits, but not as long as a place.
-    const rest = session.stages.showRest(1);
-    await pass(500);
-    await rest;
-    expect(sent).toHaveLength(1);
-    await pass(600);
-    expect(sent).toHaveLength(2);
-    expect(texts()).toHaveLength(2);
-    // And then a place is a place again.
-    shown.wheel(20);
-    await pass(4_500);
-    expect(sent.length).toBeLessThanOrEqual(2);
-  });
-
-  it('to go to a list with other stages is no new stage', async () => {
-    const shown = await show();
-    const { session, backend } = shown;
-    const { sent, pass } = await clock(backend);
-    const made = session.stages.next();
-    await pass(1_500);
-    await made;
-    expect(sent.at(-1)?.view.places.flatMap(({ stages = [] }) => stages)).toHaveLength(1);
-    const before = sent.length;
-    session.up();
-    await pass(3_000);
-    expect(session.place?.path).toEqual([]);
-    expect(sent).toHaveLength(before);
-    await pass(5_000);
-    expect(sent).toHaveLength(before + 1);
-  });
-
   it('without a session nothing is sent', async () => {
     const shown = await show({ sessions: [WORK] });
     const { sent, pass } = await clock(shown.backend);
@@ -576,7 +519,7 @@ describe.each([
     await session.setFilter('n >= 10');
     await until(() => numbers()[0] === '11', 'the filter');
     session.activate(file(DOCUMENT));
-    await until(() => Boolean(session.place?.anchor), 'the document');
+    await until(() => Boolean(session.place?.windows), 'the document');
     session.zoomTo(listA);
     await until(() => Boolean(session.place?.windows), 'the list');
     session.goTo({ number: 300 });
@@ -587,17 +530,17 @@ describe.each([
     await settle();
     expect(backend.requests('session.save').map(({ view }) => view)).toEqual([
       {
-        active: DOCUMENT,
+        ...{ active: DOCUMENT, chosen: [DOCUMENT], wanted: { filter: 'n >= 10' } },
         places: [
           {
-            ...{ file: NUMBERS, container: [], filter: 'n >= 10', fraction: expect.any(Number) },
+            ...{ file: NUMBERS, container: [], fraction: expect.any(Number) },
             anchor: { id: idIn(NUMBERS, 10), line: 0, px: 0 },
           },
           {
             ...{ file: DOCUMENT, container: listA, fraction: expect.any(Number) },
             anchor: { id: idIn(DOCUMENT, 299, true), line: 0, px: 0 },
           },
-          { file: DOCUMENT, container: [], anchor: expect.anything(), fraction: expect.any(Number) },
+          { file: DOCUMENT, container: [], filter: 'n >= 10', fraction: expect.any(Number) },
         ],
       },
     ]);
@@ -616,6 +559,26 @@ describe.each([
     expect(session.saved?.changed).toEqual([NUMBERS]);
     await session.createSession('mine', 'current');
     expect(session.saved?.changed).toBeUndefined();
+  });
+
+  it('a place keeps its search', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const [work, empty] = [await shown.idOf('work'), await shown.idOf('empty')];
+    expect(await session.setSearch('odd', { isNow: true })).toBe(true);
+    await session.openSession(empty);
+    const saved = backend
+      .requests('session.save')
+      .at(-1)
+      ?.view.places.find(({ search }) => search);
+    expect(saved).toMatchObject({ file: DOCUMENT, filter: 'n >= 100', search: 'odd' });
+    backend.sent.length = 0;
+    await session.openSession(work);
+    await until(() => Boolean(session.place?.windows), 'the view');
+    expect(session.place).toMatchObject({ search: 'odd', filter: { text: 'n >= 100', search: 'odd' } });
+    expect(shown.opened()).toEqual([
+      [listA, { mode: 'filter', text: 'n >= 100', within: [{ text: 'odd', search: true }] }],
+    ]);
   });
 
   it('a place keeps its query', async () => {

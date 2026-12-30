@@ -1,0 +1,181 @@
+/* The popup of the filter: its frame, its foot, and the filter as code. The tree has `tree.css`,
+   the lists beside it `lists.css`. */
+
+/* Named twice: `layers.css` comes later and would win otherwise. */
+.popover.filter-popup {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--border-strong);
+}
+.popup-head,
+.popup-foot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.popup-head {
+  border-bottom: 1px solid var(--border);
+}
+.popup-foot {
+  border-top: 1px solid var(--border);
+}
+.popup-head .btn,
+.popup-head .seg,
+.popup-foot .btn {
+  height: 28px;
+}
+.popup-head .seg button[aria-selected="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.popup-state {
+  flex: 1;
+  min-width: 0;
+  max-height: 72px;
+  overflow: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.popup-state.error {
+  color: var(--danger);
+}
+.popup-state.warn {
+  color: var(--warn);
+}
+.popup-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+/* In a low window it is as high as its row, and never lies over the foot. */
+.popup-edit {
+  min-height: min(250px, 100%);
+  padding: 10px;
+  overflow: auto;
+}
+.popup-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+/* ----------------------------------------------------------- the filter as code */
+.popup-edit > .code {
+  display: grid;
+  min-height: 100%;
+}
+.code-lines {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  background: var(--bg-input);
+}
+.code-lines:focus-within {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.is-wrong .code-lines {
+  border-color: var(--danger);
+}
+/* The field and its coloured copy must lay out their text the same way. The copy gives the height. */
+.code-area,
+.code-copy {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  font: 13px / 21px var(--font-data);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  overflow-wrap: break-word;
+  tab-size: 2;
+  white-space: pre-wrap;
+}
+.code-copy {
+  pointer-events: none;
+}
+/* A line that is empty at the end has a height too. */
+.code-copy::after {
+  content: "\200b";
+}
+.code-area {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  overflow: hidden;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: transparent;
+  caret-color: var(--text);
+}
+/* Without the copy the field has a height of its own, and scrolls by itself. */
+.code-area.plain {
+  position: static;
+  grid-area: 1 / 1;
+  height: 360px;
+  overflow: auto;
+  color: var(--text);
+}
+.code-lines:has(.plain) .code-copy {
+  display: none;
+}
+.code-area::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+/* It is painted over the coloured copy: more of it, and the words below 4.5 begin. */
+.code-area::selection {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: transparent;
+}
+.code-area.plain::selection {
+  color: var(--text);
+}
+
+/* Narrow: the lists stand below, and both scroll together. */
+@media (max-width: 720px) {
+  .popup-body {
+    display: block;
+    overflow: auto;
+  }
+  .popup-edit {
+    min-height: 0;
+    overflow: visible;
+  }
+  .popup-side {
+    overflow: visible;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+  .code-lines {
+    min-height: 190px;
+  }
+}
+
+/* For a finger. Below 16px the page would zoom into the field. */
+@media (pointer: coarse) {
+  .popup-head :is(.btn, .icon-btn, .seg, .seg button),
+  .popup-foot .btn {
+    min-width: 36px;
+    height: auto;
+    min-height: 40px;
+  }
+  .code-area,
+  .code-copy {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}

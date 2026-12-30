@@ -1,4 +1,5 @@
 import type { Handlers } from '../handler.ts';
+import { follow, indexOfStep } from './view.ts';
 
 export default {
   'change.add': ({ file: id, change, rev }, { server, tab, afterAnswer }) => {
@@ -10,8 +11,8 @@ export default {
     return answer;
   },
 
-  'change.undo': ({ file }, { server, afterAnswer }) => {
-    afterAnswer(server.pending.step(server.file(file), 'undo'));
+  'change.undo': ({ file, seq }, { server, afterAnswer }) => {
+    afterAnswer(server.pending.step(server.file(file), seq === undefined ? 'undo' : { undo: seq }));
     return {};
   },
 
@@ -42,6 +43,14 @@ export default {
   'container.find': ({ file, container, record, path, rev }, { server }) => {
     server.pending.checkSeen(server.file(file), rev);
     return { container: server.pending.find(server.file(file), container, record, path) };
+  },
+
+  'container.named': ({ file, name }, { server }) => {
+    const { root } = server.file(file);
+    const at = root.kind === 'object' ? indexOfStep(root, name) : null;
+    const container = [at === null ? '' : root.record(at).id];
+    follow(root, container); // refuses what is no list and no object
+    return { container };
   },
 
   // A newer one ends the older ones of its tab: `DemoTab.receive`.

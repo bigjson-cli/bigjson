@@ -104,7 +104,6 @@ describe.each([
       gone('/a/prices.json', 'held'),
       gone('/a/linked.json', 'link'),
       gone('/a/secret.json', 'no_permission'),
-      gone('/b/far.json', 'outside_root'),
       gone('/b/odd.json', 'read_failed', 'The disk was removed.'),
     ]);
     expect(missingTexts()).toEqual([
@@ -112,7 +111,6 @@ describe.each([
       ['prices.json', texts.notOpened],
       ['linked.json', 'Not opened: a link leads out of the project now'],
       ['secret.json', texts.noPermission],
-      ['far.json', texts.outsideRoot],
       ['odd.json', 'The disk was removed.'],
     ]);
     // The open ones stand first; a missing one cannot be active.
@@ -124,7 +122,6 @@ describe.each([
       button_.getAttribute('aria-disabled'),
       button_.title,
     ]).toEqual([null, null, '/a/users.jsonl']);
-    expect($('file-count').textContent).toBe('8');
     // A row is changed, never made again.
     const first = missingRows()[0];
     await tellMissing(backend, session.saved as OpenSession, [gone('/a/users.jsonl', 'held')]);
@@ -146,8 +143,8 @@ describe.each([
     expect(labels()).toEqual([common.tryAgain, texts.findIt, texts.takeOutOfSession]);
     press('Escape');
     moreOf('users.jsonl').click();
-    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
-    item(texts.openMissing).click();
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
+    item(common.open).click();
     expect(mend).toHaveBeenLastCalledWith([held], 'open', undefined);
     await until(() => missingRows().length === 1 && session.files.length === 1, 'the file');
     // Find it: the Open dialog picks one file.
@@ -220,7 +217,7 @@ describe.each([
     const { backend } = await open({ sessions: [{ name: 'theirs', files: held, held, state: 'open' }] });
     backend.reply = ({ op }) => (op === 'session.mend' ? 'hold' : undefined);
     moreOf('events-2026-12.jsonl').click();
-    item(texts.openMissing).click();
+    item(common.open).click();
     const all = button('Open them all', banner('held') as HTMLElement);
     all.click();
     // As a press that came before the button was disabled.
@@ -466,7 +463,7 @@ describe.each([
     expect(said()).toBe('This session was made by somebody else. 2 files were not opened.');
     // The menu and the buttons are those of a held file.
     moreOf(events.name).click();
-    expect(labels()).toEqual([texts.openMissing, texts.findIt, texts.takeOutOfSession]);
+    expect(labels()).toEqual([common.open, texts.findIt, texts.takeOutOfSession]);
     button('Show them', banner('held') as HTMLElement).click();
     expect([...(dialog()?.querySelectorAll('.paths li') ?? [])].map((li) => li.textContent)).toEqual(links);
     button('Close', dialog() as HTMLElement).click();
@@ -779,7 +776,7 @@ describe.each([
     const shown = () => missingRows().map((row) => row.hidden);
     find('lost');
     expect(shown()).toEqual([false]);
-    expect($('files').textContent).not.toContain(texts.noFile);
+    expect($('files').querySelector<HTMLElement>('.side-note')?.hidden).toBe(true);
     expect($('close-listed').hidden).toBe(true);
     find('log-1');
     expect(shown()).toEqual([true]);
@@ -809,7 +806,7 @@ describe.each([
     session.emit('indexes');
     const row = rowOf(events.name);
     const info = () => row.querySelector('.info')?.textContent;
-    expect(info()).toBe('JSONL · indexing level 40%');
+    expect(info()).toBe('indexing level 40%');
     // Also on `index`, which is told of files that are not on the screen.
     vi.mocked(buildingOf).mockImplementation((file) =>
       file.info.name === events.name
@@ -817,17 +814,17 @@ describe.each([
         : null,
     );
     session.emit('index');
-    expect(info()).toBe('JSONL · indexing level 70%');
+    expect(info()).toBe('indexing level 70%');
     vi.mocked(buildingOf).mockImplementation((file) =>
       file.info.name === events.name
         ? { text: indexPanelTexts.indexingPath('level', 40), percent: 40 }
         : null,
     );
     session.emit('index');
-    expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
+    expect(row.querySelector('.info')?.textContent).toBe('indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     // What stands between the count and the size.
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' records · ');
+    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' keys · ');
   });
 
   it('the field card offers the index', async () => {

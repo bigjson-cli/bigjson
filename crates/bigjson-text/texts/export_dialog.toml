@@ -93,11 +93,6 @@ text = "Preview"
 kind = "label"
 text = "Write to"
 
-[in_stage]
-kind = "label"
-where = "the stages follow"
-text = "In "
-
 [where_filter]
 kind = "label"
 where = "the filter follows"
@@ -160,11 +155,6 @@ kind = "part"
 where = "behind the line below the preview"
 text = " · {count:number} not finished"
 
-[exported]
-kind = "notification"
-where = "the parts below follow it"
-text = "Exported {count:record}"
-
 [exported_to]
 kind = "part"
 text = " to {path}"
@@ -193,10 +183,6 @@ text = "Stopping…"
 [exporting]
 kind = "status"
 text = "Exporting…"
-
-[no_space_download]
-kind = "error"
-text = "There is not enough space for the download"
 
 [not_written]
 kind = "error"

@@ -38,6 +38,8 @@ function rowsOf(
 const rowOf = (line: Line, record: ViewRecord | null = null) => renderLine(line, record, false);
 
 const codeOf = (row: Element | undefined) => row?.querySelector('.code')?.textContent;
+/** What stands behind a text that is cut at the edge of the view. */
+const behindOf = (row: Element | undefined) => row?.querySelector('.behind')?.textContent;
 const numberOf = (row: Element | undefined) => row?.querySelector('.num')?.textContent;
 const actionsOf = (row: Element | undefined) =>
   [...(row?.querySelectorAll<HTMLElement>('[data-act]') ?? [])].map(({ dataset }) => dataset.act);
@@ -122,7 +124,7 @@ it('each action has its mark', () => {
   const open = rowsOf(recordOf(`{"a":[1],"b":${long}}`), true, undefined, folds);
   expect(open.map(actionsOf)).toEqual([['fold'], ['fold', 'fold'], ['more'], []]);
   expect(codeOf(open[1])).toBe('"a": […],1 item');
-  expect(codeOf(open[2])).toBe(`"b": "${'x'.repeat(400)}… +100 BShow more`);
+  expect([codeOf(open[2]), behindOf(open[2])]).toEqual([`"b": "${'x'.repeat(400)}`, '… +100 BShow more']);
 
   const lazy = rowsOf(recordOf('[1,2', { key: 'k', bytes: 5_000, cut: true }), false);
   expect(lazy.map(actionsOf)).toEqual([['zoom', 'zoom']]);
@@ -155,7 +157,14 @@ it('each action has its mark', () => {
     cut,
   );
   expect(broken.map(actionsOf)).toEqual([['fold', 'copy']]);
-  expect(codeOf(broken[0])).toBe('{"a…2 MBCopy value');
+  expect([codeOf(broken[0]), behindOf(broken[0])]).toEqual(['{"a…', '2 MBCopy value']);
+  // The button, then the reason: a long one is cut itself.
+  expect([...(broken[0]?.children ?? [])].map(({ className }) => className)).toEqual([
+    'gut',
+    'code',
+    'behind',
+    'why',
+  ]);
   expect(broken[0]?.querySelector('.why')?.textContent).toBe('the value is not complete');
 
   const error = { offset: 1_234, reason: 'unexpected character', context: '}}' };
@@ -167,11 +176,24 @@ it('each action has its mark', () => {
 /** The rows of a record with a filter that looks for these texts. */
 function markedRows(record: ViewRecord, isOpen: boolean, ...texts: string[]): HTMLElement[] {
   const highlights = texts.map((text) => ({ kind: 'text', text, ignoreCase: false }) as const);
-  const marks = new Marks({ text: 'a filter', highlights, unindexed: [] });
+  return rowsWith(new Marks({ text: 'a filter', highlights, unindexed: [] }), record, isOpen);
+}
+/** The rows of a record with a search on. */
+function searchedRows(record: ViewRecord, isOpen: boolean, search: string): HTMLElement[] {
+  return rowsWith(new Marks({ text: '', search, highlights: [], unindexed: [] }), record, isOpen);
+}
+function rowsWith(marks: Marks, record: ViewRecord, isOpen: boolean): HTMLElement[] {
   const folds = new FoldState();
   folds.expanded = isOpen;
   const opened: Opened = { state: 'text', text: record.text, bytes: 1, cut: false };
-  const source = { record, folds, isMember: false, children: null, openWhole: 1_000, opened: () => opened };
+  const source = {
+    record,
+    folds,
+    isMember: record.key !== undefined,
+    children: null,
+    openWhole: 1_000,
+    opened: () => opened,
+  };
   return buildLines(source).map((line) => renderLine(line, record, false, marks));
 }
 const marksOf = (rows: HTMLElement[]) =>
@@ -184,6 +206,55 @@ it('names are not marked', () => {
     expect(marksOf(markedRows(record, isOpen, 'true', 'null'))).toEqual(['true', 'null']);
   }
   expect(marksOf(markedRows(recordOf('{"a":', { valid: false }), false, 'a'))).toEqual(['a']);
+});
+
+it('the search marks names too', () => {
+  const record = recordOf('{"a":"an a","b":[1,true,null]}', { key: 'a' });
+  // The name of the record itself is not in its text.
+  for (const isOpen of [false, true]) {
+    expect(marksOf(searchedRows(record, isOpen, 'A'))).toEqual(['a', 'a', 'a']);
+    expect(marksOf(searchedRows(record, isOpen, 'NULL'))).toEqual(['null']);
+  }
+  expect(marksOf(searchedRows(recordOf('{"a":', { valid: false }), false, '"A"'))).toEqual(['"a"']);
+});
+
+it('blanks between the parts of a closed row move no mark', () => {
+  const text = ' { "a" :\t"b, a" , "c" : [ 1 , "a" ] }';
+  expect(marksOf(searchedRows(recordOf(text), false, 'a'))).toEqual(['a', 'a', 'a']);
+  // The blank inside of the place is not drawn.
+  expect(marksOf(searchedRows(recordOf(text), false, '1 , "a"'))).toEqual(['1', ',', '"a"']);
+});
+
+it('a list to go into says what is in it', () => {
+  const facts = { key: 'k', bytes: 5_000, cut: true };
+  const [lazy] = searchedRows(recordOf('[1,{"a":"it timed out","b', facts), false, 'timed');
+  expect(lazy?.classList.contains('k-lazy')).toBe(true);
+  expect(lazy?.querySelector('.found-at')?.textContent).toBe('[1].a: it timed out');
+  expect(marksOf([lazy as HTMLElement])).toEqual(['timed']);
+});
+
+it('a long text that was asked for in full is searched to its end', () => {
+  const start = `"${'x'.repeat(100)}`;
+  const record = recordOf(start, { cut: true, bytes: 5_000 });
+  const folds = new FoldState();
+  folds.showInFull(record.id, []);
+  const text = `${start} needle"`;
+  const marks = new Marks({ text: '', search: 'needle', highlights: [], unindexed: [] });
+  const [line] = buildLines({
+    ...{ record, folds, isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text, bytes: 5_000, cut: false }),
+  });
+  expect(marksOf([renderLine(line as Line, record, false, marks)])).toEqual(['needle']);
+});
+
+it('at most 1,000 places in a row', () => {
+  const record = recordOf(`{"a":"${'x '.repeat(900)}","b":"${'x '.repeat(900)}"}`);
+  const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+  const [line] = buildLines({
+    ...{ record, folds: new FoldState(), isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text: record.text, bytes: 1, cut: false }),
+  });
+  expect(marksOf([renderLine(line as Line, record, true, marks)])).toHaveLength(1_000);
 });
 
 it('marks are text', () => {
@@ -274,4 +345,24 @@ it('states are text', () => {
       expect(row.querySelector('.bar')?.getAttribute('aria-label') ?? '').not.toContain('img');
     }
   }
+});
+
+it('what can be done about a long text is not cut away with it', () => {
+  const long = recordOf(`{"b":${JSON.stringify('x'.repeat(500))},"c":1}`);
+  const folds = new FoldState();
+  folds.expanded = true;
+  const lines = buildLines({
+    ...{ record: long, folds, isMember: false, children: null, openWhole: 1_000 },
+    opened: () => ({ state: 'text', text: long.text, bytes: 1, cut: false }),
+  });
+  const draw = (wrap: boolean) => lines.map((line) => renderLine(line, long, wrap));
+  const [, cut, short] = draw(false);
+  // `.code` ends at the edge of the view, and so would what stands in it.
+  expect([...(cut?.children ?? [])].map(({ className }) => className)).toEqual(['gut', 'code', 'behind']);
+  expect([codeOf(cut), behindOf(cut)]).toEqual([`"b": "${'x'.repeat(400)},`, '… +100 BShow more']);
+  expect(short?.querySelector('.behind')).toBeNull();
+  // A wrapped line shows all of it, so that it stands there as a part of the text.
+  const [, wrapped] = draw(true);
+  expect(wrapped?.querySelector('.behind')).toBeNull();
+  expect(codeOf(wrapped)).toBe(`"b": "${'x'.repeat(400)},… +100 BShow more`);
 });

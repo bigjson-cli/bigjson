@@ -3,6 +3,7 @@
 import type {
   ContainerPath,
   FileId,
+  OpenFile,
   SessionPlace,
   SessionStage,
   SessionView,
@@ -27,7 +28,7 @@ import {
   STAGES,
   TESTED_BYTES,
 } from './limits.ts';
-import { type Node, parse, QueryError, tokenize } from './query.ts';
+import { type Node, PLAIN_PATTERN_BYTES, parse, QueryError, tokenize } from './query.ts';
 import type { DemoFile, DemoServer } from './server.ts';
 import { utf8Length } from './text.ts';
 
@@ -66,7 +67,7 @@ export class DemoStages {
 
   /** Takes the tree of the open session at the first question. It is another list after each change. */
   get(file: DemoFile, container: ContainerPath): readonly Stage[] {
-    return this.#treeOf(file, container).stages;
+    return this.#treeOf(file.info, container).stages;
   }
 
   /** Throws a `Refusal`. `lookForList` throws one when the file has no such list. */
@@ -76,7 +77,7 @@ export class DemoStages {
     change: StageChange,
     lookForList: () => void = () => {},
   ): StagesAnswer {
-    const tree = this.#treeOf(file, container);
+    const tree = this.#treeOf(file.info, container);
     // A filter that cannot be read is refused before anybody looks at the file or the tree.
     if ('text' in change) check(change.text);
     // Stages that are there can always be deleted.
@@ -119,9 +120,15 @@ export class DemoStages {
 
   /** As `KnownTrees::put_into`, for a place of the state that stays. */
   putInto(place: SessionPlace): SessionPlace {
-    const id = this.#server.files.find(({ path }) => path === place.file)?.id;
-    const known = id === undefined ? undefined : this.#files.get(id)?.get(keyOf(place.container));
+    const info = this.#server.files.find(({ path }) => path === place.file);
     const { stages: named = [], stage, ...rest } = place;
+    const isNew = info && !this.#files.get(info.id)?.has(keyOf(place.container));
+    // Also a tree that nobody has asked for yet: a page does not name it.
+    const known = info && this.#treeOf(info, place.container);
+    if (known && isNew && known.stages.length === 0) {
+      known.stages = makeSound(named).map(({ anchor: _, fraction: __, ...one }): Stage => one);
+      known.last = Math.max(0, ...known.stages.map(({ id }) => id));
+    }
     const places = new Map(named.map((one) => [one.id, one]));
     const stages = known
       ? known.stages.map((one): SessionStage => {
@@ -155,7 +162,7 @@ export class DemoStages {
     return all;
   }
 
-  #treeOf({ info }: DemoFile, container: ContainerPath): Tree {
+  #treeOf(info: OpenFile, container: ContainerPath): Tree {
     let trees = this.#files.get(info.id);
     if (!trees) {
       trees = new Map();
@@ -297,21 +304,91 @@ export function checkChain(within: readonly StageFilter[]): void {
   }
 }
 
+/** An escape of JSON, or a `\` before another character. A `\u` without four digits is none. */
+const ESCAPE = /\\(?:u[\da-fA-F]{4}|[^u])/gsu;
+const CONTROLS: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+
+/** As `with_escapes_read` in `cond/eval.rs`: also of a text that is no JSON. */
+function withEscapesRead(raw: string): string {
+  const read = raw.replace(ESCAPE, (written) => {
+    if (/^\\u/.test(written)) return String.fromCharCode(Number.parseInt(written.slice(2), 16));
+    return CONTROLS[written.slice(1)] ?? written.slice(1);
+  });
+  // Half of a pair.
+  return read.replace(/\p{Surrogate}/gu, '\ufffd');
+}
+
+/** Characters of a text that one expression looks for. The browser takes none of any length. */
+const PIECE = 1_000;
+
+/** Whether another text holds this one, letter by letter in any case, as `/…/i` finds it. */
+function finderOf(text: string): (whole: string) => boolean {
+  const characters = [...text];
+  const patterns: string[] = [];
+  for (let at = 0; at < characters.length; at += PIECE) {
+    const piece = characters.slice(at, at + PIECE).join('');
+    patterns.push(piece.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
+  }
+  const [first = '', ...others] = patterns;
+  const start = new RegExp(first, 'giu');
+  const next = others.map((pattern) => new RegExp(pattern, 'iuy'));
+  return (whole) => {
+    start.lastIndex = 0;
+    for (let found = start.exec(whole); found; found = start.exec(whole)) {
+      let end = start.lastIndex;
+      const goesOn = next.every((pattern) => {
+        pattern.lastIndex = end;
+        const isThere = pattern.test(whole);
+        end = pattern.lastIndex;
+        return isThere;
+      });
+      if (goesOn) return true;
+      // Places may overlap. The next one is a character on, not half of one.
+      start.lastIndex = found.index + ((whole.codePointAt(found.index) ?? 0) > 0xffff ? 2 : 1);
+    }
+    return false;
+  };
+}
+
+/** The search of the page: in the text as it is written, and with its escapes read, in any letter case. */
+function searchFor(text: string, link: number | undefined): Condition {
+  // The program looks for it with a regular expression, in which each of these has a `\`. It
+  // refuses fewer letters than this, for what they take in both cases; the demo takes them.
+  const signs = text.match(/[\\.+*?()|[\]{}^$#&~-]/g)?.length ?? 0;
+  if (utf8Length(text) + signs > PLAIN_PATTERN_BYTES) {
+    throw new Refusal('regex', filters.patternTooLarge, { start: 0, end: 0 }, link);
+  }
+  const isIn = finderOf(text);
+  return {
+    highlights: [{ kind: 'text', text, ignoreCase: true }],
+    test: ({ state, raw }) => {
+      if (state === 'large') return null;
+      return isIn(raw) || (raw.includes('\\') && isIn(withEscapesRead(raw)));
+    },
+  };
+}
+
 /** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
 export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {
   if (utf8Length(text) > FILTER_BYTES) throw new Refusal('filter', filters.tooLong);
   checkChain(within);
-  const links = [...within, ...(text.trim() === '' ? [] : [{ text }])];
+  // Blanks count in a search, but blanks alone are none.
+  const links = [...within, { text }].flatMap((link: StageFilter, at) => {
+    const isLeftOut = link.text.trim() === '' && (link.search || at === within.length);
+    return isLeftOut ? [] : [{ link, at: at < within.length ? at : undefined }];
+  });
   let patterns = 0;
-  const conditions = links.map((link, at) => {
-    const { condition, ...counted } = read(link.text, patterns, at < within.length ? at : undefined);
+  const conditions = links.map(({ link, at }) => {
+    if (link.search) return { ...searchFor(link.text, at), isRest: false, isSearch: true };
+    const { condition, ...counted } = read(link.text, patterns, at);
     ({ patterns } = counted);
-    return { ...condition, isRest: isRest(link) };
+    return { ...condition, isRest: isRest(link), isSearch: false };
   });
   const last = conditions.at(-1);
   if (!last) return null;
+  const marked = [...conditions.filter(({ isSearch }) => isSearch), ...(last.isSearch ? [] : [last])];
   return {
-    highlights: last.highlights,
+    highlights: marked.flatMap(({ highlights }) => highlights),
     test: (record) => {
       let isKnown = true;
       for (const { test, isRest } of conditions) {

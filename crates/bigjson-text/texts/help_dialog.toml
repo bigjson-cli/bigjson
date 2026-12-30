@@ -80,9 +80,17 @@ kind = "title"
 where = "a group"
 text = "General"
 
-[focus_filter]
+[go_to_search]
 kind = "help"
-text = "Focus the filter"
+text = "Go to the search"
+
+[open_filter]
+kind = "help"
+text = "Open the filter"
+
+[search_to_records]
+kind = "help"
+text = "Go to the records"
 
 [apply_filter]
 kind = "help"
@@ -99,18 +107,6 @@ text = "Open completion"
 [move_in_completions]
 kind = "help"
 text = "Move in the completion list, accept"
-
-[back_to_applied]
-kind = "help"
-text = "Back to the applied filter"
-
-[make_stage]
-kind = "help"
-text = "Make the filter a stage"
-
-[apply_and_stage]
-kind = "help"
-text = "Apply and make it a stage"
 
 [previous_next_line]
 kind = "help"
@@ -135,10 +131,6 @@ text = "Go to a record or percentage"
 [back_to_parent]
 kind = "help"
 text = "Back to the parent list"
-
-[tree_of_stages]
-kind = "help"
-text = "All stages"
 
 [unfold_fold]
 kind = "help"
@@ -178,11 +170,6 @@ text = "Indexes of the list on screen"
 [this_list]
 kind = "help"
 text = "This list"
-
-[add_condition_with_and]
-kind = "help"
-where = "Shift click on a filter in a list"
-text = 'Add a filter with "and"'
 
 [close_menu]
 kind = "help"

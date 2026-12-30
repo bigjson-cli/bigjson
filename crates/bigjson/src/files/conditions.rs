@@ -13,7 +13,7 @@ use bigjson_core::cond::Condition;
 use bigjson_core::limits::{GIB, MIB};
 use bigjson_text::{Text, filters};
 
-use super::guess::filter_bytes;
+use super::guess::{filter_bytes, search_bytes};
 use super::lock;
 use super::passes::threads;
 use crate::failure::Failure;
@@ -91,7 +91,33 @@ pub(crate) struct List {
     pub container: ContainerPath,
 }
 
+impl List {
+    /// What the tally of a tab has in the place of a list. No view has it, so a tally takes no
+    /// room of a view, and the next tally of the tab replaces it.
+    pub fn of_tally(tab: u64) -> Self {
+        Self {
+            tab: u64::MAX - tab,
+            file: FileId(0),
+            container: ContainerPath(Vec::new()),
+        }
+    }
+
+    /// Whether one of the two is the tally of the tab in which the other is a view. The page
+    /// gives both the next filter, one after the other.
+    fn goes_with(&self, other: &Self) -> bool {
+        *self == Self::of_tally(other.tab) || *other == Self::of_tally(self.tab)
+    }
+}
+
 impl Use {
+    /// Whether only the tally of this tab still has it: the view has gone on, more than once
+    /// perhaps, and the tally follows. That must not stand in the way of the user: see
+    /// [`Conditions::room`].
+    fn is_left_to_tally(&self, tab: u64) -> bool {
+        let tally = List::of_tally(tab);
+        !self.rooms.is_empty() && self.rooms.iter().all(|room| room.list == tally)
+    }
+
     /// A window or an export can still have it when the view is closed.
     fn is_live(&self) -> bool {
         !self.rooms.is_empty() || self.slot.upgrade().is_some_and(|slot| slot.is_taken())
@@ -143,8 +169,13 @@ impl Conditions {
     /// What the new view will replace does not count: the newest open view of the
     /// same list, and the newest one that is still being compiled, because the user
     /// goes on typing. When that one is compiled then, it is [refused](Room::place) if it
-    /// does not fit beside both others. So whatever the page closes, what is open takes at
-    /// most twice the limit.
+    /// does not fit beside both others. Nor does the filter count that only the tally of the
+    /// tab still has, because the tally follows the views.
+    ///
+    /// So the limit is one for new filters, and no bound for what is there: each tab can have
+    /// its old filters on top as long as the page has not closed them and its tally has not
+    /// followed. In a random run all together took up to 3.4 times the limit while filters
+    /// changed, 3.9 times with those that were being compiled, and 2.6 times at rest.
     ///
     /// # Errors
     ///
@@ -156,7 +187,10 @@ impl Conditions {
             return Ok(room);
         }
         // Without the lock: the text can be long.
-        let bytes = chain.texts().map(|text| filter_bytes(text, threads()));
+        let bytes = chain.links().map(|link| match link.search {
+            true => search_bytes(&link.text, threads()),
+            false => filter_bytes(&link.text, threads()),
+        });
         self.room_for(name, bytes.fold(0, u64::saturating_add), list)
     }
 
@@ -243,7 +277,10 @@ impl Limits {
         }
         let replaced = [true, false].map(|is_open| uses.replaced(list, is_open));
         let others = uses.by_name.iter().filter(|(other, one)| {
-            *other != name && !replaced.contains(&Some(other.as_str())) && one.is_live()
+            *other != name
+                && !replaced.contains(&Some(other.as_str()))
+                && one.is_live()
+                && !one.is_left_to_tally(list.tab)
         });
         let is_small = bytes < self.small;
         // The large ones have to fit beside all others, the small ones beside the
@@ -314,11 +351,16 @@ impl Uses {
     }
 
     /// The name of the filter whose view will be closed when the next one of this
-    /// list is open: that of the newest one. `None` when another view has it, too.
+    /// list is open: that of the newest one. `None` when another view has it, too, but for the
+    /// tally of the tab, and for a tally the views of its tab.
     fn replaced(&self, list: &List, is_open: bool) -> Option<&str> {
         let rooms = self.by_name.iter().flat_map(|(name, one)| {
             let rooms = one.rooms.iter();
-            rooms.map(move |room| (room, name.as_str(), one.rooms.len() == 1))
+            rooms.map(move |room| {
+                let mut others = one.rooms.iter().filter(|other| other.number != room.number);
+                let is_only = others.all(|other| other.list.goes_with(&room.list));
+                (room, name.as_str(), is_only)
+            })
         });
         let own = rooms.filter(|(room, ..)| room.is_open == is_open && room.list == *list);
         let (_, name, is_only) = own.max_by_key(|(room, ..)| room.number)?;
@@ -462,8 +504,8 @@ mod tests {
 
     fn room(all: &Conditions, name: &str, bytes: u64, list: List) -> Result<Room, String> {
         all.room_for(name, bytes, &list).map_err(|failure| {
-            assert_eq!(failure.code, ErrorCode::Filter);
-            failure.message
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            failure.message().to_owned()
         })
     }
 
@@ -487,8 +529,8 @@ mod tests {
     fn place(room: &Room) -> Result<Placed, String> {
         let placed = room.place(compile("a = 1").expect("it compiles"));
         placed.map_err(|failure| {
-            assert_eq!(failure.code, ErrorCode::Filter);
-            failure.message
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            failure.message().to_owned()
         })
     }
 
@@ -521,6 +563,45 @@ mod tests {
         assert!(Arc::ptr_eq(&again.1.slot(), &kept));
         drop((second, again));
         assert!(open(&all, "3", 100, list(3)).is_ok());
+    }
+
+    /// The tally of a tab has its room beside the views: it takes none of theirs, and is not
+    /// taken for one of them.
+    #[test]
+    fn a_tally_is_no_view() {
+        let all = conditions();
+        let full = open(&all, "large", 95, list(2)).expect("the first");
+        let small: Vec<_> = (0..5)
+            .map(|n| open(&all, &format!("small {n}"), 9, list(3)))
+            .collect();
+        assert!(small.iter().all(Result::is_ok));
+        // Two small ones are always allowed in a tab, whatever its tally has.
+        let tally = open(&all, "tally", 9, List::of_tally(1));
+        let views = [1, 2].map(|n| open(&all, &format!("view {n}"), 9, list(1)));
+        assert!(tally.is_ok() && views.iter().all(Result::is_ok));
+        drop((full, small, tally, views));
+
+        // The view goes on twice before its tally follows. That of another tab stays.
+        let tally = open(&all, "a", 60, List::of_tally(1)).expect("the first");
+        let view = open(&all, "a", 60, list(1)).expect("the same");
+        let next = open(&all, "b", 60, list(1)).expect("the next filter");
+        drop(view);
+        assert!(is_full(open(&all, "c", 60, list(2))));
+        let last = open(&all, "c", 60, list(1)).expect("the one after it");
+        drop(next);
+        let follows = open(&all, "c", 60, List::of_tally(1));
+        assert!(follows.is_ok());
+        drop((tally, last, follows));
+
+        // One that a view of another file still has counts, whatever the tally has.
+        let elsewhere = List {
+            file: FileId(7),
+            ..list(1)
+        };
+        let view = open(&all, "a", 60, elsewhere).expect("the first");
+        let tally = open(&all, "a", 60, List::of_tally(1)).expect("the same");
+        assert!(is_full(open(&all, "b", 60, list(1))));
+        drop((view, tally));
     }
 
     #[test]

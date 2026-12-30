@@ -36,9 +36,7 @@ pub(crate) mod work;
 
 #[cfg(test)]
 pub(crate) use program::tests::use_the_stack;
-pub(crate) use program::{
-    END_TIME_MAX, Interrupts, complain, hide_panics, printable, runtime, say_problem,
-};
+pub(crate) use program::{END_TIME_MAX, Interrupts, hide_panics, printable, runtime, say_problem};
 
 use access::{Hosts, Token};
 use connection::{Closer, Connections};
@@ -77,7 +75,6 @@ pub(crate) struct App {
     pub run: String,
     token: Token,
     hosts: Hosts,
-    pub read_only: bool,
     /// The folder of the command line in which the file dialog opens.
     pub open_dialog: Option<String>,
     pub browser: Browser,
@@ -108,7 +105,7 @@ pub struct Running {
     stop: watch::Sender<bool>,
     server: JoinHandle<()>,
     /// What comes up later about standard input.
-    notices: mpsc::UnboundedReceiver<String>,
+    notices: mpsc::UnboundedReceiver<Text>,
     /// Another thread closes the files. It can hang, and nobody else may do the same then.
     is_stopping: bool,
     /// Dropped after everything has stopped.
@@ -139,7 +136,6 @@ pub async fn start_with(
     let work = Work::new();
     let host = options.host.unwrap_or(addresses::OWN_COMPUTER);
     let port = options.port;
-    let read_only = options.read_only;
     // Held here, so that the copy of standard input also goes when the start
     // fails, or when nobody waits for it any more.
     let pipe = DeletedAtEnd::default();
@@ -180,7 +176,6 @@ pub async fn start_with(
         hosts: Hosts {
             addresses: reachable,
         },
-        read_only,
         open_dialog: prepared.open_dialog,
         browser: prepared.browser,
         store: prepared.store,
@@ -238,7 +233,7 @@ impl Running {
 
     /// The next sentence for the terminal about something that came up after the
     /// start. Waits for one, and for ever when none can come any more.
-    pub async fn notice(&mut self) -> String {
+    pub async fn notice(&mut self) -> Text {
         match self.notices.recv().await {
             Some(notice) => notice,
             None => std::future::pending().await,
@@ -308,28 +303,35 @@ async fn stop_files(files: &Files, hooks: &Hooks) -> Vec<Failure> {
 
 /// Why the server did not start.
 #[derive(Debug, thiserror::Error)]
+#[error("{}", self.text())]
 pub enum StartError {
-    #[error("{}", terminal::port_in_use(u64::from(*.0)))]
     PortInUse(u16),
-    #[error(
-        "{}",
-        terminal::no_free_port(u64::from(FIRST_PORT), u64::from(LAST_PORT))
-    )]
     NoFreePort,
     /// The reason for each file is inside.
-    #[error("{}", terminal::NO_FILE_OPENED)]
     NoFileOpened(Vec<Failure>),
-    #[error("{}", terminal::needs_yes(*.0 as u64, SOURCE_FILES_UNASKED_MAX as u64))]
     NeedsYes(usize),
-    #[error("{}", terminal::too_many_files(SOURCE_FILES_MAX as u64))]
     TooManyFiles,
-    /// A wrong `--root`, no home folder, an address that is not of this
-    /// computer, a session that cannot be opened.
-    #[error("{0}")]
+    /// No home folder, an address that is not of this computer, a session that
+    /// cannot be opened.
     Other(Failure),
 }
 
 impl StartError {
+    /// What to say in the terminal.
+    #[must_use]
+    pub fn text(&self) -> Text {
+        match self {
+            Self::PortInUse(port) => terminal::port_in_use(u64::from(*port)),
+            Self::NoFreePort => terminal::no_free_port(u64::from(FIRST_PORT), u64::from(LAST_PORT)),
+            Self::NoFileOpened(_) => terminal::NO_FILE_OPENED.clone(),
+            Self::NeedsYes(files) => {
+                terminal::needs_yes(*files as u64, SOURCE_FILES_UNASKED_MAX as u64)
+            }
+            Self::TooManyFiles => terminal::too_many_files(SOURCE_FILES_MAX as u64),
+            Self::Other(failure) => failure.text().clone(),
+        }
+    }
+
     /// 2 when other options are needed, as clap does for wrong ones.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
@@ -383,7 +385,7 @@ fn prepare(
     let left_alone = folders.left_alone();
     let downloads = Downloads::new(folders.downloads());
     downloads.remove_old(SystemTime::now());
-    let access = Access::new(&options.root, &folders).map_err(StartError::Other)?;
+    let access = Access::new(&folders);
     let (store, prefs_failure) = Store::open(&folders.config);
     let browser = Browser::new(folders.clone(), access.clone());
     // Also without a session: what a crash has left in their folder is deleted.
@@ -438,7 +440,7 @@ fn prepare(
     failures.extend(
         left_alone
             .into_iter()
-            .map(|text| Failure::repeated(ErrorCode::Internal, text)),
+            .map(|text| Failure::said(ErrorCode::Internal, text)),
     );
     Ok(Prepared {
         open_dialog,
@@ -489,7 +491,7 @@ fn open_session(
         };
         match sessions.create(name, state) {
             // Another bigjson was faster.
-            Err(failure) if failure.code == ErrorCode::Exists => {}
+            Err(failure) if failure.code() == ErrorCode::Exists => {}
             created => break created?,
         }
     };
@@ -666,7 +668,7 @@ fn open_all(
                         not_opened(&path, kind, origin, no_handles(), &mut failures);
                     }
                 }
-                Err(failure) if is_plain && failure.code == ErrorCode::IsFolder => {
+                Err(failure) if is_plain && failure.code() == ErrorCode::IsFolder => {
                     match browser.access().resolve(&path) {
                         Ok(folder) => {
                             open_dialog.get_or_insert_with(|| shown_path(&folder));
@@ -733,9 +735,7 @@ fn open_input(
     // From here on the reader tells a failure itself. It can have ended just now.
     opening.close();
     opening.try_recv().unwrap_or_else(|_| {
-        let _ = pipe
-            .notices
-            .send(terminal::INPUT_NOT_OPEN_YET.as_str().to_owned());
+        let _ = pipe.notices.send(terminal::INPUT_NOT_OPEN_YET.clone());
         Ok(())
     })
 }

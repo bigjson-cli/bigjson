@@ -17,7 +17,7 @@ use super::names as naming;
 use super::*;
 use crate::protocol::{
     PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionPlace, SessionStage,
-    StageId,
+    SessionWanted, StageId,
 };
 
 /// How long a test waits before it fails.
@@ -169,6 +169,7 @@ fn place_in(file: &Path) -> SessionPlace {
         stages: Vec::new(),
         stage: None,
         check: None,
+        search: None,
     }
 }
 
@@ -213,7 +214,7 @@ fn open(sessions: &SavedSessions, id: &SessionId) -> Locked {
 }
 
 fn code<T>(result: Result<T, Failure>) -> Option<ErrorCode> {
-    result.err().map(|failure| failure.code)
+    result.err().map(|failure| failure.code())
 }
 
 /// The ids in the list.

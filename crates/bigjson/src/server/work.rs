@@ -359,8 +359,10 @@ impl Readers {
 /// What a text is typed for. A newer text of one kind says nothing about the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
-    /// `analyze`.
+    /// `analyze` with the tree: the whole filter.
     Filter,
+    /// `analyze` without it: what a list under a box offers.
+    List,
     /// `query.analyze`.
     Query,
     /// `export.preview`.
@@ -494,7 +496,7 @@ impl Typed {
             job()
         };
         match self.hold.field.1 {
-            Kind::Filter | Kind::Query => self.work.read_with(None, job).await,
+            Kind::Filter | Kind::List | Kind::Query => self.work.read_with(None, job).await,
             // It compiles its query, as an export does.
             Kind::Preview => self.work.read(job).await,
         }
@@ -710,7 +712,7 @@ mod tests {
             for _ in 0..COMPILES {
                 soon("a job", names.recv()).await;
             }
-            for kind in [Kind::Filter, Kind::Query] {
+            for kind in [Kind::Filter, Kind::List, Kind::Query] {
                 let text = work.typed(9, kind, 1);
                 assert_eq!(soon("the analysis", text.run(|| 7)).await, Ok(7));
             }
@@ -767,8 +769,8 @@ mod tests {
             assert!(compiled.is_ok());
             let failure = soon("an error", work.compile("a ==".to_owned())).await;
             let failure = failure.err().expect("it is no condition");
-            assert_eq!(failure.code, ErrorCode::Filter);
-            assert!(failure.span.is_some());
+            assert_eq!(failure.code(), ErrorCode::Filter);
+            assert!(failure.span().is_some());
 
             // All threads are taken, but not by the places that are counted.
             let (begun, mut names) = mpsc::unbounded_channel();

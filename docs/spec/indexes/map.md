@@ -7,7 +7,7 @@ index of the records | "Where each record starts"; made by itself when a file is
 index of a field | the values of one field; made only when it is asked for, and kept in a session
 drawer "Indexes" | the key I, or `Indexes…` in the menu of a file row; the parts "Records" and "Fields", the input "Field to index" and `Rebuild all…`
 field card | `Index this field`, "Indexed" or "Indexing {percent:plain}%", only in a session
-status bar | "indexing {percent:plain}%", "indexed" or "indexing"; "· index" and the offer "Index {field}" after a filter
+status bar | "indexing {percent:plain}%", "indexed" or "indexing", with several files in view for all of them together; "· index" and the offer "Index {field}" after a filter
 file row | "indexing {percent:plain}%" or "indexing {path} {percent:plain}%", with a bar
 command line | --no-cache, --clear-cache
 
@@ -16,8 +16,6 @@ command line | --no-cache, --clear-cache
 --clear-cache | empties the index cache first, and deletes the downloads and the copies of dropped files that nobody uses; without a file, --session and --sessions the program ends then
 --session | the fields that this session has indexed are indexed when it is opened
 --session-dir | the indexes of a session lie in its folder, so in this folder
---root | `Rebuild all…` is refused when the path of the file leads outside of these folders now
---read-only | changes nothing here: indexes are made, stopped, deleted and built anew as without it
 
 ## objects
 file | has one index of its records; a list in a JSON document has its own
@@ -77,7 +75,6 @@ internal | "This is a fault of bigjson" | text indexes.fault
 internal | "bigjson cannot clear the index cache and the copies: {error:system}" | text terminal.cache_not_emptied
 not_open | "This file is not open" | text files.file_not_open
 not_found | "No file at {path}" | text files.not_found
-outside_root | "{path} is outside the folders given with --root" | text paths.outside_root
 no_permission | "You are not allowed to read {path}" | text files.no_permission
 read_failed | "The file cannot be read: {reason:system}" | text files.cannot_be_read
 container_gone | "This list is no longer there" | text files.list_gone
@@ -210,14 +207,13 @@ g4 * busy | the file has no pending changes, or the user has said yes to losing 
 g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
 g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g8 * outside_root | the path of the file still leads into the folders of --root | - | text paths.outside_root | fn browse::access::Access::resolve
-g9 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g10 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g11 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g12 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g13 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g14 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g15 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>; field_data=<deleted, then built>; field_list=<deleted, then built>
 ev: files.updated; index.progress; index.updated
 fx: reads the whole file again and ends its views, in all tabs (files); pending changes of the file are discarded (editing)
@@ -352,14 +348,13 @@ g4 * busy | the file has no pending changes, or the user has said yes to losing 
 g5 * no_session | a session is open | - | text sessions.none_open | fn files::restore::can_be_rebuilt
 g6 * index_refused | with a session open, the file is in it | - | text indexes.file_not_in_session | fn files::restore::can_be_rebuilt
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
-g8 * outside_root | the path of the file still leads into the folders of --root | - | text paths.outside_root | fn browse::access::Access::resolve
-g9 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
-g10 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g11 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
-g12 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
-g13 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
-g14 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
-g15 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
+g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
+g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
+g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
+g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
+g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
+g14 * busy | no other changes were made while it was read; the indexes are deleted by then | IndexRebuild.drop | text editing.would_be_lost page pending.read_again | fn files::pending::File::last_step_now
 w: record_index=<deleted, then built>
 ev: files.updated; index.progress
 fx: reads the whole file again and ends its views, in all tabs (files)
@@ -392,7 +387,7 @@ R-14 | an index on a field also serves what is in it; the offer names no field t
 R-15 | the answer of index.create, index.stop and index.delete is empty; index.updated follows it, to the tab that asked and the tabs that show the container | fn session::indexes::answer_and_tell; files::indexes::Files::send_indexes | at T-1; T-2; T-3; T-4; T-5
 R-16 | a refused request from the input puts the path back into the input, and the page shows the message; bad_request is not shown | fn indexpanel#mountIndexes | at T-1
 R-17 | without a session, the page opens the dialog of `Save as session…` and indexes when the session is there; a click or a key outside of the dialog, or another file or list, drops what was asked | fn indexpanel#mountIndexes | at T-1
-R-18 | the card of a field says nothing of indexes and offers none without a session, in a container that can have no index, for "." and for a path that begins with a position | fn indexpanel#indexEntry | at T-1; T-2; T-3
+R-18 | the card of a field says nothing of indexes and offers none with several files in view, without a session, in a container that can have no index, for "." and for a path that begins with a position | fn indexpanel#indexEntry; sidebar#indexLine | at T-1; T-2; T-3
 R-19 | the offer in the status bar comes after a finished count that took more than 1 second, once for each filter; without a session too | fn statusbar#mountStatusBar | at T-1
 R-20 | the fields of a container are built in one pass over the file, which reads only the chunks that an index does not have | fn files::indexes::Files::begin_to_build; core::fields::build::Build::do_chunk | at T-1; T-7
 R-21 | at most 2 builds run at once; the others wait and are shown as building; a ready index that only follows its file needs no turn | fn files::indexes::Files::begin_to_build; files::indexes::follow | at T-1; T-2; T-3; T-7
@@ -417,7 +412,7 @@ R-39 | a filter reads the indexes for a test that reads indexed fields, also wit
 R-40 | what is built of an index answers in every state; the chunks that it does not have are read from the file | fn files::indexes::Reader::get; core::fields::FieldIndexes::reader
 R-41 | no filter reads an index of a field while the file on the disk has changed and is not read again | fn files::indexes::File::pause_indexes; files::indexes::Indexed::pause
 R-42 | a view of a filter names up to 4 fields that it reads, that have no index and could have one; none in a small container, in a list inside a record, or with 16 indexed | fn files::indexes::Files::unindexed
-R-43 | "· index" stands in the status bar when indexes answered at least half of a finished count; its hint is "Answered from indexes", "Answered from the index on {fields}" or "Answered from the indexes on {fields}" | fn statusbar#mountStatusBar
+R-43 | "· index" stands in the status bar when one file is in view and indexes answered at least half of its finished count; its hint is "Answered from indexes", "Answered from the index on {fields}" or "Answered from the indexes on {fields}" | fn statusbar#mountStatusBar
 R-44 | the drawer shows "Nothing is known about the indexes yet" until index.list is answered, also when it is refused, and the page tells no reason then; a refused container shows the reason, with `Save as session…` when a session is missing | fn indexpanel#mountIndexes; session#Session.#loadIndexes | at A-1
 R-45 | the second line of a row is "building {percent:plain}%" with the size, "ready" with the size and the time, "{state:text}. The built part is used.", or the reason | fn indexpanel#stateLine
 R-46 | the foot of the drawer says "{used:bytes} of {max:bytes} used" for all indexes on fields | fn indexpanel#mountIndexes
@@ -435,9 +430,14 @@ R-57 | with pending changes a filter goes on reading the indexes, which are of t
 R-58 | chunks that an index on a field has lost are built again, once until the file is opened or read again or a session is made: after a filter has met damage in them, or when the file has grown after somebody deleted the data file, which is then made again; a field that is building meanwhile is ready only with them | fn files::indexes::Files::look_for_lost_chunks; files::indexes::Files::has_lost_chunks; files::indexes::File::want_indexes; core::fields::part::Part::append | at T-9; T-10; T-11
 R-59 | on Windows, an index file that another program has open is replaced or deleted as soon as that program lets it go, tried for up to 1 second; when the session is left, all files have that second together | fn core::saved::patiently_while; core::saved::is_held; core::saved::with_one_patience; files::switch::Files::leave | at T-7
 R-60 | a list in a document that is opened before the state of its file is written into the session is held until then, also when nobody shows it any more, so that the index of its records can be saved; of each file the newest 8, and none when nothing of the file can be kept or it leaves the session | fn files::File::track_of; files::restore::File::hold_until_kept; files::restore::File::is_to_be_kept; files::restore::File::keep_from_now; files::indexes::File::has_no_home | at T-17
+R-61 | with several files in view the drawer and the offer in the status bar are about the file of the first row; when another file gets the first row, the drawer shows that one, closes its menu and its dialog, and empties the input | fn session#Session.standAt; indexpanel#keyOf; indexpanel#mountIndexes; statusbar#mountStatusBar | at T-1; T-2; T-3; T-4; T-5; T-6; A-1; A-2
+R-62 | `Indexes…` in the menu of a file row puts this file alone in view, as a whole and not a list inside of it | fn sidebar#mountFiles; session#Session.activate; session#Session.zoomTo | at A-1
+R-63 | with several files in view the status bar says "indexing {percent:plain}%", at most 99, by the bytes of all of them, and "indexed" when each is indexed to its end | fn statusbar#mountStatusBar | at T-15; T-17
+R-64 | the count of a file for the list of files reads its indexes of fields as the filter of a view does, or goes on from what a view with the same filter has counted, also after an edit; when it is done it asks for a look at damage | fn session::tally::One::open; session::tally::One::counted; session::filter::Filter::go_on | at T-11
+R-65 | while a list in a document is looked for after its file was read again and is another one, the page asks for no indexes of it, the drawer says "Nothing is known about the indexes yet", and a request about them ends with "This part is shown as soon as the file has been read so far" | fn session#Session.#loadIndexes; session#Session.#container; indexpanel#mountIndexes | at T-1; T-4; T-5; A-1
 
 ## effects
-E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}." with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14
+E-1 | a file is closed | its indexes are deleted with its place in the session; when those of fields take room, the page asks before: "Its indexes ({size:bytes}) are deleted. {after:text}.", for a JSON Lines file with their number, as "Its index ({size:bytes}) is deleted. {after:text}." or "Its {count:number} indexes ({size:bytes}) are deleted. {after:text}.", with `Remove` (files, sessions) | fn sidebar#questionOf; files::restore::Files::forget | at T-14
 E-2 | the session is left or another one is opened | the builds end; what is built stays in the folder of the session (sessions) | fn files::indexes::File::end_indexes; files::switch::Files::leave | at T-7
 E-3 | a session is deleted or duplicated | deleting it deletes its indexes; a copy of it names the fields and has no index (sessions) | fn saved_sessions::SavedSessions::duplicate; saved_sessions::SavedSessions::delete
 E-4 | the storage is cleared | "Indexes not used for 30 days", also those of files that are not in their session any more, and the index cache are deleted there (storage) | fn session::storage::clear_unused; session::storage::clear_cache

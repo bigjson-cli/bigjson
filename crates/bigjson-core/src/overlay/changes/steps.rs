@@ -364,6 +364,14 @@ impl Steps {
         self.walk(self.done.last(), true, Doing::Undo, cancel)
     }
 
+    pub fn undo_of(&self, seq: u64, cancel: &Cancel) -> Result<Ready, Refused> {
+        let last = self.done.last().map(|step| &step.entries);
+        if !matches!(last, Some(Entries::Added(change)) if change.seq == seq) {
+            return Err(Refused::NoSuchChange);
+        }
+        self.undo(cancel)
+    }
+
     pub fn redo(&self, cancel: &Cancel) -> Result<Ready, Refused> {
         self.walk(self.undone.last(), false, Doing::Redo, cancel)
     }

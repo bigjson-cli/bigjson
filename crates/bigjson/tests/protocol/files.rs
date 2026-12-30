@@ -11,20 +11,20 @@ use crate::{answer, refusal, request};
 #[test]
 fn hello() {
     answer::<Hello>(
-        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": false, "roots": [],
+        r#"{"re": 1, "version": "0.1.0", "run": "b7c1",
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
             "files": []}"#,
     );
     let hello = answer::<Hello>(
-        r#"{"re": 1, "version": "0.1.0", "run": "b7c1", "readOnly": true, "roots": ["/data"],
+        r#"{"re": 1, "version": "0.1.0", "run": "b7c1",
             "limits": {"windowRecords": 1, "openWhole": 2, "copy": 3, "rawEdit": 4,
                        "duplicate": 5, "keepIds": 6, "hash": 7, "message": 8},
-            "files": [{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl",
+            "files": [{"id": 1, "path": "/data/a.jsonl", "name": "a.jsonl", "kind": "jsonl", "holds": "list",
                        "size": 52, "pending": 0, "records": 4},
-                      {"id": 2, "path": "/cache/7f", "name": "stdin", "kind": "jsonl",
+                      {"id": 2, "path": "/cache/7f", "name": "stdin", "kind": "jsonl", "holds": "list",
                        "size": 9, "pending": 0, "records": null, "input": "arriving"},
-                      {"id": 3, "path": "/cache/7e", "name": "stdin", "kind": "json",
+                      {"id": 3, "path": "/cache/7e", "name": "stdin", "kind": "json", "holds": "object",
                        "size": 9, "pending": 0, "records": 1, "input": "ended"}],
             "openDialog": "/data"}"#,
     );
@@ -35,11 +35,11 @@ fn hello() {
 fn prefs() {
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": null, "wrap": false, "colours": true, "depth": 2,
-            "stripFolded": false, "history": [], "queries": []}"#,
+            "filterView": "tree", "history": [], "queries": []}"#,
     );
     answer::<PrefsGet>(
         r#"{"re": 2, "theme": "light", "wrap": true, "colours": false, "depth": null,
-            "stripFolded": true, "history": [{"text": "a == 1", "starred": false}],
+            "filterView": "code", "history": [{"text": "a == 1", "starred": false}],
             "queries": [{"text": "$.map(r => r.id)", "starred": true}]}"#,
     );
     answer::<PrefsSet>(r#"{"re": 3}"#);
@@ -52,7 +52,7 @@ fn prefs() {
 fn every_preference_can_be_set() {
     let prefs = json!({
         "theme": "dark", "wrap": true, "colours": true, "depth": 1,
-        "stripFolded": true, "history": [], "queries": [],
+        "filterView": "code", "history": [], "queries": [],
     });
     let read = answer::<PrefsGet>(&with(&prefs, "re", 1).to_string());
     let written = serde_json::to_value(read).expect("preferences can be written");
@@ -130,7 +130,7 @@ fn file_browsing() {
 #[test]
 fn open_files() {
     let file = r#"{"re": 15, "file": {"id": 1, "path": "/data/a.json", "name": "a.json",
-        "kind": "json", "size": 9007199254740991, "pending": 3, "records": null}}"#;
+        "kind": "json", "holds": "object", "size": 9007199254740991, "pending": 3, "records": null}}"#;
     answer::<FileOpen>(file);
     answer::<FileReload>(file);
     answer::<FileClose>(r#"{"re": 17}"#);

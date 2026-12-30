@@ -9,6 +9,7 @@ use super::files::OpenFile;
 use super::indexes::ContainerIndexes;
 use super::sessions::SessionUpdated;
 use super::stages::StagesUpdated;
+use super::tallies::TallyCounts;
 use super::views::{DocumentError, ViewRecord, WindowEnd};
 
 /// A message that the server sends by itself: `{"ev": "view.count", …}`.
@@ -24,6 +25,8 @@ pub enum ServerEvent {
     ProfileReady(ProfileReady),
     #[serde(rename = "view.count")]
     ViewCount(ViewCount),
+    #[serde(rename = "tally.counts")]
+    TallyCounts(TallyCounts),
     #[serde(rename = "view.records")]
     ViewRecords(ViewRecords),
     #[serde(rename = "changes.updated")]
@@ -283,8 +286,8 @@ pub struct TextRange {
 /// - `exists`: the target of an export or of Save as exists.
 /// - `upload`: an upload failed.
 /// - `internal`: something went wrong inside bigjson.
-/// - `outside_root`: the path is outside the folders given with `--root`.
-/// - `read_only`: bigjson was started with `--read-only`.
+/// - `outside_root`: nothing sends it now. A file of a session that waits for a word of
+///   the user has `held` or `link` in `missing`, and no code.
 /// - `saving`: the file is being saved.
 /// - `bad_request`: the message cannot be read, its `op` is not known, or a field
 ///   is missing or has the wrong type. A fault of the page, not of the user. If
@@ -330,7 +333,6 @@ pub enum ErrorCode {
     Upload,
     Internal,
     OutsideRoot,
-    ReadOnly,
     Saving,
     BadRequest,
     NotOpen,

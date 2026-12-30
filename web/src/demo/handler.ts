@@ -1,5 +1,6 @@
 // What a handler of the demo server is made of. See `server.ts`.
 import type { Answers, ErrorCode, ServerEvent, TextRange } from '../protocol/index.ts';
+import type { Text } from '../text.ts';
 import type { Fields, Op } from '../transport.ts';
 import type { DemoServer, DemoTab } from './server.ts';
 
@@ -34,13 +35,15 @@ export const TAB_CLOSED = Symbol('closed');
 
 /** Thrown by a handler: the request is answered by the event `error`. */
 export class Refusal extends Error {
+  /** One of the catalogue. */
+  declare readonly message: Text;
   readonly code: ErrorCode;
   /** What to underline in the text of a filter. */
   readonly span: TextRange | undefined;
   /** The place in `within` of the filter that is wrong. */
   readonly link: number | undefined;
 
-  constructor(code: ErrorCode, message: string, span?: TextRange, link?: number) {
+  constructor(code: ErrorCode, message: Text, span?: TextRange, link?: number) {
     super(message);
     this.code = code;
     this.span = span;

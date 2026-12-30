@@ -14,7 +14,7 @@
 | Status bar | 26px high | `status-bar` |
 | Drawer | 380px wide, over or beside the records | `drawer` |
 
-The window itself never scrolls. The records, the list of files, the stages and the fields scroll on their own.
+The window itself never scrolls. The records, the list of files and the fields scroll on their own.
 
 ## When the window is narrower
 
@@ -34,4 +34,4 @@ From the page upwards: row actions and inline field (4, 5), drawer (`layer-drawe
 
 ## Heights of controls
 
-26px is the usual height. Beside the filter field and in dialogs it is 28px, in the view bar and inside a field 24px, for chips and parts of the trail 22px. Do not add another.
+26px is the usual height. In the bar above the records it is 30px, in dialogs and menus 28px, inside a field and in the lines below the bar 24px, for chips 22px. Do not add another.

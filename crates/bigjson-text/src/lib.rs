@@ -37,6 +37,23 @@ impl Text {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The same text, or its beginning when it has more than `most` characters: a message can
+    /// repeat much of what the user has typed.
+    #[must_use]
+    pub fn cut(self, most: usize) -> Self {
+        let Some((end, _)) = self.0.char_indices().nth(most) else {
+            return self;
+        };
+        Self::made(format!("{}…", &self.0[..end]))
+    }
+
+    /// Without the signs that hold a name apart. They are for the page: a terminal would show
+    /// them.
+    #[must_use]
+    pub fn for_terminal(&self) -> Self {
+        Self::made(self.0.replace(['\u{2068}', '\u{2069}'], ""))
+    }
 }
 
 impl Display for Text {

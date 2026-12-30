@@ -2,6 +2,7 @@
 // open at a time; it closes on Esc and on a press outside, and gives the focus
 // back to where it was.
 import { h, icon } from './dom.ts';
+import type { Text } from './text.ts';
 import * as common from './texts/common.ts';
 
 const GAP = 4; // between a popover and its anchor
@@ -14,9 +15,14 @@ export interface PopoverOptions {
   align?: 'left' | 'right';
   width?: number;
   cls?: string;
-  label?: string;
+  label?: Text;
   /** `false` leaves the focus where it is. */
   focus?: boolean;
+  /**
+   * Asked for a press outside and for each Esc, before anything else hears of them. `true` keeps the
+   * popover: the list of a box, which may lie beside it, has the event.
+   */
+  isKept?: (event: Event) => boolean;
   onClose?: () => void;
 }
 
@@ -33,7 +39,7 @@ const layerHost = (): Element => [...document.querySelectorAll('dialog[open]')].
 
 export function openPopover(anchor: Element, content: Node, options: PopoverOptions = {}): Popover {
   closePopover();
-  const { focus = true, cls = '', label, width, onClose } = options;
+  const { focus = true, cls = '', label, width, isKept, onClose } = options;
   const before = document.activeElement as HTMLElement | null;
   const el = h('div.popover', { role: 'dialog', 'aria-label': label, tabIndex: -1 }, content);
   if (cls) el.classList.add(...cls.split(' '));
@@ -43,10 +49,11 @@ export function openPopover(anchor: Element, content: Node, options: PopoverOpti
 
   const outside = (event: Event) => {
     const target = event.target as Node;
-    if (!el.contains(target) && !anchor.contains(target)) popover.close(false);
+    if (el.contains(target) || anchor.contains(target) || isKept?.(event)) return;
+    popover.close(false);
   };
   const keys = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || isKept?.(event)) return;
     event.preventDefault();
     event.stopPropagation();
     popover.close(true);
@@ -110,8 +117,8 @@ export function arrowKeys(container: HTMLElement, selector = 'button:not(:disabl
 }
 
 export interface MenuItem {
-  label: string;
-  hint?: string;
+  label: Text;
+  hint?: Text;
   disabled?: boolean;
   run: () => void;
 }
@@ -150,7 +157,7 @@ export function openMenu(anchor: Element, items: (MenuItem | '-')[], options: Po
 // ----------------------------------------------------------------- dialogs
 
 export interface DialogAction {
-  label: string;
+  label: Text;
   primary?: boolean;
   /** Returning `false` keeps the dialog open. */
   run?: () => unknown;
@@ -164,7 +171,7 @@ export interface Dialog {
 }
 
 export interface DialogOptions {
-  title: string;
+  title: Text;
   body: Node;
   actions: DialogAction[];
   cls?: string;
@@ -281,17 +288,17 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
 
 // ------------------------------------------------------------------ toasts
 
-let shown: { el: HTMLElement; text: string; timer: ReturnType<typeof setTimeout> } | null = null;
-const waiting: string[] = [];
+let shown: { el: HTMLElement; text: Text; timer: ReturnType<typeof setTimeout> } | null = null;
+const waiting: Text[] = [];
 
 /** Shows a short message. One at a time: the next waits until this one has gone. */
-export function toast(text: string): void {
+export function toast(text: Text): void {
   if (shown?.text === text || waiting.includes(text)) return;
   if (shown) waiting.push(text);
   else show(text);
 }
 
-function show(text: string): void {
+function show(text: Text): void {
   const el = h('div.toast', { role: 'status' }, text);
   layerHost().append(el);
   const timer = setTimeout(() => {

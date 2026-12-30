@@ -5,7 +5,7 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 ## For every brief
 
 - Start from the present `main`. Commit identity, commit messages, branches and texts by the rules in `docs/HANDOFF.md`.
-- **Texts after l1.** A new text goes into `crates/bigjson-text/texts/<area>.toml`; run `cargo texts`; commit the TOML and what is written from it (Rust and TypeScript); use it through a strict door; run `cargo test -p bigjson-text-tools`. Values stand by name; `by = "count"` names the number that chooses between one and other. A string that is no text gets `// not a text: <reason>`. Only packages that move old texts run `cargo not-moved`. Never put words of ours through `data()`, `told()` or `Text::data()`.
+- **Texts after l1.** A new text goes into `crates/bigjson-text/texts/<area>.toml`; run `cargo texts`; commit the TOML and what is written from it (Rust and TypeScript); use it through a strict door; run `cargo test -p bigjson-text-tools`. Values stand by name; `by = "count"` names the number that chooses between one and other. A string that is no text gets `// not a text: <reason>`. Never put words of ours through `data()`, `told()` or `Text::data()`.
 - A word that the dictionary refuses goes to the coordinator, not into `old.txt`: `old.txt` is only for texts that existed before.
 - A package that adds a crate to the core or the program runs `cargo metadata --manifest-path fuzz/Cargo.toml` and commits `fuzz/Cargo.lock`.
 - A seam that spells words in a file (`#[error]`, markup) wins over "all texts in one place" only where the plan says so.
@@ -165,7 +165,6 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - `text()` stands in `layout.ts`; the areas `help_dialog`, `index_panel` and `records` exist. Point the old literals at `help_dialog.unfold_record` and `help_dialog.add_with_and`. `rowactions` can use `filter_bar.click_to_use`. The line in `index.html`, `lastUsed`, `keyLabel` and `top_bar.session_state` are still open.
 
 ### l5b
-- The three lines left in `not-moved.txt` for `demo/queries/` (`analysis.ts` 6, `pattern.ts` 4, `run.ts` 4) have no owner in the map: l5b takes them once l3c has made the messages.
 - The demo's own forms of "This file is not open.", "This view is not open." and "A list inside a record cannot be indexed." differ from those of the program. `This value is too long` also stands in `PROG/src/export.rs`, which goes with l3c.
 
 ### l6a
@@ -181,3 +180,62 @@ Collected by the coordinator from the reports and reviews up to 2026-12-27. Each
 - l6b: `files.too_large` says "This is too large: 1.0 MB. The limit is 1.0 MB." just above a limit: show exact bytes when both sizes look the same.
 - l6b: `quitting.piped_in_no_session` behind `sessions.input_open` gives "Piped data is still arriving, and the piped data is in no session": "…, and it is in no session" needs a part of its own.
 - l7: `filters.pattern_too_large` and `queries.pattern_too_large` are an allowed pair; `indexes.not_in_a_session` is never reached; `no_words_stand_outside_of_the_catalogue` misses a single short word.
+
+## After Release 1
+
+Found by the reviews of Release 1 and left as they are: small, rare, or part of Release 2 and 3. Nobody starts with one of them before Release 1 is out.
+
+### Before editing with several files in view is switched on (Release 2)
+- `placeNow` in `web/src/rowactions.ts` has no test that it asks the file of the row.
+- `EDITS_SEVERAL_FILES` in `web/src/onelist.ts` and `canExport` in `session.ts` are the two switches. No map tells of saving and editing yet.
+- After a bulk change of all records of a file whose count is done, its row can say nothing until the file is counted again.
+- Going back to a step with hundreds of rows sends hundreds of small requests when one of them is wrong.
+
+### Files, sessions and the list
+- Which file is shown first differs: without a session the first one, with `--session` and from the dialog the last one. Files that are opened later stand behind the others.
+- A held session: some seconds after its only open file is closed, the program can write the old filter to the state when the page has not saved the new one. Only a page that is loaded anew shows it (`bring_together`).
+- A file that `Find it…` brings back after a view was saved stays out of view. A missing file that was in view is gone from `chosen` when it comes back.
+- Notes that name a file say the same for two files with one name in two folders.
+- `Indexes…` of another file leaves the list of the file that you were in.
+- The page says "somebody else made this session" for a link that leads out in one place, also when an older bigjson has sealed the path.
+- With two tabs the one that saves last wins.
+- An object's own filter is lost at the next start while the lists have a search or a filter: section 7 of the simple view's design.
+- The banner of a file in view without rows stays when it is read again elsewhere with the same size.
+- A reload can lose a filter without a word: that of a list that nobody looked at in this run, and that of a list that was opened anew before it was found.
+- When `container.named` fails, the popup gives no reason. `files.bad_id` could say "This record or value is no longer there": the owner's to decide.
+- A document above 64 MiB that has the same key twice: a reload shows the other list without a message (`locate::Search::member_and_start`).
+- One list alone that cannot be opened has no `Try again`.
+- With several files no row names its file, only the status bar does.
+- A file that comes back keeps its banner. A failed save of a deleted file says that the file changed. The drawer offers `Save as session…` though a session is open.
+- Closing 500 files on a dead disk takes 25 seconds; more than 512 late looks there can fill the pool of threads.
+
+### Search, filter and counts
+- `cond::analyze` hears no signal while it builds regular expressions: after about 100 heavy ones the next text waits for 8 seconds.
+- `suggestions.not_listed` can never show, because both limits are 1,000.
+- With several files `Stop` in the status bar does not end the counts of the files.
+- Of two passes that are taken back, the one with little counted can stay: sort by what is counted first, then by `rev`.
+- `status_bar.go_hint_in_files_unread` is never seen: the hint says "up to 0" at first (`total()` in `web/src/statusbar.ts`).
+- A search for `"a": 1` finds the record and marks nothing in its row, because the page gets rows without blanks.
+- In 1 of 24,000 random orders of faults a row with a reason stays one pass too long.
+- A jump can lose its target when the list ends just below it and an unread row stands at the top: 2 of 450 random runs.
+- 5,000 fields in one file block the page for 0.3 to 4.7 seconds. The list of 500 files with 1,000 fields each takes 12 seconds and 2.2 GB.
+- The limit of 50 fields does not hold after `$record.`. `$index`, `$name` and `$key` are not in the help.
+- The demo suggests `is number` where the program says `is integer`, takes `\` before a real tab, and has no `Did you mean` for some words above U+FFFF.
+- Memory with 24 open views of large records is not measured.
+
+### The page
+- A key that is typed in the last 300 ms before a reload is lost.
+- `Zoom into a list` names an object with 2 keys "2 items" (`itemsZoomIn` in `web/src/searchbar.ts`).
+- The page says "The limit is 16.8 MB" where the guides say 16 MiB.
+- U+202E in a value can push the mark of a match partly out of a window of 390 px.
+- `dropping.found` and `filter_bar.editing` are sentences in pieces, and some messages have no singular.
+- Nobody has tried a real screen reader, an iPhone or an Android phone. `touch-action: pan-x pinch-zoom` in Safari is not proven.
+
+### Programs around it
+- `input-saveas.png` belongs to no watched step in the lock of the pictures; the name of a node's text could be watched.
+- `hardening.yml` looks for 25 GB of free disk while the `large` job wants 35.
+- `cargo xtask guide` compares the names of keys, not what they do.
+- The locks of the feature maps do not watch style sheets.
+- No test holds `isNews` in the note about a session, `#zoomedFrom = null` in `#takeWanted`, the call of `with_one_patience` in `leave` (`files/switch.rs`), that `add_missing` takes the real path, and the guard of `is_late` for a pass that failed.
+- An export counts as running only when its own task has taken the view, unlike a step.
+- `outside_root` in the protocol is sent by nobody since `--root` is gone.

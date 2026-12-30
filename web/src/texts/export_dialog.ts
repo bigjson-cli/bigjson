@@ -28,9 +28,6 @@ export const doExport: Text = /* @__PURE__ */ made(`Export`);
 /** question: {name} exists. Replace it? */
 export const exists = (name: string): Text => made(`${name} exists. Replace it?`);
 
-/** notification: Exported {count:record} */
-export const exported = (count: number): Text => made(`Exported ${plural(count, 'record', 'records')}`);
-
 /** part: , {count:number} broken record left out | , {count:number} broken records left out */
 export const exportedBroken = (count: number): Text => count === 1 ? made(`, ${formatCount(count)} broken record left out`) : made(`, ${formatCount(count)} broken records left out`);
 
@@ -58,9 +55,6 @@ export const goesIntoQuery = (count: number): Text => count === 1 ? made(`${plur
 /** warning: Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet */
 export const guardNote: Text = /* @__PURE__ */ made(`Texts that begin with = + - @ or a tab can run as formulas in a spreadsheet`);
 
-/** label: In  */
-export const inStage: Text = /* @__PURE__ */ made(`In `);
-
 /** label: JSON array */
 export const json: Text = /* @__PURE__ */ made(`JSON array`);
 
@@ -72,9 +66,6 @@ export const leaveOut: Text = /* @__PURE__ */ made(`Leave them out`);
 
 /** label: Values that are not there */
 export const missing: Text = /* @__PURE__ */ made(`Values that are not there`);
-
-/** error: There is not enough space for the download */
-export const noSpaceDownload: Text = /* @__PURE__ */ made(`There is not enough space for the download`);
 
 /** error: These records have too many fields for this, or too long names. Write a query with those that you want. */
 export const noStart: Text = /* @__PURE__ */ made(`These records have too many fields for this, or too long names. Write a query with those that you want.`);

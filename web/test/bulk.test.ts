@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // "Export matching records": the button and its dialog, on the demo server.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { viewLines } from '../src/bulk.ts';
 import { RequestError } from '../src/client.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { Stepper } from '../src/demo/server.ts';
-import { $ } from '../src/dom.ts';
+import type { Place } from '../src/files.ts';
 import type {
   ErrorCode,
   ExportAnswer,
@@ -13,18 +14,18 @@ import type {
   ViewCount,
 } from '../src/protocol/index.ts';
 import { isQuery } from '../src/session.ts';
-import { labelOf } from '../src/stages.ts';
 import * as common from '../src/texts/common.ts';
 import * as exportTexts from '../src/texts/export_dialog.ts';
+import * as exportingTexts from '../src/texts/exporting.ts';
+import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
 import * as saving from '../src/texts/saving.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
-import { noteChains, putOnStage } from './chains.ts';
 import { settle } from './connect.ts';
-import { button, closePages, openPage, press } from './panels-page.ts';
+import { button, canUse, closePages, menuEntry, openPage, press } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 afterEach(closePages);
@@ -38,7 +39,6 @@ const lines = (name = 'events.jsonl'): SampleFile => ({
 interface Options {
   file?: SampleFile;
   filter?: string;
-  isReadOnly?: boolean;
   /** The count is told by the test. */
   isCounting?: boolean;
   /** Files besides the first one. */
@@ -49,22 +49,9 @@ interface Options {
 
 /** A page with a filter, and the dialog. */
 async function exporting(options: Options = {}) {
-  const { file = lines(), filter = 'n >= 0', isReadOnly, isCounting, others = [], before } = options;
+  const { file = lines(), filter = 'n >= 0', isCounting, others = [], before } = options;
   const filtering = isCounting ? { filtering: { records: 1, step: new Stepper() } } : {};
-  const page = await openPage({ samples: [file, ...others], ...filtering }, (backend) => {
-    if (!isReadOnly) return;
-    // Everything else as the demo says it.
-    const { connect } = backend;
-    backend.connect = () => {
-      const transport = connect.call(backend);
-      const { onMessage } = transport;
-      transport.onMessage = (listener) =>
-        onMessage.call(transport, (message) =>
-          listener('limits' in message ? { ...message, readOnly: true } : message),
-        );
-      return transport;
-    };
-  });
+  const page = await openPage({ samples: [file, ...others], ...filtering });
   const { backend, session } = page;
   await session.setFilter(filter);
   const count = (facts: Partial<ViewCount>) => {
@@ -74,13 +61,13 @@ async function exporting(options: Options = {}) {
   };
   if (isCounting) count({ matched: 5 });
   else if (filter) await until(() => session.place?.count?.done === true, 'the count');
-  else await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the button');
+  else await until(() => canUse('Export'), 'the button');
   const dialogs = () => [...document.querySelectorAll('dialog')];
   const dialog = () => dialogs()[0] as HTMLDialogElement;
   const names = (within: ParentNode) =>
     [...within.querySelectorAll('footer button')].map(({ textContent }) => textContent);
   before?.(page);
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   const one = <E extends HTMLElement>(selector: string) => dialog().querySelector(selector) as E;
   const change = (element: HTMLElement, type = 'change') =>
     element.dispatchEvent(new Event(type, { bubbles: true }));
@@ -138,8 +125,7 @@ async function exporting(options: Options = {}) {
 
 it('the button waits for a match', async () => {
   const { session, dialogs, dialog, count, click } = await exporting({ isCounting: true });
-  const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
-  expect($('bulk-edit').textContent).toBe(layout.exportButton);
+  const isOff = () => !canUse('Export');
   expect([isOff(), dialogs().length]).toEqual([false, 1]);
   expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
   await click(common.cancel);
@@ -196,7 +182,7 @@ it('the path starts as the name of the file', async () => {
   await click(common.cancel);
   // A copy lies in a folder of the program, and has another name there. That is no place to write to.
   Object.assign(session.active?.info ?? {}, { name: 'dropped.json', path: '/internal/copies/1f/copy' });
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(path().value).toBe('dropped.filtered.jsonl');
 });
 
@@ -230,9 +216,9 @@ it('an existing file asks', async () => {
   const { click, type, dialogs, names, exports, toast } = await exporting();
   type('/data/matches.jsonl');
   await click(exportTexts.doExport);
-  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/matches.jsonl'));
+  expect(toast()).toBe(exportingTexts.wrote(20) + exportTexts.exportedTo('/data/matches.jsonl'));
   const again = async () => {
-    $('bulk-edit').click();
+    menuEntry('Export').click();
     type('/data/matches.jsonl');
     await click(exportTexts.doExport);
     const question = dialogs()[1] as HTMLElement;
@@ -271,7 +257,7 @@ it('the result is told after the dialog has closed', async () => {
   await click(exportTexts.doExport);
   expect(dialogs()).toEqual([]);
   expect(toast()).toBe(
-    exportTexts.exported(1_234) + exportTexts.exportedTo('/real/a.json') + exportTexts.exportedBroken(3),
+    exportingTexts.wrote(1_234) + exportTexts.exportedTo('/real/a.json') + exportTexts.exportedBroken(3),
   );
 });
 
@@ -290,11 +276,11 @@ it('an export that runs goes on when the file is saved, and a dialog without one
   const [request] = backend.requests('export');
   backend.push({ re: request?.id, ...written });
   await until(() => dialogs().length === 0, 'the end');
-  expect(toast()).toBe(exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl'));
+  expect(toast()).toBe(exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl'));
 
   // What ends it is told, although the records in the dialog are others now.
-  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
-  $('bulk-edit').click();
+  await until(() => canUse('Export'), 'the view');
+  menuEntry('Export').click();
   await click(exportTexts.doExport);
   backend.push(saved);
   await settle();
@@ -304,8 +290,8 @@ it('an export that runs goes on when the file is saved, and a dialog without one
   await until(() => dialogs().length === 0, 'the end of it');
   expect(session.notice).toBe('The reason');
 
-  await until(() => !($('bulk-edit') as HTMLButtonElement).disabled, 'the view');
-  $('bulk-edit').click();
+  await until(() => canUse('Export'), 'the view');
+  menuEntry('Export').click();
   expect(dialogs()).toHaveLength(1);
   backend.push(saved);
   await until(() => dialogs().length === 0, 'the end of the dialog');
@@ -314,11 +300,11 @@ it('an export that runs goes on when the file is saved, and a dialog without one
 
 it('an export can be stopped', async () => {
   const written = { records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' };
-  const cancelled = failure('cancelled', common.requestStopped);
+  const cancelled = failure('cancelled', filesTexts.stopped);
   const ends = [
     [cancelled, null],
     // It was done before the server read the `cancel`.
-    [written, exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped],
+    [written, exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped],
   ] as const;
   for (const stop of [common.cancel, 'Close', 'Escape']) {
     for (const [end, told] of ends) {
@@ -348,7 +334,7 @@ it('an export can be stopped', async () => {
 
 it('an error stays in the dialog', async () => {
   const { backend, click, error, dialogs, path, type, says, query } = await exporting();
-  for (const code of ['no_space', 'write_failed', 'outside_root'] satisfies ErrorCode[]) {
+  for (const code of ['no_space', 'write_failed', 'no_permission'] satisfies ErrorCode[]) {
     backend.reply = ({ op }) => (op === 'export' ? failure(code, `${code} <b>here</b>`) : undefined);
     await click(exportTexts.doExport);
     expect(error()).toBe(`${code} <b>here</b>`);
@@ -381,9 +367,9 @@ it('a failed download shows no path', async () => {
   const { backend, click, error } = await exporting();
   const path = '/internal/downloads/6b1f';
   const answers: [ErrorCode, string, string][] = [
-    ['no_space', `There is not enough space for ${path}`, exportTexts.noSpaceDownload],
+    ['no_space', `There is not enough space for ${path}`, exportingTexts.noSpaceForDownload],
     ['exists', `${path} exists`, exportTexts.notWritten],
-    ['outside_root', `${path} is outside`, exportTexts.notWritten],
+    ['no_permission', `${path} is not yours`, exportTexts.notWritten],
     // Of these the program names no path, and says why, or what to do.
     [
       'write_failed',
@@ -397,20 +383,6 @@ it('a failed download shows no path', async () => {
     await click(common.download);
     expect(error()).toBe(shown);
   }
-});
-
-it('read only offers a download', async () => {
-  const { dialog, names, says, exports, click, session } = await exporting({ isReadOnly: true });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  expect(session.readOnly).toBe(true);
-  expect(dialog().querySelector('input.write-to')).toBeNull();
-  expect(says()).not.toContain(exportTexts.writeTo);
-  expect(names(dialog())).toEqual([common.cancel, common.download]);
-  await click(common.download);
-  expect(exports()).toEqual([{ format: 'jsonl' }]);
-  closePages();
-  const other = await exporting();
-  expect(other.names(other.dialog())).toEqual([common.cancel, common.download, exportTexts.doExport]);
 });
 
 it('a download is a link', async () => {
@@ -427,7 +399,7 @@ it('a download is a link', async () => {
   expect(clicked).toEqual([['/download/a%2Fb%3Fc', true]]);
   expect(document.querySelector('a[download]')).toBeNull();
   expect(dialogs()).toEqual([]);
-  expect(toast()).toBe(exportTexts.exported(1) + exportTexts.exportedBroken(1));
+  expect(toast()).toBe(exportingTexts.wrote(1) + exportTexts.exportedBroken(1));
 });
 
 it('the dialog goes with its filter', async () => {
@@ -437,7 +409,7 @@ it('the dialog goes with its filter', async () => {
   expect(dialogs()).toEqual([]);
   // Nobody has saved or read the file.
   expect(session.notice).toBe(pending.dialogOutdated);
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(dialogs()).toHaveLength(1);
   // An export that runs needs no view.
   await click(exportTexts.doExport);
@@ -485,7 +457,7 @@ it('the question goes with its dialog', async () => {
   type('/data/matches.jsonl');
   await click(exportTexts.doExport);
   const ask = async () => {
-    $('bulk-edit').click();
+    menuEntry('Export').click();
     type('/data/matches.jsonl');
     await click(exportTexts.doExport);
     expect(dialogs()).toHaveLength(2);
@@ -533,9 +505,6 @@ it('nothing is written for another view', async () => {
 it('the focus is where the work begins', async () => {
   const { path } = await exporting();
   expect(document.activeElement).toBe(path());
-  closePages();
-  const { dialog } = await exporting({ isReadOnly: true });
-  expect(document.activeElement).toBe(button(common.download, dialog()));
 });
 
 describe('the end of a stopped export', () => {
@@ -573,7 +542,7 @@ describe('the end of a stopped export', () => {
 
   it('it was stopped in time', async () => {
     const { fail, dialogs, toast } = await stopping();
-    fail(new RequestError('cancelled', common.requestStopped));
+    fail(new RequestError('cancelled', filesTexts.stopped));
     await settle();
     expect([dialogs().length, toast()]).toEqual([0, null]);
   });
@@ -584,7 +553,7 @@ describe('the end of a stopped export', () => {
     await settle();
     expect(dialogs()).toEqual([]);
     expect(toast()).toBe(
-      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+      exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
     );
   });
 
@@ -595,7 +564,7 @@ describe('the end of a stopped export', () => {
     end({ records: 20, skipped: 0, failed: 0, path: '/data/a.jsonl' });
     await settle();
     expect(toast()).toBe(
-      exportTexts.exported(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
+      exportingTexts.wrote(20) + exportTexts.exportedTo('/data/a.jsonl') + exportTexts.beforeStopped,
     );
   });
 
@@ -609,7 +578,7 @@ describe('the end of a stopped export', () => {
 });
 
 it('every list can be exported', async () => {
-  const isOff = () => ($('bulk-edit') as HTMLButtonElement).disabled;
+  const isOff = () => !canUse('Export');
   const top = (dialog: HTMLElement) => [
     dialog.getAttribute('aria-label'),
     ...[...dialog.querySelectorAll('p.where-line')].map(({ textContent }) => textContent),
@@ -628,6 +597,22 @@ it('every list can be exported', async () => {
     `${exportTexts.whereFilter}n >= 0`,
   ]);
   await some.click(common.cancel);
+  await some.session.setSearch('1', { isNow: true });
+  await until(() => some.session.place?.count?.done === true, 'the count of the search');
+  menuEntry('Export').click();
+  expect(top(some.dialog())).toEqual([
+    exportTexts.titleMatching,
+    viewBar.wasSearched('1'),
+    `${exportTexts.whereFilter}n >= 0`,
+  ]);
+  await some.click(common.cancel);
+  // A long one is cut.
+  const long = '1'.repeat(300);
+  await some.session.setSearch(long, { isNow: true });
+  expect(viewLines(some.session.place as Place).map((line) => line?.textContent)).toContain(
+    viewBar.wasSearched(`${'1'.repeat(200)}…`),
+  );
+  await some.session.setSearch('', { isNow: true });
   await some.session.setFilter('n > 999');
   await until(() => some.session.place?.count?.done === true, 'the count of none');
   expect(isOff()).toBe(true);
@@ -635,20 +620,6 @@ it('every list can be exported', async () => {
 
   await openPage({ samples: [] });
   expect(isOff()).toBe(true);
-});
-
-it('a stage is a filtered list', async () => {
-  const { session, backend, dialog, click, says, path } = await exporting();
-  noteChains(backend);
-  await click(common.cancel);
-  await putOnStage(session, [{ id: 1, name: 'some', text: 'n > 3' }], 1);
-  await session.setFilter('');
-  await until(() => session.place?.count?.done === true, 'the count of the stage');
-  $('bulk-edit').click();
-  expect(dialog().getAttribute('aria-label')).toBe(exportTexts.titleMatching);
-  expect(path().value).toBe('/data/logs/events.filtered.jsonl');
-  expect(says()).toContain(exportTexts.toExport(session.place?.count?.matched ?? 0));
-  expect(dialog().querySelectorAll('p.where-line:not(.stage-line)')).toHaveLength(0);
 });
 
 it('the ending follows the format', async () => {
@@ -713,7 +684,7 @@ it('a query is sent with its settings', async () => {
   await until(() => page.dialogs().length === 0, 'the end');
 
   // Nothing that is at its default, and nothing that the format does not have.
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   page.check('as-they-are');
   page.check('excel');
   choose('jsonl');
@@ -1087,7 +1058,7 @@ it('starting from the fields', async () => {
   expect(area().value).toBe('');
   page.backend.release();
   await until(() => dialogs().length === 0, 'the end of the export');
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   await click(START);
   await click(common.cancel);
   release();
@@ -1101,7 +1072,7 @@ it('the draft stays', async () => {
   const { session, query, area, click, dialogs } = page;
   query('$.map(r => r.n)');
   await click(common.cancel);
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(area().value).toBe('$.map(r => r.n)');
   await click(common.cancel);
   // Another container has its own.
@@ -1109,19 +1080,19 @@ it('the draft stays', async () => {
   session.activate(second);
   await until(() => session.place?.windows !== null && session.place?.file === second, 'the other file');
   await settle();
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(area().value).toBe('');
   await click(common.cancel);
   session.activate(first);
   await until(() => session.place?.windows !== null && session.place?.file === first, 'the first file');
   await until(() => session.place?.count?.done === true, 'its count');
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(area().value).toBe('$.map(r => r.n)');
   await click(exportTexts.doExport);
   await until(() => dialogs().length === 0, 'the end');
   expect(session.place?.query).toBe('$.map(r => r.n)');
   Object.assign(session.place ?? {}, { queryDraft: '' });
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   expect(area().value).toBe('$.map(r => r.n)');
 });
 
@@ -1130,7 +1101,7 @@ it('the sentence at the end', async () => {
     [
       { records: 1_204, skipped: 3, failed: 1, firstFailed: 17, path: '/a.csv' },
       [
-        exportTexts.exported(1_204),
+        exportingTexts.wrote(1_204),
         exportTexts.exportedTo('/a.csv'),
         exportTexts.exportedBroken(3),
         exportTexts.exportedNotFinished(1),
@@ -1140,7 +1111,7 @@ it('the sentence at the end', async () => {
     [
       { records: 1, skipped: 0, failed: 2_000, firstFailed: 1_500, path: '/a.csv' },
       [
-        exportTexts.exported(1),
+        exportingTexts.wrote(1),
         exportTexts.exportedTo('/a.csv'),
         exportTexts.exportedNotFinished(2_000),
         exportTexts.firstNotFinished(1_500),
@@ -1148,7 +1119,7 @@ it('the sentence at the end', async () => {
     ],
     [
       { records: 0, skipped: 1, failed: 0, path: '/a.csv' },
-      exportTexts.exported(0) + exportTexts.exportedTo('/a.csv') + exportTexts.exportedBroken(1),
+      exportingTexts.wrote(0) + exportTexts.exportedTo('/a.csv') + exportTexts.exportedBroken(1),
     ],
   ];
   for (const [answer, sentence] of cases) {
@@ -1175,13 +1146,13 @@ it('enter with a modifier exports', async () => {
   expect(chord(inField.area())).toBe(true);
   await ended(inField.dialogs);
   expect(inField.exports()).toHaveLength(1);
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   inField.type('/data/other.jsonl'); // the first one is there now
   expect(chord(inField.path(), { metaKey: true })).toBe(true);
   await ended(inField.dialogs);
   expect(inField.exports()[1]?.path).toBeDefined();
   // While it is disabled, nothing.
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   inField.missing('value');
   chord(inField.area());
   await settle();
@@ -1194,13 +1165,6 @@ it('enter with a modifier exports', async () => {
   chord(inField.area());
   await settle();
   expect(inField.exports()).toHaveLength(3);
-  closePages();
-
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  const readOnly = await exporting({ isReadOnly: true });
-  chord(readOnly.area());
-  await ended(readOnly.dialogs);
-  expect(readOnly.exports()).toEqual([{ format: 'jsonl' }]);
 });
 
 it('closing takes everything along', async () => {
@@ -1292,7 +1256,7 @@ it('the queries that were used', async () => {
     await click(exportTexts.doExport, dialog());
     await until(() => dialogs().length === 0, 'the end');
     await settle();
-    $('bulk-edit').click();
+    menuEntry('Export').click();
   }
   await session.starQuery('$.map(r => r)', true);
   await open();
@@ -1414,7 +1378,7 @@ it('nothing changes the query while the question to replace is open', async () =
   type('/data/there.jsonl');
   await click(exportTexts.doExport);
   await until(() => dialogs().length === 0, 'the file');
-  $('bulk-edit').click();
+  menuEntry('Export').click();
   type('/data/there.jsonl');
   await settle();
   // An answer of `Start from the fields`, and one of the history, are on their way.
@@ -1880,8 +1844,8 @@ async function randomSteps(seed: number): Promise<void> {
 
   async function open(): Promise<void> {
     await ready();
-    for (let turn = 0; turn < 20 && ($('bulk-edit') as HTMLButtonElement).disabled; turn++) await pass(500);
-    $('bulk-edit').click();
+    for (let turn = 0; turn < 20 && !canUse('Export'); turn++) await pass(500);
+    menuEntry('Export').click();
     await pass();
   }
 
@@ -2073,78 +2037,13 @@ it('random steps: the dialog shows what the server was asked and answered', asyn
   }
 }, 120_000);
 
-it('the export says in which stage it is', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  const stages = [
-    { id: 1, name: 'some', text: 'n > 3' },
-    { id: 2, parent: 1, text: 'n > 9', rest: true },
-  ];
-  const way = `${filterBar.allRecords} › ${stages.map((one) => labelOf(stages, one)).join(' › ')}`;
-  /** Applies a filter, opens the dialog, and gives its title and the lines at the top. */
-  const says = async (filter: string) => {
-    await session.setFilter(filter);
-    await until(() => session.place?.count?.done === true, 'the count');
-    $('bulk-edit').click();
-    const lines = [...dialog().querySelectorAll('p.where-line')];
-    const said = lines.map((line) => [line.classList.contains('stage-line'), line.textContent]);
-    const title = dialog().getAttribute('aria-label');
-    await click(common.cancel);
-    return [title, ...said];
-  };
-  const TITLE = exportTexts.titleMatching;
-  await click(common.cancel);
-  expect(await says('n >= 5')).toEqual([TITLE, [false, `${exportTexts.whereFilter}n >= 5`]]);
-
-  await putOnStage(session, stages, 2);
-  expect(await says('')).toEqual([TITLE, [true, `${exportTexts.inStage}${way}`]]);
-  expect(await says('n >= 5')).toEqual([
-    TITLE,
-    [true, `${exportTexts.inStage}${way}`],
-    [false, `${exportTexts.whereFilter}n >= 5`],
-  ]);
-});
-
-it('the line about the stage shows a name that turns text around as harmless, each part alone', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  const stages = [
-    { id: 1, name: '\u202egnp.<b>x</b>', text: 'n > 3' },
-    { id: 2, parent: 1, text: 'n > 5' },
-  ];
-  await click(common.cancel);
-  await putOnStage(session, stages, 2);
-  await until(() => session.place?.count?.done === true, 'the count');
-  $('bulk-edit').click();
-  const line = dialog().querySelector('p.stage-line');
-  expect(line?.textContent).toBe(
-    `${exportTexts.inStage}${filterBar.allRecords} › \ufffdgnp.<b>x</b> › n > 5`,
-  );
-  expect([...(line?.querySelectorAll('bdi') ?? [])].map(({ textContent }) => textContent)).toEqual([
-    filterBar.allRecords,
-    '\ufffdgnp.<b>x</b>',
-    'n > 5',
-  ]);
-  expect(line?.querySelector('b')).toBeNull();
-});
-
-it('the line about the stage cuts a long filter', async () => {
-  const { session, backend, dialog, click } = await exporting();
-  noteChains(backend);
-  await click(common.cancel);
-  await putOnStage(session, [{ id: 1, text: `n != ${'9'.repeat(5_000)}` }], 1);
-  await until(() => session.place?.count?.done === true, 'the count');
-  $('bulk-edit').click();
-  expect(dialog().querySelector('p.stage-line')?.textContent?.length).toBeLessThan(300);
-});
-
 it('the line about the filter of the bar is harmless, alone and cut', async () => {
   const { session, dialog, click } = await exporting();
   await click(common.cancel);
   const open = async (filter: string) => {
     await session.setFilter(filter);
     await until(() => session.place?.count?.done === true, 'the count');
-    $('bulk-edit').click();
+    menuEntry('Export').click();
     const line = dialog().querySelector('p.where-line') as HTMLElement;
     const said = [line.textContent, line.querySelector('bdi')?.textContent];
     await click(common.cancel);

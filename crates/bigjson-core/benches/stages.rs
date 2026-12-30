@@ -36,6 +36,7 @@ const fn stage(text: &str) -> Link<'_> {
     Link {
         text,
         is_rest: false,
+        is_search: false,
     }
 }
 
@@ -43,6 +44,7 @@ const fn rest(text: &str) -> Link<'_> {
     Link {
         text,
         is_rest: true,
+        is_search: false,
     }
 }
 

@@ -392,6 +392,12 @@ impl Job {
         self.tell_waiting();
     }
 
+    /// Returns when nobody holds the container any more.
+    pub(super) async fn closed(&self) {
+        let is_over = |_: &u64| self.cancel.is_cancelled();
+        let _ = self.news.subscribe().wait_for(is_over).await;
+    }
+
     fn is_root(&self) -> bool {
         self.path.0.is_empty()
     }
@@ -535,8 +541,8 @@ impl Job {
     fn failure_event(&self, failure: &Failure) -> Event {
         Event::new(ServerEvent::Error(ErrorReport {
             re: None,
-            code: failure.code,
-            message: failure.message.clone(),
+            code: failure.code(),
+            message: failure.message().to_owned(),
             view: None,
             file: Some(self.file),
             span: None,
@@ -622,7 +628,7 @@ async fn index(files: Files, job: Arc<Job>) {
         if let Some(track) = job.track.upgrade() {
             files.passes().forget(&track);
         }
-        if failure.code != ErrorCode::Changed {
+        if failure.code() != ErrorCode::Changed {
             job.report_failure(&files, &failure);
         } else if let Some(file) = job.owner.upgrade() {
             // This tells it with `file.changed`.
@@ -814,6 +820,8 @@ mod tests {
     use bigjson_core::record::RecordNumber;
     use bigjson_core::span::Span;
 
+    use bigjson_text::Text;
+
     use super::*;
 
     /// Its five answers about chunks differ from those of a container that has
@@ -1003,7 +1011,7 @@ mod tests {
         let path = folder.path().join("a.jsonl");
         std::fs::write(&path, "1\n").expect("it is written");
         let folders = crate::folders::Folders::under(&folder.path().join("data"), folder.path());
-        let access = crate::browse::Access::new(&[], &folders).expect("no roots");
+        let access = crate::browse::Access::new(&folders);
         let hooks = crate::server::testing::Hooks {
             no_watcher: true,
             ..Default::default()
@@ -1165,7 +1173,7 @@ mod tests {
                 result.expect("the index does not end")
             };
             let failure = wait().await.expect_err("the first index fails");
-            assert_eq!(failure.code, ErrorCode::ReadFailed);
+            assert_eq!(failure.code(), ErrorCode::ReadFailed);
             // The second one is told of news before its end.
             assert_eq!(wait().await, Ok(()));
             files.stop();
@@ -1186,7 +1194,8 @@ mod tests {
                 PassLinks::default(),
             );
             let job = track.job();
-            let failure = Failure::new(ErrorCode::ReadFailed, "The file cannot be read");
+            let failure =
+                Failure::said(ErrorCode::ReadFailed, Text::data("The file cannot be read"));
             lock(&job.index).failure = Some(failure.clone());
             assert!(job.missed_failure().is_none());
             job.report_failure(&files, &failure);
@@ -1215,16 +1224,19 @@ mod tests {
         );
         let fail = || {
             let mut run = lock(&track.job.index);
-            run.last_failure = Some(Failure::new(ErrorCode::ReadFailed, "The disk is gone"));
+            run.last_failure = Some(Failure::said(
+                ErrorCode::ReadFailed,
+                Text::data("The disk is gone"),
+            ));
             run.failures += 1;
         };
-        let code = |before| track.failure_of_pass(Error::Changed, before).code;
+        let code = |before| track.failure_of_pass(Error::Changed, before).code();
         let before = track.index_failures();
         assert_eq!(code(before), ErrorCode::Changed);
         fail();
         assert_eq!(code(before), ErrorCode::ReadFailed);
         assert_eq!(code(track.index_failures()), ErrorCode::Changed);
         let fault = track.failure_of_pass(Error::Fault, before);
-        assert_eq!(fault.code, ErrorCode::Internal);
+        assert_eq!(fault.code(), ErrorCode::Internal);
     }
 }

@@ -13,7 +13,7 @@
 // each program. `cargo xtask npm` puts them into the packages.
 
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname, networkInterfaces, tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -445,6 +445,14 @@ async function insideNoNetwork(program, file) {
 // on through a view of the devices of that network.
 const NEW_NETWORK = 'mount -t sysfs none /sys && echo 0x9 > /sys/class/net/lo/flags && exec "$@"';
 
+// The rights come first, and only then the network: the files of a network belong
+// to nobody when it is made before its user is known, and then only root may write
+// them.
+export const isolated = (unshare = "unshare") => [
+	unshare,
+	["-r", "unshare", "-nm", "sh", "-c", NEW_NETWORK, "sh"],
+];
+
 export async function checkNoNetwork(packages, work, unshare = "unshare") {
 	const own = packages.find(({ platform }) => platform === OWN);
 	if (process.platform !== "linux") {
@@ -453,8 +461,8 @@ export async function checkNoNetwork(packages, work, unshare = "unshare") {
 	if (own === undefined) {
 		return notRun(`there is no package for ${OWN}`);
 	}
-	const isolated = [unshare, ["-rnm", "sh", "-c", NEW_NETWORK, "sh"]];
-	const possible = spawnSync(isolated[0], [...isolated[1], "true"], { encoding: "utf8" });
+	const [command, before] = isolated(unshare);
+	const possible = spawnSync(command, [...before, "true"], { encoding: "utf8" });
 	if (possible.status !== 0) {
 		return notRun(`this machine allows no network of its own: ${possible.error?.message ?? possible.stderr.trim()}`);
 	}
@@ -466,7 +474,7 @@ export async function checkNoNetwork(packages, work, unshare = "unshare") {
 	chmodSync(program, 0o755);
 	await writeFile(file, records);
 	const script = fileURLToPath(import.meta.url);
-	const run = spawnSync(isolated[0], [...isolated[1], process.execPath, script, "--inside-no-network", program, file], {
+	const run = spawnSync(command, [...before, process.execPath, script, "--inside-no-network", program, file], {
 		encoding: "utf8",
 		timeout: 2 * TIME_MAX,
 		env: { PATH: process.env.PATH, BIGJSON_DATA_DIR: path.join(folder, "data") },
@@ -612,7 +620,9 @@ async function main() {
 	}
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The real path, because that is the one of a module. Else a script that is reached through
+// a link would do nothing, and that would look like a pass.
+if (existsSync(process.argv[1] ?? "") && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	main().then(
 		// A connection of the check may still be open.
 		() => process.exit(0),

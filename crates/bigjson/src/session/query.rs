@@ -85,7 +85,7 @@ async fn analysed(
             error: Some(FilterError {
                 start: 0,
                 end: 0,
-                message: failure.message,
+                message: failure.message().to_owned(),
             }),
             completions: Vec::new(),
             columns: None,
@@ -683,6 +683,8 @@ mod tests {
     use tokio::time::timeout;
 
     use super::super::analyze;
+    use bigjson_text::Text;
+
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
@@ -796,7 +798,7 @@ mod tests {
             let path = folder.path().join("a.jsonl");
             std::fs::write(&path, "1\n").expect("it is written");
             let folders = Folders::under(&folder.path().join("data"), folder.path());
-            let access = Access::new(&[], &folders).expect("no roots");
+            let access = Access::new(&folders);
             let hooks = Hooks {
                 no_watcher: true,
                 ..Hooks::default()
@@ -867,6 +869,8 @@ mod tests {
             let held = opened.no_reader().await;
             let call = opened.tab.begin(1, Stops::Never).expect("there is room");
             let request = Analyze {
+                more: Vec::new(),
+                tree: false,
                 file: opened.file,
                 container: ContainerPath(Vec::new()),
                 text: "a".to_owned(),
@@ -894,7 +898,7 @@ mod tests {
     fn an_analysis_waits_for_room_in_the_tab() {
         runtime().expect("a runtime").block_on(async {
             let opened = Opened::new();
-            let filler = Failure::new(ErrorCode::Internal, "x".repeat(8 << 20));
+            let filler = Failure::said(ErrorCode::Internal, Text::data("x".repeat(8 << 20)));
             opened.tab.push_failure(None, &filler);
             let mut analysis = pin!(opened.analyze(1, "$".to_owned()));
             assert!((&mut analysis).now_or_never().is_none());

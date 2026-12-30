@@ -11,6 +11,7 @@ const info = {
   path: '/a.jsonl',
   name: 'a.jsonl',
   kind: 'jsonl',
+  holds: 'list',
   size: 100,
   pending: 0,
   records: 9,
@@ -101,32 +102,6 @@ it('file.open refuses to read a sample as another kind', async () => {
   const { file } = await ask('file.open', { path: USERS });
   await ask('file.close', { file: file.id });
   await expect(ask('file.open', { path: USERS, as: 'json' })).rejects.toMatchObject({ code: 'internal' });
-});
-
-it('leaving a stage remembers its place', () => {
-  const { place } = new TabFile(info, 2);
-  place.stages = [
-    { id: 1, text: 'a == 1' },
-    { id: 2, parent: 1, text: 'b == 1' },
-  ];
-  const at = (id: string, fraction: number) => ({ anchor: { id, line: 1, px: 3 }, fraction });
-  Object.assign(place, at('10', 0.1));
-  const line = { id: '10', key: '', path: [], kind: 'compact' } as const;
-  Object.assign(place, { draft: 'typed', refused: { message: 'No.' }, current: line });
-  place.goTo(1);
-  // One that was never shown begins at the top, with nothing of the other.
-  expect(place).toMatchObject({ stage: 1, anchor: null, fraction: 0 });
-  expect(place).toMatchObject({ draft: '', refused: null, current: null, editing: null });
-  Object.assign(place, at('20', 0.2));
-  place.editing = 1;
-  place.goTo(2);
-  expect(place.editing).toBeNull();
-  Object.assign(place, at('30', 0.3));
-  place.goTo(1);
-  expect(place).toMatchObject({ stage: 1, ...at('20', 0.2) });
-  place.goTo(null);
-  expect(place).toMatchObject({ stage: null, ...at('10', 0.1) });
-  expect(place.left.get(2)).toEqual(at('30', 0.3));
 });
 
 it('only what is folded by hand is to be kept', () => {

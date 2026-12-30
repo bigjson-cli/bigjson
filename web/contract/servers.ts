@@ -114,7 +114,10 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
         reject(new Error(`No ${what} within ${WAIT_TIME_MAX} ms`));
       }, WAIT_TIME_MAX);
       const check = () => {
-        const found = seen.find((message, at) => at >= mark && fits(message));
+        // With thousands of requests, to look through what came before the mark takes minutes.
+        let at = mark;
+        while (at < seen.length && !fits(seen[at] as ServerMessage)) at += 1;
+        const found = seen[at];
         if (!found) return;
         clearTimeout(timer);
         waiting.delete(check);
@@ -129,9 +132,12 @@ function tabOf(transport: Transport, paths: Record<Name, string>): Tab {
   async function ask<O extends Op>(op: O, fields: Fields<O>): Promise<Answers[O]> {
     id += 1;
     const re = id;
+    const before = seen.length;
     transport.send({ id: re, op, ...fields } as unknown as RequestMessage);
-    const message = await wait(`answer to ${op}`, (other) =>
-      'ev' in other ? other.ev === 'error' && other.re === re : other.re === re,
+    const message = await wait(
+      `answer to ${op}`,
+      (other) => ('ev' in other ? other.ev === 'error' && other.re === re : other.re === re),
+      before,
     );
     if ('ev' in message && message.ev === 'error') {
       throw new Refused(message.code, message.message, message.span);

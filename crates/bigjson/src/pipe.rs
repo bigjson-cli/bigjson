@@ -13,7 +13,7 @@ use bigjson_core::kind::FileKind as CoreKind;
 use bigjson_core::limits::{ENCODING_PROBE_BYTES, PIPE_FIRST_LINE_MAX_BYTES, PIPE_PART_BYTES};
 use bigjson_core::scan::{JsonFault, validate};
 use bigjson_core::source::{SourceFile, first_record_offset};
-use bigjson_text::copies;
+use bigjson_text::{Text, copies, exporting};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::browse::{Browser, NamedCopy, remove_copy};
@@ -23,7 +23,7 @@ use crate::protocol::{ErrorCode, FileKind};
 use crate::saved_sessions::Origin;
 
 /// Sentences for the terminal that come after the start.
-pub(crate) type Notices = mpsc::UnboundedSender<String>;
+pub(crate) type Notices = mpsc::UnboundedSender<Text>;
 
 /// Whether the copy could be opened. Comes once.
 pub(crate) type Opening = oneshot::Receiver<Result<(), Failure>>;
@@ -55,7 +55,7 @@ impl Place {
         // Under the lock, so that a copy that is made at the end is seen there.
         let mut state = lock(&self.0);
         if matches!(*state, State::Ended) {
-            return Err(io::Error::other(copies::STOPPED.as_str()));
+            return Err(io::Error::other(exporting::STOPPED.as_str()));
         }
         let NamedCopy { path, file, lock } =
             browser.begin_named_copy(copies::STDIN_NAME.as_str(), session)?;
@@ -325,7 +325,7 @@ impl Copying {
             return;
         }
         // Nobody listens when the program ends.
-        let _ = self.notices.send(failure.message.clone());
+        let _ = self.notices.send(failure.text().clone());
         self.files.report(failure);
     }
 }
@@ -659,7 +659,7 @@ mod tests {
         files: Vec<(String, FileKind, u64)>,
         opened: Result<(), Failure>,
         /// In the terminal, and for the next page.
-        notices: Vec<String>,
+        notices: Vec<Text>,
         failures: Vec<Failure>,
         /// The copy, its name file and its lock file.
         left: Vec<bool>,
@@ -670,7 +670,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access.clone());
         let hooks = Hooks {
             no_watcher: true,
@@ -723,8 +723,8 @@ mod tests {
             assert_eq!(found.files, one(kind, size));
             assert_eq!((found.opened, found.left), (Ok(()), vec![true; 3]));
             let message = copies::stdin_read_no_further("the cable is gone");
-            assert_eq!(found.notices, [message.to_string()]);
-            let failure = Failure::new(ErrorCode::ReadFailed, message);
+            assert_eq!(found.notices, std::slice::from_ref(&message));
+            let failure = Failure::said(ErrorCode::ReadFailed, message);
             assert_eq!(found.failures, [failure]);
         }
     }
@@ -734,13 +734,13 @@ mod tests {
         let endless = b"{\"a\":1}\n".repeat(1 << 16);
         let found = read(endless.as_slice(), 200_000);
         assert_eq!(found.failures.len(), 1);
-        assert_eq!(found.failures[0].code, ErrorCode::NoSpace);
+        assert_eq!(found.failures[0].code(), ErrorCode::NoSpace);
         assert!(
             found.failures[0]
-                .message
+                .message()
                 .starts_with("There is not enough space")
         );
-        assert_eq!(found.notices, [found.failures[0].message.clone()]);
+        assert_eq!(found.notices, [found.failures[0].text().clone()]);
         let (name, kind, size) = &found.files[0];
         assert_eq!(
             (name.as_str(), *kind),
@@ -755,7 +755,7 @@ mod tests {
     fn a_copy_that_does_not_open_is_deleted() {
         let found = read(&b"\xff\xfe{\0}\0"[..], usize::MAX);
         let failure = found.opened.expect_err("it is no text");
-        assert_eq!(failure.code, ErrorCode::Encoding);
+        assert_eq!(failure.code(), ErrorCode::Encoding);
         assert_eq!((found.files, found.notices), (Vec::new(), Vec::new()));
         assert_eq!((found.failures, found.left), (Vec::new(), vec![false; 3]));
     }
@@ -766,7 +766,7 @@ mod tests {
     fn a_copy_stays_only_when_a_session_names_it() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders, access);
         let copies = folder.path().join("copies");
         let make = || {
@@ -804,7 +804,7 @@ mod tests {
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access.clone());
         let gate = Gate::new();
         let hooks = Hooks {
@@ -867,7 +867,7 @@ mod tests {
     fn nothing_is_made_after_the_end() {
         let folder = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(&folder.path().join("data"), folder.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         let browser = Browser::new(folders.clone(), access);
         let place = Place::default();
         drop(DeletedAtEnd(place.clone()));
@@ -896,7 +896,7 @@ mod tests {
 
     fn browser(folder: &Path) -> Browser {
         let folders = Folders::under(&folder.join("data"), folder);
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         Browser::new(folders, access)
     }
 
@@ -938,7 +938,7 @@ mod tests {
             given: 0,
         };
         let copied = copy_all(input, None, &browser(folder.path()), &place);
-        let code = copied.map(drop).map_err(|failure| failure.code);
+        let code = copied.map(drop).map_err(|failure| failure.code());
         assert_eq!((code, read.get()), (Err(ErrorCode::Cancelled), 3));
     }
 }

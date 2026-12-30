@@ -26,7 +26,7 @@ impl Place {
     fn new() -> Self {
         let data = tempfile::tempdir().expect("a temporary folder");
         let folders = Folders::under(data.path(), data.path());
-        let access = Access::new(&[], &folders).expect("no roots");
+        let access = Access::new(&folders);
         Self {
             _data: data,
             browser: Browser::new(folders.clone(), access),
@@ -165,7 +165,7 @@ fn a_name_that_cannot_be_decoded_is_refused() {
             .browser
             .begin_upload(header)
             .expect_err("this is no name");
-        assert_eq!(failure.code, ErrorCode::Upload);
+        assert_eq!(failure.code(), ErrorCode::Upload);
     }
     assert!(!place.folders.copies.exists());
 }
@@ -179,7 +179,7 @@ fn a_copy_that_cannot_be_created_is_reported() {
         .browser
         .begin_upload("a.json")
         .expect_err("no copy can be written");
-    assert_eq!(failure.code, ErrorCode::Upload);
+    assert_eq!(failure.code(), ErrorCode::Upload);
 }
 
 #[cfg(unix)]
@@ -220,17 +220,21 @@ fn nothing_is_copied_behind_a_link() {
     fs::create_dir(&cache).expect("a folder");
     let copies = cache.join("copies");
     let assert_refused = |folders: &Folders| {
-        let access = Access::new(&[], folders).expect("no roots");
+        let access = Access::new(folders);
         let browser = Browser::new(folders.clone(), access);
         let failure = browser.begin_upload("a.json").expect_err("it is refused");
-        assert_eq!(failure.code, ErrorCode::Upload);
+        assert_eq!(failure.code(), ErrorCode::Upload);
         // What the system says follows.
         assert!(
             failure
-                .message
+                .message()
                 .starts_with(copies::copy_failed("").as_str())
         );
-        assert!(!failure.message.contains("theirs"), "{}", failure.message);
+        assert!(
+            !failure.message().contains("theirs"),
+            "{}",
+            failure.message()
+        );
         assert_eq!(fs::read_dir(&theirs).expect("the folder").count(), 0);
         let mode = fs::metadata(&theirs).expect("it is there").permissions();
         assert_eq!(mode.mode() & 0o777, 0o755);
@@ -260,10 +264,7 @@ fn a_dropped_file_lands_in_the_session() {
     use support::session::{indexed, open, state_in};
 
     let place = support::server::Place::new();
-    fs::create_dir(place.path("in")).expect("a folder");
-    let root = place.path("in");
-    let root = root.to_str().expect("a path");
-    let server = place.start(&["--session", "a", "--root", root]);
+    let server = place.start(&["--session", "a"]);
     let folder = support::session::only(&server.place);
     let drop_file = |name: &str| {
         let answer = server.upload(name, b"{\"a\":1}\n{\"a\":2}\n");
@@ -287,14 +288,11 @@ fn a_dropped_file_lands_in_the_session() {
     let cached = drop_file("b.json");
     let copies = shown_path(&server.place.folders().copies);
     assert_eq!(cached.parent(), Some(Path::new(&copies)));
-    // The copies of a session that is not open are none of those that are allowed.
-    let path = json!({ "path": copy });
-    assert_eq!(tab.refused("file.open", path), "outside_root");
     drop(tab);
 
     let place = server.stop();
     fs::remove_dir_all(place.data().join("cache")).expect("the cache");
-    let server = place.start(&["--session", "a", "--root", root]);
+    let server = place.start(&["--session", "a"]);
     let hello = indexed(&server);
     assert_eq!(open(&hello), ["events.jsonl"]);
     assert_eq!(hello["files"][0]["records"], 2);

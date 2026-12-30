@@ -2,25 +2,27 @@
 // each container the place, the folds and the profile. No DOM, no requests.
 import { type Editor, NOTHING_PENDING, type Pending } from './changes.ts';
 import type { RequestError } from './client.ts';
+import type { FilterDraft } from './filterdraft.ts';
 import { FoldState, keyOf } from './folds.ts';
 import type {
   ContainerIndexes,
   ContainerPath,
   FileChanged,
+  FileId,
   Highlight,
   OpenFile,
   ProfileGetAnswer,
   RecordId,
   Anchor as SavedAnchor,
   SessionPlace,
-  SessionStage,
-  Stage,
   StageId,
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
-import type { Left, Shown } from './stages.ts';
+import { InScope, Scope } from './scope.ts';
+import type { Text } from './text.ts';
 import * as records from './texts/records.ts';
+import { NOTHING, type Wanted } from './wanted.ts';
 import type { Windows } from './windows.ts';
 
 export type LineKind =
@@ -46,6 +48,8 @@ export type LineKind =
  */
 export interface LineRef {
   id: RecordId;
+  /** Of which file, when several are in view. Without it, it is the one of `Session.place`. */
+  file?: FileId;
   key: string;
   path: ValuePath;
   kind: LineKind;
@@ -54,6 +58,10 @@ export interface LineRef {
   /** Which of the members with the last name of a path was meant, from 1, when there can be several. */
   nth?: number;
 }
+
+/** Its file as the last argument of a call, when it has one. */
+export const inFile = ({ file }: Pick<LineRef, 'file'>): [file?: FileId] =>
+  file === undefined ? [] : [file];
 
 /** The place on screen. `line` counts the lines of the record from 0. */
 export interface Anchor {
@@ -67,10 +75,12 @@ export interface Crumb {
   path: ContainerPath;
 }
 
-/** The condition of the view on screen: the text of the bar, and the stage below which it is. */
+/** What narrows the view on screen: the filter and the search. */
 export interface AppliedFilter {
-  /** What was applied in the bar, trimmed. Empty: only the stage counts. */
+  /** What was applied in the bar, trimmed. Empty: only the search counts. */
   readonly text: string;
+  /** The search, as it was typed. Absent: none. */
+  readonly search?: string;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
   readonly unindexed: readonly string[];
@@ -109,12 +119,10 @@ export interface Place {
   readonly indexes: ContainerIndexes | null;
   /** `null`: all records of the container are shown. */
   readonly filter: AppliedFilter | null;
-  /** The tree of the container. Empty: there is none, or it is not known yet. */
-  readonly stages: readonly Stage[];
-  /** The stage on the screen. `null`: the top. */
-  readonly stage: Shown;
-  /** The stage whose filter stands in the bar. It is `stage` then. */
-  readonly editing: StageId | null;
+  /** What stands in the search field. It is applied 300 ms after the last key. */
+  readonly search: string;
+  /** The draft of the filter popup. Made when it is opened for the first time. */
+  readonly filterDraft: FilterDraft | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
   readonly draft: string;
   /** What stands in the query field of the export. It stays with the container. */
@@ -251,11 +259,44 @@ function followed(path: ContainerPath, ids: ReadonlyMap<RecordId, RecordId>): Co
   return id === undefined || inside.some((step) => typeof step === 'number') ? null : [id, ...inside];
 }
 
+/** A view that was asked for. */
+interface Asked {
+  readonly wanted: Wanted;
+}
+
+/** A view that is on its way. */
+export interface Opening extends Asked {
+  /** The line that is to keep its place, for "Show in context". */
+  readonly held?: LineRef;
+  /** Whether it is there in the end. */
+  isOpen: Promise<boolean>;
+  /** A key in the search has made it old: the view that goes on with its filter. */
+  next: Promise<boolean> | null;
+}
+
+/** A key in the search: it waits for the next one. */
+export interface Pause {
+  timer: ReturnType<typeof setTimeout>;
+  /** Whether the view that ends the pause is there in the end. */
+  readonly isOpen: Promise<boolean>;
+  end(isOpen: Promise<boolean> | boolean): void;
+}
+
+/** What is known of a list when the file is another one, in which its path leads elsewhere. */
+interface Lost {
+  /** Of the member of the document that it is, or is in. `null`: it had none, so nothing leads there. */
+  readonly name: string | null;
+  /** As they were. Only the file itself can be gone to. */
+  readonly crumbs: readonly Crumb[];
+}
+
 /** `Place`, with what only the session needs. */
-export class TabPlace implements Place {
+export class TabPlace extends InScope implements Place {
   readonly file: TabFile;
-  /** Only a save changes it. */
+  /** A save changes it, and a reload of a file that is another one. */
   path: ContainerPath;
+  /** Until the server has found it again after such a reload. Its path says nothing until then. */
+  lost: Lost | null = null;
   folds = new Folds();
   windows: Windows | null = null;
   failed: RequestError | null = null;
@@ -265,33 +306,23 @@ export class TabPlace implements Place {
   profile: ProfileGetAnswer | null = null;
   indexes: ContainerIndexes | null = null;
   found = 0;
-  filter: AppliedFilter | null = null;
-  stages: readonly Stage[] = [];
-  stage: Shown = null;
-  editing: StageId | null = null;
   /**
-   * The stages as the session told them, when a message had no room for their filters: only where
-   * each was left. The tree is asked for before the first view is opened. `null`: it is `stages`.
+   * The stage that a session has shown here. The first view is one filter for the way to it and
+   * for the filter that stood below it: until then the session keeps both. `null`: none.
    */
-  outline: readonly SessionStage[] | null = null;
-  /** That its stage is gone, until somebody looks at the place. */
-  untold: string | null = null;
+  joins: StageId | null = null;
+  /** The filter that `joins` is about, as the session has said it. */
+  joinsWith = '';
+  /** The session has named a stage here: the place is named to it, or it keeps that one. */
+  hadStage = false;
+  /** What became of its stages, until somebody looks at the place. */
+  untold: Text | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
-  waiting: { readonly text: string; readonly stage: Shown } | null = null;
+  waiting: Asked | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */
   wasReached = false;
-  /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
-  areStagesKnown = false;
-  /** Counts the changes that this tab has made to the tree, so that they are saved. */
-  stageChanges = 0;
-  /** Where each stage, and the top, was left. That of the stage on the screen is old. */
-  readonly left = new Map<Shown, Left>();
-  /** The records of stages that were counted to the end. */
-  readonly stageCounts = new Map<StageId, number>();
-  draft = '';
   queryDraft = '';
   query: string | null = null;
-  refused: Refused | null = null;
   count: ViewCount | null = null;
   editor: Editor | null = null;
   /** The records above one behind which a new one is being written, the nearest first. */
@@ -302,10 +333,9 @@ export class TabPlace implements Place {
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
   /**
-   * The view that is being opened, the text of its filter, and its stage. An answer to an
-   * older request is dropped.
+   * The view that is being opened, and what narrows it. An answer to an older request is dropped.
    */
-  opening: { readonly text: string; readonly stage: Shown } | null = null;
+  opening: Opening | null = null;
   /** The last view that was let go: the server can still speak of it after a save. */
   #before: Told | null = null;
   /** The newest request for the profile. */
@@ -314,12 +344,15 @@ export class TabPlace implements Place {
   indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
+    // The members of an object are no records: what narrows those says nothing about them.
+    super(() => (path.length === 0 && file.info.holds === 'list' ? file.view : null));
     this.file = file;
     this.path = path;
     this.folds.depth = depth;
   }
 
-  get crumbs(): Crumb[] {
+  get crumbs(): readonly Crumb[] {
+    if (this.lost) return this.lost.crumbs;
     const crumbs: Crumb[] = [{ label: this.file.info.name, path: [] }];
     for (let length = 1; length <= this.path.length; length++) {
       const path = this.path.slice(0, length);
@@ -329,7 +362,17 @@ export class TabPlace implements Place {
   }
 
   get applying(): string | null {
-    return this.opening?.text ?? null;
+    return this.opening?.wanted.filter ?? null;
+  }
+
+  /** What narrows the records on the screen. */
+  get applied(): Wanted {
+    return { ...NOTHING, search: this.filter?.search ?? '', filter: this.filter?.text ?? '' };
+  }
+
+  /** The same with what stands in the search field: what the next view shows. */
+  get wanted(): Wanted {
+    return { ...this.applied, search: this.nextSearch };
   }
 
   get isDraft(): boolean {
@@ -360,13 +403,6 @@ export class TabPlace implements Place {
     this.isBroken = false;
   }
 
-  /** Goes to another stage. The view that shows it is there already. */
-  goTo(stage: Shown): void {
-    this.left.set(this.stage, { anchor: this.anchor, fraction: this.fraction });
-    const { anchor, fraction } = this.left.get(stage) ?? { anchor: null, fraction: 0 };
-    Object.assign(this, { stage, anchor, fraction, editing: null, current: null, draft: '', refused: null });
-  }
-
   /**
    * See `Windows.above`. With those that were seen before: the rows can begin at the screen again,
    * and the record itself can be gone by now.
@@ -386,7 +422,8 @@ export class TabPlace implements Place {
 
   /** The records whose new ids are wanted after a save. The most important ones come first. */
   kept(): RecordId[] {
-    const lists = this.path.length > 0 ? [] : this.file.places.map(({ path }) => path[0]);
+    const known = this.file.places.filter(({ lost }) => !lost);
+    const lists = this.path.length > 0 ? [] : known.map(({ path }) => path[0]);
     const all = [this.editor?.id, ...this.above.ids, ...lists, this.current?.id, ...this.folds.ids];
     return [...new Set(all.flatMap((id) => (id ? [String(id)] : [])))];
   }
@@ -437,7 +474,30 @@ export class TabPlace implements Place {
       if (id) this.#above = { of: id, ids: left, isAll: above.isAll };
     }
     this.editor = editor && id !== undefined ? { ...editor, id } : null;
-    for (const [stage, { fraction }] of this.left) this.left.set(stage, { anchor: null, fraction });
+  }
+
+  /**
+   * The file is another one: no record of before is there any more. What was typed here stays, and the
+   * share of the bytes.
+   */
+  forgetRecords(): void {
+    this.dropView();
+    this.#before = null;
+    this.#above = NONE_ABOVE;
+    this.folds = this.folds.movedTo(new Map());
+    this.anchor = null;
+    this.current = null;
+    this.editor = null;
+    this.profile = null;
+    this.waiting = null;
+    this.wasReached = false;
+  }
+
+  /** The records have other ids now, and a profile that names the members of an object has the old ones. */
+  forgetMembers(): void {
+    if (this.profile?.members) this.profile = null;
+    // One that is on its way can have them, too.
+    this.profileRequest = null;
   }
 
   /** Lets go of the view. The place itself stays, with its filter. */
@@ -459,9 +519,16 @@ export class TabPlace implements Place {
 const idsOf = (saved: SavedAnchor | null): ReadonlyMap<RecordId, RecordId> =>
   new Map(Object.entries(saved?.ids ?? {}) as [RecordId, RecordId][]);
 
+const keyOfPlace = (place: TabPlace): string | TabPlace => (place.lost ? place : keyOf(place.path));
+
+/** The file was read again and is another one, so that a path in it leads elsewhere now. */
+export const hasMoved = (before: OpenFile, now: OpenFile): boolean => before.moved !== now.moved;
+
 /** `FileTab`, with what only the session needs. */
 export class TabFile implements FileTab {
   info: OpenFile;
+  /** What narrows the records of the files in view. */
+  readonly view: Scope;
   indexed = 0;
   found = 0;
   pending: Pending = NOTHING_PENDING;
@@ -472,6 +539,8 @@ export class TabFile implements FileTab {
   /** When the last save of it ran. */
   nameAtSave: string | null = null;
   disk: FileChanged | null = null;
+  /** How often it became another one on the disk, or went, while it was open. More lines do not count. */
+  rewrites = 0;
   /** The user has moved what this file shows. */
   isMoved = false;
   /** It was opened or moved in this tab, so no session may move it. */
@@ -479,12 +548,14 @@ export class TabFile implements FileTab {
   /** What a session has brought back, as JSON text. */
   restored = '[]';
   #place: TabPlace;
-  readonly #places = new Map<string, TabPlace>();
+  /** By their paths. One that is lost has none, and stands under itself. */
+  readonly #places = new Map<string | TabPlace, TabPlace>();
   readonly #labels = new Map<string, Label>();
 
   /** @param depth  how deep records open at first */
-  constructor(info: OpenFile, depth: number) {
+  constructor(info: OpenFile, depth: number, view = new Scope()) {
     this.info = info;
+    this.view = view;
     this.#place = this.placeAt([], depth);
     this.#takeRecords(info.records);
     this.#takePending();
@@ -497,7 +568,7 @@ export class TabFile implements FileTab {
   /** It is the last one of `places` from now on. */
   set place(place: TabPlace) {
     this.#place = place;
-    const key = keyOf(place.path);
+    const key = keyOfPlace(place);
     this.#places.delete(key);
     this.#places.set(key, place);
   }
@@ -521,7 +592,62 @@ export class TabFile implements FileTab {
 
   forget(place: TabPlace): void {
     place.dropView();
-    this.#places.delete(keyOf(place.path));
+    this.#places.delete(keyOfPlace(place));
+  }
+
+  /** The file is another one: all lists in it have to be found again. See `putBack`. */
+  #loseLists(): void {
+    const places = this.places.map((place) => {
+      const { path, crumbs } = place;
+      place.forgetMembers();
+      if (path.length === 0) return place;
+      const label = this.#labels.get(keyOf(path.slice(0, 1)));
+      place.lost ??= {
+        name: label && !label.isNumber ? label.text : null,
+        crumbs: crumbs.map(({ label }) => ({ label, path: [] })),
+      };
+      place.forgetRecords();
+      return place;
+    });
+    this.#labels.clear();
+    this.#setPlaces(places);
+  }
+
+  #setPlaces(places: readonly TabPlace[]): void {
+    this.#places.clear();
+    for (const place of places) this.#places.set(keyOfPlace(place), place);
+  }
+
+  /**
+   * A lost place is here again, or it is given up for the nearest one around it: `false`. `id` is
+   * that of the member with its name, `null` when there is none. An item of a list has only its
+   * position, and another one can stand there now: see `followed`.
+   */
+  putBack(place: TabPlace, id: RecordId | null, depth: number): boolean {
+    const { lost, path } = place;
+    if (!lost || !this.#places.has(place)) return true;
+    const [, ...inside] = path;
+    const position = inside.findIndex((step) => typeof step === 'number');
+    const names = position < 0 ? inside : inside.slice(0, position);
+    const to: ContainerPath = id === null ? [] : [id, ...names];
+    if (id !== null && lost.name !== null) this.setLabel([id], lost.name);
+    if (to.length < path.length) {
+      this.forget(place);
+      if (this.#place === place) this.place = this.placeAt(to, depth);
+      return false;
+    }
+    // The user can have gone there meanwhile. The one that was looked at last stays.
+    const known = this.knownPlace(to);
+    if (known && this.places.indexOf(known) > this.places.indexOf(place)) {
+      this.forget(place);
+      return true;
+    }
+    if (known) this.forget(known);
+    const { places } = this;
+    place.lost = null;
+    place.path = to;
+    this.#setPlaces(places);
+    return true;
   }
 
   /**
@@ -538,9 +664,14 @@ export class TabFile implements FileTab {
     this.#places.clear();
     this.#labels.clear();
     for (const place of places) {
+      if (place.lost) {
+        this.#places.set(place, place);
+        continue;
+      }
       const saved = place.anchorIn(anchors);
       const to = saved ? saved.container : followed(place.path, ids);
       place.moveTo(anchors);
+      place.forgetMembers();
       if (!to) {
         gone.push(place);
         continue;
@@ -600,6 +731,7 @@ export class TabFile implements FileTab {
     this.#takePending();
     // Reopened as the other kind: no container of before is there any more.
     if (info.kind !== before.kind) this.#startAgain(depth);
+    else if (hasMoved(before, info)) this.#loseLists();
     if (info.records !== before.records || info.kind !== before.kind) this.#takeRecords(info.records);
     return true;
   }
@@ -622,7 +754,8 @@ export class TabFile implements FileTab {
   }
 
   /**
-   * Puts the places of a session in the place of those that are here, without a view.
+   * Puts the places of a session in the place of those that are here, without a view. What narrows
+   * the files in view is not among them: `Scope.restore`.
    * `false`: these are here already.
    */
   restore(places: readonly SessionPlace[], depth: number): boolean {
@@ -631,19 +764,19 @@ export class TabFile implements FileTab {
     this.restored = restored;
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
-    for (const { container, filter, query, anchor, fraction, stages = [], stage } of places.toReversed()) {
+    for (const one of places.toReversed()) {
+      const { container, filter, search, query, anchor, fraction, stages = [], stage } = one;
       const place = this.placeAt(container, depth);
       this.place = place;
-      place.outline = stages.some(({ text }) => text === '') ? stages : null;
-      place.stages = place.outline ? [] : stages.map(({ anchor: _, fraction: __, ...one }) => one);
       // Anybody can have written the state: a stage that is not there is none.
-      place.stage = stages.find(({ id }) => id === stage)?.id ?? null;
-      for (const one of stages) {
-        place.left.set(one.id, { anchor: one.anchor ?? null, fraction: one.fraction });
+      place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
+      place.joinsWith = filter ?? '';
+      place.hadStage = stage !== undefined;
+      if (place.scope !== this.view) {
+        // The members of a file are not searched.
+        const isSearched = search && container.length > 0;
+        place.scope.restore({ ...(isSearched && { search }), ...(filter && { filter }) });
       }
-      const isFiltered = Boolean(filter) || place.stage !== null;
-      place.filter = isFiltered ? { text: filter ?? '', highlights: [], unindexed: [] } : null;
-      place.draft = filter ?? '';
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;
       place.fraction = fraction;
