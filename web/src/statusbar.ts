@@ -193,9 +193,8 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     let text: Text | '' = '';
     if (sum?.isWhole) {
       const matches = statusBar.matches(sum.matched);
-      const share = formatPercent(sum.matched / Math.max(1, sum.checked), 2);
-      // not a text: the numbers are whole texts, and the dot only parts them
-      text = sum.hasFailed ? matches : data(`${matches} · ${share}`);
+      const share = data(formatPercent(sum.matched / Math.max(1, sum.checked), 2));
+      text = sum.hasFailed ? matches : joined([matches, share], ' · ');
     } else if (sum?.isCounting) {
       const all = session.inView.reduce((sum, { found }) => sum + found, 0);
       const percent = Math.min(99, Math.floor((100 * sum.checked) / Math.max(1, all)));
