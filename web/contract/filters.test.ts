@@ -202,3 +202,45 @@ it('one change is taken back by its number', async () => {
     return { told, changes, rev, texts: records.records.map(({ text }) => text) };
   });
 });
+
+/** The last test: it closes the files. */
+it('a session keeps the files in view, and what narrows them, when they fit the rest', async () => {
+  const names = (paths: readonly string[] = []) => paths.map((path) => /events|users/.exec(path)?.[0] ?? path);
+  const seen = await same(async (tab) => {
+    const made = await tab.ask('session.create', { name: 'work', files: 'current', force: true });
+    const session = made.session?.id ?? '';
+    const { files } = await tab.ask('hello', {});
+    const [events, users] = ['events', 'users'].map(
+      (name) => files.find((file) => file.name.includes(name))?.path ?? '',
+    ) as [string, string];
+    const facts = async () => {
+      const view = (await tab.ask('hello', {})).session?.view;
+      const places = view?.places.map(({ file, filter, search }) => ({
+        file: names([file]),
+        filter,
+        search,
+      }));
+      return { chosen: names(view?.chosen), wanted: view?.wanted, places };
+    };
+    const place = { file: users, container: [], filter: 'a == 1', search: 'only here', fraction: 0 };
+    const view = { active: users, places: [place], chosen: [events, users] };
+    const told = [];
+    for (const [chosen, wanted] of [
+      [view.chosen, { search: ' X', filter: 'a == 1' }],
+      [[users, '/nowhere.jsonl', events, users], { search: '', filter: 'a == 1' }],
+      // Not the filter of the shown file, not the shown file, nothing.
+      [view.chosen, { search: 'x', filter: 'a == 2' }],
+      [[events], { filter: 'a == 1' }],
+      [[], undefined],
+    ] as const) {
+      const sent = { ...view, chosen: [...chosen], ...(wanted && { wanted }) };
+      await tab.ask('session.save', { session, view: sent });
+      const saved = await facts();
+      await tab.ask('session.open', { session: null, force: true });
+      await tab.ask('session.open', { session, force: true });
+      told.push({ saved, opened: await facts() });
+    }
+    return told;
+  });
+  expect(seen.map(({ opened }) => opened.chosen.length)).toEqual([2, 2, 0, 0, 0]);
+});
