@@ -321,8 +321,16 @@ it('a second apply counts while the first still waits for its answer', async () 
   key('Enter', { ctrlKey: true });
   type('n > 50');
   key('Enter', { ctrlKey: true });
+  type('n > 5');
+  key('Enter', { ctrlKey: true });
+  type('n > 50');
+  key('Enter', { ctrlKey: true });
+  const set = vi.spyOn(session, 'setFilter');
   backend.release();
   await until(() => !popup.isOpen, 'the popup to close');
+  await settle();
+  // The first one with this text was given up.
+  expect(set.mock.calls).toEqual([['n > 50']]);
   expect(session.place?.filter?.text).toBe('n > 50');
 });
 
@@ -337,6 +345,11 @@ it('a second apply counts while the view of the first is on its way', async () =
   backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
   key('Enter', { ctrlKey: true });
   await until(() => backend.sent.at(-1)?.op === 'view.open', 'the request');
+  // The same text again is the same wish.
+  const views = backend.count('view.open');
+  key('Enter', { ctrlKey: true });
+  await settle();
+  expect(backend.count('view.open')).toBe(views);
   key('z', { ctrlKey: true });
   key('Enter', { ctrlKey: true });
   await until(() => !popup.isOpen, 'the popup to close');
