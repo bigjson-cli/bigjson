@@ -2529,11 +2529,503 @@ code.after {
   }
 }
 /* popup */
-
+.popover.filter-popup {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--border-strong);
+}
+.popup-head,
+.popup-foot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.popup-head {
+  border-bottom: 1px solid var(--border);
+}
+.popup-foot {
+  border-top: 1px solid var(--border);
+}
+.popup-head .btn,
+.popup-head .seg,
+.popup-foot .btn {
+  height: 28px;
+}
+.popup-head .seg button[aria-selected="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.popup-state {
+  flex: 1;
+  min-width: 0;
+  max-height: 72px;
+  overflow: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.popup-state.error {
+  color: var(--danger);
+}
+.popup-state.warn {
+  color: var(--warn);
+}
+.popup-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.popup-edit {
+  min-height: 250px;
+  padding: 10px;
+  overflow: auto;
+}
+.popup-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.code {
+  display: grid;
+  min-height: 100%;
+}
+.code-lines {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  background: var(--bg-input);
+}
+.code-lines:is(:focus-within, :has([data-focus])) {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.is-wrong .code-lines {
+  border-color: var(--danger);
+}
+.code-area,
+.code-copy {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  font: 13px / 21px var(--font-data);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  overflow-wrap: break-word;
+  tab-size: 2;
+  white-space: pre-wrap;
+}
+.code-copy {
+  pointer-events: none;
+}
+.code-copy::after {
+  content: "\200b";
+}
+.code-area {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  overflow: hidden;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: transparent;
+  caret-color: var(--text);
+}
+.code-area.plain {
+  position: static;
+  grid-area: 1 / 1;
+  height: 360px;
+  overflow: auto;
+  color: var(--text);
+}
+.code-lines:has(.plain) .code-copy {
+  display: none;
+}
+.code-area::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+.code-area::selection {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: transparent;
+}
+.code-area.plain::selection {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  .popup-body {
+    display: block;
+    overflow: auto;
+  }
+  .popup-edit {
+    min-height: 0;
+    overflow: visible;
+  }
+  .popup-side {
+    overflow: visible;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+  .code-lines {
+    min-height: 190px;
+  }
+}
+@media (pointer: coarse) {
+  .popup-head :is(.btn, .icon-btn, .seg, .seg button),
+  .popup-foot .btn {
+    min-width: 36px;
+    height: auto;
+    min-height: 40px;
+  }
+  .code-area,
+  .code-copy {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
 /* tree */
 
 /* lists */
-
+.lists {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.lists .tabs {
+  display: flex;
+  gap: 2px;
+  padding: 8px 8px 4px;
+}
+.lists .tabs button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.lists .tabs button:is(:hover, [data-hover]) {
+  color: var(--text);
+}
+.lists .tabs [aria-selected="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.lists-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: min(440px, calc(100vh - 262px));
+}
+.lists .list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 8px;
+}
+.lists .help {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lists .list[hidden],
+.lists .help[hidden] {
+  display: none;
+}
+.lists-note,
+.lists .empty-note,
+.lists .rest {
+  margin: 0;
+  padding: 8px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.lists-note {
+  padding-inline: 12px;
+  color: var(--danger);
+}
+.lists .list h3,
+.lists .items h3 {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lists .list h3 {
+  margin: 8px 6px 2px;
+}
+.lists button.use,
+.lists button.clear {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  text-align: left;
+}
+.lists button.use:is(:hover, [data-hover]):not(:disabled),
+.lists button.clear:is(:hover, [data-hover]) {
+  background: var(--bg-active);
+}
+.lists button.use:disabled {
+  color: var(--text-muted);
+}
+.lists button.use code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-data);
+  overflow-wrap: anywhere;
+}
+.lists button.use span {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lists .row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.lists button.clear {
+  color: var(--text-muted);
+}
+.lists .find {
+  position: relative;
+  margin: 2px 8px 6px;
+}
+.lists .find input {
+  width: 100%;
+  height: 28px;
+  padding: 0 28px 0 8px;
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  background: var(--bg-input);
+  outline: 0;
+}
+.lists .find input:is(:focus, [data-focus]) {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.lists .find input::placeholder {
+  color: var(--text-faint);
+}
+.lists .find input::-webkit-search-cancel-button {
+  display: none;
+}
+.lists .find .unfind {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 24px;
+  height: 24px;
+}
+.lists .jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.lists .jump button {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.lists .jump button:is(:hover, [data-hover]):not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.lists .jump button:disabled {
+  color: var(--text-faint);
+}
+.lists .jump [aria-current] {
+  border-color: var(--border-strong);
+  background: var(--bg-active);
+  color: var(--text);
+}
+.lists .items {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 6px 8px;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.lists .items h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -6px;
+  padding: 8px 12px 4px;
+  background: var(--bg-raised);
+}
+.lists .oper {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 26px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  text-align: left;
+}
+.lists .oper.wide {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.lists .oper:is(:hover, [data-hover]),
+.lists .oper.on {
+  background: var(--bg-active);
+}
+.lists .oper:is(:focus-visible, [data-focus=visible]) {
+  outline-offset: -2px;
+}
+.lists .oper code {
+  font-family: var(--font-data);
+  white-space: pre;
+}
+.lists .oper span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.lists .oper:is(:hover, :is(:focus-visible, [data-focus=visible]), .on) span {
+  color: var(--text);
+}
+.lists .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.lists .usage {
+  position: fixed;
+  z-index: 19;
+  width: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-float);
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+}
+.lists .usage[hidden] {
+  display: none;
+}
+.lists .usage code {
+  font-family: var(--font-data);
+}
+.lists .usage .use {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.lists .usage p {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+}
+.lists .usage p code {
+  color: var(--text);
+}
+.lists .usage dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.lists .usage dt {
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+.lists .usage dt:first-child {
+  margin-top: 0;
+}
+.lists .usage dd {
+  margin: 0;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.lists .usage .tip {
+  margin: 8px 0 0;
+}
+.lists .usage .btn {
+  display: none;
+  width: 100%;
+  margin-top: 10px;
+}
+.lists .usage.tapped .btn {
+  display: flex;
+  justify-content: center;
+}
+.lists .usage.tapped .tip {
+  display: none;
+}
+@media (max-width: 720px) {
+  .lists,
+  .lists-body {
+    height: auto;
+  }
+  .lists .list {
+    overflow: visible;
+  }
+  .lists .help {
+    flex: none;
+    height: min(440px, 70vh);
+  }
+}
+@media (pointer: coarse) {
+  .lists .find input {
+    height: 40px;
+    font-size: 16px;
+  }
+  .lists .jump button {
+    min-height: 36px;
+  }
+  .lists .oper {
+    align-content: center;
+  }
+  .lists .oper,
+  .lists button.use,
+  .lists .tabs button {
+    min-height: 40px;
+  }
+  .lists .usage .btn {
+    display: flex;
+    justify-content: center;
+  }
+  .lists .usage .tip {
+    display: none;
+  }
+}
 /* bar */
 .no-file :is(.search-bar, .lines) {
   display: none;

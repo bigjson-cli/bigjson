@@ -1,0 +1,319 @@
+// The right side of the filter popup: its tabs, and the lists `Suggested` and `Recent`. The
+// third, `Syntax`, is the help of `filterhelp.ts`. Nothing here applies a filter: it goes into the
+// draft.
+import { cut } from './completion.ts';
+import { icon } from './dom.ts';
+import { h, say, sayAs } from './doors.ts';
+import type { Place } from './files.ts';
+import { filterHelp, type Host, isWrong, type Part } from './filterhelp.ts';
+import { formatCount, formatPercent } from './format.ts';
+import type { HistoryEntry, ProfileGetAnswer, Suggestion, SuggestionGroup } from './protocol/index.ts';
+import type { Session } from './session.ts';
+import { data, type Text } from './text.ts';
+import * as filterBar from './texts/filter_bar.ts';
+import * as popupTexts from './texts/filter_popup.ts';
+import * as suggested from './texts/suggestions.ts';
+
+/** So many conditions are listed. A wide file can have far more. */
+const LISTED = 1_000;
+/** So much of a condition is shown. */
+const SHOWN = 300;
+
+/** The headings, in the order in which the groups are offered. */
+const GROUPS: [SuggestionGroup, Text][] = [
+  ['values', suggested.values],
+  ['missing', suggested.missingFields],
+  ['types', suggested.typeOutliers],
+  ['formats', suggested.formatOutliers],
+  ['numbers', suggested.numbers],
+  ['empties', suggested.nullsAndEmpties],
+  ['broken', suggested.brokenLines],
+  ['large', suggested.largeRecords],
+];
+
+/**
+ * How many records a condition matches, for reading: a percentage, or a count when the share
+ * is tiny. `≈` unless the sample holds every record and the condition does not rest on an
+ * estimated number.
+ */
+export function shareWriter(profile: ProfileGetAnswer, total: number): (suggestion: Suggestion) => string {
+  const estimated = new Set(profile.fields.filter((f) => f.numbers?.estimated).map((f) => f.path));
+  return ({ group, text, share, field }) => {
+    // `path > p95`: the sample is whole, but its p95 is not.
+    const rests = group === 'numbers' && field !== null && estimated.has(field);
+    const exact = profile.whole && !(rests && text.startsWith(`${field} > `));
+    const written =
+      share < 0.001 ? formatCount(Math.max(1, Math.round(share * total))) : formatPercent(share);
+    return exact ? written : `≈${written}`;
+  };
+}
+
+/** The records of the container, as far as they are known. */
+export const totalOf = (place: Place): number => Math.max(place.found, place.profile?.sampled ?? 0);
+
+/**
+ * The conditions of each group that are listed. When there are too many, the small groups
+ * stay whole and the large ones share the rest.
+ */
+export function byGroup(all: readonly Suggestion[]): [Text, Suggestion[]][] {
+  const groups = GROUPS.map(([group, title]) => ({
+    title,
+    items: all.filter((suggestion) => suggestion.group === group),
+  })).filter(({ items }) => items.length > 0);
+  let room = LISTED;
+  let left = groups.length;
+  const takes = new Map<string, number>();
+  for (const { title, items } of [...groups].sort((a, b) => a.items.length - b.items.length)) {
+    const take = Math.min(items.length, Math.floor(room / left));
+    takes.set(title, take);
+    room -= take;
+    left -= 1;
+  }
+  return groups.map(({ title, items }) => [title, items.slice(0, takes.get(title))]);
+}
+
+/** `starred`: `null` for a filter that is not in the history, which has no star. */
+export interface Recent {
+  readonly text: string;
+  readonly starred: boolean | null;
+}
+
+/** The applied filter first, then those with a star, then the others: each half newest first. */
+export function recentEntries(history: readonly HistoryEntry[], applied: string): Recent[] {
+  const sorted: Recent[] = [...history].sort((a, b) => Number(b.starred) - Number(a.starred));
+  if (!applied) return sorted;
+  const at = sorted.findIndex(({ text }) => text === applied);
+  const [first] = at < 0 ? [{ text: applied, starred: null }] : sorted.splice(at, 1);
+  return [first as Recent, ...sorted];
+}
+
+// ------------------------------------------------------------------ the part
+
+type Tab = 'suggested' | 'recent' | 'syntax';
+
+/** The list that was used last, as long as the page is open. */
+const chosen = new WeakMap<Session, Tab>();
+
+const TABS: [Tab, Text][] = [
+  ['suggested', popupTexts.suggested],
+  ['recent', popupTexts.recent],
+  ['syntax', popupTexts.syntax],
+];
+
+export function filterLists(popup: Host): Part {
+  const { session } = popup;
+  const help = filterHelp(popup);
+  const tabs = new Map(
+    TABS.map(([tab, title]) => [
+      tab,
+      h('button', { type: 'button', role: 'tab', onclick: () => choose(tab) }, title),
+    ]),
+  );
+  const tablist = h('div.tabs', { role: 'tablist', 'aria-label': popupTexts.addToFilter }, ...tabs.values());
+  const note = h('p.lists-note', { hidden: true }, popupTexts.mendFirst);
+  const list = h('div.list', { role: 'tabpanel' });
+  const host = h('div.lists', {}, tablist, h('div.lists-body', {}, note, list, help.host));
+
+  let tab: Tab = chosen.get(session) ?? 'suggested';
+  /** What the list was made from, so that it is made again only when that changes. */
+  let drawn: { place: Place | null; profile: ProfileGetAnswer | null } | null = null;
+  let shares: { element: HTMLElement; suggestion: Suggestion }[] = [];
+  /** As the server told it; `null` until it is asked for. */
+  let history: readonly HistoryEntry[] | null = null;
+  /** Counts the asking: an answer to an older one is dropped. */
+  let asked = 0;
+  let stops: (() => void)[] = [];
+
+  function listen(): void {
+    if (stops.length > 0) return;
+    stops = [
+      session.on('place profile files', () => {
+        if (tab === 'suggested') showSuggested();
+        else if (tab === 'recent') showRecent();
+      }),
+      session.on('index', updateShares),
+      session.on('filter', () => {
+        if (tab === 'recent') showRecent();
+      }),
+      session.on('history', () => {
+        if (tab === 'recent') void ask();
+        else history = null;
+      }),
+    ];
+  }
+
+  function choose(next: Tab): void {
+    tab = next;
+    chosen.set(session, tab);
+    for (const [name, button] of tabs) {
+      button.setAttribute('aria-selected', String(name === tab));
+      button.tabIndex = name === tab ? 0 : -1;
+    }
+    list.hidden = tab === 'syntax';
+    help.host.hidden = tab !== 'syntax';
+    list.replaceChildren();
+    list.scrollTop = 0;
+    drawn = null;
+    shares = [];
+    if (tab === 'syntax') help.changed();
+    else help.close();
+    if (tab === 'recent') {
+      showRecent();
+      void ask();
+    } else if (tab === 'suggested') showSuggested();
+    showState();
+  }
+
+  tablist.addEventListener('keydown', (event) => {
+    const names = TABS.map(([name]) => name);
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = names[(names.indexOf(tab) + step + names.length) % names.length] as Tab;
+    choose(next);
+    tabs.get(next)?.focus();
+  });
+
+  /** While the draft has an error, nothing is added from `Suggested`. */
+  function showState(): void {
+    const wrong = isWrong(popup);
+    note.hidden = !(wrong && tab === 'suggested');
+    if (tab !== 'suggested') return;
+    for (const button of list.querySelectorAll<HTMLButtonElement>('button.use')) button.disabled = wrong;
+  }
+
+  // -------------------------------------------------------------- Suggested
+
+  function showSuggested(): void {
+    const place = session.place;
+    const profile = place?.profile ?? null;
+    if (drawn?.place === place && drawn.profile === profile) return;
+    drawn = { place, profile };
+    shares = [];
+    if (!place || !profile) {
+      list.replaceChildren(h('p.empty-note', {}, suggested.readingSample));
+      return;
+    }
+    const write = shareWriter(profile, totalOf(place));
+    let listed = 0;
+    const sections = byGroup(profile.suggestions).map(([title, items]) => {
+      listed += items.length;
+      const buttons = items.map((suggestion) => {
+        const share = h('span', {}, data(write(suggestion)));
+        shares.push({ element: share, suggestion });
+        return h(
+          'button.use',
+          { type: 'button', onclick: () => void popup.draft.add(suggestion.text) },
+          h('code', {}, data(cut(suggestion.text, SHOWN))),
+          share,
+        );
+      });
+      return h('section', {}, h('h3', {}, title), ...buttons);
+    });
+    const rest = profile.suggestions.length - listed;
+    const hadFocus = list.contains(document.activeElement);
+    list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));
+    showState();
+    if (hadFocus) list.querySelector<HTMLElement>('button')?.focus();
+  }
+
+  /** The estimates follow the number of records. */
+  function updateShares(): void {
+    const place = session.place;
+    if (!place?.profile) return;
+    const write = shareWriter(place.profile, totalOf(place));
+    for (const { element, suggestion } of shares) say(element, data(write(suggestion)));
+  }
+
+  // -------------------------------------------------------------- Recent
+
+  async function ask(): Promise<void> {
+    asked += 1;
+    const newest = asked;
+    const entries = await session.history();
+    if (newest !== asked) return;
+    history = entries;
+    if (tab === 'recent') showRecent();
+  }
+
+  function row({ text, starred }: Recent): HTMLElement {
+    const use = h(
+      'button.use',
+      {
+        type: 'button',
+        onclick: (event: MouseEvent) =>
+          void (event.shiftKey ? popup.draft.add(text) : popup.draft.setText(text)),
+      },
+      h('code', {}, data(cut(text, SHOWN))),
+    );
+    use.dataset.text = text;
+    if (starred === null) return h('div.row', {}, use);
+    const star = h(
+      'button.icon-btn.star',
+      {
+        type: 'button',
+        'aria-pressed': String(starred),
+        onclick: () => void session.star(text, !starred),
+      },
+      icon('star'),
+    );
+    star.dataset.text = text;
+    star.classList.toggle('on', starred);
+    sayAs(star, 'aria-label', starred ? filterBar.removeStar : filterBar.star);
+    sayAs(star, 'title', starred ? filterBar.removeStar : filterBar.keepAtTop);
+    return h('div.row', {}, use, star);
+  }
+
+  function showRecent(): void {
+    if (history === null) return;
+    const focused = document.activeElement as HTMLElement | null;
+    const held = list.contains(focused) ? focused : null;
+    const entries = recentEntries(history, session.place?.filter?.text ?? '');
+    const parts: HTMLElement[] = entries.map(row);
+    if (entries.length === 0) parts.push(h('p.empty-note', {}, filterBar.historyEmpty));
+    if (history.some(({ starred }) => !starred)) {
+      parts.push(
+        h(
+          'button.clear',
+          { type: 'button', onclick: () => void session.clearHistory() },
+          filterBar.clearHistory,
+        ),
+      );
+    }
+    list.replaceChildren(...parts);
+    if (!held) return;
+    // A list that is made again keeps the focus where it was.
+    const same = [...list.querySelectorAll<HTMLElement>('button')].find(
+      (button) =>
+        button.classList.contains('star') === held.classList.contains('star') &&
+        button.dataset.text === held.dataset.text,
+    );
+    (same ?? list.querySelector<HTMLElement>('button'))?.focus();
+  }
+
+  listen();
+  choose(tab);
+  return {
+    host,
+    changed() {
+      listen();
+      if (tab === 'suggested') showSuggested();
+      else if (tab === 'recent' && history === null) void ask();
+      else if (tab === 'syntax') help.changed();
+      showState();
+    },
+    focus() {
+      if (tab === 'syntax') help.focus();
+      else (list.querySelector<HTMLElement>('button:not(:disabled)') ?? tabs.get(tab))?.focus();
+    },
+    close() {
+      for (const stop of stops) stop();
+      stops = [];
+      // It is asked again when the popup is opened again.
+      history = null;
+      drawn = null;
+      list.replaceChildren();
+      help.close();
+    },
+  };
+}
