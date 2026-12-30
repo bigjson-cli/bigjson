@@ -61,7 +61,7 @@ status in [500, 502, 503]
 missing(trace_id)
 ```
 
-The status bar shows the matches as they are counted; `Cancel` there stops the
+The status bar shows the matches as they are counted; `Stop` there stops the
 count and the search. `Continue`, or more scrolling, starts the search again from
 the same place. The two buttons beside the input show your recent filters and the
 syntax, and the suggested filters below can be clicked (Shift click adds one

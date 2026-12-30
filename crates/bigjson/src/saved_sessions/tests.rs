@@ -146,6 +146,7 @@ fn named(number: usize, path: impl Into<PathBuf>) -> SavedFile {
         kind: None,
         origin: Origin::Named,
         is_held: false,
+        is_link: false,
         indexed: Vec::new(),
     }
 }

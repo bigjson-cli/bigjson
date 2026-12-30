@@ -178,12 +178,16 @@ fn a_missing_file_says_why() {
     };
     assert_eq!(why("not_found"), MissingWhy::Failed(ErrorCode::NotFound));
     assert_eq!(why("held"), MissingWhy::Held(Held::Held));
+    assert_eq!(why("link"), MissingWhy::Held(Held::Link));
     // The other way round, from the types.
     let text = |why| serde_json::to_value::<MissingWhy>(why).expect("it can be written");
     assert_eq!(text(MissingWhy::Failed(ErrorCode::NotFound)), "not_found");
     assert_eq!(text(MissingWhy::Held(Held::Held)), "held");
-    // `held` would be read as a code if there were one of that name.
-    assert!(serde_json::from_str::<ErrorCode>(r#""held""#).is_err());
+    assert_eq!(text(MissingWhy::Held(Held::Link)), "link");
+    // They would be read as a code if there were one of that name.
+    for name in [r#""held""#, r#""link""#] {
+        assert!(serde_json::from_str::<ErrorCode>(name).is_err());
+    }
 }
 
 #[test]

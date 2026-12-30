@@ -650,6 +650,7 @@ impl Making {
                     origin => origin.clone(),
                 },
                 is_held: false,
+                is_link: false,
                 indexed: Vec::new(),
             };
             let path = file.path.clone();
