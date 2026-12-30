@@ -303,6 +303,39 @@ test('the files of a stranger come into view as they were', async ({ page, conte
   }
 });
 
+test('files that have moved come into view as they were', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('files');
+  const files = ['a.jsonl', 'b.jsonl'].map((name) => write(join(folder, name), name, 40));
+  const first = await run({ args: IN_SESSION, files });
+  await openPage(page, first);
+  await file(page, 'a.jsonl').click();
+  await applyFilter(page, 'n >= 30');
+  await page.getByRole('checkbox', { name: inView.inViewName('b.jsonl') }).click();
+  await expect
+    .poll(() => savedSessions(first).get('work')?.view)
+    .toMatchObject({ chosen: files, wanted: { filter: 'n >= 30' } });
+  await first.stop();
+  for (const path of files) renameSync(path, path.replace('.jsonl', '-moved.jsonl'));
+
+  await page.goto((await run({ args: IN_SESSION })).url);
+  await expect(missing(page)).toHaveCount(2);
+  // All are missing at first, and come one by one.
+  for (const name of ['a', 'b']) {
+    await missing(page)
+      .filter({ hasText: `${name}.jsonl` })
+      .locator('.missing-open')
+      .click();
+    await page.getByRole('menuitem', { name: sidebar.findIt }).click();
+    await page.getByRole('combobox', { name: pending.path }).fill(join(folder, `${name}-moved.jsonl`));
+    const open = page.getByRole('button', { name: sidebar.openFile, exact: true });
+    await expect(open).toBeEnabled();
+    await open.click();
+    await expect(file(page, `${name}-moved.jsonl`)).toBeVisible();
+    await expect(applied(page)).toHaveText('n >= 30');
+  }
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
+});
+
 /** Presses a key until the element with the focus says this. */
 async function pressUntil(page: Page, key: string, label: string): Promise<void> {
   const focused = () =>
