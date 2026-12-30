@@ -589,6 +589,21 @@ describe('a file that is one object', () => {
     expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
   });
 
+  it('and also when the view of that one was still on its way', async () => {
+    const { session, go, file, backend } = await open();
+    backend.reply = (sent) => (sent.op === 'view.open' && sent.file === 2 ? 'hold' : undefined);
+    session.activate(file(1));
+    session.activate(file(0));
+    const searched = session.setSearch('jsonl');
+    session.activate(file(3));
+    await session.close(file(0));
+    expect(await searched).toBe(false);
+    session.activate(file(0));
+    backend.release();
+    await go(0);
+    expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
+  });
+
   it('its own filter that is on its way goes to no list', async () => {
     const { session, go, backend, file } = await open();
     await go(1);
@@ -857,6 +872,18 @@ describe('what happens in between', () => {
     expect(backend.requests('tally.open').slice(before)).toMatchObject([{ files: [{ file: 3 }] }]);
   });
 
+  it('`Show in context` goes on behind a look into a list', async () => {
+    const { session, backend } = await show();
+    await session.setSearch('n', { isNow: true });
+    backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    void session.showInContext({ id: '6', key: '', path: [], kind: 'compact' } as never);
+    session.zoomTo(['0', 'list']);
+    session.zoomTo([]);
+    backend.release();
+    await settle();
+    expect(session.place).toMatchObject({ search: '', filter: null });
+  });
+
   it('`Show in context` ends the search and the filter in the next file, too', async () => {
     const { session, file, backend } = await show();
     await session.setFilter('n > 5');
@@ -882,7 +909,7 @@ it('random steps, with answers at any time, end with one search and one filter i
     const steps: string[] = [];
     const { session, client, notices } = {
       notices: [] as unknown[],
-      ...(await show({ delay: () => random(4) })),
+      ...(await show({ samples: [...SAMPLES, ONE], delay: () => random(4) })),
     };
     session.on('notice', () => notices.push(session.notice));
     /** What each view was asked for. */
@@ -900,7 +927,8 @@ it('random steps, with answers at any time, end with one search and one filter i
       const file = session.files[random(Math.max(1, session.files.length))];
       if (!file) break;
       const what = random(9);
-      const isWhole = session.place?.path.length === 0;
+      const { active, place: at } = session;
+      const isWhole = at?.path.length === 0 && active?.info.holds === 'list';
       steps.push(`${what} ${file.info.id}`);
       if (what === 0 || what === 1) {
         const text = ['', 'n > 1', 'n > 2', 'n >'][random(4)] as string;
@@ -919,12 +947,14 @@ it('random steps, with answers at any time, end with one search and one filter i
       if (what === 8) await new Promise((resolve) => setTimeout(resolve, random(5)));
     }
     await Promise.all(ends);
+    const list = session.files.find(({ info }) => info.holds === 'list');
+    if (session.active?.info.holds !== 'list' && list) session.activate(list);
     session.zoomTo([]);
     await until(() => session.files.every(({ place }) => !(place as TabFile['place']).opening), 'the views');
     await settle();
-    if (session.files.length === 0) {
+    if (!list) {
       client.close();
-      continue; // two were closed at once
+      continue; // two were closed at once, or only the object is left
     }
     const told = `run ${run}: ${steps.join(', ')}`;
     const { place } = session;
@@ -933,11 +963,12 @@ it('random steps, with answers at any time, end with one search and one filter i
     const { text = '', search } = place?.filter ?? {};
     expect(search ?? '', told).toBe(place?.search);
     if (wanted !== '?') expect(text, told).toBe(wanted);
-    const spec = specOf({ search: search ?? '', filter: text, check: null });
     for (const file of session.files) {
       const root = file.places.find(({ path }) => path.length === 0);
       const view = root?.windows?.view.id;
       if (view === undefined || !specs.has(view)) continue;
+      const { filter } = file.info.holds === 'list' ? (session.place ?? {}) : (root ?? {});
+      const spec = specOf({ search: filter?.search ?? '', filter: filter?.text ?? '', check: null });
       expect(specs.get(view), told).toBe(JSON.stringify([file.info.id, [], spec]));
     }
     client.close();

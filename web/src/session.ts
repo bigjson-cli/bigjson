@@ -1534,13 +1534,16 @@ export class Session {
   #takeOver(place: TabPlace): boolean {
     if (place.scope !== this.#scope) return false;
     const others = this.#roots.filter((other) => other !== place);
-    const { pause } = place;
-    // After a key in the search the view that is on its way here is old, too.
-    const own = pause && this.#newsOf(place);
-    const before = own || others.map((other) => this.#newsOf(other)).find(Boolean) || this.#orphan;
+    const { pause, windows, opening } = place;
     // The search can have ended without a view while no list was on the screen.
-    const isBehind = place.windows !== null && !place.opening && !isSearchApplied(place);
-    if (!before && !pause && !isBehind) return false;
+    const isOld = opening
+      ? !opening.held && opening.wanted.search !== place.search
+      : windows !== null && !isSearchApplied(place);
+    const isBehind = pause !== null || isOld;
+    // Then the view that is on its way here is old, too.
+    const own = isBehind && this.#newsOf(place);
+    const before = own || others.map((other) => this.#newsOf(other)).find(Boolean) || this.#orphan;
+    if (!before && !isBehind) return false;
     if (before?.held) {
       // "Show in context" ends both. Its record is not in this file.
       place.search = '';
