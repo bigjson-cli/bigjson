@@ -314,23 +314,25 @@ function mountFields(session: Session, to: SidebarActions): void {
   }
 
   /** `before`: the path of the field that had the focus. */
-  function listFields({ profile }: FieldsInView, before: string | null): void {
+  function listFields({ profile, refused }: FieldsInView, before: string | null): void {
     // Only an object with few members reports them. A larger one is profiled like a list.
     const isObject = Boolean(profile?.members);
     const wanted = search.value.trim().toLowerCase();
     const matches = (path: string) => path.toLowerCase().includes(wanted);
+
+    const exact = profile?.whole ?? false;
 
     const entries = isObject ? (profile?.members ?? []) : (profile?.fields ?? []);
     const items = isObject
       ? (profile?.members ?? []).flatMap((member, index) =>
           matches(member.key) ? [memberRow(member, index)] : [],
         )
-      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field));
+      : (profile?.fields ?? []).filter((field) => matches(field.path)).map((field) => fieldRow(field, exact));
     say(count, profile ? data(String(entries.length)) : '');
     list.replaceChildren(...items);
     if (!session.place) return;
     if (items.length === 0) {
-      list.append(h('li.side-note', {}, profile ? texts.noField : suggested.readingSample));
+      list.append(h('li.side-note', {}, profile ? texts.noField : (refused ?? suggested.readingSample)));
     }
     if (profile?.partly && !isObject) list.append(h('li.side-note', {}, texts.partly));
     if (before === null) return;
@@ -359,9 +361,8 @@ function mountFields(session: Session, to: SidebarActions): void {
     return h('li', {}, row(data(member.key), [member.type], null, jump));
   }
 
-  function fieldRow(field: Field): HTMLLIElement {
+  function fieldRow(field: Field, exact: boolean): HTMLLIElement {
     const types = field.types.map(({ type }) => type).filter((type) => type !== 'null');
-    const exact = session.fields.profile?.whole ?? false;
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
     const button = row(data(field.path), types, share === '' ? null : data(share), () => {
@@ -381,6 +382,7 @@ function mountFields(session: Session, to: SidebarActions): void {
     const isSame =
       placeOf(fields) === shown?.place &&
       fields.profile === shown.fields.profile &&
+      fields.refused === shown.fields.refused &&
       fields.files === shown.fields.files;
     if (!isSame) showFields();
   });

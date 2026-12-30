@@ -16,6 +16,7 @@ import { clip, type LineOfMarks, type Marks, type Range, type Search } from './m
 import { pathText } from './paths.ts';
 import type { RecordState, ViewRecord } from './protocol/index.ts';
 import { data, type Text } from './text.ts';
+import * as common from './texts/common.ts';
 import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import * as sidebar from './texts/sidebar.ts';
@@ -322,7 +323,11 @@ function content(line: Line, wrap: boolean, ink: Ink): HTMLElement[] {
     case 'raw':
       return [ink.value(h('span.raw'), text, isCut ? '…' : '')];
     case 'waiting':
-      return [line.reason === undefined ? note(records.reading) : h('span.fault', {}, line.reason)];
+      if (line.reason === undefined) return [note(records.reading)];
+      return [
+        h('span.fault', {}, line.reason),
+        ...(line.action === 'again' ? [button('again', common.tryAgain)] : []),
+      ];
     case 'more':
       return [button('zoom', records.zoomToSeeAll)];
     case 'syntax-error':

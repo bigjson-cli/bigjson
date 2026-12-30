@@ -1001,6 +1001,14 @@ fn used_in(name: &str, code: &str) -> BTreeSet<String> {
             used.extend(names.map(|name| format!("{}.{}", &one[2], snake(name))));
         }
     }
+    // `const { reload } = banners;`
+    for one in pattern(r"\{([^{}]*)\} = (\w+);").captures_iter(&code) {
+        let area = areas.iter().find(|(own, _)| !is_rust && *own == one[2]);
+        for name in one[1].split(',').filter(|_| area.is_some()) {
+            let name = name.split(':').next().unwrap_or_default().trim();
+            used.extend(area.map(|(_, area)| format!("{area}.{}", snake(name))));
+        }
+    }
     let uses = pattern(if is_rust {
         r"(^|[^:\w])(\w+)::(\w+)"
     } else {
@@ -1031,13 +1039,7 @@ fn snake(name: &str) -> String {
 
 /// Messages of screens that a package at work, or one that is about to begin, builds: the id of
 /// the message, and the package. A line goes when its message is used.
-const LATER: [(&str, &str); 5] = [
-    ("files_in_view.file_failed", "n3 of the simple view"),
-    ("files_in_view.record_of", "n3 of the simple view"),
-    ("sidebar.kind_and_state", "l6b, on the branch link-reason"),
-    ("view_bar.look_in_all", "n3 of the simple view"),
-    ("view_bar.no_match_in_files", "n3 of the simple view"),
-];
+const LATER: [(&str, &str); 1] = [("sidebar.kind_and_state", "l6b, on the branch link-reason")];
 
 /// The messages that nobody uses and that are not in the list; and the lines of the list that
 /// are not needed any more.
@@ -1111,6 +1113,11 @@ fn each_way_to_use_a_message_is_seen() {
         (
             "a.ts",
             "import { one, twoThree as own } from './texts/files.ts';\nsay(el, own);",
+            &["files.one", "files.two_three"],
+        ),
+        (
+            "a.ts",
+            "import * as x from './texts/files.ts';\nconst { one, twoThree: own } = x;\nconst { no } = y;",
             &["files.one", "files.two_three"],
         ),
         (

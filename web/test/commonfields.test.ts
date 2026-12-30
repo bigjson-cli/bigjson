@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CHOICE_REST, CommonFields } from '../src/commonfields.ts';
+import { RequestError } from '../src/client.ts';
+import { CHOICE_REST, CommonFields, isSameProfile } from '../src/commonfields.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { TALLY_FILES_MAX } from '../src/limits.ts';
 import type { FileId, ProfileGetAnswer } from '../src/protocol/index.ts';
+import { data } from '../src/text.ts';
 import { connect } from './connect.ts';
 
 const profileOf = (sampled: number): ProfileGetAnswer =>
   ({ fields: [], suggestions: [], sampled, whole: true }) as unknown as ProfileGetAnswer;
+
+const WHY = data('why');
 
 /** Requests that the test answers itself. */
 class Host {
@@ -15,13 +19,18 @@ class Host {
     files: readonly FileId[];
     signal: AbortSignal;
     answer(profile: ProfileGetAnswer): void;
-    refuse(): void;
+    refuse(code?: 'changed' | 'disconnected'): void;
   }[] = [];
   changes = 0;
   readonly fields = new CommonFields({
     get: (files, signal) =>
       new Promise((resolve, reject) => {
-        this.asked.push({ files, signal, answer: resolve, refuse: () => reject(new Error('refused')) });
+        this.asked.push({
+          files,
+          signal,
+          answer: resolve,
+          refuse: (code = 'changed') => reject(new RequestError(code, WHY)),
+        });
       }),
     changed: () => {
       this.changes += 1;
@@ -133,10 +142,44 @@ it('a refusal leaves what is there', async () => {
   await rest();
   host.asked[1]?.refuse();
   await rest();
-  expect([host.asked.length, host.changes, host.fields.shown?.profile.sampled]).toEqual([2, 1, 1]);
+  expect([host.asked.length, host.fields.shown?.profile.sampled]).toEqual([2, 1]);
   host.fields.heard(1);
   await rest();
   expect(host.asked).toHaveLength(3);
+});
+
+it('a refusal of another choice leaves no fields of the one before', async () => {
+  host.fields.look([1, 2]);
+  await rest();
+  host.asked[0]?.answer(profileOf(1));
+  await rest(0);
+  host.fields.look([3, 4]);
+  await rest();
+  expect(host.fields.shown?.files).toEqual([1, 2]);
+  host.asked[1]?.refuse();
+  await rest(0);
+  expect([host.fields.shown, host.fields.refused, host.changes]).toEqual([null, WHY, 2]);
+  // A connection that is lost is no refusal.
+  host.fields.heard(3);
+  await rest();
+  host.asked[2]?.refuse('disconnected');
+  await rest(0);
+  expect(host.changes).toBe(2);
+  // One of them can be read again.
+  host.fields.heard(3);
+  await rest();
+  host.asked[3]?.answer(profileOf(5));
+  await rest(0);
+  expect(host.fields.shown).toEqual({ files: [3, 4], profile: profileOf(5) });
+  expect([host.fields.refused, host.changes]).toEqual([null, 3]);
+  // The next choice was not refused.
+  host.fields.heard(3);
+  await rest();
+  host.asked[4]?.refuse();
+  await rest(0);
+  expect(host.fields.refused).toBe(WHY);
+  host.fields.look([1, 2]);
+  expect(host.fields.refused).toBeNull();
 });
 
 it('a new connection asks again', async () => {
@@ -157,6 +200,23 @@ it('no more files are named than the program takes', async () => {
   await rest();
   expect(host.asked[0]?.files).toHaveLength(TALLY_FILES_MAX);
   expect(host.fields.files).toHaveLength(TALLY_FILES_MAX);
+});
+
+it('a profile is the same when its fields and shares are', () => {
+  const of = (...fields: [string, number][]) =>
+    ({ ...profileOf(9), fields: fields.map(([path, presence]) => ({ path, presence })) }) as ProfileGetAnswer;
+  const one = of(['a', 1], ['b', 0.5]);
+  expect(isSameProfile(one, of(['a', 1], ['b', 0.5]))).toBe(true);
+  for (const other of [
+    { ...one, sampled: 8 },
+    { ...one, whole: false },
+    of(['a', 1]),
+    of(['a', 1], ['b', 0.5], ['c', 1]),
+    of(['a', 1], ['c', 0.5]),
+    of(['a', 1], ['b', 0.4]),
+  ]) {
+    expect(isSameProfile(one, other)).toBe(false);
+  }
 });
 
 it('the demo gives the fields and their offers', async () => {

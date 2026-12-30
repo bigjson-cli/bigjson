@@ -10,6 +10,7 @@ import { openMenu, toast, togglePopover } from './layers.ts';
 import type { Member, Token } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
+import * as filesInView from './texts/files_in_view.ts';
 import * as layout from './texts/layout.ts';
 import * as suggestions from './texts/suggestions.ts';
 import * as viewBar from './texts/view_bar.ts';
@@ -39,7 +40,15 @@ const isSearchWaiting = ({ search, filter }: Place): boolean =>
  * What the count says. Nothing while nothing is narrowed, and until the records are those of what
  * was typed or applied: the count of before would stand beside a search to which it does not belong.
  */
-function countOf(place: Place | null): Text | '' {
+function countOf(session: Session): Text | '' {
+  const { place, isOneOfSeveral } = session;
+  if (place && isOneOfSeveral) {
+    const sum = place.applying !== null || isSearchWaiting(place) ? null : session.countInView;
+    if (!sum) return '';
+    const { matched, checked, isWhole, hasFailed } = sum;
+    if (isWhole && hasFailed) return filesInView.matched(matched);
+    return isWhole ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
+  }
   if (!place?.count || place.isBroken || place.applying !== null) return '';
   // An object has no records to search: a count there is that of a filter, or it is none.
   if (isObject(place) ? place.filter?.search : isSearchWaiting(place)) return '';
@@ -155,8 +164,10 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
       for (const name of ['aria-disabled', 'title']) input.removeAttribute(name);
     }
     clear.hidden = typed === '';
-    say(count, countOf(place));
-    const isCounting = place?.count && !place.count.done && !place.count.cancelled;
+    say(count, countOf(session));
+    const isCounting = session.isOneOfSeveral
+      ? session.countInView?.isCounting
+      : place?.count && !place.count.done && !place.count.cancelled;
     count.setAttribute('aria-busy', String(Boolean(isCounting)));
   }
 
@@ -344,7 +355,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
       });
     });
 
-  session.on('filter count place files', showSearch);
+  session.on('filter count counts place files', showSearch);
   session.on('filter place files', showFilter);
   session.on('filter place', showRefusal);
   session.on('place files', showPlace);

@@ -131,7 +131,7 @@ export function filterLists(popup: Host): Part {
 
   let tab: Tab = chosen.get(session) ?? 'suggested';
   /** What the list was made from, so that it is made again only when that changes. */
-  let drawn: { place: Place | null; profile: ProfileGetAnswer | null } | null = null;
+  let drawn: { place: Place | null; profile: ProfileGetAnswer | null; refused: Text | null } | null = null;
   let shares: { element: HTMLElement; suggestion: Suggestion }[] = [];
   /** As the server told it; `null` until it is asked for. */
   let history: readonly HistoryEntry[] | null = null;
@@ -224,12 +224,12 @@ export function filterLists(popup: Host): Part {
   function showSuggested(): void {
     const place = session.place;
     const { fields } = session;
-    const { profile } = fields;
-    if (drawn?.place === place && drawn.profile === profile) return;
-    drawn = { place, profile };
+    const { profile, refused } = fields;
+    if (drawn?.place === place && drawn.profile === profile && drawn.refused === refused) return;
+    drawn = { place, profile, refused };
     shares = [];
     if (!place || !profile) {
-      list.replaceChildren(h('p.empty-note', {}, suggested.readingSample));
+      list.replaceChildren(h('p.empty-note', {}, refused ?? suggested.readingSample));
       return;
     }
     const write = shareWriter(profile, totalOf(fields));

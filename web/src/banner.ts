@@ -37,13 +37,21 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
   /** What the banner says. While a save runs or changes come, it stays as it is, with its focus. */
   let said = '';
 
+  /** That of the first row, unless only another one in view has changed. */
+  function changedFile(): FileTab | null {
+    const { active, inView, isOneOfSeveral } = session;
+    const isNews = (file: FileTab) => file.disk?.what === 'changed' || file.disk?.what === 'gone';
+    return (isOneOfSeveral && active && !isNews(active) && inView.find(isNews)) || active;
+  }
+
   function show(): void {
-    const { active, canEdit } = session;
+    const { canEdit, isOneOfSeveral } = session;
+    const active = changedFile();
     const what = active?.disk?.what;
     const name = active ? shownName(active.info.name) : '';
     const hasChanges = canEdit && (active?.pending.count ?? 0) > 0;
     const canSaveAs = canEdit && (active?.disk?.canSaveAs ?? false);
-    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs]);
+    const now = JSON.stringify([active?.info.id, name, what, hasChanges, canSaveAs, isOneOfSeveral]);
     if (now === said) return;
     said = now;
     const hadFocus = banner.contains(document.activeElement);
@@ -51,8 +59,10 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     if (banner.hidden || !active) {
       banner.replaceChildren();
     } else if (what === 'changed') {
+      const { cannotBeApplied } = pending;
+      const why = isOneOfSeveral ? pending.barOf(active.info.name, cannotBeApplied) : cannotBeApplied;
       banner.replaceChildren(
-        h('span', {}, hasChanges ? pending.cannotBeApplied : banners.changed(name)),
+        h('span', {}, hasChanges ? why : banners.changed(name)),
         ...(hasChanges
           ? [action(pending.exportChanges, () => void session.changes.exportChanges(active))]
           : []),
@@ -70,7 +80,7 @@ function mountDiskBanner(session: Session, saveAs: (reason?: string, file?: File
     else session.view.focus();
   }
 
-  session.on('disk files changes connection', show);
+  session.on('disk files place changes connection', show);
   session.client.on('file.changed', ({ file, what, added }) => {
     // None is new when a half-written last line was completed: that goes without a word.
     if (what === 'grown' && added !== 0) grew(file, added ?? Number.NaN);

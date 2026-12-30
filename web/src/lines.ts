@@ -29,7 +29,7 @@ const LONG_NAME = 4 * 1024;
 const DEEPEST = 500;
 
 /** What a click on the marked part of a line does: the attribute `data-act`. */
-export type Action = 'fold' | 'zoom' | 'more' | 'open' | 'copy' | 'reopen';
+export type Action = 'fold' | 'zoom' | 'more' | 'open' | 'copy' | 'reopen' | 'again';
 
 export class Line implements LineRef {
   readonly id: RecordId;
