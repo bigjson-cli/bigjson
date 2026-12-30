@@ -1011,12 +1011,16 @@ const VIEWER: Action[] = [
     async ({ page, tab, press }) => {
       await tab(page.locator('#viewport'));
       await toTheTop(page);
+      const number = current(page).locator('.num');
+      // The page draws after the key. Above the first record there is none, so this one is sure.
+      await expect(async () => {
+        await press('ArrowUp');
+        await expect(number).toHaveText('1', { timeout: 500 });
+      }).toPass();
       await press('ArrowDown');
-      const before = Number(await current(page).locator('.num').textContent());
-      await press('ArrowDown');
-      await expect(current(page).locator('.num')).toHaveText(String(before + 1));
+      await expect(number).toHaveText('2');
       await press('ArrowUp');
-      await expect(current(page).locator('.num')).toHaveText(String(before));
+      await expect(number).toHaveText('1');
       const top = async () => Number((await numbers(page))[0]?.replaceAll(',', ''));
       for (const [down, up] of [
         ['Space', 'Shift+Space'],
