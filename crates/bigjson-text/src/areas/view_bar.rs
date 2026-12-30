@@ -44,6 +44,12 @@ pub static FILTER_LINE: Text = Text::fixed("Filter");
 /// reader: Found at {path:data}: {value:data}
 pub fn found_at(path: impl Display, value: impl Display) -> Text { Text::made(format!("Found at {path}: {value}")) }
 
+/// reader: Found at {path:data}
+pub fn found_name(path: impl Display) -> Text { Text::made(format!("Found at {path}")) }
+
+/// reader: Found: {value:data}
+pub fn found_near(value: impl Display) -> Text { Text::made(format!("Found: {value}")) }
+
 /// action: Look in all files, {count:number} match
 pub fn look_in_all(count: u64) -> Text { let count = format::number(count); Text::made(format!("Look in all files, {count} match")) }
 

@@ -867,6 +867,8 @@ mod tests {
             let held = opened.no_reader().await;
             let call = opened.tab.begin(1, Stops::Never).expect("there is room");
             let request = Analyze {
+                more: Vec::new(),
+                tree: false,
                 file: opened.file,
                 container: ContainerPath(Vec::new()),
                 text: "a".to_owned(),

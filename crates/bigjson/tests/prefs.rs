@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bigjson::prefs::Store;
-use bigjson::protocol::{Empty, ErrorCode, HistoryEntry, Prefs, PrefsSet, Theme};
+use bigjson::protocol::{Empty, ErrorCode, FilterView, HistoryEntry, Prefs, PrefsSet, Theme};
 use bigjson::server::testing::{Clock, Gate, Hooks};
 use bigjson_core::limits::MESSAGE_MAX_BYTES;
 use bigjson_text::{filters, queries};
@@ -30,6 +30,7 @@ fn open(folder: &Path) -> Store {
 
 fn defaults() -> Prefs {
     Prefs {
+        filter_view: FilterView::Tree,
         theme: None,
         wrap: false,
         colours: true,
@@ -123,6 +124,7 @@ fn a_value_is_there_in_the_next_run() {
         assert_eq!(store.set(change), Ok(()));
     }
     let expected = Prefs {
+        filter_view: FilterView::Tree,
         theme: Some(Theme::Light),
         wrap: true,
         colours: false,

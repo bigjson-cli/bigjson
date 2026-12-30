@@ -11,6 +11,7 @@ const info = {
   path: '/a.jsonl',
   name: 'a.jsonl',
   kind: 'jsonl',
+  holds: 'list',
   size: 100,
   pending: 0,
   records: 9,

@@ -12,6 +12,11 @@ use super::common::{ContainerPath, FileId, RecordId, is_false};
 pub struct ProfileGet {
     pub file: FileId,
     pub container: ContainerPath,
+    /// Other files, whose records are sampled together with those of `file`. All of them are
+    /// lists, and `container` is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<FileId>>", optional)]
+    pub more: Vec<FileId>,
 }
 
 /// The answer to `profile.get`. Every share is a number from 0 to 1.
@@ -165,8 +170,16 @@ pub enum SuggestionGroup {
 pub struct Analyze {
     pub file: FileId,
     pub container: ContainerPath,
+    /// Other files, whose fields are offered together with those of `file`. As in `profile.get`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<FileId>>", optional)]
+    pub more: Vec<FileId>,
     pub text: String,
     pub cursor: u64,
+    /// The answer has the tree of the filter. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub tree: bool,
 }
 
 /// The answer to `analyze`.
@@ -178,6 +191,78 @@ pub struct AnalyzeAnswer {
     pub error: Option<FilterError>,
     /// What may be inserted at the cursor, best first.
     pub completions: Vec<Completion>,
+    /// The filter as levels and rows. Only when it was asked for. Absent when the text is empty,
+    /// has an error, or has more than 500 nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tree: Option<FilterNode>,
+}
+
+/// A node of a filter, as the popup shows it. `start` and `end` are its place in the text; a
+/// row and a level have their `not` in it, code has not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilterNode {
+    pub start: u64,
+    pub end: u64,
+    /// The result is turned around. Absent means no.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub not: bool,
+    #[serde(flatten)]
+    pub part: FilterPart,
+}
+
+/// - `level`: its nodes are joined with `join`. Only the top can have fewer than two.
+/// - `row`: `field` as it is written, the word of the comparison, and what stands at its right:
+///   nothing for `exists` and `missing`, every value of the list for `in` and `not in`.
+/// - `code`: everything else, as it is written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum FilterPart {
+    Level {
+        join: FilterJoin,
+        nodes: Vec<FilterNode>,
+    },
+    Row {
+        field: String,
+        op: String,
+        right: Vec<FilterValue>,
+    },
+    Code {
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterJoin {
+    And,
+    Or,
+}
+
+/// A value, or the other field, of a row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilterValue {
+    pub is: FilterValueKind,
+    /// As it is written.
+    pub text: String,
+    /// Of a text: without its quotes and escapes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plain: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum FilterValueKind {
+    Text,
+    Number,
+    Bool,
+    Null,
+    Date,
+    Pattern,
+    Kind,
+    Field,
 }
 
 /// A piece of the text of a filter or a query, for colouring.
