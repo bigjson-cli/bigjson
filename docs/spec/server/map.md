@@ -1,5 +1,5 @@
 # map: server
-release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
+release bigjson=85f85c2219ef96cb4e327a1397e00b055abdd051
 
 ## about
 server | the running program `bigjson`, which serves the page to browsers, from its start to its end
@@ -11,7 +11,7 @@ terminal | the link, the questions before an end with changes, and lines about p
 
 ## options
 --port | uses this port and no other; short `-p`; 0 lets the system choose one
---host | binds this address instead of 127.0.0.1; it takes an IP address, not a name
+--host | binds this address instead of 127.0.0.1, so that other computers can reach bigjson when it is not a loopback one; it takes an IP address, not a name
 --no-open | prints the link and does not open the browser
 --verbose | logs to standard error what bigjson does; short `-v`
 --help | prints the help and ends; short `-h`
@@ -202,7 +202,7 @@ R-29 | while 8 MiB of answers of a tab wait to be read, no further request of it
 R-30 | 8 requests of one kind of a tab work at the same time, the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
 R-31 | `cancel` is done as soon as it is read, before the limit of 256 requests | fn session::requests::Reader::start | at A-5
 R-32 | requests of one tab that are not worked off hold at most 80 MiB | fn session::requests::Reader::receive | at A-5
-R-33 | whoever has the link can open every file that the user can read and change every file that the user can write; no option limits that, also with --host | fn server::http::route; browse::access::Access::resolve; browse::access::Access::resolve_new | at A-3
+R-33 | whoever has the link can list every folder and open every file that the user can read, and change files and write new ones wherever the user can write; no option limits that, also with --host | fn server::http::route; browse::access::Access::resolve; browse::access::Access::resolve_new | at A-1; A-3
 R-34 | `bigjson` asks before it ends for pending changes, for saves at work and for a change on its way; not for an export, piped data or the session | fn files::switch::loss::Loss::of_changes; files::switch::Files::changes_at_risk | at A-9
 R-35 | a Ctrl+C within 500 ms of the question counts as the one that was asked about | fn server::program::Ending::hear | at A-9
 R-36 | a Ctrl+C for something that the last question did not name asks again, also for a further change of the same file; a question holds without a limit of time | fn server::program::Ending::hear; files::switch::loss::Loss::covers | at A-9
@@ -226,6 +226,9 @@ R-53 | each problem of the start is a line on standard error, before the links, 
 R-54 | the first tab is told the first 3 problems of the start and how many more there are; files that are missing in the open session are told in the terminal and shown in the list of files | fn server::prepare; server::in_short; server::open_all | at A-1; A-4
 R-55 | when the preferences do not answer for 10 seconds, the address of the page answers status 500 and "The folder does not answer. Is its disk still connected?" | fn server::http::page; server::work::Work::run_in_time | at A-3
 R-56 | a tab counts the matches of up to 500 files with one request, 8 files at a time; a new count ends the one before, and a file that changes is counted again | fn session::tally::open; session::tally::run; session::tab::Tab::begin_tally | at A-5
+R-57 | without --host, or with a loopback address, only this computer reaches bigjson; with another address every computer that can reach that address does | fn server::start_with; server::bind | at A-1; A-3
+R-58 | with --host nothing but the key keeps other computers out: there is no password; the checks of `Host` and `Origin` (R-13, R-19) stop pages of other sites, not a computer that has the link | fn server::http::route; server::access::Hosts::check; server::access::is_own_origin | at A-1; A-3
+R-59 | the link is `http://` and not encrypted: whoever can read the traffic of the network can read the key and the records in it | fn server::addresses::link | at A-1; A-3
 
 ## effects
 E-1 | the end | pending changes are lost (file-changes) | fn files::Files::stop; files::hub::Hub::stop | at A-11

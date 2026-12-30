@@ -43,6 +43,7 @@ server::access::Token::new cbb899d0ad75a385
 server::access::has_cookie 04205969c3a4332e
 server::access::is_own_origin c2b0078058c23a68
 server::access::token_of_link c5866b3c76a01c23
+server::addresses::link 68b6a5e8f06be9ef
 server::addresses::of_open_host 443a6d110901b225
 server::addresses::reachable 4409c6b8cfabb358
 server::bind 9b49e50fb456a995
