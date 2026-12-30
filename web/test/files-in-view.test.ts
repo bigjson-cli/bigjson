@@ -864,6 +864,30 @@ describe('a place in a session', () => {
       expect([alone.length, inView()]).toEqual([1, alone]);
     });
 
+    it('stays out of view also when somebody has come back to the same files', async () => {
+      const { session, mend, inView } = await later({ ...NOW, chosen: ALL.map((name) => `/${name}`) }, [
+        'a.jsonl',
+      ]);
+      const [first] = session.files as [FileTab];
+      session.choose(viewOnly(session.chosen, first.info.id));
+      session.choose(viewOnly(session.chosen, first.info.id));
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+      await mend('a.jsonl');
+      expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
+    });
+
+    it('comes into view beside a file that was clicked again, and the page hears of it', async () => {
+      const { session, mend, inView } = await later(NOW, ['a.jsonl']);
+      session.activate(session.files[0] as FileTab);
+      // The same files, and only the last click is another one.
+      session.choose({ ...session.chosen, last: null });
+      expect(inView()).toEqual(['b.jsonl']);
+      const seen: string[][] = [];
+      session.on('files', () => seen.push(inView()));
+      await mend('a.jsonl');
+      expect(seen.at(-1)).toEqual(['a.jsonl', 'b.jsonl']);
+    });
+
     it('that is taken out of the session brings no filter to the next file', async () => {
       const { session, inView } = await later({ ...NOW, chosen: ['/b.jsonl'] }, ['a.jsonl']);
       expect(session.place?.filter?.text).toBe('n >= 5');
