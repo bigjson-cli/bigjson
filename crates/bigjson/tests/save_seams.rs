@@ -435,6 +435,15 @@ fn the_fields_after_a_save_are_those_of_the_saved_file() {
         assert_eq!(columns(&mut tab), "a,c,d,e", "{way}");
         tab.ask("change.undo", json!({ "file": file["id"] }));
         assert_eq!(columns(&mut tab), "a,c,d", "{way}");
+        // A bulk change of the saved file is a reason to take its profile again.
+        let view = tab.filter(&file, "a > 0");
+        tab.counted(&view);
+        let action = json!({ "op": "rename", "path": "c", "to": "x" });
+        add(&mut tab, &file, bulk(&view, &action));
+        let tab = std::cell::RefCell::new(tab);
+        wait_until("its new field", || {
+            fields_of(&mut tab.borrow_mut(), &file) == ["a", "x", "d"]
+        });
     }
 }
 

@@ -85,3 +85,15 @@ With the release program on 4 processors, a file of about 45 MB with one changed
 - [x] Join `claude/p3-g1-save` with `main` in it; all checks; one push
 - [x] A missing file that was replaced goes, too, when the new one is closed at once: `a_missing_file_that_was_replaced_goes`
 - [x] Join `claude/p3-q-quitting` and `main`, with a test for both packages: `leaving_asks_for_a_save_as_without_changes`
+
+## Over f2 and p
+
+`tests/save_seams.rs`: what runs while the new file takes the place of the old one, each for Save and for Save as.
+
+- [x] Every tab shows the saved file with the right count and an empty list of changes, also one that was counting: `a_view_that_counts_while_the_file_is_swapped`
+- [x] An export keeps the state that it began with, also the changes that were undone before the save, and the columns of its table: `an_export_with_changes_goes_on_over_a_save`
+- [x] The previews are of one state, or say that their list is gone: `a_preview_over_a_save_is_refused`, `a_preview_beside_a_save_is_of_one_state` (Save only)
+- [x] The fields and the columns are those of the saved file: `the_fields_after_a_save_are_those_of_the_saved_file`
+- [x] A sample of the old file holds no save up, and ends with that file: `a_sample_of_the_old_file_holds_no_save_up`. After Save the old file is held for 10 s, for the look at late lines
+- [x] A yes stops an export with changes: `a_yes_stops_an_export_with_changes` in `tests/switching.rs`, `an_export_with_changes_ends_with_it` in `tests/quitting.rs`
+- [x] Join `main` with f2 and p; all checks; one push
