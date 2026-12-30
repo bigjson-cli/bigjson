@@ -138,7 +138,7 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
     input ? h('label', {}, h('span', {}, text), input) : null;
 
   const problem = h('p.dialog-error', { id: 'bulk-problem', role: 'alert', hidden: true });
-  const amount = h('p.affected.count-line');
+  const amount = h('p.affected.count-line', { role: 'status' });
   const broken = h('p.form-note.broken-stay', { hidden: true });
   const large = h('p.form-note.large-stay', { hidden: true });
   const replaced = kind === 'rename' ? h('p.form-note', {}, texts.sameNameGoes) : null;
@@ -260,13 +260,16 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
   /** A line that is hidden is empty: a dialog is described by its sentences, hidden or not. */
   function showLine(line: HTMLElement, text: Text | null): void {
     line.hidden = text === null;
-    say(line, text ?? '');
+    // The same words again would be said again.
+    if (line.textContent !== (text ?? '')) say(line, text ?? '');
   }
 
   function render(): void {
     const { action, fault, at } = read();
     const { count } = place;
     const stopped = isStopped();
+    // It is said once the count is done, and not with each step.
+    amount.setAttribute('aria-busy', String(!count?.done));
     const affected = count?.done ? texts.affected : texts.affectedSoFar;
     showLine(amount, count && !stopped ? affected(count.matched) : null);
     const stays = kind !== 'delete' && !stopped ? (count?.broken ?? 0) : 0;
@@ -333,7 +336,12 @@ function openBulk(session: Session, place: Place, kind: Kind): void {
       }
       return;
     }
-    dialog.close();
+    // Whoever has left the dialog before is somewhere else by now.
+    if (!isClosed) {
+      dialog.close();
+      // The button that opened it is turned off when no record matches any more.
+      session.view.focus();
+    }
     toast(texts.added);
   }
 

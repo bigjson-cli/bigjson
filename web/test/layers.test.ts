@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { h } from '../src/dom.ts';
 import {
+  arrowKeys,
   closePopover,
   openDialog,
   openMenu,
@@ -94,6 +95,22 @@ it('arrows go round in a menu', () => {
   (document.activeElement as HTMLButtonElement).click();
   expect(run).toHaveBeenCalledOnce();
   expect(popovers()).toEqual([]);
+});
+
+it('arrows go into a list that has the focus itself', () => {
+  const buttons = ['a', 'b', 'c'].map((name) => h('button', {}, name));
+  const list = h('div', { tabIndex: -1 }, ...buttons);
+  document.body.append(list);
+  arrowKeys(list);
+  for (const [key, name] of [
+    ['ArrowUp', 'c'],
+    ['ArrowDown', 'a'],
+  ] as const) {
+    list.focus();
+    press(key);
+    expect([key, document.activeElement?.textContent]).toEqual([key, name]);
+  }
+  list.remove();
 });
 
 it('a dialog closes and gives the focus back', () => {
