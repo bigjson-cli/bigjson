@@ -423,17 +423,30 @@ fn the_reason_of_somebody_else_does_not_count() {
         (held(&locked.state()), links(&locked)),
         (vec![true, false], vec![false; 2])
     );
-    // In a state of the user's own it does.
+    // In a state of the user's own it does, for a path in the project. A bigjson that does
+    // not know the field yet keeps it, and gives the state of somebody else its seal.
+    let project = place.project();
+    let paths = [
+        place.root.join("outside/b.jsonl"),
+        project.join("a.jsonl"),
+        project.join("../outside/b.jsonl"),
+    ];
     locked.change(|state| {
-        for file in &mut state.files {
-            file.is_link = true;
-        }
+        state.files = (1..)
+            .zip(&paths)
+            .map(|(number, path)| SavedFile {
+                is_held: true,
+                is_link: true,
+                ..named(number, path)
+            })
+            .collect();
     });
     assert_eq!(locked.write(), Ok(()));
     drop(locked);
     let locked = open(&sessions, &made);
     assert!(locked.is_own());
-    assert_eq!(links(&locked), [true, false]);
+    assert_eq!(held(&locked.state()), [true; 3]);
+    assert_eq!(links(&locked), [false, true, false]);
 }
 
 fn held(state: &State) -> Vec<bool> {
