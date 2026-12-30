@@ -103,7 +103,9 @@ fn check(args: &Args) -> Result<Vec<String>, String> {
 
     if let Some(program) = &program {
         if wanted(Check::Examples) || wanted(Check::Languages) {
-            for file in &files {
+            // The README has examples too.
+            let readme = Some(root.join("README.md")).filter(|readme| readme.is_file());
+            for file in files.iter().chain(&readme) {
                 let text = read(file)?;
                 let name = shown(root, file);
                 let mut run = Run::new(program)?;
