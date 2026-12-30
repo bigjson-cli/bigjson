@@ -1,6 +1,4 @@
 copies.stdin_name
-suggestions.broken_lines
-suggestions.not_listed
 terminal.about
 terminal.cache_not_emptied
 terminal.fault_at
