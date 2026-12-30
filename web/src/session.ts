@@ -1298,13 +1298,24 @@ export class Session {
       // It goes on when the user comes back, unless a newer filter is on its way.
       if (place.count?.cancelled && !place.opening) void this.#open(place);
     } else if (!place.opening) {
-      void this.#open(place);
+      const { wanted, stage } = this.#nextOf(place);
+      void this.#open(place, wanted, { stage });
     }
     this.emit('indexes');
     void this.changes.load(place.file);
     this.#loadProfile(place);
     this.#loadName(place);
     this.#loadIndexes(place);
+  }
+
+  /**
+   * What the next view of a place shows, when nobody asks for something else: the search of now,
+   * with the filter and the stage that are on their way, or wait for the index, or are there.
+   */
+  #nextOf(place: TabPlace): { wanted: Wanted; stage: Shown } {
+    const asked = place.opening ?? place.waiting;
+    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
+    return { wanted, stage: (asked ?? place).stage };
   }
 
   #drop(place: TabPlace): void {
@@ -1737,18 +1748,18 @@ export class Session {
   /** Applies the search of a place, with the filter and the stage that are there or on their way. */
   #search(place: TabPlace): void {
     const { pause, opening: before } = place;
-    // A list that waits for the index has its filter there.
-    const asked = before ?? place.waiting;
-    const wanted = { ...(asked?.wanted ?? place.applied), search: place.search };
-    const { stage } = asked ?? place;
+    const { wanted, stage } = this.#nextOf(place);
     // Of a list that is gone nothing is left, and one without a view is opened when somebody looks at it.
     const isSeen = before !== null || place.windows !== null || place === this.#place;
-    if (isSeen && !this.#isShown(place, wanted, stage)) {
+    const isShown = this.#isShown(place, wanted, stage);
+    if (isSeen && !isShown) {
       const isOpen = this.#open(place, wanted, before ?? { stage });
       if (before) before.next = isOpen;
       if (place.pause !== pause) return;
       if (place === this.#place) this.emit('filter');
     } else if (before) {
+      // Whoever asked for the old one has what they wanted when it is on the screen already.
+      before.next = Promise.resolve(isShown);
       place.opening = null;
       if (place === this.#place) this.emit('filter');
     }
