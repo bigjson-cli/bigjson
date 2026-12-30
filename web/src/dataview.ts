@@ -727,7 +727,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       scroller.changed(); // the file grew, and now there is a match
     }
   });
-  session.on('frame filter count counts place', tellState);
+  session.on('frame filter count place', tellState);
+  // Only the message: `tellState` gives the focus back, once.
+  session.on('counts', tellNothing);
   // Files can come into view, or go, while the place stays.
   session.on('files', () => {
     if (!place || place !== session.place || place.path.length > 0) return;
