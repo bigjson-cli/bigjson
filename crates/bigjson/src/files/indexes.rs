@@ -2451,6 +2451,39 @@ mod tests {
         files.stop();
     }
 
+    /// Whatever keeps damaging an index, it is built again only once in a run.
+    #[test]
+    fn a_second_loss_in_one_run_is_not_repaired() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let line = format!("{{\"a\":1,\"pad\":\"{}\"}}\n", "-".repeat(1000));
+        let chunk = usize::try_from(CHUNK_BYTES).expect("it is small");
+        let (_folder, files, file) = in_session(any_size(), &line.repeat(2 * chunk / line.len()));
+        create(&files, &file, &["a"]);
+        wait_for(&file, &[("a", IndexState::Ready)]);
+        let indexed = file.indexed(&ContainerPath(Vec::new())).expect("a file");
+        let opened = lock(&indexed.state).opened.clone().expect("it is open");
+        let condition = bigjson_core::cond::compile("a == 1").expect("it compiles");
+        let container = file.root.job().container();
+        let first = container.chunk(0).expect("a chunk");
+        for is_repaired in [true, false] {
+            damage_values(&opened.folder);
+            // No look at the damage is asked for, so nobody else repairs it.
+            let reader = opened.indexes.reader(&condition).expect("an index");
+            let answer = reader.answer(&condition, container, &first, &Cancel::new());
+            assert!(answer.expect("no error").is_none(), "no damage");
+            assert_eq!(Files::has_lost_chunks(&indexed, &opened), is_repaired);
+            if is_repaired {
+                indexed.wake();
+                let chunks = || indexed_chunks(&files, file.id(), "a");
+                wait_until("the repair", || chunks() == Some(1));
+            }
+            wait_for(&file, &[("a", IndexState::Ready)]);
+        }
+        drop(opened);
+        files.stop();
+    }
+
     /// The test of a filter lives as long as its result, and must not keep the indexes.
     #[test]
     fn a_reader_can_be_taken_back() {

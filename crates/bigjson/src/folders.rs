@@ -19,6 +19,10 @@ use bigjson_text::terminal;
 /// For tests: everything of bigjson lies below the folder that it names.
 const DATA_DIR_VARIABLE: &str = "BIGJSON_DATA_DIR";
 
+/// How often a lock is tried that somebody can have for an instant, and what lies between.
+const HOLD_TRIES: usize = 5;
+const HOLD_PAUSE: Duration = Duration::from_millis(5);
+
 /// The name file of a copy has the name of the copy and this extension.
 pub(crate) const NAME_FILE_EXTENSION: &str = "name";
 
@@ -275,7 +279,8 @@ impl Folders {
         let path = lock_file(path);
         let lock = create_private_file(&path);
         let lock = lock.or_else(|_| OpenOptions::new().write(true).open(&path));
-        lock.ok().filter(|lock| lock.try_lock_shared().is_ok())
+        let pause = || thread::sleep(HOLD_PAUSE);
+        lock.ok().filter(|lock| lock_shared(lock, pause))
     }
 
     /// Deletes copies that are [`UPLOADED_COPY_MAX_AGE`] old or older at `now`,
@@ -330,6 +335,17 @@ impl Folders {
 /// The file beside a copy that holds the name it was dropped with.
 pub(crate) fn name_file(copy: &Path) -> PathBuf {
     beside(copy, NAME_FILE_EXTENSION)
+}
+
+/// Whoever looks whether a copy is in use has its lock alone for an instant, so this tries it a
+/// few times. That of standard input is taken for good.
+fn lock_shared(lock: &File, pause: impl Fn()) -> bool {
+    (0..HOLD_TRIES).any(|time| {
+        if time > 0 {
+            pause();
+        }
+        lock.try_lock_shared().is_ok()
+    })
 }
 
 /// The file beside a copy that a bigjson keeps locked as long as it writes the copy or has it
@@ -561,7 +577,26 @@ fn empty(folder: &Path, stays: impl Fn(&Path) -> bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
+
+    #[test]
+    fn a_lock_that_somebody_has_for_an_instant_is_tried_again() {
+        let place = tempfile::tempdir().expect("a temporary folder");
+        let path = place.path().join("a.lock");
+        let looker = File::create(&path).expect("a file");
+        let lock = File::open(&path).expect("it is there");
+        looker.try_lock().expect("nobody has it");
+        let looker = RefCell::new(Some(looker));
+        assert!(lock_shared(&lock, || drop(looker.borrow_mut().take())));
+        // One that is not given back is not waited for.
+        let (writer, pauses) = (File::open(&path).expect("it is there"), Cell::new(0));
+        lock.unlock().expect("it was held");
+        writer.try_lock().expect("nobody has it");
+        assert!(!lock_shared(&lock, || pauses.set(pauses.get() + 1)));
+        assert_eq!(pauses.get(), HOLD_TRIES - 1);
+    }
 
     /// On a file system that knows no second names.
     #[test]
