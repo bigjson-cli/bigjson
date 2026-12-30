@@ -1074,6 +1074,22 @@ fn an_edit_stays_with_a_value_that_was_new() {
     assert_eq!(saved, "{\"price\":6}");
 }
 
+/// The same when two bulk changes have set the new member, and the first of them goes as well.
+#[test]
+fn an_edit_stays_with_a_member_that_was_new_twice() {
+    let mut open = lines("{\"price\":1}\n");
+    let root = open.root();
+    let removed = open.bulk(&root, &[0], remove_all("price"));
+    let first = open.bulk(&root, &[0], set_all("price", "0"));
+    open.bulk(&root, &[0], set_all("price", "2"));
+    open.change(&root, 0, set(&[key("price")], "5"));
+    for seq in [removed, first] {
+        open.revert(seq);
+        assert_eq!(open.saved(), "{\"price\":5}\n");
+        assert_eq!(resting(&open), []);
+    }
+}
+
 /// The value whose place it took is there again, under another name.
 #[test]
 fn an_edit_stays_when_the_old_value_is_back() {
@@ -1185,6 +1201,9 @@ fn an_edit_never_goes_to_another_member() {
     let saved = is("{\"n\":{\"x\":1,\"y\":{\"z\":2}},\"o\":{}}", true);
     assert_eq!(edited(&added, inside(&["n", "y", "z"])), saved);
     assert_eq!(edited(&added, inside(&["n", "y"])), saved);
+    let deeper = [set_all("n", "{\"x\":{}}"), set_all("n.x.y", "{\"z\":2}")];
+    let saved = is("{\"n\":{\"x\":{\"y\":{\"z\":2}}},\"o\":{}}", true);
+    assert_eq!(edited(&deeper, inside(&["n", "x", "y", "z"])), saved);
     let replaced = [object(), set_all("n.x", "{\"z\":2}")];
     let saved = is("{\"n\":{\"x\":{\"z\":2}},\"o\":{}}", true);
     assert_eq!(edited(&replaced, inside(&["n", "x", "z"])), saved);
