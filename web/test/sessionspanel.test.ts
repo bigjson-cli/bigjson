@@ -446,7 +446,9 @@ describe.each([
         files: page.session.files.map(({ info }, n) => (n === 0 ? { ...info, name: 'stdin', input } : info)),
       });
       page.backend.reply = ({ op, force }: { op: string; force?: boolean }) =>
-        op === 'session.open' && !force ? failure('busy', question) : undefined;
+        op === 'session.open' && !force
+          ? failure(heading === NOT_SAVABLE[0] ? 'unsaved' : 'busy', question)
+          : undefined;
       await pick('march import');
       await until(() => dialog() !== undefined, 'the question');
       expect(title()).toBe(heading?.());
