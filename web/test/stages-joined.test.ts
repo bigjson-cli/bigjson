@@ -336,3 +336,33 @@ it('a stage that is chosen before the view is there is shown alone', async () =>
   await session.stages.show(null);
   expect(specs().at(-1)).toBeNull();
 });
+
+it('a draft in the popup stays when the way is too long', async () => {
+  const { session, backend, tab } = await show(placeOf({ stages: TOO_LONG, stage: 1, filter: 'n > 100' }), {
+    prepare: (backend) => {
+      backend.reply = ({ op }) => (op === 'stages.text' ? 'hold' : undefined);
+    },
+  });
+  const draft = session.draftOf(tab);
+  await draft.setText('n < 20');
+  backend.release();
+  await until(() => tab.windows !== null, 'the view');
+  expect(tab).toMatchObject({ filter: null, draft: 'n > 100' });
+  expect(draft.text).toBe('n < 20');
+});
+
+it('a refusal that nobody waits for any more changes nothing', async () => {
+  const { session, backend, tab, specs } = await show(placeOf({ filter: 'n >' }), {
+    prepare: (backend) => {
+      backend.reply = ({ op }) => (op === 'stages.text' ? 'hold' : undefined);
+    },
+  });
+  const entered = session.setFilter('n < 10');
+  await settle();
+  // The first way ends with the filter that is wrong, the second one with the new one.
+  backend.release();
+  expect(await entered).toBe(true);
+  const text = joinedText([...WAY, { text: 'n < 10' }]);
+  expect(specs()).toEqual([{ mode: 'filter', text }]);
+  expect(tab).toMatchObject({ filter: { text }, draft: text, refused: null });
+});
