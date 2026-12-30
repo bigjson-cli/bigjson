@@ -71,6 +71,8 @@ export interface Crumb {
 export interface AppliedFilter {
   /** What was applied in the bar, trimmed. Empty: only the stage counts. */
   readonly text: string;
+  /** What is looked for beside it, as it was typed. Blank or missing: nothing. */
+  readonly search?: string;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
   readonly unindexed: readonly string[];
