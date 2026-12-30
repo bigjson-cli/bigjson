@@ -32,13 +32,14 @@ Plan: [phase 5](2026-12-26-bigjson-phase-5-hardening.md), "Package o", and the n
 
 ## Tasks
 
-- [ ] 1. `fix: reach the last button of a field card with ↑`: `layers.ts`. Test: `layers.test.ts`, and the card in `keys.spec.ts`.
-- [ ] 2. `fix: keep a key that comes right after Home`: `scroller.ts`, `dataview.ts`. Tests in `scroller.test.ts`: a key after `Home`, several in their order, one after another target, none when the rows are dimmed, none when the focus is gone; one in `keys.spec.ts`.
-- [ ] 3. `fix: give the query field roles that ARIA allows`: `completion.ts`, `queryfield.ts`; the tests that look for the old role; `LEFT_OUT` goes from `accessibility.spec.ts`.
-- [ ] 4. `feat: say the result of an undo to screen readers`: `pending.ts`, `help.ts`, `panels.ts`, `changes.ts` (`undo` and `redo` say whether they were done), `pending.toml`.
-- [ ] 5. `fix: say a save at its begin and its end alone`: `pending.ts`, `saveas.ts`.
-- [ ] 6. `fix: say the count of a bulk change when it is done`: `bulkedit.ts`.
-- [ ] 7. `test: hold the colours and shapes of editing`: `contrast.test.ts`.
-- [ ] 8. `test: look at each state of editing with axe`: `accessibility.spec.ts`.
-- [ ] 9. `test: edit, save and change in bulk by keyboard alone`: `accessibility.spec.ts`.
-- [ ] 10. The design, if a screen changed. Each guard taken out once, all checks, one push, report.
+- [x] 1. `fix: reach the last button of a field card with ↑`: `layers.ts`. Test: `layers.test.ts`, and the card in `keys.spec.ts`.
+- [x] 2. `fix: keep a key that comes right after Home`: `scroller.ts`, `dataview.ts`. Tests in `scroller.test.ts`: a key after `Home`, several in their order, one after another target, none when the rows are dimmed, none when the focus is gone; one in `keys.spec.ts`.
+- [x] 3. `fix: give the query field roles that ARIA allows`: `completion.ts`, `queryfield.ts`; the tests that look for the old role; `LEFT_OUT` goes from `accessibility.spec.ts`.
+- [x] 4. `feat: say the result of an undo to screen readers`: `pending.ts`, `help.ts`, `panels.ts`, `changes.ts` (`undo` and `redo` say whether they were done), `pending.toml`.
+- [x] 5. `fix: say a save at its begin and its end alone`: `pending.ts`, `saveas.ts`.
+- [x] 6. `fix: say the count of a bulk change when it is done`: `bulkedit.ts`.
+- [x] 7. `test: hold the colours and shapes of editing`: `contrast.test.ts`.
+- [x] 7a. `fix: outline the JSON editor that has the focus`: its edge alone changed its color, and with the colors of the system not even that.
+- [x] 8. `test: look at each state of editing with axe`: `accessibility.spec.ts`.
+- [x] 9. `test: edit, save and change in bulk by keyboard alone`: `accessibility.spec.ts`.
+- [x] 10. `docs: take the designed screens again`: the outline of the JSON editor, the roles, and what is said. Each guard taken out once, all checks, one push, report.
