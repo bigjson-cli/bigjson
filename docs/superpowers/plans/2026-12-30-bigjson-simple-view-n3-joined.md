@@ -21,7 +21,7 @@
 - **Nothing found in a file** is remembered, with its size and whether it is being counted. An open source is asked again after a change. A view that was closed since is not opened again only to look: with forty files without a match and 24 views that went on for ever.
 - **What the server did not answer at a border** is asked again when the user moves. Until then a row says so: see the mends.
 - **After the last file the way back begins above the first one that was asked.** A source has looked both ways already, so each file is asked once.
-- **A jump is a move:** files that have failed are tried again. While the user scrolls, such a file stays passed over until it answers, or the rows behind it would go away with each move.
+- **A jump is a move:** files that have failed are tried again. While the user scrolls, the row of such a file stays until it answers, or the rows behind it would go away with each move.
 - **`needs(part)` is new.** It says which files are on the screen, come next or are looked for. Whoever closes views must not close one of these, or it is opened again at once and another one closed for it, for ever. With many short files on the screen fewer are opened ahead, so that `UI_VIEWS_KEPT` holds, but always one.
 - **At a border, too, only the next file is opened** while the files are counted.
 - **While nothing is open yet**, the note says `Searching…`, as with one file. The gutter never becomes narrower at a border.
@@ -31,8 +31,8 @@
 - **`Part.reading`** is a text that is another one whenever the records can be others: `rev` and `reading` of `Countable` together. What was found out about a file (nothing in it, a search that failed, a gap) counts for that text alone, and for the one at the time of the question, not of the answer.
 - **A gap is a row.** `Source` has `failure(dir)`, why the records beyond could not be read, and `retry()`. The scroller does not ask for them, so one file alone is as before. `Joined` shows the rows that are there, then one row with the reason, then the next file, in both directions. Its words are those of the server, as for a value that cannot be opened.
 - The row stays while it is asked again, once for each move. When the rest was read, it goes, but not while it is the first one on the screen: then the rest follows it.
-- **Failed searches are kept for each way.** That the last records of a file cannot be read says nothing about the first ones.
-- **Still passed over whole**, as in decision 43: a file whose first window from that side fails. Whoever comes from below to a file whose end cannot be read, and which was not on the screen before, sees nothing of it.
+- **A file whose first window fails has one row too**, `unread`, from whichever side one comes, and a jump into it ends there. Each way is tried once for each move. Its records take the place of the row when it can be read, and a file with nothing in it takes the row away. Only when the view has gone (`not_open`, a lost connection) there is no row: another view will come.
+- Whoever comes from below to a file whose end cannot be read sees that row, and from above the records that can be read. Once these are there, they are seen from below too.
 
 ## For the second half
 
@@ -43,4 +43,4 @@
 - `End` in a document that is still being indexed waits, as `fraction` 1 does. The data view of one file goes to the last record that is known, and has to do so for the last file.
 - `isCounting` is true only for a file whose count will come. `Tallies.of` says "counting, 0" for ever for files behind the first 500 and when a tally is refused: these are not counting, or the list waits for good.
 - `Scroller.show` takes an id or a fraction. It needs a way to call `seekFile`, for when the file of the first row is taken out.
-- When every file has failed, scrolling brings nothing back, and a jump does. The message needs `Try again`, with the words that exist.
+- When every view has gone, scrolling brings nothing back, and a jump does. The message needs `Try again`, with the words that exist.

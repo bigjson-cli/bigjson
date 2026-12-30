@@ -222,7 +222,7 @@ export class FakeFile implements Part {
   /** Every window of it fails. */
   isUnreadable = false;
   /** What is told of a window that fails. */
-  why = BROKEN;
+  why: Text | null = BROKEN;
   /** From this record on nothing can be read. */
   brokenFrom = Number.POSITIVE_INFINITY;
   /** `view.open` is refused. */
@@ -276,7 +276,8 @@ export class FakeFile implements Part {
   }
   get keys(): RowKey[] {
     if (this.isRefused) return [`${this.key}/`];
-    return this.isUnreadable ? [] : this.ids.map((id) => `${this.key}/${id}`);
+    if (this.isUnreadable) return [`${this.key}/unread`];
+    return this.ids.map((id) => `${this.key}/${id}`);
   }
 }
 

@@ -333,7 +333,7 @@ it('a file whose windows fail, and one that cannot be opened', async () => {
     return refuse(message);
   };
   const readable = list.all.filter((key) => !/^[23]\//.test(key));
-  const expected = readable.toSpliced(30, 0, '3/');
+  const expected = readable.toSpliced(30, 0, '2/unread', '3/');
   list.expect(expected);
   list.start();
   await until(() => list.keys().length > 20, 'the first rows');
