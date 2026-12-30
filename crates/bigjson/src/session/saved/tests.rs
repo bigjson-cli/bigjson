@@ -532,6 +532,7 @@ fn the_files_leave_the_rest_of_a_message_to_the_view() {
             records: None,
             input: None,
             indexes: None,
+            moved: None,
         })
         .collect();
     let fewer = current.session_to_send(&open);
