@@ -68,7 +68,7 @@
 }
 
 /* ----------------------------------------------------------- the filter as code */
-.code {
+.popup-edit > .code {
   display: grid;
   min-height: 100%;
 }

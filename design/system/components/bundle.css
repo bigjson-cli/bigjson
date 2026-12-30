@@ -689,6 +689,29 @@ kbd {
   user-select: none;
   -webkit-user-select: none;
 }
+.why.found-at {
+  display: flex;
+  color: var(--text-muted);
+}
+.found-at > span {
+  flex: none;
+  white-space: pre;
+  unicode-bidi: isolate;
+}
+.found-at > .path,
+.found-at > .part {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.found-at > .part {
+  flex-shrink: 10000;
+  min-width: calc(var(--letters) * 1ch);
+}
+.found-at ~ .why {
+  max-width: 20%;
+}
 .link {
   margin-left: 1ch;
   color: var(--accent);
@@ -2194,6 +2217,7 @@ button.example:focus-visible {
 }
 .editor-box:focus-within {
   border-color: var(--focus);
+  outline: 1px solid var(--focus);
 }
 .record-text {
   width: 100%;
@@ -2490,7 +2514,7 @@ code.after {
   border-left: 1px solid var(--border);
   background: var(--bg-raised);
 }
-.code {
+.popup-edit > .code {
   display: grid;
   min-height: 100%;
 }
@@ -2794,11 +2818,9 @@ code.after {
 }
 .ft-act {
   display: flex;
-  opacity: 0.55;
 }
-:is(.ft-row, .ft-head):hover .ft-act,
-.ft-act:focus-within {
-  opacity: 1;
+.ft-act .icon-btn:not(:hover, :focus-visible) {
+  color: var(--text-faint);
 }
 .ft-wrong {
   grid-column: 1 / -1;
@@ -2887,7 +2909,8 @@ code.after {
     top: 14px;
   }
   .ft-switch {
-    height: 32px;
+    top: 0;
+    height: 40px;
   }
   .ft-head .seg,
   .ft-head .seg button,

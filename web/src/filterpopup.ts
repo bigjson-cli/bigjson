@@ -306,6 +306,10 @@ function openFrame(
     shown = sentence;
   }
 
+  /** A field with several lines has no `aria-expanded`: the list itself tells it for every box. */
+  const isListOpen = (box: Element | null): boolean =>
+    document.getElementById(box?.getAttribute('aria-controls') ?? '')?.hidden === false;
+
   const boxInUse = (): Element | null => {
     const active = document.activeElement;
     return active?.matches('input, textarea') && el.contains(active) ? active : null; // not a text: a selector
@@ -339,7 +343,7 @@ function openFrame(
     held = about;
     timer = setTimeout(function wait() {
       // An open list says already what may come next.
-      if (sentence && boxInUse()?.getAttribute('aria-expanded') === 'true') {
+      if (sentence && isListOpen(boxInUse())) {
         timer = setTimeout(wait, PATIENCE);
         return;
       }

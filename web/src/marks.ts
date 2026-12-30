@@ -1,4 +1,4 @@
-// The marks on what the filter looks for. Plain texts are found here, at once. A
+// The marks on what the filter and the search look for. Plain texts are found here, at once. A
 // pattern of the user can take very long in a browser, so it never runs on the
 // page's own thread: `markworker.ts` tries it, one text at a time, and is ended
 // when a text takes too long. The rows are drawn without those marks first.
@@ -64,10 +64,21 @@ interface Reading {
   /** So many letters of the needle stand before it. */
   length: number;
   found: Range[];
+  /** For a search: where each of the last letters stands, as many as it has, and how many were read. */
+  places?: Uint32Array;
+  count?: number;
+}
+
+/** Looks for one text. */
+interface Seeker {
+  /** It is looked for in the text in lower case. */
+  readonly ignoreCase: boolean;
+  /** Reads on, for about `most` steps, until `reading.at` is the end of the text. Gives the steps that it took. */
+  read(text: string, reading: Reading, most: number): number;
 }
 
 /** A plain text of the filter, as it is looked for. */
-class Needle {
+class Needle implements Seeker {
   /** As it is written in the file. */
   readonly text: string;
   readonly ignoreCase: boolean;
@@ -83,7 +94,6 @@ class Needle {
     this.ignoreCase = ignoreCase;
   }
 
-  /** Reads on, for about `most` steps, until `reading.at` is the end of the text. Gives the steps that it took. */
   read(text: string, reading: Reading, most: number): number {
     const { text: wanted } = this;
     const { found } = reading;
@@ -93,7 +103,7 @@ class Needle {
     }
     let steps = 0;
     if (!this.#starts) {
-      this.#starts = startsOf(wanted);
+      this.#starts = startsOf(wanted.length, (at) => wanted.charCodeAt(at));
       steps += 2 * wanted.length;
     }
     const starts = this.#starts;
@@ -122,16 +132,160 @@ class Needle {
   }
 }
 
-function startsOf(wanted: string): Uint32Array {
-  const starts = new Uint32Array(wanted.length);
+function startsOf(size: number, letterAt: (at: number) => number | undefined): Uint32Array {
+  const starts = new Uint32Array(size);
   let length = 0;
-  for (let at = 1; at < wanted.length; at++) {
-    const letter = wanted.charCodeAt(at);
-    while (length > 0 && letter !== wanted.charCodeAt(length)) length = starts[length - 1] as number;
-    if (letter === wanted.charCodeAt(length)) length += 1;
+  for (let at = 1; at < size; at++) {
+    const letter = letterAt(at);
+    while (length > 0 && letter !== letterAt(length)) length = starts[length - 1] as number;
+    if (letter === letterAt(length)) length += 1;
     starts[at] = length;
   }
   return starts;
+}
+
+const A = 65;
+const Z = 90;
+const TO_LOWER = 32;
+const ASCII = 128;
+const BACKSLASH = 92;
+/** What the program reads in place of half a pair. */
+const BROKEN = 0xfffd;
+/** The letters that stand for others. */
+const folds = new Map<number, number>();
+
+/**
+ * One letter for all that differ in the case alone. The search of the program folds letter by
+ * letter, as an expression of the browser with `iu` does: `ß` stays `ß`, and `K` for Kelvin is `k`.
+ */
+function folded(letter: number): number {
+  if (letter < ASCII) return letter >= A && letter <= Z ? letter + TO_LOWER : letter;
+  let one = folds.get(letter);
+  if (one === undefined) {
+    const text = String.fromCodePoint(letter);
+    const upper = text.toUpperCase();
+    const lower = (isOneLetter(upper) ? upper : text).toLowerCase();
+    // The browser has the last word: `ı` is no `i`, although both are `I`.
+    const isSame = lower !== text && isOneLetter(lower) && new RegExp(lower, 'iu').test(text);
+    one = isSame ? (lower.codePointAt(0) as number) : letter;
+    folds.set(letter, one);
+  }
+  return one;
+}
+
+const isOneLetter = (text: string) => text.length === ((text.codePointAt(0) as number) > 0xffff ? 2 : 1);
+
+/** The escapes of JSON that stand for something else than the letter in them. */
+const ESCAPES: Record<string, number> = { b: 8, f: 12, n: 10, r: 13, t: 9 };
+const FOUR_DIGITS = /[\da-f]{4}/iy;
+
+/** The code unit of the escape `\u00e9` at this place, if there is one. */
+function unitAt(text: string, at: number): number | null {
+  if (text[at] !== '\\' || text[at + 1] !== 'u') return null;
+  FOUR_DIGITS.lastIndex = at + 2;
+  const digits = FOUR_DIGITS.exec(text)?.[0];
+  return digits === undefined ? null : Number.parseInt(digits, 16);
+}
+
+/**
+ * What stands in the field of the search, as the program looks for it: in the text of a record as
+ * it is written, or, with `readsEscapes`, in the same text with every escape of JSON read. The
+ * places are those of the written text in both, so that a whole escape is marked.
+ */
+class SearchNeedle implements Seeker {
+  readonly ignoreCase = false;
+  readonly #wanted: Uint32Array;
+  readonly #readsEscapes: boolean;
+  #starts: Uint32Array | null = null;
+
+  constructor(text: string, readsEscapes: boolean) {
+    this.#wanted = Uint32Array.from(text, (letter) => folded(letter.codePointAt(0) as number));
+    this.#readsEscapes = readsEscapes;
+  }
+
+  read(text: string, reading: Reading, most: number): number {
+    const wanted = this.#wanted;
+    const size = wanted.length;
+    const isWanted = size <= Math.min(text.length, NEEDLE_LETTERS);
+    if (!isWanted || (this.#readsEscapes && reading.at === 0 && !text.includes('\\'))) {
+      reading.at = text.length;
+      return 1;
+    }
+    let steps = 0;
+    if (!this.#starts) {
+      this.#starts = startsOf(size, (at) => wanted[at]);
+      steps += 2 * size;
+    }
+    const starts = this.#starts;
+    reading.places ??= new Uint32Array(size);
+    const { found, places } = reading;
+    let { at, length, count = 0 } = reading;
+    while (at < text.length && steps < most) {
+      steps += 1;
+      places[count % size] = at;
+      count += 1;
+      let letter = text.charCodeAt(at);
+      if (letter === BACKSLASH && this.#readsEscapes) {
+        const next = text[at + 1];
+        const unit = unitAt(text, at);
+        if (unit !== null) {
+          at += 6;
+          const second = unit >= 0xd800 && unit < 0xdc00 ? unitAt(text, at) : null;
+          if (second !== null && second >= 0xdc00 && second < 0xe000) {
+            letter = String.fromCharCode(unit, second).codePointAt(0) as number;
+            at += 6;
+          } else letter = unit >= 0xd800 && unit < 0xe000 ? BROKEN : unit;
+        } else if (next === undefined || next === 'u') at += 1;
+        else {
+          const escaped = text.codePointAt(at + 1) as number;
+          letter = Object.hasOwn(ESCAPES, next) ? (ESCAPES[next] as number) : escaped;
+          at += escaped > 0xffff ? 3 : 2;
+        }
+      } else if (letter < ASCII) at += 1;
+      else {
+        letter = text.codePointAt(at) as number;
+        at += letter > 0xffff ? 2 : 1;
+      }
+      letter = folded(letter);
+      while (length > 0 && letter !== wanted[length]) {
+        length = starts[length - 1] as number;
+        steps += 1;
+      }
+      if (letter === wanted[length]) length += 1;
+      if (length < size) continue;
+      length = 0;
+      const start = places[count % size] as number;
+      const last = found.at(-1);
+      if (last?.end === start) last.end = at;
+      else if (found.length === PLACES_MAX) at = text.length;
+      else {
+        found.push({ start, end: at });
+        steps += PLACE_STEPS;
+      }
+    }
+    Object.assign(reading, { at, length, count });
+    return steps;
+  }
+}
+
+/** Blanks alone are no search. Beside other letters they count. */
+const searchNeedles = (search: string): Seeker[] =>
+  search.trim() === '' ? [] : [new SearchNeedle(search, false), new SearchNeedle(search, true)];
+
+/** The search of the page, for texts that are short, such as the closed row of a record. */
+export class Search {
+  readonly #needles: readonly Seeker[];
+
+  constructor(text: string) {
+    this.#needles = searchNeedles(text);
+  }
+
+  /** Where it is found in a text as it is written in the file, in order. */
+  placesIn(text: string): Range[] {
+    const search = new PlainSearch(text, this.#needles);
+    while (!search.isDone) search.step(TURN_STEPS);
+    return search.places();
+  }
 }
 
 /** Each only once. */
@@ -148,7 +302,7 @@ function needlesOf(highlights: readonly Highlight[]): Needle[] {
 
 /** The search for the needles in one text. It can stop, and go on later. */
 class PlainSearch {
-  readonly #needles: readonly Needle[];
+  readonly #needles: readonly Seeker[];
   readonly #text: string;
   #lower: string | null = null;
   #next = 0;
@@ -156,7 +310,7 @@ class PlainSearch {
   #spent = 0;
   #found: Range[] = [];
 
-  constructor(text: string, needles: readonly Needle[]) {
+  constructor(text: string, needles: readonly Seeker[]) {
     this.#text = text;
     this.#needles = needles;
   }
@@ -167,7 +321,7 @@ class PlainSearch {
 
   /** Reads on for about `most` steps. Gives how many it took. */
   step(most: number): number {
-    const needle = this.#needles[this.#next] as Needle;
+    const needle = this.#needles[this.#next] as Seeker;
     let steps = 0;
     let text = this.#text;
     if (needle.ignoreCase) {
@@ -232,8 +386,19 @@ export function marksIn(text: string, highlights: readonly Highlight[]): Range[]
   return search.places();
 }
 
+/** The parts of the places that lie in a part of the text, counted from its start. Those before `first` do not. */
+export function clip(ranges: readonly Range[], from: number, to: number, first = 0): Range[] {
+  const inside: Range[] = [];
+  for (let next = first; next < ranges.length; next++) {
+    const { start, end } = ranges[next] as Range;
+    if (start >= to) break;
+    if (end > from) inside.push({ start: Math.max(start, from) - from, end: Math.min(end, to) - from });
+  }
+  return inside;
+}
+
 /** In order; parts that overlap or touch are one. */
-function joined(ranges: Range[]): Range[] {
+function joined(ranges: readonly Range[]): Range[] {
   const all: Range[] = [];
   for (const { start, end } of ranges.toSorted((a, b) => a.start - b.start)) {
     const last = all.at(-1);
@@ -261,14 +426,30 @@ interface Waiting {
   after: string;
   /** The search for the plain texts. `null` when it is done, and only the patterns are missing. */
   search: PlainSearch | null;
-  plain: Range[];
+  /** What is known already, and then all places of plain texts. */
+  plain: readonly Range[];
   line: LineOfMarks;
 }
 
-/** The marks of one applied filter. */
+/**
+ * The highlights of a filter without the one that the server gives for the search. It is a text in
+ * lower case, and the search finds more: escapes, and another case of a few letters.
+ */
+function ofFilter({ highlights, search }: AppliedFilter): readonly Highlight[] {
+  const [first, ...others] = highlights;
+  const isSearch = search?.trim() && first?.kind === 'text' && first.ignoreCase && first.text === search;
+  return isSearch ? others : highlights;
+}
+
+/** The marks of one applied filter and its search. */
 export class Marks {
+  /** `null`: nothing is searched for. */
+  readonly search: Search | null;
   readonly #filter: AppliedFilter;
-  readonly #needles: Needle[];
+  /** Those of the filter. */
+  readonly #needles: readonly Seeker[];
+  /** The same with those of the search, for texts in which it was not looked for yet. */
+  readonly #all: readonly Seeker[];
   readonly #patterns: Pattern[];
   readonly #makeWorker: () => MarkWorker;
   readonly #onGivenUp: () => void;
@@ -298,8 +479,12 @@ export class Marks {
    */
   constructor(filter: AppliedFilter, makeWorker = loadWorker, onGivenUp: () => void = () => {}) {
     this.#filter = filter;
-    this.#needles = needlesOf(filter.highlights);
-    this.#patterns = filter.highlights.flatMap((highlight) =>
+    const { search = '' } = filter;
+    this.search = search.trim() === '' ? null : new Search(search);
+    const highlights = ofFilter(filter);
+    this.#needles = needlesOf(highlights);
+    this.#all = [...searchNeedles(search), ...this.#needles];
+    this.#patterns = highlights.flatMap((highlight) =>
       highlight.kind === 'pattern' ? [{ pattern: highlight.pattern, flags: highlight.flags }] : [],
     );
     this.#makeWorker = makeWorker;
@@ -310,11 +495,23 @@ export class Marks {
     return { left: PLACES_MAX };
   }
 
-  /** Puts a text into an element, with its marks. Those that take long come later, and those of the patterns. */
-  put(element: HTMLElement, text: string, line: LineOfMarks, after = ''): void {
+  /**
+   * Puts a text into an element, with its marks. Those that take long come later, and those of the patterns.
+   *
+   * @param found  where the search was found in it; left out when nobody has looked yet
+   */
+  put(element: HTMLElement, text: string, line: LineOfMarks, after = '', found?: readonly Range[]): void {
     fill(element, text, [], after);
-    const search = this.#needles.length > 0 ? new PlainSearch(text, this.#needles) : null;
-    this.#goOn(element, { text, after, search, plain: [], line });
+    const needles = found ? this.#needles : this.#all;
+    const search = needles.length > 0 ? new PlainSearch(text, needles) : null;
+    this.#goOn(element, { text, after, search, plain: found ?? [], line });
+  }
+
+  /** The same for a name or a sign: only the search is marked in it. */
+  putName(element: HTMLElement, text: string, line: LineOfMarks, found = this.search?.placesIn(text)): void {
+    const places = found?.slice(0, line.left) ?? [];
+    line.left -= places.length;
+    fill(element, text, places, '');
   }
 
   /** Looks for the plain texts as long as this turn allows it, and then marks them. */
@@ -332,7 +529,9 @@ export class Marks {
     }
     waiting.search = null;
     this.#waiting.delete(element);
-    waiting.plain = search?.places().slice(0, line.left) ?? [];
+    const found = search?.places() ?? [];
+    const all = waiting.plain.length > 0 ? joined([...waiting.plain, ...found]) : found;
+    waiting.plain = all.slice(0, line.left);
     line.left -= waiting.plain.length;
     if (waiting.plain.length > 0) fill(element, text, waiting.plain, waiting.after);
     if (!this.#isTried || !isShort(text)) return;
@@ -484,6 +683,10 @@ const isShort = (text: string) =>
   text.length <= PATTERN_TEXT_BYTES && new TextEncoder().encode(text).length <= PATTERN_TEXT_BYTES;
 
 function fill(element: HTMLElement, text: string, ranges: readonly Range[], after: string): void {
+  if (ranges.length === 0) {
+    say(element, data(text + after)); // most texts of a row
+    return;
+  }
   const parts: (Node | string)[] = [];
   let at = 0;
   for (const { start, end } of ranges) {

@@ -113,6 +113,9 @@ pub fn new_record_after(number: u64) -> Text { let number = format::number(numbe
 /// label: New record at the start
 pub static NEW_RECORD_FIRST: Text = Text::fixed("New record at the start");
 
+/// reader: {step:text}, nothing is pending
+pub fn none_left(step: &Text) -> Text { Text::made(format!("{step}, nothing is pending")) }
+
 /// title: {file:apart} was not saved
 pub fn not_saved(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("{file} was not saved")) }
 
@@ -145,6 +148,9 @@ pub static RECORD_SOMEWHERE: Text = Text::fixed("Record");
 
 /// action: Redo
 pub static REDO: Text = Text::fixed("Redo");
+
+/// reader: Redo is done
+pub static REDO_DONE: Text = Text::fixed("Redo is done");
 
 /// action: Replace
 pub static REPLACE: Text = Text::fixed("Replace");
@@ -211,6 +217,9 @@ pub static SWITCH_WITH_CHANGES: Text = Text::fixed("Discard the changes and swit
 
 /// action: Undo
 pub static UNDO: Text = Text::fixed("Undo");
+
+/// reader: Undo is done
+pub static UNDO_DONE: Text = Text::fixed("Undo is done");
 
 /// label: {record:text} · {what:text}
 pub fn what_changed(record: &Text, what: &Text) -> Text { Text::made(format!("{record} · {what}")) }
