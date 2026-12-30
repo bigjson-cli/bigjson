@@ -92,6 +92,7 @@ describe('the tree of a filter', () => {
   it('10,000 random filters have the same', { timeout: 180_000 }, async () => {
     const random = randomFrom(Number(process.env.BIGJSON_SEED ?? 20_261_230));
     const texts = Array.from({ length: 10_000 }, () => randomFilter(random));
+    texts.push(String.raw`a in ["\ud83d\ud83d\ude00", "x\ude00"]`);
     let trees = 0;
     await same(async (tab, { odd }) => {
       const answers = [];
@@ -229,7 +230,7 @@ it('a session keeps the files in view, and what narrows them, when they fit the 
     for (const [chosen, wanted] of [
       [view.chosen, { search: ' X', filter: 'a == 1' }],
       [[users, '/nowhere.jsonl', events, users], { search: '', filter: 'a == 1' }],
-      // Not the filter of the shown file, not the shown file, nothing.
+      // Another filter than the shown file has: it gets this one. Not the shown file, and nothing.
       [view.chosen, { search: 'x', filter: 'a == 2' }],
       [[events], { filter: 'a == 1' }],
       [[], undefined],
@@ -241,7 +242,16 @@ it('a session keeps the files in view, and what narrows them, when they fit the 
       await tab.ask('session.open', { session, force: true });
       told.push({ saved, opened: await facts() });
     }
+    // The shown file is closed without a word of the page: the next one gets the filter of all.
+    const sent = { ...view, wanted: { search: 'x', filter: 'a == 1' } };
+    await tab.ask('session.save', { session, view: sent });
+    const { files: open } = await tab.ask('hello', {});
+    await tab.ask('file.close', { file: open.find(({ path }) => path === users)?.id ?? -1 });
+    const saved = await facts();
+    await tab.ask('session.open', { session: null, force: true });
+    await tab.ask('session.open', { session, force: true });
+    told.push({ saved, opened: await facts() });
     return told;
   });
-  expect(seen.map(({ opened }) => opened.chosen.length)).toEqual([2, 2, 0, 0, 0]);
+  expect(seen.map(({ opened }) => opened.chosen.length)).toEqual([2, 2, 2, 0, 0, 1]);
 });
