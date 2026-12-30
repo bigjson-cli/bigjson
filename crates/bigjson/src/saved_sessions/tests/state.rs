@@ -1953,3 +1953,249 @@ fn a_query_that_is_too_long_is_not_read() {
         assert_eq!(places[0].query.is_some(), is_kept, "{length}");
     }
 }
+
+// ------------------------------------------------------------------- checks
+
+/// A check with the inferred schema, or with one of the user.
+fn check(schema: Option<&str>) -> Option<SessionCheck> {
+    Some(SessionCheck {
+        on: schema.is_none(),
+        schema: schema.map(str::to_owned),
+        show: SchemaShow::Violations,
+        kind: None,
+    })
+}
+
+#[test]
+fn the_state_keeps_a_check() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let file = Path::new("/data/a.json");
+    let own = SessionPlace {
+        filter: Some("b == 1".to_owned()),
+        check: Some(SessionCheck {
+            on: true,
+            schema: Some("{\n  \"type\": \"\u{1d11e}\"\n}".to_owned()),
+            show: SchemaShow::Matches,
+            kind: Some("user.id · required".to_owned()),
+        }),
+        ..place_in(file)
+    };
+    let inferred = SessionPlace {
+        container: inside(&["0", "users"]),
+        check: check(None),
+        ..place_in(file)
+    };
+    let without = SessionPlace {
+        container: inside(&["0", "orders"]),
+        ..place_in(file)
+    };
+    let state = State {
+        name: "a".to_owned(),
+        view: SessionView {
+            active: None,
+            places: vec![own, inferred, without.clone()],
+        },
+        ..with_files([named(1, file)])
+    };
+    let made = make(&sessions, "a", state.clone());
+    let locked = open(&sessions, &made);
+    assert_eq!(locked.state(), state);
+    let text = stored(&sessions, &made);
+    let places = &text["view"]["places"];
+    assert_eq!(text["format"], 1);
+    assert_eq!(
+        places[0]["check"],
+        json!({"on": true, "schema": "{\n  \"type\": \"\u{1d11e}\"\n}", "show": "matches",
+               "kind": "user.id · required"})
+    );
+    assert_eq!(
+        places[1]["check"],
+        json!({"on": true, "show": "violations"})
+    );
+
+    // Without a check, the bytes are those of the version before.
+    locked.change(|state| state.view.places = vec![without]);
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let text = fs::read_to_string(state_file(&sessions, &made)).expect("the state");
+    let view = r#""view":{"active":null,"places":[{"file":"/data/a.json","container":["0","orders"],"fraction":0.5}]}"#;
+    assert!(text.contains(view), "{text}");
+}
+
+/// The place stays, however the state is used then.
+#[test]
+fn a_check_that_is_too_long_is_left_out() {
+    use bigjson_core::limits::{SCHEMA_MAX_BYTES, VIOLATION_KIND_ASKED_MAX_BYTES as KIND};
+    let schema = usize::try_from(SCHEMA_MAX_BYTES).expect("it fits");
+    let place = Place::new();
+    for (name, length, is_kept) in [
+        ("schema", schema, true),
+        ("schema", schema + 1, false),
+        ("kind", KIND, true),
+        ("kind", KIND + 1, false),
+    ] {
+        let mut state = one_file(json!({
+            "key": key(1).0, "path": "/x/a.jsonl", "origin": { "from": "named" },
+        }));
+        let mut check = json!({ "on": true, "schema": "{}", "show": "violations" });
+        check[name] = "x".repeat(length).into();
+        state["view"]["places"] = json!([{
+            "file": "/x/a.jsonl", "container": [], "fraction": 0.5, "check": check,
+        }]);
+        let state = opened(&place, state.to_string()).expect("it is read");
+        let places = &state.view.places;
+        assert_eq!((places.len(), places[0].fraction), (1, 0.5));
+        assert_eq!(places[0].check.is_some(), is_kept, "{name} of {length}");
+    }
+}
+
+#[test]
+fn an_own_schema_is_dropped_last() {
+    const FILE: &str = "/data/a.json";
+    let mut place = Place::new();
+    place.settings.state_max = 10_000;
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, FILE)]));
+    let locked = open(&sessions, &made);
+    let places = |text: &str| {
+        let places = (0..25).map(|number| {
+            let place = |stages, check| SessionPlace {
+                check,
+                ..list_in(FILE, number, stages)
+            };
+            match number {
+                20 | 23 => place(vec![stage(1, text)], None),
+                21 | 22 => place(Vec::new(), check(None)),
+                19 | 24 => place(Vec::new(), check(Some(text))),
+                _ => place(Vec::new(), None),
+            }
+        });
+        places.collect::<Vec<_>>()
+    };
+    // Too many of them.
+    locked.change(|state| state.view.places = places("a == 1"));
+    let expected: Vec<_> = (0..16).chain([19, 20, 23, 24]).collect();
+    assert_eq!(lists_of(&locked.state(), FILE), expected);
+    // Too large: the others go first, but not the list that the file shows.
+    let text = "x".repeat(2_300);
+    locked.change(|state| state.view.places = places(&text));
+    assert_eq!(locked.write(), Ok(()));
+    let left = lists_of(&locked.state(), FILE);
+    let (others, work) = left.split_at(left.len() - 4);
+    assert_eq!(work, [19, 20, 23, 24]);
+    assert!((1..16).contains(&others.len()), "{left:?}");
+    assert_eq!(others, (0..others.len() as u64).collect::<Vec<_>>());
+    assert_eq!(locked.refused(), []);
+    // Then those with work, the oldest first. Only of a tree the user has to hear: the page
+    // still has the schema.
+    let text = "x".repeat(4_000);
+    locked.change(|state| state.view.places = places(&text));
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(lists_of(&locked.state(), FILE), [0, 19, 20]);
+    let told: Vec<_> = locked.refused().into_iter().map(|it| it.message).collect();
+    assert_eq!(told, [sessions::no_room_for_stages(FILE, 1).as_str()]);
+}
+
+/// Without any tree of stages: the file still shows the list that it showed, and nobody is told
+/// of lists with stages that there never were.
+#[test]
+fn a_file_with_an_own_schema_shows_the_same_list() {
+    const FILE: &str = "/data/a.json";
+    let mut place = Place::new();
+    place.settings.state_max = 10_000;
+    let sessions = place.of_user();
+    let made = make(&sessions, "a", with_files([named(1, FILE)]));
+    let locked = open(&sessions, &made);
+    let own = |number, text: &str| SessionPlace {
+        check: check(Some(text)),
+        ..list_in(FILE, number, Vec::new())
+    };
+    let plain = |number| SessionPlace {
+        filter: Some("x".repeat(4_000)),
+        ..list_in(FILE, number, Vec::new())
+    };
+    locked.change(|state| {
+        let text = "y".repeat(4_000);
+        state.view.places = vec![plain(0), own(1, &text), own(2, &text)];
+    });
+    assert_eq!(locked.write(), Ok(()));
+    assert_eq!(lists_of(&locked.state(), FILE), [0, 1]);
+    // More of them than a file can have.
+    locked.change(|state| state.view.places = (0..22).map(|at| own(at, "{}")).collect());
+    let expected: Vec<_> = (0..20).collect();
+    assert_eq!(lists_of(&locked.state(), FILE), expected);
+    assert_eq!(locked.refused(), []);
+}
+
+/// A page would save the place without it.
+#[test]
+fn a_message_never_leaves_out_a_schema_alone() {
+    let mut view = two_files();
+    for place in &mut view.places {
+        let is_tree = !place.stages.is_empty();
+        if !is_tree && place.container.0 == [PathStep::Position(1)] {
+            place.check = check(Some(&"y".repeat(1_000)));
+        }
+    }
+    let held = |most: usize| {
+        let mut held = view.clone();
+        let gone = content::hold_view(&mut held, most);
+        assert_eq!(gone.len() + held.places.len(), view.places.len());
+        for place in &held.places {
+            let list =
+                |it: &&SessionPlace| (&it.file, &it.container) == (&place.file, &place.container);
+            let whole = view.places.iter().find(list).expect("it was there");
+            assert_eq!(place.check, whole.check, "{most}");
+        }
+        let has_text = |place: &SessionPlace| place.stages.iter().any(|it| !it.text.is_empty());
+        let texts = held.places.iter().filter(|place| has_text(place)).count();
+        (names_of(&held.places), texts)
+    };
+    let mut steps = Vec::new();
+    for most in (0..=content::length_of(&view)).rev().step_by(10) {
+        let step = held(most);
+        if steps.last() != Some(&step) {
+            steps.push(step);
+        }
+    }
+    // First the texts of the two trees, and then whole places.
+    let expected = [
+        ("a0 a1 a2 b0 b1 b2", 2),
+        ("a0 a1 a2 b0 b1 b2", 1),
+        ("a0 a1 a2 b0 b1 b2", 0),
+        ("a0 a1 b0 b1 b2", 0),
+        ("a0 b0 b1 b2", 0),
+        ("b0 b1 b2", 0),
+        ("b0 b1", 0),
+        ("b0", 0),
+        ("", 0),
+    ];
+    assert_eq!(
+        steps,
+        expected.map(|(names, texts)| (names.to_owned(), texts))
+    );
+}
+
+/// What `check` is for the version before: a field of a place that nobody knows.
+#[test]
+fn an_older_bigjson_keeps_the_check() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = id("a-12345678");
+    let mut state = one_file(json!({
+        "key": key(1).0, "path": "/data/a.jsonl", "origin": {"from": "named"}
+    }));
+    let check = json!({"on": true, "schema": "{ }", "show": "violations", "kind": "a · type"});
+    state["view"] = json!({"active": null, "places": [
+        {"file": "/data/a.jsonl", "container": [], "fraction": 0.5, "check2": check}]});
+    write_state(&sessions.folder().join(&made.0), &state);
+    let locked = open(&sessions, &made);
+    locked.change(|state| state.view.places[0].fraction = 0.25);
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    assert_eq!(
+        stored(&sessions, &made)["view"]["places"],
+        json!([{"file": "/data/a.jsonl", "container": [], "fraction": 0.25, "check2": check}])
+    );
+}

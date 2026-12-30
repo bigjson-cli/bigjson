@@ -557,6 +557,7 @@ impl KnownTrees {
                     fraction: 0.0,
                     stages: Vec::new(),
                     stage: None,
+                    check: None,
                 };
                 self.put_into(&mut place);
                 places.push(place);

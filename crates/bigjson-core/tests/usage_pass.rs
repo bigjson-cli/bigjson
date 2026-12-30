@@ -1,17 +1,23 @@
 //! How a caller uses `pass`: count the matches of a filter, find those around a
-//! place, and go through all of them.
+//! place, and go through all of them. And how a test counts kinds of records.
 
+#[allow(dead_code, reason = "a part is enough here")]
+mod ordered_support;
 mod pass_support;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::time::{Instant, SystemTime};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::{Chunk, Container, Direction, End, Record, Walk};
 use bigjson_core::error::Error;
 use bigjson_core::jsonl::Lines;
-use bigjson_core::pass::{Answered, Candidate, Passes, RecordTest, Verdict};
+use bigjson_core::pass::{Answered, Candidate, Notes, Passes, RecordTest, Verdict};
 use bigjson_core::save::Matching;
+use bigjson_core::source::Identity;
+use ordered_support::{Cut, lines};
 use pass_support::{ByCondition, PATIENCE, open, wait_until_done, workers};
 
 const RECORDS: u64 = 100_000;
@@ -198,4 +204,213 @@ fn answer_whole_chunks() {
         let found = found.expect("it reads").records;
         assert_eq!(starts(&found), errors(&places, 0..RECORDS)[..5]);
     }
+}
+
+// ------------------------------------------------------------- kinds of records
+
+/// Notes what a function says about each text. A record that fits has no kind.
+struct Noting<F>(F);
+
+impl<F: Fn(&[u8], &mut Notes) -> bool + Send + Sync> RecordTest for Noting<F> {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.test_noting(record, cancel, &mut Notes::default())
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        _: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        Ok(Verdict {
+            truth: (self.0)(record.text.expect("it is small"), notes).into(),
+            valid: Some(true),
+        })
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+}
+
+fn number_in(text: &[u8]) -> u32 {
+    let text = str::from_utf8(text).expect("a number");
+    text.parse().expect("a number")
+}
+
+/// Lines with the numbers from 0 on, in chunks of so many records.
+fn numbers(count: u32, in_a_chunk: usize) -> Arc<dyn Container> {
+    let text: String = (0..count).map(|number| format!("{number}\n")).collect();
+    Arc::new(Cut::new(lines(text), in_a_chunk))
+}
+
+#[test]
+fn kinds_are_counted_over_chunks() {
+    let file = numbers(1_000, 20);
+    assert_eq!(file.chunks().known, 50);
+    let passes = Passes::new();
+    let _workers = workers(&passes, 4);
+    let test = Arc::new(Noting(|text: &[u8], notes: &mut Notes| {
+        let number = number_in(text);
+        // In any order, and two of one record.
+        for (kind, part) in [(9, 3), (0, 7), (4, 500)] {
+            if number.is_multiple_of(part) {
+                notes.add_kind(kind);
+            }
+        }
+        number.is_multiple_of(3)
+    }));
+    let filtered = passes.open(&file, "kinds", test, 0, 0, Arc::new(|| ()));
+    let count = wait_until_done(&filtered);
+    assert_eq!(count.kinds, [(0, 143), (4, 2), (9, 334)]);
+    assert_eq!(count.matched, 334);
+}
+
+#[test]
+fn a_test_without_notes_has_no_kinds() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let filtered = open(&passes, &numbers(100, 10), "$line > 7");
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.matched, count.kinds), (93, Vec::new()));
+}
+
+/// The last line has no end yet, so its text and its kind change when the file grows.
+#[test]
+fn kinds_go_with_a_chunk_that_is_read_again() {
+    let bytes = b"1\n2\n3".to_vec();
+    let lines = Arc::new(Lines::new(Arc::new(bytes), 0, None));
+    let file = Arc::clone(&lines) as Arc<dyn Container>;
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let test = Arc::new(Noting(|text: &[u8], notes: &mut Notes| {
+        notes.add_kind(number_in(text) % 10);
+        true
+    }));
+    let filtered = passes.open(&file, "kinds", test, 0, 0, Arc::new(|| ()));
+    assert_eq!(wait_until_done(&filtered).kinds, [(1, 1), (2, 1), (3, 1)]);
+    let bytes = b"1\n2\n32\n41\n".to_vec();
+    let identity = Identity {
+        size: bytes.len() as u64,
+        modified: SystemTime::UNIX_EPOCH,
+        head: [0; 32],
+        tail: [0; 32],
+    };
+    lines.grow(Arc::new(bytes), identity);
+    passes.grown(&file);
+    // Nobody has the kind 3 any more.
+    assert_eq!(wait_until_done(&filtered).kinds, [(1, 2), (2, 2)]);
+}
+
+#[test]
+fn a_record_that_is_not_tested_is_no_match() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 1);
+    let test = Arc::new(Noting(|text: &[u8], notes: &mut Notes| {
+        notes.add_kind(1);
+        if number_in(text) == 4 {
+            notes.is_not_tested();
+        }
+        true
+    }));
+    let filtered = passes.open(&numbers(10, 10), "kinds", test, 0, 0, Arc::new(|| ()));
+    let count = wait_until_done(&filtered);
+    // The ones behind it are tested, and its kind does not count.
+    assert_eq!((count.matched, count.too_large), (9, 1));
+    assert_eq!((count.checked, count.kinds), (10, vec![(1, 9)]));
+    let found = filtered.search(0, Direction::Forward, true);
+    let found = { found }.next(20, &Cancel::new()).expect("it reads");
+    assert!(!starts(&found.records).contains(&8), "the record 4");
+}
+
+/// Each record has a kind. It is asked only for those that the index leaves open.
+struct LeavesOpen {
+    inner: Arc<dyn RecordTest>,
+}
+
+impl RecordTest for LeavesOpen {
+    fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error> {
+        self.inner.test(record, cancel)
+    }
+
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        self.inner.test_noting(record, cancel, notes)
+    }
+
+    fn needs_number(&self) -> bool {
+        false
+    }
+
+    fn whole_chunk(
+        &self,
+        container: &dyn Container,
+        chunk: &Chunk,
+        how: Walk<'_>,
+    ) -> Result<Option<Answered>, Error> {
+        let mut answered = Answered::default();
+        let (mut open, mut matches) = (0, 0);
+        answered.records = container.walk(chunk, how, &mut |walked| {
+            answered.starts.push(walked.record.start);
+            let bit = 1 << walked.position;
+            if walked.position.is_multiple_of(5) {
+                open |= bit;
+            } else {
+                matches |= bit;
+            }
+            Ok(())
+        })?;
+        answered.open = vec![open];
+        answered.valid = vec![matches];
+        answered.matches = vec![matches];
+        Ok(Some(answered))
+    }
+}
+
+#[test]
+fn kinds_of_open_records_are_counted() {
+    let passes = Passes::new();
+    let _workers = workers(&passes, 2);
+    let inner = Arc::new(Noting(|text: &[u8], notes: &mut Notes| {
+        notes.add_kind(number_in(text) % 2);
+        false
+    }));
+    let test = Arc::new(LeavesOpen { inner });
+    let file = numbers(200, 20);
+    let filtered = passes.open(&file, "kinds", test, 0, 0, Arc::new(|| ()));
+    let count = wait_until_done(&filtered);
+    assert_eq!((count.checked, count.matched), (200, 160));
+    // 0, 5, 10 and so on.
+    assert_eq!(count.kinds, [(0, 20), (1, 20)]);
+}
+
+/// The largest number of kinds that a schema can have, in each record. The time is for the
+/// report of whoever changes this: it grows with the notes, and not with their square.
+#[test]
+fn a_thousand_kinds_in_each_record() {
+    const KINDS: u32 = 1_000;
+    let mut times = Vec::new();
+    for records in [5_000, 20_000] {
+        let test = Arc::new(Noting(|text: &[u8], notes: &mut Notes| {
+            // Another order in each record: 7 and 1,000 have no common part.
+            let first = number_in(text);
+            (0..KINDS).for_each(|at| notes.add_kind((first + 7 * at) % KINDS));
+            true
+        }));
+        let passes = Passes::new();
+        let _workers = workers(&passes, 1);
+        let file = numbers(records, 1_000);
+        let started = Instant::now();
+        let filtered = passes.open(&file, "kinds", test, 0, 0, Arc::new(|| ()));
+        let count = wait_until_done(&filtered);
+        times.push(started.elapsed());
+        let expected: BTreeMap<u32, u64> =
+            (0..KINDS).map(|kind| (kind, u64::from(records))).collect();
+        assert_eq!(count.kinds, expected.into_iter().collect::<Vec<_>>());
+    }
+    println!("5,000 and 20,000 records with 1,000 kinds each: {times:?}");
 }

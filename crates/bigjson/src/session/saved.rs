@@ -38,7 +38,8 @@ use crate::protocol::{
     Stage, StageId,
 };
 use crate::saved_sessions::{
-    FileKey, FilePlace, Locked, NamedContainer, SavedFile, State, hold_view, length_of,
+    FileKey, FilePlace, Locked, NamedContainer, SavedFile, State, check_with_room, hold_view,
+    length_of,
 };
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
@@ -1098,6 +1099,7 @@ pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<
         // wrote, and the page would send it with everything that it shows from then on.
         let query = place.query.take();
         place.query = query.filter(|query| prefs::check_query_length(query).is_ok());
+        place.check = check_with_room(place.check.take());
     }
     let open: HashMap<String, Arc<File>> = {
         let hub = files.hub();

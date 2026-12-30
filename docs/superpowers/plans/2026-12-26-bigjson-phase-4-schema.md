@@ -8,7 +8,7 @@
 
 **Tech Stack:** as in phase 2y. No new crate in the program and no new npm package. One new crate for tests only: `jsonschema` 0.67.0 (MIT), without its default features, as a `dev-dependency` of `bigjson-core`. Rust 1.96.0 (edition 2024).
 
-**Where it stands:** phase 4 is built **after** phase 3 (editing) and not beside it. The seams below were written and compiled on `main` at `5222624` with the pull requests 119 (`1cfe2f3`) and 120 (`e8f2637`) merged into it, because phase 3 is planned and not built. Its plan (`docs/superpowers/plans/2026-12-26-bigjson-phase-3-editing.md`, on `claude/plan-phase-3` at `d52f2b4`) was read, and the packages are written for a `main` that has it. "To be tried again" lists the seams that must be compiled once more there.
+**Where it stands:** phase 4 is built **after** phase 3 (editing) and not beside it. The seams below were written and compiled on `main` at `5222624` with the pull requests 119 (`1cfe2f3`) and 120 (`e8f2637`) merged into it, because phase 3 is planned and not built. Its plan (`docs/superpowers/plans/2026-12-26-bigjson-phase-3-editing.md`, on `claude/plan-phase-3` at `d52f2b4`) was read, and the packages are written for a `main` that has it. Since then phase 3 was built, and "After phase 3" says what a second trial found there.
 
 ## What was tried before this plan was written
 
@@ -58,7 +58,7 @@ The seams were built in a scratch copy of `main`, which is thrown away. They com
 | `tsc` with all seams of the page and of the demo server | no error |
 | All 2,368 tests of the page with the seams, on `main` with 119 and 120 | six fail: three of `layout.test.ts` and one of `rowactions.test.ts` list what the page has, one of `views.test.ts` says "phase 4 is refused", and one ran out of its 5 seconds with all others beside it and passes with more time |
 | The hooks of the page against the trial of the demo server (`check-hooks`, three tests) | a check leaves the count of its stage alone (without the guard the count of 600 became 150); refused schemas come back to the caller, nothing is told and the view stays; the check is opened again after a lost connection; a refused schema without a view lists all records and keeps its text |
-| **Not tried** | anything on a `main` that has phase 3: see "To be tried again"; the page in a browser; the speed of a whole pass on several threads; a kept result without its schema; anything of package q |
+| **Not tried** | anything on a `main` that has phase 3: see "After phase 3"; the page in a browser; the speed of a whole pass on several threads; a kept result without its schema; anything of package q |
 
 ## Global Constraints
 
@@ -152,22 +152,22 @@ The packages 4a to 4d of the spec are: 4a = s1, a1, a2; 4b = b; 4c = s2, c1, c2;
 
 ## After phase 3
 
-**To be tried again.** Before s2 starts, one session builds the seams of this plan in a scratch copy of the `main` that has phase 3, as it was done for this plan: in code, not by reading. It corrects this plan by a `docs:` pull request, and only then s2 begins. What it has to compile and run:
+**Tried again** by s2, in a scratch copy of the `main` with phase 3 and with a1, a2 and b. The texts under "Seams" are what compiled there. A check in the server was opened within a stage, counted, listed with its reasons, and followed through an edit, a new record, a deleted one and an undo, each time equal to a check opened anew; all tests of the page pass with the hooks of s3, and a check in the page left the count of its stage alone, came back refused, followed a change and ended with a filter. What was different:
 
 | Seam | What phase 3 changes there |
 |---|---|
-| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | Phase 3 rebuilds the pass (`open_over`, `after_change`, `Laid`). It asks its `RecordTest` in **one** place, `Job::ask` in `pass/chunk.rs`, for chunks, touched records and new ones; that call becomes `test_noting`, and the kinds must reach the sums from all three. `Filtered::after_change(laid, differs, rev, is_settled, news)` must carry them over. Only the records that `Differs` names are asked again |
-| `Profile::shape` | The profile is made by `profile_over(container, laid, cancel)`. b fills `shape` there, so `schema.infer` describes the records with their pending changes |
-| `Filter`, `open_check`, `Held` in `session/filter.rs` | A view holds `(Laid, rev)`, is opened through `open_over` with a `Question`, and is derived after each change. The diff of this file is written again |
-| `Reasons::put_into`, called in `session/windows.rs` | Rows are `rows::Row`s, drawn by `draw_row`. `put_into` takes the `Row` and the `Laid`: the reasons are about the record **as the row shows it**. See package c2 |
-| `check: None` where a place is written out; `session/saved.rs` | New fields and new callers |
-| The hooks in `session.ts`, `files.ts`, `savestate.ts`, `stages.ts` | Views are derived, rows are kept, saving opens them anew |
-| `RecordTest` of the demo server | Its package v changes `demo/passes.ts` and `demo/server.ts` |
+| `Notes`, `test_noting`, `Count::kinds` in `pass.rs` and `pass/` | On `main` since s2. `Notes` is about one record, not about a chunk: see "Core: kinds in a pass" |
+| `Profile::shape` | On `main` since b |
+| `Filter`, `open_check`, `Held` in `session/filter.rs` | A view is opened at a `Moment` by `open_at`, and each filter has a `scope` for the list of changes. The diff is new. Following a step needed no line: `Filter::go_to` derives any pass |
+| `Reasons::put_into`, called in `drawn` of `session/windows.rs` | It takes the row and the changes. `Reasons` owns its `Shared`: the parts of a window are drawn one after the other on other threads, and all of them share one budget |
+| `check: None` where a place is written out; `session/saved.rs` | On `main` since s2 |
+| The hooks in `session.ts`, `files.ts`, `savestate.ts`, `stages.ts` | 14 hunks were moved. New are the check in the call that opens a view after its stage was deleted, and in `setFilter`, which applies a filter again when records were changed since |
+| `RecordTest` of the demo server | It takes a `DemoRow`, without a position. The count of the demo follows a change, so it has to know the kinds of each record; `Kept` takes the test, too |
 | The files of f1 and f2 in the page | Phase 3 changes `render.ts`, `dataview.ts`, `rowactions.ts`, `bulk.ts` and `sidebar.ts` |
 
 **What is there already.** `web/src/drawers.ts` comes whole from phase 3 (its package s2), with the names of this plan; `Indexes` and `Changes` use it, and `Schema` is its third panel. The lines "Where …" of a view are made by one function in `bulk.ts` (its package k). The frozen set comes from the `Filtered` of any view. Section 21 of the UI reference is phase 3's, so ours is section 22.
 
-**Pull requests 119 and 120.** 119 is on `main` since `cc5cb28`. 120 is still open and has moved from `e8f2637`, on which the page's seams were tried, to `dacdd49`. The review found three hunks that do not apply there any more: the one with `waiting` in `files.ts`, and in `session.ts` the call of `checks.load` and `return this.#open(place, '', { check })`. They are written again, against the form that is merged, in the same step as those of phase 3.
+**Pull requests 119 and 120** are both on `main`, and the diffs below are against the form that was merged.
 
 **The trial.** The code of the trial engine, in Rust and TypeScript, is on the branch `claude/p4-trial-engine` at `2ac43a2`, which is **never merged**. a1, a2, b and d start from it, and reviewers can run it: see `trial/README.md` there. It is a trial: it has `allow(clippy)` at its head, hardly any tests, and faults that the packages name. The last three changes of "What was tried" (references, long numbers, `uniqueItems`) are not on that branch: a1 and a2 make them.
 
@@ -220,7 +220,7 @@ Every package has the same first and last steps:
 15. **A check is no stage.** "Next stage" is off while a check is on. A chain of filters is texts of one language; a schema in it would change the session, "Copy as one filter" and the field indexes. See "Not in this phase".
 16. **Field indexes do not answer a check**, because a schema looks at whole records. `unindexed` and `fromIndex` are left out, and the status bar offers no index.
 17. **All views of one schema share one table of kinds**, so the counts of a kept result can be read later. A check has the same count of kinds whatever it shows: the list of kinds stays while one kind is chosen.
-18. **Closed checks keep numbers, not schemas.** A kept result has the matches and the numbers of kinds. The schema with its patterns is dropped with the last view, window or export that uses it. **Open schemas share the 1 GiB that the open filters have** (`files/conditions.rs`), so a page cannot take it twice; the stages above a check take their room there as today. The guess before a schema is read is that of its patterns, as for a filter, and `SCHEMA_VALUE_BYTES` (256) for each value of its text: `Schema::outline` gives both.
+18. **Closed checks keep numbers, not schemas.** A kept result has the matches and the numbers of kinds. The schema with its patterns is dropped with the last view, window or export that uses it. **Open schemas share the 1 GiB that the open filters have** (`files/conditions.rs`), so a page cannot take it twice; the stages above a check take their room there as today. The guess before a schema is read is that of its patterns, as for a filter, and `SCHEMA_VALUE_BYTES` (384) for each value of its text: `Schema::outline` gives both.
 19. **The reasons** in a window are worked out when the window is drawn: for at most 32 MiB of records and 100,000,000 steps in one window. A row beyond that says "too much to look at here to say what is wrong". They are about the record as the row shows it, with its pending changes; a record that is not in the file has them too. `kinds` of a row has at most 20.
 20. **Exports and queries** of a check have its records and nothing of its reasons, because they name a view. The file name is made as for a filter, `<name>.filtered.<ending>`. The dialog says both.
 21. **An object container** can be checked too: the value of each member is a record. The preview had the switch off there, and the filter bar of the product already works there. Inference then describes the values.
@@ -268,7 +268,7 @@ Everything here is on `main` after s2 and s3, except the engine (a) and the infe
 
 ### Limits (`limits.rs`, written by s2)
 
-`VIOLATION_KINDS_MAX` (1,000), `VIOLATIONS_PER_RECORD_MAX` (20), `INFERRED_TYPE_MIN_SHARE`, `INFERRED_ENUM_MAX_VALUES` (12) and `INFERRED_FORMAT_MIN_SHARE` are there already. New, behind the first of them:
+All of them are on `main`. Beside these stand `VIOLATION_KINDS_MAX` (1,000), `VIOLATIONS_PER_RECORD_MAX` (20), `INFERRED_TYPE_MIN_SHARE`, `INFERRED_ENUM_MAX_VALUES` (12), `INFERRED_FORMAT_MIN_SHARE`, and two that a2 added: `SCHEMA_SEARCH_MAX_UNITS` and `SCHEMA_REGEX_FORMAT_STEPS`.
 
 ```rust
 /// Longest text of a schema, as of a filter (spec section 20).
@@ -286,7 +286,7 @@ pub const SCHEMA_PATTERNS_MAX_BYTES: u64 = 16 * KIB;
 
 /// What a value in the text of a schema takes at most in memory, as a guess for the room that
 /// a schema needs before it is read.
-pub const SCHEMA_VALUE_BYTES: u64 = 256;
+pub const SCHEMA_VALUE_BYTES: u64 = 384;
 
 /// Most steps of work on one record, beside [`SCHEMA_STEPS_PER_VALUE`] (spec section 20).
 pub const SCHEMA_MAX_STEPS: u64 = 10_000_000;
@@ -321,12 +321,12 @@ pub const EXPLAINED_MAX_BYTES: u64 = 32 * MIB;
 /// Most steps of that work for all rows of a window together.
 pub const EXPLAINED_MAX_STEPS: u64 = 100_000_000;
 
-/// Longest text in an inferred `enum` (spec section 9).
+/// Longest text in an inferred `enum`, in characters (Schema reference, section 12).
 pub const INFERRED_TEXT_MAX_CHARS: usize = 200;
 ```
 
 
-And one that the trial wrote as a sum; s2 adds it:
+And one that the trial wrote as a sum:
 
 ```rust
 /// Longest kind that a request or a state may name: the longest name of a kind, and its
@@ -556,260 +556,52 @@ a1 writes this interface whole; `check` and `explain` say `Untested` until a2. W
 
 ### Core: kinds in a pass (written by s2)
 
-`Count.kinds` is new, and so is `RecordTest::test_noting`. A test that notes nothing is as before.
+On `main` since s2. For c1:
 
-The diff is from the `main` before phase 3. What stays are `Notes`, `test_noting`, `kinds` in `Checked`, in `Pass` and in `Count`, and that `keep` adds what `revise` takes off. **What goes is each place in `chunk.rs` that hands `notes` on to a call of the test:** phase 3 asks every record in one function, and `test_noting` is called there. New is that `Filtered::after_change` carries the kinds over, takes off those of the old text and adds those of the new one.
+```rust
+/// What a test notes about one record beside its verdict. The pass empties it before it asks
+/// about the next record, and counts what is in it only for a record that counts itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notes { /* … */ }
 
-```diff
---- crates/bigjson-core/src/pass.rs
-@@
-     fn test(&self, record: &Candidate<'_>, cancel: &Cancel) -> Result<Verdict, Error>;
- 
-+    /// The same, for a pass: the test can note more about the record than its verdict.
-+    ///
-+    /// # Errors
-+    ///
-+    /// Those of [`test`](Self::test).
-+    fn test_noting(
-+        &self,
-+        record: &Candidate<'_>,
-+        cancel: &Cancel,
-+        _notes: &mut Notes,
-+    ) -> Result<Verdict, Error> {
-+        self.test(record, cancel)
-+    }
-+
-     /// Whether a record with this text surely does not match, found without
-     /// reading it as JSON. `false` says nothing. After `true` the record is not
-@@
- }
- 
-+/// What a test notes about the records of a chunk beside its verdicts.
-+#[derive(Clone, Debug, Default, PartialEq, Eq)]
-+pub struct Notes {
-+    /// A number of the test's own, and how many records have it, by the number.
-+    kinds: Vec<(u32, u32)>,
-+    is_untested: bool,
-+}
-+
-+impl Notes {
-+    /// The record at hand is of this kind. The test says it once for each record and kind.
-+    pub fn add_kind(&mut self, kind: u32) {
-+        match self.kinds.binary_search_by_key(&kind, |&(known, _)| known) {
-+            Ok(at) => self.kinds[at].1 += 1,
-+            Err(at) => self.kinds.insert(at, (kind, 1)),
-+        }
-+    }
-+
-+    /// The record at hand was read and could not be tested to its end. It counts as too
-+    /// large to test, and it is no match, whatever the verdict says.
-+    pub fn is_not_tested(&mut self) {
-+        self.is_untested = true;
-+    }
-+}
-+
- /// What a test knows of a chunk that it did as a whole. The records are counted
- /// from 0; bit `n % 64` of word `n / 64` belongs to record `n`.
-@@
-                 density: draw(pass.densities().flat_map(Density::spots), extent),
-                 from_index: part(tally.answered),
-+                kinds: pass.kinds(),
-             }
-         })
-@@
-     /// from 0 to 1. A chunk counts also when the test left records of it open.
-     pub from_index: f64,
-+    /// How many records have each kind that the test has noted, by the number of the
-+    /// kind. Empty for a test that notes none.
-+    pub kinds: Vec<(u32, u64)>,
- }
---- crates/bigjson-core/src/pass/chunk.rs
-@@
- use super::density::Density;
- use super::matches::{Collector, Matches};
--use super::{Answered, Candidate, RecordTest};
-+use super::{Answered, Candidate, Notes, RecordTest};
- use crate::cancel::Cancel;
- use crate::container::{Chunk, Container, Record, Walk};
-@@
-     /// Whether the test did the chunk as a whole.
-     pub(super) is_answered: bool,
-+    /// See [`Notes`], by the number of the kind.
-+    pub(super) kinds: Box<[(u32, u32)]>,
- }
- 
-@@
-     /// The bytes that it takes.
-     pub(super) fn bytes(&self) -> u64 {
--        size_of::<Self>() as u64 + self.matches.bytes() + self.density.bytes()
-+        let kinds = size_of_val(&*self.kinds) as u64;
-+        size_of::<Self>() as u64 + self.matches.bytes() + self.density.bytes() + kinds
-     }
- 
-@@
-     too_large: u32,
-     broken: u32,
-+    notes: Notes,
- }
- 
-@@
-             too_large: 0,
-             broken: 0,
-+            notes: Notes::default(),
-         }
-     }
-@@
-                 return Ok(());
-             }
--            match self.ask(&walked.record, walked.key.as_deref(), walked.text)? {
-+            let notes = &mut findings.notes;
-+            match self.ask(&walked.record, walked.key.as_deref(), walked.text, notes)? {
-                 Said::No => {}
-                 Said::Match { is_broken } => {
-@@
-     /// record costs a pass with many matches about 3 in 100.
-     #[inline(always)]
--    fn ask(&self, record: &Record, key: Option<&str>, text: Option<&[u8]>) -> Result<Said, Error> {
-+    fn ask(
-+        &self,
-+        record: &Record,
-+        key: Option<&str>,
-+        text: Option<&[u8]>,
-+        notes: &mut Notes,
-+    ) -> Result<Said, Error> {
-         let candidate = Candidate {
-             text,
-@@
-             key,
-         };
--        let verdict = self.test.test(&candidate, &self.cancel)?;
-+        let verdict = self.test.test_noting(&candidate, &self.cancel, notes)?;
-+        if std::mem::take(&mut notes.is_untested) {
-+            return Ok(Said::TooLarge);
-+        }
-         Ok(match (verdict.truth, text) {
-             (Truth::True, text) => {
-@@
-             too_large,
-             broken,
-+            notes,
-         } = findings;
-         density.shrink();
-@@
-             open_end,
-             is_answered,
-+            kinds: notes.kinds.into(),
-         }
-     }
-@@
-         // The open ones that match: position, start, and whether it is broken.
-         let mut more: Vec<(u32, u64, bool)> = Vec::new();
--        self.test_open(answered, how, &mut |position, start, said| match said {
--            Said::No => {}
--            Said::Match { is_broken } => more.push((position, start, is_broken)),
--            Said::TooLarge => findings.too_large += 1,
--        })?;
-+        let mut notes = Notes::default();
-+        self.test_open(
-+            answered,
-+            how,
-+            &mut notes,
-+            &mut |position, start, said| match said {
-+                Said::No => {}
-+                Said::Match { is_broken } => more.push((position, start, is_broken)),
-+                Said::TooLarge => findings.too_large += 1,
-+            },
-+        )?;
-+        findings.notes = notes;
-         let mut more = more.into_iter().peekable();
-         for position in ones(&answered.matches) {
-@@
-         answered: &Answered,
-         how: Walk<'_>,
-+        notes: &mut Notes,
-         each: &mut dyn FnMut(u32, u64, Said),
-     ) -> Result<(), Error> {
-@@
-             for (position, record) in positions.into_iter().zip(records) {
-                 answered.check_start(position, record.start)?;
--                let said = self.read_and_ask(&*bytes, &record, &mut buffer, how)?;
-+                let said = self.read_and_ask(&*bytes, &record, &mut buffer, how, notes)?;
-                 each(position, record.start, said);
-             }
-@@
-             answered.check_start(walked.position, walked.record.start)?;
-             if !self.is_passed_over(walked.text)? {
--                let said = self.ask(&walked.record, walked.key.as_deref(), walked.text)?;
-+                let said = self.ask(&walked.record, walked.key.as_deref(), walked.text, notes)?;
-                 each(walked.position, walked.record.start, said);
-             }
-@@
-         buffer: &mut Vec<u8>,
-         how: Walk<'_>,
-+        notes: &mut Notes,
-     ) -> Result<Said, Error> {
-         let span = record.text().ok_or(Error::Changed)?;
-@@
-                 return Ok(Said::No);
-             }
--            return self.ask(record, None, None);
-+            return self.ask(record, None, None, notes);
-         }
-         let is_large = span.len() > TESTED_ALONE_ABOVE_BYTES;
-@@
-             Ok(Said::No)
-         } else {
--            self.ask(record, None, Some(buffer))
-+            self.ask(record, None, Some(buffer), notes)
-         };
-         if is_large {
---- crates/bigjson-core/src/pass/state.rs
-@@
-     told_complete: bool,
-     pub(super) tally: Tally,
-+    /// The records of each kind that the test has noted, over all chunks that are done.
-+    kinds: BTreeMap<u32, u64>,
-     /// The size of the cells of the density.
-     cell: u64,
-@@
-             told_complete: false,
-             tally: Tally::default(),
-+            kinds: BTreeMap::new(),
-             cell: 1,
-             spots: 0,
-@@
-     }
- 
-+    pub(super) fn kinds(&self) -> Vec<(u32, u64)> {
-+        self.kinds
-+            .iter()
-+            .map(|(&kind, &records)| (kind, records))
-+            .collect()
-+    }
-+
-     pub(super) fn failure(&self) -> Option<Error> {
-         self.failure.as_ref().map(again)
-@@
-             {
-                 self.tally.remove(checked);
-+                for &(kind, records) in &checked.kinds {
-+                    if let Some(all) = self.kinds.get_mut(&kind) {
-+                        *all -= u64::from(records);
-+                    }
-+                }
-+                self.kinds.retain(|_, records| *records > 0);
-                 self.spots -= checked.density.spots().len();
-                 let records = checked.records;
-@@
-         }
-         self.tally.add(&checked);
-+        for &(kind, records) in &checked.kinds {
-+            *self.kinds.entry(kind).or_default() += u64::from(records);
-+        }
-         self.spots += checked.density.spots().len();
-         self.slots[in_memory(index)] = Slot::Done(Box::new(checked));
+impl Notes {
+    /// The record is of this kind. The test says it once for each record and kind, and it has
+    /// at most a few thousand different kinds: each chunk keeps those of its records.
+    pub fn add_kind(&mut self, kind: u32);
+
+    /// The record was read and could not be tested to its end. It counts as too large to
+    /// test, it is no match, and it has no kind, whatever else the test says.
+    pub fn is_not_tested(&mut self);
+}
+
+pub trait RecordTest: Send + Sync {
+    /// The same as `test`, for a pass: the test can note more about the record than its
+    /// verdict. The same record always gets the same notes, too.
+    fn test_noting(
+        &self,
+        record: &Candidate<'_>,
+        cancel: &Cancel,
+        _notes: &mut Notes,
+    ) -> Result<Verdict, Error> {
+        self.test(record, cancel)
+    }
+    // …
+}
+
+pub struct Count {
+    // …
+    /// How many of the records have each kind that the test has noted, going up by the number
+    /// of the kind. None has 0. Empty for a test that notes none.
+    pub kinds: Vec<(u32, u64)>,
+}
 ```
 
+What a test has to keep to:
+
+- **The same text always gets the same notes.** After a change the old text of a record is tested once more, and its kinds are taken off. When they are not those that were counted, the pass ends with `Error::Changed`. A `KindTable` keeps to this: a kind that was one of the others stays one.
+- A record for which `cannot_match` is true, and one that `whole_chunk` answers, has no kinds. One with kinds belongs to `Answered::open`.
+- A record that is marked deleted is in the list when it matches, and its kinds do not count.
+- A test that wraps another one hands on `test_noting`, too.
 
 ### Core: inference (written by b)
 
@@ -842,6 +634,8 @@ impl Shape {
 
 
 ### Protocol (written by s2)
+
+On `main` since s2:
 
 ```diff
 --- crates/bigjson/src/protocol/fields.rs
@@ -904,7 +698,7 @@ impl Shape {
 
 `BulkWhere::Schema` has `within?` from phase 3.
 
-**The state of a session** (written by s2):
+**The state of a session** (written by s2, on `main`; a check that is too long goes in `view_of` and in `session.save`):
 
 ```diff
 --- crates/bigjson/src/saved_sessions/content.rs
@@ -941,37 +735,36 @@ impl Shape {
 
 ### Server (`session/check.rs`; views by c1, reasons by c2)
 
-For c1, c2 and q: `CompiledCheck { shared, wanted, within }` is to a check what `CompiledFilter` is to a filter. `Filter::open_check(files, track, check, rev)` gives a `Filter` like any other view with a test, so `count`, `windows`, `again` and everything that hangs on a `Filter` is one path. `BySchema` is the `RecordTest`; its `test` is the plain verdict, its `test_noting` notes the kinds as numbers of the `KindTable` in `Shared`. The name of its pass is `schema:[number, wanted, within]`, where the number is that of the `Shared`.
+For c1, c2 and q: `CompiledCheck { shared, wanted, within }` is to a check what `CompiledFilter` is to a filter. `Filter::open_check(files, track, check, moment)` gives a `Filter` like any other view with a test, so `count`, `windows`, `again` and everything that hangs on a `Filter` is one path. `BySchema` is the `RecordTest`; its `test` is the plain verdict, its `test_noting` notes the kinds as numbers of the `KindTable` in `Shared`. The name of its pass is `schema:[number, wanted, within]`, where the number is that of the `Shared`.
 
-As the trial had it. `Filter` changes so that its test can be of either kind. The diff is from the `main` before phase 3 and opens a pass the old way; c1 writes it again with `Question { name, test, laid, rev, focus }` and `open_over`, in the one place where phase 3 opens a filter:
+As the trial had it. `Filter` changes so that its test can be of either kind. The diff is from the trial of s2. `check.scope()` gives the `BulkWhere::Schema` of the check, with its stages:
 
 ```diff
 --- crates/bigjson/src/session/filter.rs
 @@
- 
+ use self::follow::{At, OnRoute, Reached, Seen, news_to};
  use super::chain::Chain;
 +use super::check::{BySchema, CompiledCheck, Shared, kinds_of};
+ use super::message::bad_request;
  use super::tab::{Event, Tab};
- use crate::failure::Failure;
 @@
  
  impl CompiledFilter {
-+    pub(super) fn name(&self) -> String {
-+        self.name.clone()
++    pub(super) fn name(&self) -> &str {
++        &self.name
 +    }
 +
      /// `list` is what the view will show.
      ///
 @@
-     /// These three name its pass: see [`again`](Self::again).
+     /// These two name its pass, with the `rev`: see [`again_at`](Self::again_at).
      name: String,
 -    test: Arc<ByCondition>,
 +    test: Arc<dyn RecordTest>,
-     rev: u64,
 +    /// The schema, when the view is a schema check.
 +    check: Option<Arc<Shared>>,
+     scope: BulkWhere,
      highlights: Vec<Highlight>,
-     /// See [`View::unindexed`](crate::protocol::View::unindexed).
 @@
  }
  
@@ -980,8 +773,10 @@ As the trial had it. `Filter` changes so that its test can be of either kind. Th
 +    name: String,
 +    test: Arc<dyn RecordTest>,
 +    check: Option<Arc<Shared>>,
++    scope: BulkWhere,
 +    highlights: Vec<Highlight>,
 +    unindexed: Vec<String>,
++    /// The condition with its room. A check has one only within stages.
 +    keeps: Option<(Placed, Room)>,
 +}
 +
@@ -995,41 +790,32 @@ As the trial had it. `Filter` changes so that its test can be of either kind. Th
      in_use: InUse,
  }
 @@
-             room,
-         } = filter;
--        let highlights = condition
--            .condition()
--            .highlights()
--            .iter()
--            .map(highlight)
--            .collect();
-+        let highlights = condition.condition().highlights();
-+        let highlights = highlights.iter().map(highlight).collect();
-+        let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
-+        let unindexed = files.unindexed(track, condition.condition().reads());
+             .map(highlight)
+             .collect();
 +        let asked = Asked {
 +            name,
-+            test,
++            test: Arc::new(ByCondition::new(&condition, files.reader_for(track))),
 +            check: None,
++            scope,
 +            highlights,
-+            unindexed,
++            unindexed: files.unindexed(track, condition.condition().reads()),
 +            keeps: Some((condition, room)),
 +        };
-+        Self::open_asked(files, track, asked, rev)
++        Self::open_asked(files, track, asked, moment)
 +    }
 +
 +    /// The same for a schema check. No text is marked in it, and no index answers it.
 +    ///
 +    /// # Errors
 +    ///
-+    /// As [`open`](Self::open).
-+    pub(crate) fn open_check(
++    /// Those of [`open`](Self::open).
++    pub(super) fn open_check(
 +        files: &Files,
 +        track: &Arc<Track>,
 +        check: CompiledCheck,
-+        rev: u64,
++        moment: Moment,
 +    ) -> Result<Self, Failure> {
-+        let name = check.name();
++        let (name, scope) = (check.name(), check.scope());
 +        let CompiledCheck {
 +            shared,
 +            wanted,
@@ -1041,41 +827,41 @@ As the trial had it. `Filter` changes so that its test can be of either kind. Th
 +            inner = Some(Arc::new(ByCondition::new(&filter.condition, None)));
 +            keeps = Some((filter.condition, filter.room));
 +        }
-+        let test = Arc::new(BySchema {
-+            shared: Arc::clone(&shared),
-+            wanted,
-+            within: inner,
-+        });
 +        let asked = Asked {
 +            name,
-+            test,
++            test: Arc::new(BySchema {
++                shared: Arc::clone(&shared),
++                wanted,
++                within: inner,
++            }),
 +            check: Some(shared),
++            scope,
 +            highlights: Vec::new(),
 +            unindexed: Vec::new(),
 +            keeps,
 +        };
-+        Self::open_asked(files, track, asked, rev)
++        Self::open_asked(files, track, asked, moment)
 +    }
 +
 +    fn open_asked(
 +        files: &Files,
 +        track: &Arc<Track>,
 +        asked: Asked,
-+        rev: u64,
++        moment: Moment,
 +    ) -> Result<Self, Failure> {
 +        let Asked {
 +            name,
 +            test,
 +            check,
++            scope,
 +            highlights,
 +            unindexed,
 +            keeps,
 +        } = asked;
 +        let (condition, room) = keeps.unzip();
          let (sender, news) = watch::channel(());
-         // It owns nothing but the sender, so nothing that a pass calls or drops
-@@
-         });
+         let sender = Arc::new(sender);
+         let (tell, has_news) = news_to(&sender);
          let passes = files.passes();
 -        let test = Arc::new(ByCondition::new(&condition, files.reader_for(track)));
 -        let asked = Arc::<ByCondition>::clone(&test);
@@ -1084,13 +870,14 @@ As the trial had it. `Filter` changes so that its test can be of either kind. Th
          let failures_before = track.index_failures();
          let held = Held {
 @@
+             name,
              test,
-             rev,
 +            check,
+             scope,
              highlights,
-             unindexed,
-             failures_before,
-             held: Mutex::new(Some(held)),
+@@
+             turn: Mutex::default(),
+             is_stopped: AtomicBool::new(false),
 -            room: Mutex::new(Some(room)),
 +            room: Mutex::new(room),
              news,
@@ -1106,23 +893,91 @@ As the trial had it. `Filter` changes so that its test can be of either kind. Th
      pub(super) fn highlights(&self) -> Vec<Highlight> {
          self.highlights.clone()
 @@
-             (held.condition.clone(), held.in_use.clone())
-         };
+         }
+         let (held, moment) = self.now()?;
 -        let test: Arc<dyn RecordTest> = Arc::<ByCondition>::clone(&self.test);
 +        let test = Arc::clone(&self.test);
          let asked = Arc::clone(&test);
-         let passes = files.passes();
+         // Without a lock: opening a pass can end others.
 @@
-         self.with(|filtered| {
-             let failure = filtered.failure();
--            (view_count(view, filtered.count()), failure)
-+            let count = filtered.count();
-+            let kinds = (self.check.as_deref()).map(|shared| kinds_of(shared, &count.kinds));
-+            let mut told = view_count(view, count);
-+            told.kinds = kinds;
-+            (told, failure)
-         })
+ }
+ 
+-fn view_count(view: ViewId, count: Count) -> ViewCount {
++fn view_count(view: ViewId, count: Count, check: Option<&Shared>) -> ViewCount {
++    let kinds = check.map(|shared| kinds_of(shared, &count.kinds));
+     ViewCount {
+         view,
+@@
+         elapsed: u64::try_from(count.elapsed.as_millis()).unwrap_or(u64::MAX),
+         ticks: count.density,
+-        kinds: None,
++        kinds,
+         from_index: (count.from_index > 0.0).then_some(count.from_index),
      }
+--- crates/bigjson/src/session/filter/follow.rs
+@@
+         Ok(Seen {
+             is_quiet: is_quiet && !count.done && failure.is_none(),
+-            count: view_count(view, count),
++            count: view_count(view, count, self.check.as_deref()),
+             failure,
+             rev,
+--- crates/bigjson/src/session/windows.rs
+@@
+ use tokio::time::{Instant, sleep_until};
+ 
++use super::check::Reasons;
+ use super::filter::{Filter, Held, Looks, Pace, Rows};
+ use super::requests::Context;
+@@
+     let (mut looks, mut pace) = (Looks::new(), Pace::new());
+     let mut told = 0;
++    let mut reasons = filter.check().map(Reasons::new);
+     loop {
+         looks.next().await;
+@@
+             let asked = ask(context, view, move |track| {
+                 let found = matches.pass.search.next(search.left, &cancel)?;
+-                let part = drawn((track, &*laid), search, found, &cancel)?;
+-                Ok((part, matches))
++                let part = drawn((track, &*laid), search, found, reasons.as_mut(), &cancel)?;
++                Ok((part, matches, reasons))
+             });
+             let part: Part;
+-            (part, matches) = asked.await?;
++            (part, matches, reasons) = asked.await?;
+             search = part.rest;
+             let checked = matches.pass.search.checked();
+@@
+             ..search
+         })),
+-        (None, End::End) => Ok(Start::Nowhere(drawn(over, search, found, cancel)?)),
++        (None, End::End) => Ok(Start::Nowhere(drawn(over, search, found, None, cancel)?)),
+         (None, _) => Ok(Start::Ahead),
+     }
+@@
+     };
+     match found {
+-        Some(found) => drawn(over, search, found, cancel),
++        Some(found) => drawn(over, search, found, None, cancel),
+         None => Ok(Part::empty(Some(WindowEnd::Pending), search)),
+     }
+@@
+     search: Search,
+     found: FoundRows,
++    mut reasons: Option<&mut Reasons>,
+     cancel: &Cancel,
+ ) -> Result<Part, Error> {
+@@
+         let row = &found.rows[if is_forward { at } else { count - 1 - at }];
+         let drawn = draw_row(container, laid, row, search.whole, cancel)?;
+-        let record = view_record(row, drawn);
++        let mut record = view_record(row, drawn);
++        if let Some(reasons) = &mut reasons {
++            bytes += reasons.put_into(&mut record, row, (container, laid), cancel)?;
++        }
+         bytes += record.text.len() as u64;
+         // The ways to what was changed can be as long as names are.
 ```
 
 
@@ -1246,9 +1101,10 @@ impl RecordTest for BySchema {
     }
 }
 
-/// Says beside the rows of one window why their records break the schema.
-pub(super) struct Reasons<'a> {
-    shared: &'a Shared,
+/// Says beside the rows of one window why their records break the schema. It goes with the
+/// window from one part to the next, each of which is made on another thread.
+pub(super) struct Reasons {
+    shared: Arc<Shared>,
     /// Bytes of records that may still be read again for it.
     left: u64,
     /// Steps of work that may still be done for it.
@@ -1257,61 +1113,89 @@ pub(super) struct Reasons<'a> {
 
 const TOO_MUCH_TO_SAY: &str = "too much to look at here to say what is wrong";
 
-impl<'a> Reasons<'a> {
-    pub fn new(shared: &'a Shared) -> Self {
+impl Reasons {
+    pub fn new(shared: &Arc<Shared>) -> Self {
         Self {
-            shared,
+            shared: Arc::clone(shared),
             left: EXPLAINED_MAX_BYTES,
             steps: EXPLAINED_MAX_STEPS,
         }
     }
 
-    /// Puts the violations of a record into its row. `text` is the record as the row shows it,
-    /// with its pending changes, and it is read only here. Gives the bytes of what it has put
-    /// there. Blocks.
+    /// Puts the violations of a record into its row: of the text that the row shows, with its
+    /// pending changes, and it is read only here. Gives the bytes of what it has put there.
+    /// Blocks.
     ///
     /// # Errors
     ///
     /// Those of reading, and [`Error::Cancelled`].
     pub fn put_into(
         &mut self,
-        row: &mut ViewRecord,
-        text: &dyn ReadAt,
-        span: Span,
+        shown: &mut ViewRecord,
+        row: &Row,
+        (container, laid): (&dyn Container, &dyn Laid),
         cancel: &Cancel,
     ) -> Result<u64, Error> {
-        let Some(left) = self.left.checked_sub(span.len()) else {
-            if row.valid != Some(false) {
-                row.reason = Some(TOO_MUCH_TO_SAY.to_owned());
-            }
-            return Ok(0);
+        let now = match &row.of {
+            RowOf::File(record) => match laid.now(record, Look::Whole, cancel) {
+                Err(Error::TooLarge { .. }) => return Ok(Self::says_nothing(shown)),
+                now => now?,
+            },
+            RowOf::New(_) => None,
+        };
+        let size = match (&row.of, &now) {
+            (RowOf::New(new), _) => new.text.len() as u64,
+            (RowOf::File(_), Some(now)) => now.text.size(),
+            // The end of one that is still being indexed is not known.
+            (RowOf::File(record), None) => match record.text() {
+                Some(span) => span.len(),
+                None => return Ok(0),
+            },
+        };
+        let Some(left) = self.left.checked_sub(size) else {
+            return Ok(Self::says_nothing(shown));
         };
         self.left = left;
-        let text = text.read_span(span)?;
+        let text = match (&row.of, &now) {
+            (RowOf::New(new), _) => Cow::Borrowed(&*new.text),
+            (RowOf::File(_), Some(now)) => Cow::Owned(now.text.read_span(Span::new(0, size))?),
+            (RowOf::File(record), None) => {
+                let span = record.text().ok_or(Error::Changed)?;
+                Cow::Owned(container.bytes().read_span(span)?)
+            }
+        };
         let schema = &self.shared.schema;
         match schema.explain(&text, VIOLATIONS_PER_RECORD_MAX, &mut self.steps, cancel)? {
-            Checked::Fits => row.valid = Some(true),
-            Checked::Untested => row.reason = Some(TOO_MUCH_TO_SAY.to_owned()),
-            Checked::Broken => row.kinds = vec![BROKEN_KIND.to_owned()],
+            Checked::Fits => shown.valid = Some(true),
+            Checked::Untested => return Ok(Self::says_nothing(shown)),
+            Checked::Broken => shown.kinds = vec![BROKEN_KIND.to_owned()],
             Checked::Breaks(found) => {
-                row.valid = Some(true);
-                row.kinds = found.kinds;
-                row.kinds.truncate(VIOLATIONS_PER_RECORD_MAX);
+                shown.valid = Some(true);
+                shown.kinds = found.kinds;
+                shown.kinds.truncate(VIOLATIONS_PER_RECORD_MAX);
                 let violations = found.first.into_iter().map(|one| Violation {
                     path: ValuePath(one.path.into_iter().map(step).collect()),
                     message: one.message,
                 });
-                row.violations = violations.collect();
-                row.reason = row.violations.first().map(|one| one.message.clone());
+                shown.violations = violations.collect();
+                shown.reason = shown.violations.first().map(|one| one.message.clone());
             }
         }
-        Ok(length_of(&row.violations) as u64)
+        Ok(length_of(&shown.violations) as u64)
+    }
+
+    /// A broken record keeps the reason that it has.
+    fn says_nothing(shown: &mut ViewRecord) -> u64 {
+        if shown.valid != Some(false) {
+            shown.reason = Some(TOO_MUCH_TO_SAY.to_owned());
+        }
+        0
     }
 }
 ```
 
 
-Where a window is drawn, on the `main` of today: `reasons.put_into(&mut row, &*container.bytes(), span, cancel)`. After phase 3 it takes the `Row` and the `Laid`: see package c2. `Shared`:
+`reasons.put_into` is called in `drawn`, behind `view_record`: see the diff above and package c2. `Shared`:
 
 ```rust
 /// A schema that views use, with the numbers of its kinds.
@@ -1486,7 +1370,7 @@ export class SchemaChecks {
 ```
 
 
-### TypeScript: hooks (written by s3, on pull request 120 at `e8f2637`)
+### TypeScript: hooks (written by s3, tried on phase 3)
 
 ```diff
 --- web/src/files.ts
@@ -1495,7 +1379,7 @@ export class SchemaChecks {
  } from './protocol/index.ts';
 +import { type Check, type CheckDraft, restoredCheck } from './schemacheck.ts';
  import type { Left, Shown } from './stages.ts';
- import type { Windows } from './windows.ts';
+ import * as records from './texts/records.ts';
 @@
    /** The indexes of the container. `null` until they are known. */
    readonly indexes: ContainerIndexes | null;
@@ -1519,19 +1403,23 @@ export class SchemaChecks {
    stages: readonly Stage[] = [];
    stage: Shown = null;
 @@
-   outline: readonly SessionStage[] | null = null;
+   untold: string | null = null;
    /** The view that is wanted, when the index of the file had not come to this list. */
 -  waiting: { readonly text: string; readonly stage: Shown } | null = null;
 +  waiting: { readonly text: string; readonly stage: Shown; readonly check: Check | null } | null = null;
    /** It was asked for again when the index had come to it. Only the end can bring news then. */
    wasReached = false;
 @@
+   stopCount: () => void = () => {};
+   /**
+-   * The view that is being opened, the text of its filter, and its stage. An answer to an
++   * The view that is being opened, the text of its filter, its stage and its check. An answer to an
     * older request is dropped.
     */
 -  opening: { readonly text: string; readonly stage: Shown } | null = null;
 +  opening: { readonly text: string; readonly stage: Shown; readonly check: Check | null } | null = null;
-   /** The newest request for the profile. */
-   profileRequest: symbol | null = null;
+   /** The last view that was let go: the server can still speak of it after a save. */
+   #before: Told | null = null;
 @@
      this.#startAgain(depth);
      // The newest one comes last, and the file shows it.
@@ -1564,24 +1452,17 @@ export class SchemaChecks {
      if (event.key === 'n' || event.key === 'N') return session.active ? actions.nextStage : null;
 --- web/src/panels.ts
 @@
- import { mountBanners } from './banner.ts';
- import { mountExport } from './bulk.ts';
-+import { makeDrawers } from './drawers.ts';
- import { mountDrop } from './drop.ts';
- import { mountFilterBar, showNotices } from './filterbar.ts';
-@@
- import { mountOpenFiles } from './openfiles.ts';
  import { mountRowActions } from './rowactions.ts';
+ import { mountSaveAs } from './saveas.ts';
 +import { mountSchemaPanel } from './schemapanel.ts';
  import type { Session } from './session.ts';
  import { mountSessions } from './sessionspanel.ts';
 @@
-   mountFilterBar(session, signal);
-   mountStageBar(session, signal);
-+  const drawers = makeDrawers();
+   mountBulkEdit(session, () => exports.open());
+   const drawers = makeDrawers();
 +  mountSchemaPanel(session, drawers, signal);
-   mountSuggestBar(session);
-   mountExport(session);
+   const saveAs = mountSaveAs(session, (file) => editor.hasDraft(file));
+   const openSaveAs = (reason?: string, file?: FileTab) => saveAs.open(file, reason);
 --- web/src/savestate.ts
 @@
  import { SESSION_PLACES_MAX } from './limits.ts';
@@ -1657,14 +1538,14 @@ export class SchemaChecks {
  import { placesFor, viewOf } from './savestate.ts';
 +import { type Check, type CheckHost, offCheck, SchemaChecks, specOf } from './schemacheck.ts';
  import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
- import type { Fields } from './transport.ts';
+ import { data, type Text } from './text.ts';
 @@
    /** The tree of the container on the screen, the stage that is shown, what is edited, a count. */
    | 'stages'
 +  /** The schema check: whether it is on, its schema, what is listed, what is typed. */
 +  | 'check'
-   /** The named session that is open, its name, its files that are missing. */
-   | 'session'
+   /** Pending changes, the JSON editor, a save. */
+   | 'changes'
 @@
    /** Goes to this stage. */
    stage?: Shown;
@@ -1680,8 +1561,8 @@ export class SchemaChecks {
  
  /** Without the white space and the comments at its start. */
 @@
-   readonly client: Client;
    readonly stages: Stages;
+   readonly changes: Changes;
 +  readonly checks: SchemaChecks;
    readonly look = { wrap: false, colours: true };
    #files: TabFile[] = [];
@@ -1693,8 +1574,8 @@ export class SchemaChecks {
    /** What was told about views whose `view.open` is not answered yet, as far as is known here. */
    readonly #early = new Map<ViewId, { count?: ViewCount; isBroken?: boolean }>();
 @@
-     this.client = client;
      this.stages = new Stages(this.#stageHost());
+     this.changes = new Changes(this.#changeHost());
 +    this.checks = new SchemaChecks(this.#checkHost());
      this.#theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
      client.on('files.updated', ({ files }) => {
@@ -1747,7 +1628,7 @@ export class SchemaChecks {
      if (!place.outline) void this.stages.load(place);
 +    void this.checks.load(place);
      if (place.windows) {
-       this.#tellPartGone();
+       this.#tellGone();
 @@
     */
    async #open(place: TabPlace, text = place.filter?.text ?? '', to: Opening = {}): Promise<boolean> {
@@ -1762,11 +1643,11 @@ export class SchemaChecks {
      place.opening = request;
      place.failed = null;
 @@
-         const typed = place.draft === text ? '' : place.draft;
-         Object.assign(place, { stage: null, filter: null, draft: typed, anchor: null, fraction: 0 });
--        return this.#open(place, '');
-+        return this.#open(place, '', { check });
-       }
+       clearTimeout(slow);
+       this.#wishes.delete(place);
+-      await this.#open(place, '', { stage: place.stage });
++      await this.#open(place, '', { stage: place.stage, check });
+       return false;
      }
      const within = chainOf(place.stages, stage);
 -    const isFiltered = text !== '' || within.length > 0;
@@ -1785,8 +1666,8 @@ export class SchemaChecks {
        else this.#openFailed(place, text, failure);
        return null;
 @@
-     place.opening = null;
-     place.takeView(windows, stopCount);
+     if (place.editor) windows.hintNow();
+     const isTyped = held !== undefined && this.stages.writesTo(place) !== writes;
 +    // The filter to go back to was one of the stage that is left.
 +    place.check = check && stage !== place.stage ? { ...check, filter: '' } : check;
      if (stage !== place.stage) {
@@ -1848,7 +1729,10 @@ export class SchemaChecks {
 +    const check = place.opening ? place.opening.check : place.check;
 +    const isWhole =
 +      place.windows !== null && !place.isBroken && !place.count?.cancelled && !place.check?.isOn;
-     if (isWhole && stage === place.stage && wanted === (place.filter?.text ?? '')) {
+     const isSame = isWhole && stage === place.stage && wanted === (place.filter?.text ?? '');
+     // Records that were changed since stay listed until the filter is applied again: now.
+@@
+     if (isSame && !hasKept) {
        place.opening = null; // a view that is on its way is not wanted any more
 -    } else if (!(await this.#open(place, wanted, { stage }))) {
 +    } else if (!(await this.#open(place, wanted, { stage, check: offCheck(check) }))) {
@@ -1875,7 +1759,7 @@ export class SchemaChecks {
 ```
 
 
-The drawer is that of phase 3 (`drawers.ts`, `makeDrawers` in `panels.ts`): `mountPanels` gives it to `mountSchemaPanel`. The line `const drawers = makeDrawers()` in the diff is there already.
+The drawer is that of phase 3 (`drawers.ts`, `makeDrawers` in `panels.ts`): `mountPanels` gives it to `mountSchemaPanel`.
 
 What s3 settles in these hooks, each with a test:
 
@@ -1918,7 +1802,7 @@ export function saidWith(path: ValuePath, message: string): string {
 ```
 
 
-**Elements** (`layout.ts`, by s3), with the ids and classes of the preview. The mode switch stays `disabled` until f1:
+**Elements** (`layout.ts`, by s3), with the ids and classes of the preview. The mode switch stays `disabled` until f1. The words come from the catalogue, as `${text(…)}` like all others there: the diff shows what is read, and not how it is written. The places are the start of `.filter-row` and behind `#query-box`:
 
 ```diff
 --- web/src/layout.ts
@@ -1945,6 +1829,7 @@ export function saidWith(path: ValuePath, message: string): string {
 +        </div>
          <button class="btn" id="next-stage" type="button" disabled>Next stage</button>
          <button class="btn" id="bulk-edit" disabled>Export…</button>
+         <button class="btn" id="bulk-menu" …>
 ```
 
 
@@ -1952,80 +1837,247 @@ New style sheet `styles/schema.css`, with `.schema-bar`, `.kind-tag`, `.schema-t
 
 ### The demo server (hooks by s3, bodies by d)
 
-`DemoView.filter` becomes `test: RecordTest | null`. `handlers/view.ts` and `handlers/export.ts` ask `test.test(record, position, () => {})` where they called `matches`; `view.ts` makes it with `byCondition(filter)`.
+`DemoView.filter` becomes `test: RecordTest | null`. `handlers/view.ts` and `handlers/export.ts` ask `test.test(row, noNote)` where they called `matches`; `view.ts` makes it with `byCondition(filter)`, and puts what `explain` says into the row.
 
 ```diff
+--- web/src/demo/handlers/export.ts
+@@
+ import { PREVIEW_OUTPUTS, PREVIEW_RECORDS, PREVIEW_TEXT_BYTES } from '../limits.ts';
+ import type { DemoRow, DemoRows } from '../overlay.ts';
+-import { matches } from '../passes.ts';
++import { noNote } from '../passes.ts';
+ import { queryFromFields } from '../queries/analysis.ts';
+ import { QueryError } from '../queries/lexer.ts';
+@@
+   rev: number;
+   index: Index;
+-  filter: DemoView['filter'];
++  test: DemoView['test'];
+ }
+ 
+-const sourceOf = (server: DemoServer, { file, path, container, filter }: DemoView): Source => {
++const sourceOf = (server: DemoServer, { file, path, container, test }: DemoView): Source => {
+   // One that is gone is refused.
+   server.pending.rowsThere(file, path);
+   const rows = server.pending.copyOf(file, path);
+-  return { rows, rev: file.rev, index: server.index(file, path, container), filter };
++  return { rows, rev: file.rev, index: server.index(file, path, container), test };
+ };
+ 
+@@
+  */
+ async function walk(
+-  { rows, index, filter }: Source,
++  { rows, index, test }: Source,
+   { server, signal }: Call,
+   see: (row: DemoRow, isMatch: true | null) => boolean,
+@@
+   const show = (row: DemoRow | null): boolean => {
+     if (!row || row.state === 'deleted') return true;
+-    const isMatch = filter ? matches(filter, row) : true;
++    const isMatch = test ? test.test(row, noNote) : true;
+     return isMatch === false || see(row, isMatch);
+   };
+--- web/src/demo/handlers/view.ts
+@@
+ import { DRAW_CHECK_BYTES, LIMITS, WINDOW_TEXT_BYTES } from '../limits.ts';
+ import type { Cursor, DemoRow, DemoRows } from '../overlay.ts';
+-import { Count, Kept, matches, type Pace } from '../passes.ts';
++import { byCondition, Count, Kept, noNote, type Pace } from '../passes.ts';
+ import type { DemoServer, DemoView } from '../server.ts';
+ import { conditionOf } from '../stages.ts';
+@@
+   'view.open': ({ file: fileId, container: path, spec }, { id: openedBy, server, tab, afterAnswer }) => {
+     const filter = filterOf(spec);
++    const test = filter && byCondition(filter);
+     const file = server.file(fileId);
+     const { container } = server.pending.rowsThere(file, path);
+     const index = server.index(file, path, container);
+     const view: DemoView = {
+-      ...{ id: server.nextViewId(), file, path, container, openedBy, filter, spec, count: null },
+-      kept: filter && new Kept(filter),
++      ...{ id: server.nextViewId(), file, path, container, openedBy, test, spec, count: null },
++      kept: test && new Kept(test),
+       hint: { anchor: null, keep: [] },
+     };
+@@
+         : { unindexed: [], fromIndex: 0 };
+     tab.views.set(id, view);
+-    if (filter) {
++    if (test) {
+       const isOpen = () => tab.views.has(id) && server.tabs.has(tab);
+       const tell = (count: Omit<ViewCount, 'view'>) =>
+@@
+       const count = new Count(
+         () => server.pending.rowsOf(file, path),
+-        filter,
++        test,
+         index,
+         server.pace,
+@@
+           part = search.next();
+           // Without a filter there is no progress to tell.
+-          const isProgress = view.filter !== null && server.pace.mayTell(toldAt);
++          const isProgress = view.test !== null && server.pace.mayTell(toldAt);
+           if (part.records.length > 0 || part.end !== 'pending' || isProgress) {
+             toldAt = performance.now();
+@@
+   /** The records that can be sent now. */
+   next(): ViewWindowAnswer {
+-    const { container, file, filter, kept, path } = this.#view;
++    const { container, file, test, kept, path } = this.#view;
+     // As they look at this moment: an answer never has records of two states.
+     const rows = this.#server.pending.rowsThere(file, path);
+@@
+         break;
+       }
+-      if (filter) {
++      if (test) {
+         if (budget === 0) {
+           end = 'pending';
+@@
+         this.#checked += 1;
+       }
+-      const isMatch = !filter || matches(filter, row);
++      const isMatch = !test || test.test(row, noNote);
+       // One that was marked deleted is never kept: it is listed when it matches.
+       if (!isMatch && (row.state === 'deleted' || !kept?.has(row.key))) continue;
+-      const sent = this.#toSend(row, whole);
++      const sent = { ...this.#toSend(row, whole), ...test?.explain?.(row) };
+       if (!isMatch) sent.kept = true;
+       textBytes += utf8Length(sent.text);
 --- web/src/demo/passes.ts
 @@
  // view, and the pace at which the demo server tests. What the product does with
  // chunks and threads is one loop over the records here.
 -import type { ViewCount } from '../protocol/index.ts';
 +import type { KindCount, ViewCount, ViewRecord } from '../protocol/index.ts';
- import type { Container, DemoRecord } from './containers.ts';
+ import { wholeText } from './containers.ts';
  import type { Condition, Tested } from './evaluate.ts';
 @@
  }
  
-+/** What a view asks about each record: a filter, or a schema check. */
++/** Gets each kind of violation of a record once. `null` stands for "other kinds". */
++export type Note = (kind: string | null) => void;
++
++/** What a view asks about each record as it looks now: a filter, or a schema check. */
 +export interface RecordTest {
-+  /**
-+   * `null`: the record is too large to say. `note` gets each kind of violation of the record
-+   * once; `null` stands for "other kinds". A filter notes nothing.
-+   */
-+  test(record: DemoRecord, position: number, note: (kind: string | null) => void): boolean | null;
++  /** `null`: the record is too large to say. A filter notes nothing. */
++  test(row: DemoRow, note: Note): boolean | null;
 +  /** Only a schema check: what stands beside a record in a window. */
-+  explain?(record: DemoRecord): Partial<Pick<ViewRecord, 'valid' | 'reason' | 'violations' | 'kinds'>>;
++  explain?(row: DemoRow): Partial<Pick<ViewRecord, 'valid' | 'reason' | 'violations' | 'kinds'>>;
 +}
 +
 +export const byCondition = (condition: Condition): RecordTest => ({
-+  test: (record, position) => matches(condition, record, position),
++  test: (row) => matches(condition, row),
 +});
 +
- /** Counts the matches of a view, from the first record to the last. */
- export class Count {
-   readonly #container: Container;
++/** For who asks only whether a record matches. */
++export const noNote: Note = () => {};
++
+ /** What was found out about a record. */
+ const UNTESTED = 0;
+@@
+ /** What a view lists although it does not match: it was listed when a change came. */
+ export class Kept {
 -  readonly #condition: Condition;
 +  readonly #test: RecordTest;
+   readonly #keys = new Set<Key>();
+   /** Large changes. Whether a record was listed before one is found out when somebody asks. */
+   #before: { touched: KeySet; rows: DemoRows }[] = [];
+ 
+-  constructor(condition: Condition) {
+-    this.#condition = condition;
++  constructor(test: RecordTest) {
++    this.#test = test;
+   }
+ 
+@@
+   #noteOne(key: Key, rows: DemoRows): void {
+     const row = this.#keys.has(key) ? null : rows.row(key);
+-    if (row && matches(this.#condition, row)) this.#keys.add(key);
++    if (row && this.#test.test(row, noNote)) this.#keys.add(key);
+   }
+ 
+@@
+   /** The records as they look at this moment. */
+   readonly #rows: () => DemoRows;
+-  readonly #condition: Condition;
++  readonly #asked: RecordTest;
    readonly #index: Index;
    readonly #pace: Pace;
 @@
-   #matched = 0;
-   #skipped = 0;
+   /** So many records have each result. */
+   readonly #sums = new Array<number>(LARGE_MATCH + 1).fill(0);
++  /** The kinds of the records that have some, and how many records have each. */
++  readonly #noted = new Map<Key, readonly (string | null)[]>();
 +  readonly #kinds = new Map<string | null, number>();
-   #broken = 0;
    readonly #ticks = new Array<number>(DENSITY_PARTS).fill(0);
+   #startedAt = 0;
 @@
    constructor(
-     container: Container,
+     rows: () => DemoRows,
 -    condition: Condition,
-+    test: RecordTest,
++    asked: RecordTest,
      index: Index,
      pace: Pace,
 @@
    ) {
-     this.#container = container;
+     this.#rows = rows;
 -    this.#condition = condition;
-+    this.#test = test;
++    this.#asked = asked;
      this.#index = index;
      this.#pace = pace;
 @@
+       if (index >= this.#at || this.#results.get(index) === UNTESTED) continue;
+       // Nobody goes on with a count that was stopped.
+-      if (isLarge) this.#put(index, UNTESTED);
+-      else this.#test(index, rows);
++      if (isLarge) {
++        this.#put(index, UNTESTED);
++        this.#note(index, []);
++      } else this.#test(index, rows);
+     }
+     return () => this.#report();
+@@
+ 
+   #resultOf(row: DemoRow): number {
++    this.#note(row.key, []);
+     if (row.state === 'deleted') return DELETED;
+-    const isMatch = matches(this.#condition, row);
++    const kinds: (string | null)[] = [];
++    const isMatch = this.#asked.test(row, (kind) => kinds.push(kind));
+     if (isMatch === null) return TOO_LARGE;
++    this.#note(row.key, kinds);
+     if (!isMatch) return NO_MATCH;
+     if (row.record.bytes > TESTED_BYTES) return LARGE_MATCH;
+@@
    }
  
-+  readonly #note = (kind: string | null) => this.#kinds.set(kind, (this.#kinds.get(kind) ?? 0) + 1);
++  /** These are the kinds of a record from now on, in place of those that it had. */
++  #note(key: Key, kinds: readonly (string | null)[]): void {
++    for (const kind of this.#noted.get(key) ?? []) {
++      const left = (this.#kinds.get(kind) ?? 0) - 1;
++      if (left > 0) this.#kinds.set(kind, left);
++      else this.#kinds.delete(kind);
++    }
++    for (const kind of kinds) this.#kinds.set(kind, (this.#kinds.get(kind) ?? 0) + 1);
++    if (kinds.length > 0) this.#noted.set(key, kinds);
++    else this.#noted.delete(key);
++  }
 +
-   #testSome(): void {
-     const { start, end } = this.#container;
+   #test(index: number, rows: DemoRows): void {
+     this.#put(index, this.#resultOf(rows.at(index)));
 @@
-     for (; this.#at < last; this.#at++) {
-       const record = this.#container.record(this.#at);
--      const isMatch = matches(this.#condition, record, this.#at);
-+      const isMatch = this.#test.test(record, this.#at, this.#note);
-       if (isMatch === null) this.#skipped += 1;
-       if (!isMatch) continue;
+     if (known) this.#sum(known.result, known.part, -1);
+     this.#news.delete(id);
++    this.#note(id, []);
+   }
+ 
 @@
-       elapsed: Math.round(this.#toldAt - this.#startedAt),
-       ticks: this.#ticks,
-+      ...(this.#test.explain && { kinds: kindsOf(this.#kinds) }),
+       elapsed: this.#elapsed ?? Math.round(this.#toldAt - this.#startedAt),
+       ticks: rows.isGone ? this.#ticks.map(() => 0) : this.#ticks,
++      ...(this.#asked.explain && { kinds: rows.isGone ? [] : kindsOf(this.#kinds) }),
      });
    }
  }
@@ -2039,6 +2091,27 @@ New style sheet `styles/schema.css`, with `.schema-bar`, `.kind-tag`, `.schema-t
 +    return other.count - one.count || (one.kind < other.kind ? -1 : 1);
 +  });
 +}
+--- web/src/demo/server.ts
+@@
+ import { type Container, layOut } from './containers.ts';
+ import { SAMPLE_FILES, type SampleFile } from './data.ts';
+-import type { Condition } from './evaluate.ts';
+ import { FieldIndexes } from './fieldindexes.ts';
+ import { type Call, type Handler, type Handlers, Refusal, TAB_CLOSED } from './handler.ts';
+@@
+ import { DRAW_CHECK_BYTES, FIELD_INDEX_BYTES, PENDING_BYTES } from './limits.ts';
+ import { gone } from './overlay.ts';
+-import { type Count, type Filtering, type Kept, Pace } from './passes.ts';
++import { type Count, type Filtering, type Kept, Pace, type RecordTest } from './passes.ts';
+ import { DemoPending } from './pending.ts';
+ import type { SaveStep, SavingOptions } from './saving.ts';
+@@
+   openedBy: number;
+   /** `null`: all records are shown. */
+-  filter: Condition | null;
++  test: RecordTest | null;
+   spec: ViewSpec | null;
+   count: Count | null;
 ```
 
 
@@ -2050,6 +2123,7 @@ New style sheet `styles/schema.css`, with `.schema-bar`, `.kind-tag`, `.schema-t
  import type { SampleFile } from '../src/demo/data.ts';
  import type { Condition } from '../src/demo/evaluate.ts';
 -import { DemoServer, Stepper } from '../src/demo/server.ts';
++import { noNote } from '../src/demo/passes.ts';
 +import { DemoServer, type DemoView, Stepper } from '../src/demo/server.ts';
  import { conditionOf } from '../src/demo/stages.ts';
  import type { Place, TabPlace } from '../src/files.ts';
@@ -2059,7 +2133,9 @@ New style sheet `styles/schema.css`, with `.schema-bar`, `.kind-tag`, `.schema-t
 +/** The same, of what a view of the demo server asks. */
 +const foundBy = (view: DemoView | undefined): string =>
 +  RECORDS.flatMap((_, at) =>
-+    view?.test?.test(view.container.record(at), at, () => {}) === false ? [] : [at],
++    view?.test?.test({ id: '', key: at, record: view.container.record(at), changed: [] }, noNote) === false
++      ? []
++      : [at],
 +  ).join();
 +
  /** All links of a view. A filter that has become a stage keeps its view, so the bar is the last link. */
@@ -2548,7 +2624,7 @@ Why a new part of the profile: `Profile::fields` does not say whether a field is
 
 **Pitfalls**
 
-- A check is opened as phase 3 opens a filter: through `open_over` with a `Question` that has the `Laid` and the `rev` of the file, and it is derived by `after_change`. The diff under "Seams" is from before phase 3.
+- A check is opened as phase 3 opens a filter: through `open_over` with a `Question` that has the `Laid` and the `rev` of the file, and it is derived by `after_change`. The diff under "Seams" does so.
 - `Held` dropped its condition after the pass on purpose. With two kinds of tests the order of the fields still counts.
 - A test that says `Unknown` with a text counts as "too large" only for records without text. For a record that was read and could not be checked it has to say `is_not_tested`.
 - `Verdict.valid` is what the pass counts as broken: `Some(false)` only for `Checked::Broken`.
