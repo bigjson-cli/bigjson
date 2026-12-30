@@ -196,7 +196,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
       const matches = statusBar.matches(sum.matched);
       const share = formatPercent(sum.matched / Math.max(1, sum.checked), 2);
       // The numbers are whole texts; the dot only parts them.
-      text = sum.hasFailed ? matches : data(`${matches} · ${share}`);
+      text = sum.hasFailed ? matches : data([matches, share].join(' · '));
     } else if (sum?.isCounting) {
       const all = session.inView.reduce((sum, { found }) => sum + found, 0);
       const percent = Math.min(99, Math.floor((100 * sum.checked) / Math.max(1, all)));

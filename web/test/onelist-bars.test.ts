@@ -3,6 +3,7 @@
 // message when nothing matches, and the line between two files.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
+import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
@@ -30,10 +31,13 @@ beforeEach(async () => {
   giveSizes();
   document.body.replaceChildren();
   // `a` has 3 records, `b` 4 and `c` 5.
-  const samples = ['a', 'b', 'c'].map((name, at) => ({
+  const samples: SampleFile[] = ['a', 'b', 'c'].map((name, at) => ({
     ...fileOf(Array.from({ length: at + 3 }, (_, n) => `{"f":"${name}","n":${n}}`)),
     name: `${name}.jsonl`,
   }));
+  // One object, which no list of several files has.
+  const [order] = SAMPLE_FILES.filter(({ kind }) => kind === 'json') as [SampleFile];
+  samples.push({ ...order, name: 'one.json' });
   backend = new TestBackend(new DemoServer({ samples, sessions: [] }));
   buildLayout(document.body);
   session = new Session(testClient(backend));
@@ -144,9 +148,15 @@ it('without a match it names the files, and offers those that have some', async 
     'Look in all files, 1 match',
     'Show all records',
   ]);
+  nothing()?.buttons[0]?.focus();
   nothing()?.buttons[0]?.click();
+  // The button goes, and the focus goes to the records.
+  expect(document.activeElement).toBe($('viewport'));
   await settle();
-  expect(session.inView).toHaveLength(3);
+  expect(document.activeElement).toBe($('viewport'));
+  // The object is not among them.
+  expect(session.files).toHaveLength(4);
+  expect(session.inView.map(({ info }) => info.name)).toEqual(['a.jsonl', 'b.jsonl', 'c.jsonl']);
   expect(nothing()).toBeNull();
   expect(rows()).toHaveLength(1);
   // One file alone offers it, too.
@@ -227,4 +237,27 @@ it('when a file cannot be counted it is the sum of the others, without a share',
   // Its own view has counted it.
   count.mockRestore();
   expect(bars()).toEqual(['3 match · 42.9%', '3 matches · 42.86%']);
+});
+
+it('with all lists in view nothing else is offered, also when an object is open', async () => {
+  await show(0, 1, 2);
+  await session.setFilter('n == 9');
+  await until(() => nothing() !== null, 'the message');
+  vi.spyOn(session.tallies, 'all', 'get').mockReturnValue({ is: 'known', matched: 7, bytes: 7 });
+  session.emit('counts');
+  expect(nothing()?.buttons.map((it) => it.textContent)).toEqual(['Show all records']);
+  await show(0);
+  await until(() => nothing() !== null, 'the message');
+  expect(nothing()?.buttons).toHaveLength(2);
+});
+
+it('the focus goes to the records when the button goes by itself', async () => {
+  await show(0, 1);
+  await session.setFilter('n == 4');
+  await until(() => nothing()?.buttons.length === 2, 'the message');
+  nothing()?.buttons[0]?.focus();
+  // The file with the matches is closed, or changed.
+  vi.spyOn(session.tallies, 'all', 'get').mockReturnValue({ is: 'known', matched: 0, bytes: 0 });
+  session.emit('counts');
+  expect(document.activeElement).toBe($('viewport'));
 });

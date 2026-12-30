@@ -2,6 +2,7 @@
 // handles the keys and clicks of the rows.
 
 import type { Editor } from './changes.ts';
+import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './doors.ts';
 import { inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
@@ -469,11 +470,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
+  const listed = () => session.files.map(({ info: { id, holds } }) => ({ id, isList: holds === 'list' }));
   /** Other files have matches. It is in the message only then. */
   const elsewhere = h('button.btn', {
     type: 'button',
-    onclick: () =>
-      session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null }),
+    onclick: () => {
+      // As `All files` at the side: one that is an object is in no list.
+      session.choose(viewAll(session.chosen, listed()));
+      host.focus(); // the button goes
+    },
   });
   const message = h('div.nothing', { role: 'status', hidden: true }, said, remedy);
 
@@ -571,7 +576,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
       // Those of a list inside of a file are not in the count of the files.
       const all = place.path.length === 0 ? session.tallies.all : null;
-      const hasOthers = all !== null && all.is !== 'failed' && inView.length < session.files.length;
+      const isAll = allInView(session.chosen, listed()) === true;
+      const isList = place.file.info.holds === 'list';
+      const hasOthers = all !== null && all.is !== 'failed' && isList && !isAll;
       const showAll = () => {
         void session.setSearch('', { isNow: true });
         void session.setFilter('');
@@ -592,8 +599,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   /** @param others  so many matches are in files that are not in view */
   function tellInstead(text: Text | '', action: Text, run: () => void, others = 0): void {
     say(said, text);
-    if (others === 0) elsewhere.remove();
-    else {
+    if (others === 0) {
+      if (elsewhere === document.activeElement) host.focus();
+      elsewhere.remove();
+    } else {
       say(elsewhere, viewBar.lookInAll(others));
       if (elsewhere.nextElementSibling !== remedy) remedy.before(elsewhere);
     }
