@@ -418,7 +418,15 @@ pub(crate) struct Searches<'a> {
     watch: Watch<'a>,
     /// What is left for searches that are counted by the most that they can take.
     quick: usize,
-    caches: Vec<(&'a Search, Cache)>,
+    caches: Vec<Used<'a>>,
+}
+
+/// The cache of one expression in a record.
+struct Used<'a> {
+    of: &'a Search,
+    cache: Cache,
+    /// The most bytes that were in it. It can be emptied meanwhile and still holds its room.
+    most_bytes: usize,
 }
 
 /// A larger cache is not kept for the next record: there can be one for each expression and
@@ -482,16 +490,21 @@ impl<'a> Searches<'a> {
             let known = self
                 .caches
                 .iter()
-                .position(|(of, _)| std::ptr::eq(*of, search));
+                .position(|used| std::ptr::eq(used.of, search));
             let at = known.unwrap_or_else(|| {
                 let mut cache = slow.take_cache(dfa);
                 dfa.reset_cache(&mut cache);
-                self.caches.push((search, cache));
+                let most_bytes = cache.memory_usage();
+                self.caches.push(Used {
+                    of: search,
+                    cache,
+                    most_bytes,
+                });
                 self.caches.len() - 1
             });
-            let cache = &mut self.caches[at].1;
+            let used = &mut self.caches[at];
             let states = facts.states;
-            let outcome = with_counted_dfa(dfa, cache, text, start, states, &self.watch);
+            let outcome = with_counted_dfa(dfa, used, text, start, states, &self.watch);
             if outcome != Outcome::GaveUp {
                 return outcome;
             }
@@ -510,10 +523,10 @@ impl<'a> Searches<'a> {
 
 impl Drop for Searches<'_> {
     fn drop(&mut self) {
-        for (search, cache) in self.caches.drain(..) {
-            let is_small = cache.memory_usage() < CACHE_KEPT_MAX_BYTES;
-            if let Some(slow) = search.slow().filter(|_| is_small) {
-                slow.give_back(cache);
+        for used in self.caches.drain(..) {
+            let is_small = used.most_bytes < CACHE_KEPT_MAX_BYTES;
+            if let Some(slow) = used.of.slow().filter(|_| is_small) {
+                slow.give_back(used.cache);
             }
         }
     }
@@ -523,12 +536,15 @@ impl Drop for Searches<'_> {
 /// to be made as many as the expression has states.
 fn with_counted_dfa(
     dfa: &DFA,
-    cache: &mut Cache,
+    used: &mut Used<'_>,
     text: &str,
     start: usize,
     states: usize,
     watch: &Watch<'_>,
 ) -> Outcome {
+    let Used {
+        cache, most_bytes, ..
+    } = used;
     let made = states / LOOKS_IN_UNIT + 1;
     let input = Input::new(text).range(start..);
     let Ok(mut state) = dfa.start_state_forward(cache, &input) else {
@@ -551,6 +567,7 @@ fn with_counted_dfa(
                         break 'text Outcome::GaveUp;
                     };
                     next = new;
+                    *most_bytes = cache.memory_usage().max(*most_bytes);
                 }
                 state = next;
                 if state.is_tagged() {
@@ -1022,7 +1039,7 @@ mod tests {
             random ^= random << 17;
             if random >> 20 & 1 == 0 { 'a' } else { 'b' }
         };
-        let hard: String = (0..20_000).map(|_| letter()).collect();
+        let hard: String = (0..26_000).map(|_| letter()).collect();
         let pattern = Pattern::new("[ab]*a[ab]{20}c0", "").expect("it compiles");
         let slow = pattern.search.slow().expect("it compiles");
         let kept = || -> Vec<usize> {
@@ -1034,13 +1051,23 @@ mod tests {
             let mut searches = Searches::new(&cancel, 1 << 40);
             searches.quick = 0;
             assert_eq!(searches.is_match(&pattern.search, text), Some(false));
-            searches.caches[0].1.memory_usage()
+            searches.caches[0].cache.memory_usage()
         };
         let small = search("ab");
         assert!(small < CACHE_KEPT_MAX_BYTES, "{small}");
         assert_eq!(kept(), [small], "the next record gets it");
-        assert!(search(&hard) >= CACHE_KEPT_MAX_BYTES);
-        assert_eq!(kept(), [0; 0]);
+        // Of all these lengths some end just after the cache was emptied.
+        let ends = (20_000..hard.len()).step_by(500);
+        let ends: Vec<usize> = ends.map(|end| search(&hard[..end])).collect();
+        assert!(
+            ends.iter().any(|&bytes| bytes < CACHE_KEPT_MAX_BYTES),
+            "{ends:?}"
+        );
+        assert!(
+            ends.iter().any(|&bytes| bytes >= CACHE_KEPT_MAX_BYTES),
+            "{ends:?}"
+        );
+        assert_eq!(kept(), [0; 0], "all of them had it full");
         search("ab");
         assert_eq!(kept(), [small]);
     }
