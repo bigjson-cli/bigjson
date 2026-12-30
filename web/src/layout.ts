@@ -2,12 +2,9 @@
 // them by id. The markup is that of the approved preview, `design/mockup/index.html`,
 // without the parts of later phases.
 import type { Text } from './text.ts';
-import * as bulkEdit from './texts/bulk_edit.ts';
 import * as common from './texts/common.ts';
-import * as filterBar from './texts/filter_bar.ts';
 import * as layout from './texts/layout.ts';
 import * as pending from './texts/pending.ts';
-import * as suggestions from './texts/suggestions.ts';
 
 /**
  * Makes the page in `root`, the empty `<body>`. Of its two `main` elements one is hidden:
@@ -48,6 +45,9 @@ const MARKUP = `
   <symbol id="i-collapse" viewBox="0 0 16 16"><path d="M5 2.500l3 3 3-3M5 13.500l3-3 3 3M3 8h10"/></symbol>
   <symbol id="i-expand" viewBox="0 0 16 16"><path d="M5 5l3-3 3 3M5 11l3 3 3-3M3 8h10"/></symbol>
   <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.250"/><path d="M10.200 10.200l3.300 3.300"/></symbol>
+  <symbol id="i-schema" viewBox="0 0 16 16"><path d="M2.500 4.500l1.500 1.500 2.500-3M2.500 11l1.500 1.500 2.500-3M9 5h4.500M9 11.500h4.500"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 16 16"><path d="M8 3.500v.01M8 8v.01M8 12.500v.01" stroke-width="2"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"/><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500"/></symbol>
   <symbol id="i-edit" viewBox="0 0 16 16"><path d="M3 13l.6-2.900 7-7 2.300 2.300-7 7zM9.300 4.400l2.300 2.300"/></symbol>
   <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.500 8v.01M8 8v.01M12.500 8v.01" stroke-width="2"/></symbol>
@@ -75,10 +75,7 @@ const MARKUP = `
 
 <div class="main" id="main">
   <aside class="sidebar" aria-label="${text(layout.sidebar)}">
-    <div class="side-head"><h2>${text(layout.files)}</h2><span class="count" id="file-count"></span><span class="grow"></span><button class="icon-btn" id="add-file" aria-label="${text(layout.openFiles)}" title="${text(layout.openFiles)}"><svg class="i"><use href="#i-plus"/></svg></button></div>
-    <input class="field-search" id="file-search" type="search" placeholder="${text(layout.findFile)}" aria-label="${text(layout.findFile)}" autocomplete="off" spellcheck="false" hidden>
-    <ul class="files" id="files"></ul>
-    <button class="btn close-listed" id="close-listed" type="button" hidden></button>
+    <div id="files"></div>
     <div class="drop-hint">${text(layout.dropHint)}</div>
     <section class="stages-panel" id="stages-panel" hidden>
       <div class="side-head"><h2 id="stages-title">${text(layout.stages)}</h2><span class="count" id="stage-count"></span></div>
@@ -90,43 +87,9 @@ const MARKUP = `
   </aside>
 
   <main class="content" id="content">
-    <div class="filterbar">
-      <nav class="stage-chain" id="stage-chain" aria-label="${text(layout.stages)}" hidden></nav>
-      <div class="filter-row">
-        <div class="query" id="query-box">
-          <div class="query-field">
-            <div class="query-mirror" id="query-mirror" aria-hidden="true"></div>
-            <input class="query-input" id="query" aria-label="${text(layout.filter)}" aria-describedby="filter-error" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-          </div>
-          <span class="summary" id="filter-summary"></span>
-          <button class="icon-btn" id="filter-clear" aria-label="${text(layout.clearFilter)}" title="${text(layout.clear)}" hidden><svg class="i"><use href="#i-close"/></svg></button>
-          <button class="icon-btn" id="filter-history" aria-label="${text(filterBar.recentFilters)}" title="${text(filterBar.recentFilters)}"><svg class="i"><use href="#i-clock"/></svg></button>
-          <button class="icon-btn" id="filter-help" aria-label="${text(filterBar.syntax)}" title="${text(filterBar.syntax)}"><svg class="i"><use href="#i-help"/></svg></button>
-        </div>
-        <button class="btn" id="next-stage" type="button" disabled>${text(layout.nextStage)}</button>
-        <button class="btn" id="bulk-edit" disabled>${text(layout.exportButton)}</button>
-        <button class="btn" id="bulk-menu" type="button" aria-haspopup="menu" aria-expanded="false" hidden>${text(bulkEdit.bulkEdit)} <svg class="i"><use href="#i-down"/></svg></button>
-      </div>
-      <div class="filter-error" id="filter-error" role="alert" hidden></div>
-      <i class="count-progress" id="count-progress" hidden></i>
-    </div>
-    <div class="suggest" id="suggest">
-      <span class="label">${text(layout.suggested)}</span>
-      <div class="chips" id="chips"></div>
-      <button class="icon-btn" id="fold-strip" aria-label="${text(layout.toggleSuggestions)}" aria-expanded="true" title="${text(suggestions.hideSuggestions)}"><svg class="i"><use href="#i-up"/></svg></button>
-    </div>
-    <div class="toolbar">
-      <nav class="crumbs" id="crumbs" aria-label="${text(layout.placeInFile)}"></nav>
-      <span class="grow"></span>
-      <button class="icon-btn" id="collapse-all" aria-label="${text(layout.collapseAll)}" title="${text(layout.collapseAll)}"><svg class="i"><use href="#i-collapse"/></svg></button>
-      <button class="icon-btn" id="expand-all" aria-label="${text(layout.expandAll)}" title="${text(layout.expandAll)}"><svg class="i"><use href="#i-expand"/></svg></button>
-      <div class="seg stepper" id="depth" role="group" aria-label="${text(layout.depth)}">
-        <button data-depth="1">1</button><button data-depth="2">2</button><button data-depth="3">3</button><button data-depth="all">${text(layout.allLevels)}</button>
-      </div>
-      <i class="vr"></i>
-      <button class="toggle" id="toggle-colours" aria-pressed="true">${text(layout.colours)}</button>
-      <button class="toggle" id="toggle-wrap" aria-pressed="false">${text(layout.wrap)}</button>
-    </div>
+    <div class="search-bar" id="search-bar" role="search"></div>
+    <nav class="stage-chain" id="stage-chain" aria-label="${text(layout.stages)}" hidden></nav>
+    <div class="lines" id="lines"></div>
     <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="${text(layout.records)}"></div>
     <div class="pending" id="pending" role="group" aria-label="${text(pending.bar)}" hidden>
       <i class="progress" id="pending-progress" hidden></i>

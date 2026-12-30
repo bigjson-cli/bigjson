@@ -165,7 +165,11 @@ function openFrame(
   const popover = openPopover(button ?? h('i'), content, {
     ...{ cls: 'filter-popup', label: layout.filter, focus: false },
     // An `Esc` inside is for a list first: `pressed` gets what is left.
-    isKept: (event) => event.type === 'keydown' && popover.el.contains(event.target as Node),
+    // And a click on the files changes what is filtered, and not the filter.
+    isKept: ({ type, target }) =>
+      type === 'keydown'
+        ? popover.el.contains(target as Node)
+        : (target as Element).closest?.('#files') != null,
     onClose: closed,
   });
   const { el } = popover;
@@ -255,7 +259,8 @@ function openFrame(
   async function askWords(filter: string): Promise<void> {
     if (isAsking) return;
     isAsking = true;
-    const fields = { file: place.file.info.id, container: place.path, text: filter, cursor: 0 };
+    const { file, path } = session.place ?? place;
+    const fields = { file: file.info.id, container: path, text: filter, cursor: 0 };
     const answer = await session.client.request('analyze', fields).catch(() => null);
     isAsking = false;
     if (!answer || isClosed) return;
@@ -495,7 +500,8 @@ function openFrame(
   // ------------------------------------------------------------- it changes
 
   function changed(): void {
-    if (session.place !== place) {
+    // Other files in view have the same filter. A list inside of a file has one of its own.
+    if ((session.place as TabPlace | null)?.scope !== place.scope) {
       popover.close(false);
       return;
     }

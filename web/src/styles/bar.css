@@ -32,6 +32,11 @@
   border-color: var(--focus);
   outline: 1px solid var(--focus);
 }
+/* In an object there are no records to search. */
+.search-field:has(:disabled) {
+  border-color: var(--border);
+  background: none;
+}
 .search-field > .i {
   flex: none;
 }
@@ -171,6 +176,11 @@
   justify-content: space-between;
   min-height: 32px;
   padding: 0 4px 0 8px;
+}
+/* Its buttons are 24 by 24 pixels: the borders are the other two, and no padding takes away. */
+.levels .seg {
+  height: 26px;
+  padding: 0;
 }
 .levels .seg button {
   min-width: 24px;

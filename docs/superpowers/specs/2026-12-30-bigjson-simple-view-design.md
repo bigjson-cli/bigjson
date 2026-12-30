@@ -110,7 +110,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **The suggested filters** are in the filter popup.
 - **A click on a field** in the sidebar opens the popup with a new row for that field, and the focus in its value. **[filled in]** In an object it goes to that member, as today.
 - **The breadcrumb** comes back only inside a list of a record, as a line above the records. `Backspace` goes back, as today.
-- **In an object container [filled in]** search, `Filter` and `Schema` are off. The line of the breadcrumb has a menu of the lists to zoom into.
+- **In an object container [filled in]** search and `Schema` are off, each with its reason. `Filter` stays on, with what it can do there: `$key startswith "user_"`. The line of the breadcrumb has a menu of the lists to zoom into.
 - The top bar, the sidebar, the status bar and the bar of the pending changes stay as they are.
 
 ## 9. Keyboard

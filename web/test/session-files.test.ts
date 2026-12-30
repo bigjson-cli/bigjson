@@ -122,7 +122,6 @@ describe.each([
       button_.getAttribute('aria-disabled'),
       button_.title,
     ]).toEqual([null, null, '/a/users.jsonl']);
-    expect($('file-count').textContent).toBe('7');
     // A row is changed, never made again.
     const first = missingRows()[0];
     await tellMissing(backend, session.saved as OpenSession, [gone('/a/users.jsonl', 'held')]);
@@ -748,7 +747,7 @@ describe.each([
     const shown = () => missingRows().map((row) => row.hidden);
     find('lost');
     expect(shown()).toEqual([false]);
-    expect($('files').textContent).not.toContain(texts.noFile);
+    expect($('files').querySelector<HTMLElement>('.side-note')?.hidden).toBe(true);
     expect($('close-listed').hidden).toBe(true);
     find('log-1');
     expect(shown()).toEqual([true]);
@@ -776,18 +775,18 @@ describe.each([
     session.emit('indexes');
     const row = rowOf(events.name);
     const info = () => row.querySelector('.info')?.textContent;
-    expect(info()).toBe('JSONL · indexing level 40%');
+    expect(info()).toBe('indexing level 40%');
     // Also on `index`, which is told of files that are not on the screen.
     vi.mocked(buildingText).mockImplementation((_, file) =>
       file.info.name === events.name ? indexPanelTexts.indexingPath('level', 70) : null,
     );
     session.emit('index');
-    expect(info()).toBe('JSONL · indexing level 70%');
+    expect(info()).toBe('indexing level 70%');
     vi.mocked(buildingText).mockImplementation((_, file) =>
       file.info.name === events.name ? indexPanelTexts.indexingPath('level', 40) : null,
     );
     session.emit('index');
-    expect(row.querySelector('.info')?.textContent).toBe('JSONL · indexing level 40%');
+    expect(row.querySelector('.info')?.textContent).toBe('indexing level 40%');
     expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
     // What stands between the count and the size.
     const [between] = texts.recordsAndSize(data(''), 0).split('0 B');

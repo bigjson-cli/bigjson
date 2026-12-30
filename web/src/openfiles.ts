@@ -76,7 +76,7 @@ export function mountOpenFiles(session: Session): OpenFiles {
     });
   }
 
-  for (const id of ['open-files', 'add-file', 'empty-open']) $(id).onclick = open;
+  for (const id of ['open-files', 'empty-open']) $(id).onclick = open;
 
   // A folder on the command line opens the dialog there, once.
   let hasOpenedFolder = false;

@@ -27,7 +27,6 @@ pub mod files {
         r#"{"id": 5, "op": "prefs.set", "key": "colours", "value": false}"#,
         r#"{"id": 6, "op": "prefs.set", "key": "depth", "value": 2}"#,
         r#"{"id": 7, "op": "prefs.set", "key": "depth", "value": null}"#,
-        r#"{"id": 8, "op": "prefs.set", "key": "stripFolded", "value": true}"#,
         r#"{"id": 9, "op": "prefs.set", "key": "filterView", "value": "code"}"#,
         r#"{"id": 10, "op": "fs.list", "path": "/data", "all": false}"#,
         r#"{"id": 11, "op": "fs.complete", "prefix": "/data/ex"}"#,

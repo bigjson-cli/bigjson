@@ -297,7 +297,7 @@ describe('the heading', () => {
 
   it.each([0, 1, 3])('with %i files has the button that opens files, as a control of its own', (count) => {
     mount({ files: [file(1), file(2), file(3)].slice(0, count) });
-    const [add, ...others] = shown<HTMLButtonElement>('.add-files');
+    const [add, ...others] = shown<HTMLButtonElement>('#add-file');
     expect(others).toEqual([]);
     expect([add?.title, add && labelOf(add)]).toEqual([layout.openFiles, layout.openFiles]);
     expect(add?.closest('.listed')).toBeNull();
@@ -498,8 +498,16 @@ describe('files come and go', () => {
     expect(after[1]?.textContent).toContain('file-3.json');
   });
 
-  it('the focus of a row that goes is that of the next one, or of the last', () => {
+  it('the focus of a row that goes is that of the file in view alone', () => {
     mount();
+    shown('.close')[1]?.focus();
+    host.files = [file(1), file(3)];
+    host.show();
+    expect(document.activeElement).toBe(name(1));
+  });
+
+  it('with several in view it is that of the next one, or of the last', () => {
+    mount({ chosen: { files: [1, 3], before: null, last: 1 } });
     shown('.close')[1]?.focus();
     host.files = [file(1), file(3)];
     host.show();

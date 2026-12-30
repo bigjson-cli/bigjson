@@ -448,7 +448,6 @@ export function mountStagesPanel(session: Session): { focus(): void } {
     if (stage !== null) {
       items.push(
         { label: texts.renameAction, run: () => rename(stage) },
-        { label: texts.editFilter, run: () => void edit(stage) },
         { label: texts.showRest, run: () => showRest(stage) },
         '-',
         // At once: the browser allows a write to the clipboard only inside the click.

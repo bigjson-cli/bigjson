@@ -11,11 +11,13 @@ import { Session } from '../src/session.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
-import * as layout from '../src/texts/layout.ts';
 import * as records from '../src/texts/records.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, type TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
+
+const NO_MATCH = viewBar.noMatchIn('test.jsonl');
 
 const open: Shown[] = [];
 beforeEach(giveSizes);
@@ -171,16 +173,26 @@ describe('when nothing is there', () => {
     await session.setFilter('n < 0');
     await until(() => said() !== null, 'the message');
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     expect(rows()).toEqual([]);
     expect(view.nothing).toBeNull(); // the container is not empty
     const asked = backend.count('view.window');
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    await press(layout.clearFilter);
+    await press(viewBar.showAll);
     await until(() => numbers()[0] === '500', 'the place of before');
     expect(session.place).toMatchObject({ filter: null, draft: '' });
     expect(said()).toBeNull();
+  });
+
+  it('all records are shown again after a search and a filter', async () => {
+    const { session, said, press } = await show();
+    await session.setFilter('n >= 0');
+    await session.setSearch('nowhere', { isNow: true });
+    await until(() => said() === NO_MATCH, 'the message');
+    await press(viewBar.showAll);
+    await until(() => said() === null, 'all records');
+    expect(session.place).toMatchObject({ filter: null, search: '' });
   });
 
   it('an empty file is not a filter without a match', async () => {
@@ -202,7 +214,7 @@ describe('when nothing is there', () => {
     expect(session.place?.windows?.seeking).toBe(true);
     count({ checked: 1_000, total: 1_000, share: 1, done: true });
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     expect(session.place?.windows?.seeking).toBe(false);
     expect(backend.count('cancel')).toBe(1);
     // It is known before anything is looked for.
@@ -211,7 +223,7 @@ describe('when nothing is there', () => {
     session.goTo({ number: 7 });
     await settle();
     expect(backend.count('view.window')).toBe(asked);
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     // The file grew, and now there is something.
     backend.reply = ({ op }) =>
       op === 'view.window' ? { records: [record], end: 'end', checked: 1, rev: 0 } : undefined;
@@ -308,7 +320,7 @@ describe('records that were changed under a filter', () => {
     const other = connect(backend.server);
     await session.setFilter('n == 99');
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     const file = session.active?.info.id ?? 0;
     const change = { kind: 'set', container: [], id: at(shown, 3), path: ['n'], text: '99' } satisfies Change;
     const one = () => until(() => texts()[0]?.startsWith('{"n":99,') === true && said() === null, 'the row');
@@ -326,12 +338,12 @@ describe('records that were changed under a filter', () => {
       expect([said(), texts().length, session.active?.pending.count]).toEqual([null, 1, 0]);
       await session.setFilter(next);
       await settle();
-      expect([said(), texts()]).toEqual([records.noMatch, []]);
+      expect([said(), texts()]).toEqual([NO_MATCH, []]);
     }
     // Another change of the file brings nothing to this list.
     await session.changes.add({ ...change, text: '5' });
     await settle();
-    expect(said()).toBe(records.noMatch);
+    expect(said()).toBe(NO_MATCH);
     // Nor does the server hear the same question again and again.
     const asked = backend.count('view.window');
     await settle();
@@ -361,7 +373,7 @@ describe('records that were changed under a filter', () => {
     // It has a record, so it is the filter that finds none.
     await session.setFilter('n == 2');
     await settle();
-    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(records.noMatch);
+    expect(host.querySelector('.nothing:not([hidden]) span')?.textContent).toBe(NO_MATCH);
     expect(view.nothing).toBeNull();
   });
 
@@ -397,7 +409,7 @@ describe('records that were changed under a filter', () => {
         await settle();
         const rows = await listed(shown);
         expect(texts(), `seed ${seed}: ${steps.join('; ')}`).toEqual(rows);
-        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(rows.length > 0 ? null : records.noMatch);
+        expect(said(), `seed ${seed}: ${steps.join('; ')}`).toBe(rows.length > 0 ? null : NO_MATCH);
       }
       other.transport.close();
     }
@@ -524,8 +536,8 @@ describe('a stage', () => {
     await session.stages.next();
     await settle();
     await session.setFilter('n > 1000');
-    await until(() => said() === records.noMatch, 'the message');
-    await press(layout.clearFilter);
+    await until(() => said() === NO_MATCH, 'the message');
+    await press(viewBar.showAll);
     await until(() => said() === null, 'the stage');
     expect(session.place?.stage).toBe(1);
   });

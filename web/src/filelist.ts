@@ -119,7 +119,7 @@ class Row {
       h('i.tick', {}, icon('check')),
     );
     this.pick = h(
-      'button.pick',
+      'button.pick.open',
       { type: 'button', onclick: onName },
       h('span.name', {}, this.#name, this.#changed),
       this.#info,
@@ -185,17 +185,24 @@ interface MissingRow {
 export function mountFileList(root: HTMLElement, host: FileListHost): () => void {
   const heading = h('h2');
   const search = h('input.field-search', {
+    id: 'file-search',
     ...{ type: 'search', placeholder: findFile, 'aria-label': findFile },
     ...{ autocomplete: 'off', spellcheck: false, hidden: true },
   });
-  const allRow = h('div.listed.all');
+  const allRow = h('div.listed.all-files');
   const list = h('ul', { 'aria-label': sidebar.files });
-  const closeListed = h('button.btn.close-listed', { type: 'button', hidden: true });
+  const closeListed = h('button.btn.close-listed', { id: 'close-listed', type: 'button', hidden: true });
   const noMatch = h('li.side-note', { hidden: true }, sidebar.noFile);
   root.classList.add('file-list');
   const add = h(
-    'button.icon-btn.add-files',
-    { type: 'button', 'aria-label': openFiles, title: openFiles, onclick: () => host.openFiles() },
+    'button.icon-btn',
+    {
+      id: 'add-file',
+      type: 'button',
+      'aria-label': openFiles,
+      title: openFiles,
+      onclick: () => host.openFiles(),
+    },
     icon('plus'),
   );
   root.append(
@@ -246,7 +253,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   function makeRow(id: FileId): FileRow {
     const row = new Row(
-      h('li.listed'),
+      h('li.listed.file'),
       (event) => clicked(id, event, true),
       (event) => clicked(id, event, false),
     );
@@ -259,11 +266,11 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   function makeMissing({ path, name: named }: MissingOne): MissingRow {
     const [name, reason, more] = [h('span.name'), h('small.reason'), moreButton()];
-    const open = h('button.pick', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
+    const open = h('button.pick.missing-open', { type: 'button', 'aria-haspopup': 'menu' }, name, reason);
     for (const button of [open, more]) {
       button.onclick = () => openMenu(button, host.menuOfMissing(path), { label: data(named) });
     }
-    return { item: h('li.listed.missing', {}, open, more), open, name, reason };
+    return { item: h('li.listed.file.missing', {}, open, more), open, name, reason };
   }
 
   function showAll(): void {
@@ -369,17 +376,19 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   /** The row with the focus has gone. */
   function refocus(at: number, lost: string | null): void {
     const listed = listedItems();
-    // What was missing and is open now has the focus; else the next one that is listed.
+    // What was missing and is open now has the focus; else the file that is in view alone, or the
+    // next one that is listed.
     const opened = lost === null ? undefined : host.files.find(({ path }) => path === lost);
-    const own = opened && rows.get(opened.id)?.row.item;
+    const [only, ...more] = host.chosen.files;
+    const id = opened?.id ?? (lost === null && more.length === 0 ? only : undefined);
+    const own = id !== undefined && rows.get(id)?.row.item;
     const next = own && listed.includes(own) ? own : (listed[at] ?? listed.at(-1));
     if (next) next.querySelector<HTMLElement>('.pick')?.focus();
     else if (search.hidden) host.emptyList();
     else search.focus();
   }
 
-  const listedItems = () =>
-    [...list.querySelectorAll<HTMLElement>('.listed')].filter(({ hidden }) => !hidden);
+  const listedItems = () => [...list.querySelectorAll<HTMLElement>('.file')].filter(({ hidden }) => !hidden);
 
   // ------------------------------------------------------------- Find a file
 
@@ -423,7 +432,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     if (!button) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step !== undefined) {
-      const kind = button.matches('.pick') ? '.pick' : '.tickbox';
+      const kind = button.matches('.tickbox') ? '.tickbox' : '.pick';
       const column = [...root.querySelectorAll<HTMLElement>(kind)].filter((one) => !one.closest('[hidden]'));
       event.preventDefault();
       column.at((column.indexOf(button) + step) % column.length)?.focus();

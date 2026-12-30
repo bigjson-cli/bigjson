@@ -5,7 +5,6 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place, TabPlace } from '../src/files.ts';
-import { applyFilter } from '../src/filterbar.ts';
 import type { Stage } from '../src/protocol/index.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -812,38 +811,6 @@ it('a stopped export says how it ended', async () => {
   backend.release();
 });
 
-it('the strip stays folded', async () => {
-  const server = new DemoServer({ samples: [] });
-  const { session, backend } = await showView({ samples: [numbered(10)] });
-  expect([session.isStripFolded, session.readOnly]).toEqual([false, false]);
-  const told = vi.fn();
-  session.on('look', told);
-  session.foldStrip(true);
-  expect([session.isStripFolded, told.mock.calls.length]).toEqual([true, 1]);
-  expect(backend.requests('prefs.set')).toMatchObject([{ key: 'stripFolded', value: true }]);
-  session.client.close();
-
-  const again = await showView({}, {}, (made) => {
-    const prefs = {
-      ...{ theme: null, wrap: false, colours: true, depth: 2 },
-      stripFolded: true,
-      history: [],
-      queries: [],
-    };
-    const hello = {
-      version: '',
-      run: server.run,
-      readOnly: true,
-      roots: [],
-      limits: {},
-      files: [],
-    };
-    made.reply = ({ op }) => (op === 'prefs.get' ? prefs : op === 'hello' ? hello : undefined);
-  });
-  shownViews.push(again);
-  expect([again.session.isStripFolded, again.session.readOnly]).toEqual([true, true]);
-});
-
 it('without a filter nothing of it is asked for', async () => {
   const { session, backend } = await show();
   await settle();
@@ -1199,7 +1166,7 @@ describe('on a stage', () => {
     backend.reply = ({ op }) => (op === 'view.open' ? wrong : undefined);
     const { windows } = place;
     await until(() => numbers()[0] === '2', 'the rows');
-    await applyFilter(session, 'n < 5');
+    await session.setFilter('n < 5');
     expect(place).toMatchObject({ windows, draft: 'n < 5', refused: null, filter: { text: '' } });
     expect(session.notice).toBe(message);
 
@@ -1243,9 +1210,9 @@ describe('on a stage', () => {
     Object.assign(place, { editing: 2, draft: 'n > 90' });
     chains.length = 0;
 
-    await applyFilter(session, 'n == 1 or n == 2');
+    await session.setFilter('n == 1 or n == 2');
     expect(place).toMatchObject({ editing: 2, draft: 'n == 1 or n == 2', refused: null });
-    await applyFilter(session, 'odd', true);
+    await session.useCondition('odd', true);
     expect(place.draft).toBe('(n == 1 or n == 2) and odd');
     // "Filter by this" goes past the bar.
     expect(await session.useCondition('n > 3', false)).toBe(false);
@@ -1261,14 +1228,14 @@ describe('on a stage', () => {
     expect(applyEdit).not.toHaveBeenCalled();
     expect(await history()).not.toContain('n > 7');
 
-    await applyFilter(session, ' n > 7 ', 'enter');
+    await session.enterFilter(' n > 7 ');
     expect(applyEdit).toHaveBeenCalledExactlyOnceWith(place, 'n > 7');
     expect(place.draft).toBe(' n > 7 ');
     await settle();
     expect((await history())[0]).toBe('n > 7');
     // What was refused does not go into the history.
     applyEdit.mockResolvedValue(false);
-    await applyFilter(session, 'n > 8', 'enter');
+    await session.enterFilter('n > 8');
     await settle();
     expect((await history())[0]).toBe('n > 7');
     expect(chains).toEqual([]);
@@ -1279,11 +1246,11 @@ describe('on a stage', () => {
     const { session, place, chains } = await onStage();
     const applyEdit = vi.spyOn(session.stages, 'applyEdit');
     const applied = () => [place.filter?.text, place.isDraft];
-    await applyFilter(session, 'n > 3');
+    await session.setFilter('n > 3');
     expect(applied()).toEqual(['n > 3', false]);
-    await applyFilter(session, 'n < 50', true);
+    await session.useCondition('n < 50', true);
     expect(applied()).toEqual(['n > 3 and n < 50', false]);
-    await applyFilter(session, 'n > 5', 'enter');
+    await session.enterFilter('n > 5');
     expect(applied()).toEqual(['n > 5', false]);
     expect(await session.useCondition('n > 6', false)).toBe(true);
     expect(applied()).toEqual(['n > 6', false]);
