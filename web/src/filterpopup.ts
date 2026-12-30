@@ -58,7 +58,8 @@ export interface PopupHost {
 
 /** Who makes what stands in the popup. */
 export interface PopupParts {
-  tree(popup: PopupHost, options: { field?: string }): PopupPart;
+  /** `field`: a new row for it, with the focus in its value. `onRow` is called when it is there. */
+  tree(popup: PopupHost, options: { field?: string; onRow?: () => void }): PopupPart;
   /** The right side: its tabs and the list of the chosen one. */
   lists(popup: PopupHost): PopupPart;
 }
@@ -129,6 +130,8 @@ function openFrame(
 
   let view: View = 'tree';
   let part: PopupPart | null = null;
+  /** A field that was clicked and has no row yet: the text has an error, and is mended in Code first. */
+  let wanted: string | undefined;
   /** The text that Code lays out when it is known, unless somebody types before. */
   let toLayOut: string | null = null;
   let refusal: Refusal | null = null;
@@ -207,7 +210,14 @@ function openFrame(
     view = next;
     if (session.filterView !== view) session.setFilterView(view);
     part?.close();
-    part = view === 'code' ? codeField(popup) : parts.tree(popup, field === undefined ? {} : { field });
+    if (field !== undefined) wanted = field;
+    const onRow = () => {
+      wanted = undefined;
+    };
+    part =
+      view === 'code'
+        ? codeField(popup)
+        : parts.tree(popup, wanted === undefined ? {} : { field: wanted, onRow });
     edit.replaceChildren(part.host);
     edit.setAttribute('aria-labelledby', tabs[view].id);
     for (const of of ['code', 'tree'] as const) {

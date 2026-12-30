@@ -1031,6 +1031,33 @@ it('the real tree, lists and code work on one draft', async () => {
   expect(document.activeElement).toBe(boxes()[3]);
 });
 
+it('a field that was clicked over an error gets its row once the text is mended', async () => {
+  const { session } = await openPage({ samples: [few()] });
+  session.setFilterView('code');
+  const popup = mountFilterPopup(session);
+  const boxes = () => [...(frame()?.querySelectorAll<HTMLInputElement>('.popup-edit input') ?? [])];
+  popup.open();
+  type('level ==');
+  popup.close();
+  popup.open({ field: 'n' });
+  await until(() => inPopup('.ft-note button') !== null, 'the way to the code');
+  inPopup<HTMLElement>('.ft-note button').click();
+  type('level == "error"');
+  named(filterPopup.tree)?.click();
+  await until(() => boxes().length === 4, 'the row of the field');
+  expect(boxes().map(({ value }) => value)).toEqual(['level', 'error', 'n', '']);
+  expect(document.activeElement).toBe(boxes()[3]);
+  // Once: the next look into the tree makes no other row, and neither does the next opening.
+  named(filterPopup.code)?.click();
+  named(filterPopup.tree)?.click();
+  await settle();
+  expect(boxes()).toHaveLength(4);
+  popup.close();
+  popup.open();
+  await settle();
+  expect(boxes()).toHaveLength(4);
+});
+
 it('it works in an object, too', async () => {
   const { session } = await openPage();
   const file = session.files.find(({ info }) => info.name === 'orders.json');
