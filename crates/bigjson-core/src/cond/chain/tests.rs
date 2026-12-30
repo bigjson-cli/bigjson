@@ -3,6 +3,7 @@ use bigjson_text::filters;
 use super::*;
 use crate::cond::columns::chunks::TestChunk;
 use crate::cond::{Content, Highlight, MetaField, Subject, compile};
+use crate::growth::assert_grows_with_its_size;
 use crate::limits::TESTED_RECORD_MAX_BYTES;
 use crate::truth::Truth;
 
@@ -414,19 +415,23 @@ fn the_text_can_be_too_much_for_one_filter() {
 /// this needs minutes.
 #[test]
 fn a_long_chain_is_written_quickly() {
-    let start = std::time::Instant::now();
-    for text in [
-        vec!["a"; 150_000].join(" or "),
-        vec!["(\"x\") and (a)"; 50_000].join(" or "),
-        format!(
-            "{0}{1}{2}",
-            "(".repeat(190),
-            vec!["a"; 100_000].join(" or "),
-            ")".repeat(190)
-        ),
-    ] {
-        let copy = text_of(&[rest(&text), rest(&text)]);
-        assert!(copy.len() > 2 * text.len());
+    let of_tests = |count| vec!["a"; count].join(" or ");
+    let of_parentheses = |count| vec!["(\"x\") and (a)"; count].join(" or ");
+    let in_parentheses =
+        |count| format!("{}{}{}", "(".repeat(190), of_tests(count), ")".repeat(190));
+    let texts: [(usize, &dyn Fn(usize) -> String); 3] = [
+        (60_000, &of_tests),
+        (20_000, &of_parentheses),
+        (60_000, &in_parentheses),
+    ];
+    for (most, text) in texts {
+        assert_grows_with_its_size(most, |count| {
+            let text = text(count);
+            let start = std::time::Instant::now();
+            let copy = text_of(&[rest(&text), rest(&text)]);
+            let time = start.elapsed();
+            assert!(copy.len() > 2 * text.len());
+            time
+        });
     }
-    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
 }
