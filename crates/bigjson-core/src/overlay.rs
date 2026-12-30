@@ -258,6 +258,16 @@ pub trait Laid: Send + Sync {
     fn is_known(&self) -> bool {
         true
     }
+
+    /// Whether the container lies in a record that is marked deleted, or in a value that is
+    /// another one now. Nobody can look into it then.
+    ///
+    /// # Errors
+    ///
+    /// As [`marks`](Self::marks).
+    fn is_gone(&self, _cancel: &Cancel) -> Result<bool, Error> {
+        Ok(false)
+    }
 }
 
 /// The records of a container that are not the same at two moments: touched, let go or

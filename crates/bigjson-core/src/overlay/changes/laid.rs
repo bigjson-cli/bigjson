@@ -660,6 +660,10 @@ impl Over {
 }
 
 impl Laid for Over {
+    fn is_gone(&self, cancel: &Cancel) -> Result<bool, Error> {
+        Ok(self.seen(cancel)?.0)
+    }
+
     fn is_empty(&self) -> bool {
         if self.is_gone {
             return false;

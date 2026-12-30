@@ -738,6 +738,45 @@ fn a_row_that_is_gone_leads_to_its_neighbour() {
     }
 }
 
+/// A change that replaces or deletes a value closes the lists in it, and undo opens them again.
+#[test]
+fn a_list_in_a_value_that_is_gone_closes() {
+    let server = server(Hooks::default());
+    let content = "{\"a\":[1,2]}\n{\"a\":[3]}\n";
+    let mut page = Page::new(&server, "a.jsonl", content.into());
+    let (list, root) = (json!(["0", "a"]), page.view(json!([])));
+    let file = page.file["id"].clone();
+    let spec = json!({ "mode": "filter", "text": "$line > 0" });
+    let open = json!({ "file": file, "container": list, "spec": spec });
+    let filtered = page.tab.ask("view.open", open)["view"].clone();
+    let views = [page.view(list.clone()), filtered];
+    let matching = page.filter("$line == 1");
+    page.counted(&matching);
+    let delete = json!({ "kind": "delete", "container": [], "id": "0" });
+    let bulk = json!({ "kind": "bulk", "view": matching["id"], "action": { "op": "delete" } });
+    let replace = json!({ "kind": "replace", "container": [], "id": "0", "text": "7" });
+    for change in [delete, bulk, replace] {
+        page.add(change);
+        for view in &views {
+            let from = window(view, json!({ "fraction": 0 }), 1, 10);
+            assert_eq!(page.tab.refused("view.window", from), "container_gone");
+        }
+        for spec in [&Value::Null, &spec] {
+            let open = json!({ "file": file, "container": list, "spec": spec });
+            assert_eq!(page.tab.refused("view.open", open), "container_gone");
+        }
+        let get = json!({ "file": file, "container": list, "record": "6" });
+        assert_eq!(page.tab.refused("record.get", get), "container_gone");
+        let whole = window(&root, json!({ "fraction": 0 }), 1, 10);
+        assert_eq!(ids(&page.found(whole).0), ["0", "12"]);
+        page.step("change.undo");
+        for view in &views {
+            let from = window(view, json!({ "fraction": 0 }), 1, 10);
+            assert_eq!(ids(&page.found(from).0), ["6", "8"]);
+        }
+    }
+}
+
 /// The ways to what was changed count, too: a page can make them very long.
 #[test]
 fn long_ways_fit_into_a_window() {
