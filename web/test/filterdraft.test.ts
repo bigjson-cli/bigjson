@@ -172,6 +172,9 @@ it('the box at the right can be wrong too', async () => {
     'Unknown type "string or b == 1"',
   ]);
   expect(draft.state).toEqual({ is: 'right' });
+  // `exists` takes a path alone, and has nothing at its right.
+  const exists = await wrong(0, { op: 'exists', field: 'len(a)', right: [] });
+  expect(exists.slice(0, 3)).toEqual(['wrong', ['field', 'len(a)'], 0]);
 });
 
 it('two boxes that are right only together', async () => {
@@ -341,6 +344,7 @@ it('the applied filter is no step', async () => {
   await draft.undo();
   await draft.start('b');
   await draft.undo();
+  expect(draft.text).toBe('b');
   await draft.undo(true);
   expect(draft.text).toBe('b');
 });
@@ -364,9 +368,9 @@ it('a look into Code changes nothing', async () => {
 });
 
 it('what is not laid out', async () => {
-  const { draft, host } = await started('a ==');
+  const { draft, host } = await started('a  and  b ==');
   await draft.layOut();
-  expect(draft.text).toBe('a ==');
+  expect(draft.text).toBe('a  and  b ==');
   const long = Array.from({ length: 2_000 }, (_, at) => `f${at} == 1`).join(' and ');
   expect(long.length).toBeGreaterThan(20_000);
   await draft.setText(long);
@@ -519,6 +523,19 @@ it('an old answer is dropped', async () => {
   await Promise.all(edits);
   expect(draft.state).toEqual({ is: 'right' });
   expect(draft.wrong).toBeNull();
+
+  // Late by one question more: the one about the field.
+  host.held = [];
+  edits.push(draft.setTree(withRow(tree, 0, { field: 'a b' })));
+  for (const _ of ['the whole text', 'the row alone']) {
+    host.held.shift()?.();
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  }
+  expect(host.held).toHaveLength(1);
+  edits.push(draft.setTree(tree));
+  for (const answer of host.held.toReversed()) answer();
+  await Promise.all(edits);
+  expect(draft.state).toEqual({ is: 'right' });
 
   // So is the one about typed code, and that about a filter to add.
   host.held = null;

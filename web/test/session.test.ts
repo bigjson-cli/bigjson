@@ -533,7 +533,7 @@ describe('a list whose stages a message had no room for', () => {
     const [older, newer] = backend.requests('stages.get').filter(({ container }) => container.length > 0);
     backend.push({ ...failure('internal'), re: older?.id });
     await settle();
-    expect(place).toMatchObject({ failed: null, opening: { text: 'total > 5' } });
+    expect(place).toMatchObject({ failed: null, opening: { wanted: { filter: 'total > 5' } } });
     backend.push({ ...failure('internal'), re: newer?.id });
     expect(await entered).toBe(false);
     expect(place.failed).toMatchObject({ code: 'internal' });
@@ -1068,6 +1068,18 @@ describe('settings are stored', () => {
     expect(notices).toEqual([]);
   });
 
+  it('the view of the filter too', async () => {
+    const { session, backend } = await start();
+    const look = vi.fn();
+    session.on('look', look);
+    expect(session.filterView).toBe('tree');
+    session.setFilterView('tree');
+    session.setFilterView('code');
+    expect(session.filterView).toBe('code');
+    expect(look).toHaveBeenCalledTimes(1);
+    expect(backend.requests('prefs.set')).toMatchObject([{ key: 'filterView', value: 'code' }]);
+  });
+
   it('and read at the start', async () => {
     const prefs: Prefs = {
       theme: 'light',
@@ -1075,7 +1087,7 @@ describe('settings are stored', () => {
       colours: false,
       depth: null,
       stripFolded: false,
-      filterView: 'tree',
+      filterView: 'code',
       history: [],
       queries: [],
     };
@@ -1084,6 +1096,7 @@ describe('settings are stored', () => {
     });
     expect([session.look, session.theme]).toEqual([{ wrap: true, colours: false }, 'light']);
     expect(session.place?.folds.depth).toBe(Number.POSITIVE_INFINITY);
+    expect(session.filterView).toBe('code');
   });
 });
 
