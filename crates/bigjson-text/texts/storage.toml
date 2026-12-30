@@ -34,7 +34,7 @@ text = "Delete the copies ({size:bytes})?"
 
 [delete_copies_warning]
 kind = "warning"
-text = "Copies of dropped files are deleted. Your own files stay as they are."
+text = "Copies of dropped files and of piped data are deleted. Your own files stay as they are. For piped data there is no other copy."
 
 [freed]
 kind = "notification"

@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatCount, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** part: a link */
@@ -30,8 +31,8 @@ export const faultAt = (place: Text): Text => made(`Something went wrong inside 
 /** reason: {path} is not a folder but a link or a file, so it is left as it is */
 export const folderLeftAsIs = (path: string): Text => made(`${path} is not a folder but a link or a file, so it is left as it is`);
 
-/** help: Clear the index cache first, and delete the copies of dropped files */
-export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first, and delete the copies of dropped files`);
+/** help: Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads */
+export const helpClearCache: Text = /* @__PURE__ */ made(`Clear the index cache first, and delete the copies of dropped files and piped data, and old downloads`);
 
 /** help: Begin a table with the mark that Excel needs to read UTF-8 */
 export const helpExcel: Text = /* @__PURE__ */ made(`Begin a table with the mark that Excel needs to read UTF-8`);
@@ -126,8 +127,8 @@ export const helpVerbose: Text = /* @__PURE__ */ made(`Log to the terminal what 
 /** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
 export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
 
-/** status: Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here. */
-export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as there are two, a JSON document when all of it is here.`);
+/** status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here. */
+export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.`);
 
 /** error: Something went wrong inside bigjson. Try again. */
 export const insideFault: Text = /* @__PURE__ */ made(`Something went wrong inside bigjson. Try again.`);
@@ -150,14 +151,14 @@ export const missingNone: Text = /* @__PURE__ */ made(`a value is required for '
 /** reason: give omit or JSON, such as null */
 export const missingWants: Text = /* @__PURE__ */ made(`give omit or JSON, such as null`);
 
-/** status: {count:plain} more problem. The terminal names them all. | {count:plain} more problems. The terminal names them all. */
-export const moreProblems = (count: number): Text => count === 1 ? made(`${count} more problem. The terminal names them all.`) : made(`${count} more problems. The terminal names them all.`);
+/** status: {count:number} more problem. The terminal names them all. | {count:number} more problems. The terminal names them all. */
+export const moreProblems = (count: number): Text => count === 1 ? made(`${formatCount(count)} more problem. The terminal names them all.`) : made(`${formatCount(count)} more problems. The terminal names them all.`);
 
-/** status: {count:plain} more problem at the start. The terminal names them all. | {count:plain} more problems at the start. The terminal names them all. */
-export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${count} more problem at the start. The terminal names them all.`) : made(`${count} more problems at the start. The terminal names them all.`);
+/** status: {count:number} more problem at the start. The terminal names them all. | {count:number} more problems at the start. The terminal names them all. */
+export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${formatCount(count)} more problem at the start. The terminal names them all.`) : made(`${formatCount(count)} more problems at the start. The terminal names them all.`);
 
-/** error: These are {count:plain} files. Add --yes to open more than {max:plain} at once. */
-export const needsYes = (count: number, max: number): Text => made(`These are ${count} files. Add --yes to open more than ${max} at once.`);
+/** error: These are {count:file}. Add --yes to open more than {max:number} at once. */
+export const needsYes = (count: number, max: number): Text => made(`These are ${plural(count, 'file', 'files')}. Add --yes to open more than ${formatCount(max)} at once.`);
 
 /** part: nothing in it is used or deleted, and dropped files cannot be copied */
 export const noCopies: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and dropped files cannot be copied`);
@@ -225,8 +226,8 @@ export const portInUse = (port: number): Text => made(`Port ${port} is in use. C
 /** hint: Press Ctrl+C to stop bigjson */
 export const pressToStop: Text = /* @__PURE__ */ made(`Press Ctrl+C to stop bigjson`);
 
-/** error: bigjson was started with --read-only, so nothing can be changed */
-export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so nothing can be changed`);
+/** error: bigjson was started with --read-only, so your files cannot be changed */
+export const readOnly: Text = /* @__PURE__ */ made(`bigjson was started with --read-only, so your files cannot be changed`);
 
 /** reason: it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else */
 export const secretDamaged: Text = /* @__PURE__ */ made(`it is damaged; if you delete it, bigjson makes a new one, and your sessions count as made by somebody else`);
@@ -237,8 +238,8 @@ export const secretUnusable = (path: string, reason: string): Text => made(`The 
 /** error: bigjson has stopped */
 export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);
 
-/** error: These are more than {max:plain} files. That is the most that bigjson opens at once from a manifest, a folder or a list. */
-export const tooManyFiles = (max: number): Text => made(`These are more than ${max} files. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
+/** error: These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list. */
+export const tooManyFiles = (max: number): Text => made(`These are more than ${plural(max, 'file', 'files')}. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
 
 /** reason: "keep" has too many items */
 export const tooManyKeptIds: Text = /* @__PURE__ */ made(`"keep" has too many items`);

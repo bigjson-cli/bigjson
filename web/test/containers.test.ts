@@ -109,3 +109,19 @@ describe('orders.json', () => {
     expect(root.record(0).inside()).toBeNull();
   });
 });
+
+it('a text is as long as its bytes in UTF-8', () => {
+  const texts = [
+    '',
+    'plain',
+    'é',
+    'ß€',
+    '\u{1f600}',
+    'a\u{1f600}b',
+    '\ud83d',
+    '\ude00x',
+    '\ud83d\ud83d\ude00',
+    '\0\x7f\x80\u07ff\u0800\uffff',
+  ];
+  for (const text of texts) expect(utf8Length(text)).toBe(new TextEncoder().encode(text).length);
+});

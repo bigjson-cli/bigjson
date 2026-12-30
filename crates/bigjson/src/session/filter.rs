@@ -18,7 +18,7 @@ use bigjson_core::limits::{CHANGE_TEXT_MAX_BYTES, PROGRESS_EVENTS_PER_SECOND};
 use bigjson_core::overlay::changes::{Action, Step};
 use bigjson_core::pass::{Answered, Candidate, Count, Filtered, RecordTest, Verdict};
 use bigjson_core::rows::{RowPlace, RowSearch};
-use bigjson_text::{Text, editing, filters};
+use bigjson_text::{Text, editing, files as files_texts, filters};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
@@ -426,6 +426,9 @@ impl Filter {
 
     /// Why its pass, or a question about it, has failed.
     pub(super) fn failure_of(&self, track: &Track, error: Error) -> Failure {
+        if matches!(error, Error::Fault) {
+            return Failure::said(ErrorCode::Internal, files_texts::FAULT.clone());
+        }
         track.failure_of_pass(error, self.failures_before)
     }
 }

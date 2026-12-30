@@ -2,6 +2,7 @@
 
 import { appendFileSync, closeSync, fstatSync, openSync, readSync, renameSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
+import * as banners from '../src/texts/banners.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import { expect, openPage, record, rows, screen, test, wheel } from './page.ts';
@@ -121,7 +122,7 @@ test('reloads a replaced file', async ({ page, run }, testInfo) => {
   appendFileSync(other, '{"replaced":"yes"}\n{"replaced":"also"}\n');
   renameSync(other, path);
   const banner = page.locator('.banner.disk');
-  await expect(banner).toContainText('This file changed on the disk. Reload it to see the new content.');
+  await expect(banner).toContainText(banners.changed('replaced.jsonl'));
   await banner.getByRole('button', { name: 'Reload' }).click();
   await expect(record(page, '1')).toContainText('"replaced":"yes"');
   await expect(page.locator('#st-records')).toHaveText('2 records');

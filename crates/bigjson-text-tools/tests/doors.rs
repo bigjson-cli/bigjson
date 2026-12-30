@@ -270,6 +270,100 @@ fn walk(
     }
 }
 
+/// Where code of the product stands that decides something, as [`walk`] reads it.
+fn sources(folder: &Path, tests: &mut Vec<PathBuf>, found: &mut Vec<(String, String)>) {
+    let mut paths: Vec<PathBuf> = fs::read_dir(folder)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    paths.sort_by_key(|path| path.is_dir());
+    let files = paths.iter().filter(|path| is_code(&name_of(path)));
+    let codes: Vec<(&PathBuf, String)> = files.map(|path| (path, read(path))).collect();
+    for (path, code) in &codes {
+        let stem = path.file_stem().expect("a name").to_string_lossy();
+        tests.extend(only_tests(folder, code, &stem));
+    }
+    for (path, code) in codes {
+        if !tests.contains(path) {
+            found.push((name_of(path), code));
+        }
+    }
+    let left_out = ["/tests", "/texts", "/protocol"];
+    for path in paths.iter().filter(|path| path.is_dir()) {
+        if !left_out.iter().any(|end| name_of(path).ends_with(end)) {
+            sources(path, tests, found);
+        }
+    }
+}
+
+/// How code looks that takes a sentence apart, or compares it with one.
+const READS: [(&str, &str); 2] = [
+    (
+        ".rs",
+        r#"(?x)
+        \bmessage(?:\.as_str\(\)|\.to_string\(\))?\s*\.(?:contains|r?split\w*|replacen?|starts_with|ends_with|find|strip_\w+)\(
+        | \bmessage\s*[!=]=\s*"[^"]
+        | \.as_str\(\)\s*\.(?:r?split\w*|replacen|find)\("#,
+    ),
+    (
+        ".ts",
+        r"(?x)
+        \b(?:message|textContent|label|detail)\??\.(?:includes|split|startsWith|endsWith|match|search|indexOf)\(
+        | \b(?:message|textContent|label|detail)\??\.replace(?:All)?\(\s*['`]
+        | \b(?:message|textContent|label|detail)\s*[!=]==\s*['`][^'`]
+        | [!=]==\s*'stdin'",
+    ),
+];
+
+/// The names that a file gives to the areas of the catalogue.
+fn areas_in(code: &str, is_rust: bool) -> Vec<String> {
+    let pattern = |pattern: &str| Regex::new(pattern).expect("a pattern");
+    if !is_rust {
+        let import = pattern(r"import \* as (\w+) from '[./]*/texts/\w+\.ts'");
+        return import
+            .captures_iter(code)
+            .map(|one| one[1].to_owned())
+            .collect();
+    }
+    let imports = pattern(r"use bigjson_text::(?:\{([^}]*)\}|([^;{]*));");
+    let names = imports.captures_iter(code).flat_map(|one| {
+        let list = one.get(1).or(one.get(2)).expect("a list").as_str();
+        list.split(',').collect::<Vec<_>>()
+    });
+    names
+        .filter_map(|name| name.split_whitespace().last())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Each place that decides something by the words of a text.
+fn reads_in(name: &str, code: &str) -> Vec<String> {
+    let is_rust = name.ends_with(".rs");
+    let code = without_tests(code, is_rust);
+    let (_, look) = READS
+        .iter()
+        .find(|(end, _)| name.ends_with(end))
+        .expect("Rust or TypeScript");
+    let mut patterns = vec![(*look).to_owned()];
+    let areas = areas_in(code, is_rust).join("|");
+    if !areas.is_empty() {
+        // Behind a dot stands a field with the same name, and no area.
+        patterns.push(if is_rust {
+            format!(r"[!=]=\s*[&*]*(?:{areas})::[A-Z]\w*|[^:\w](?:{areas})::[A-Z]\w*\s*[!=]=[^>]")
+        } else {
+            format!(r"[!=]==\s*(?:{areas})\.\w+|(?:^|[^.\w])(?:{areas})\.\w+\s*[!=]==|\bcase\s+(?:{areas})\.\w+")
+        });
+    }
+    let mut found = Vec::new();
+    for pattern in patterns {
+        for one in Regex::new(&pattern).expect("a pattern").find_iter(code) {
+            let line = code[..one.start()].matches('\n').count() + 1;
+            found.push(format!("{name}:{line}: {}", one.as_str().trim()));
+        }
+    }
+    found
+}
+
 fn name_of(path: &Path) -> String {
     let name = path
         .strip_prefix(repository())
@@ -369,6 +463,72 @@ fn no_words_stand_outside_of_the_catalogue() {
         compared(&uses(two), &BTreeMap::new()).0,
         "web/src/a.ts:1: the words \"one two\"\nweb/src/a.ts:2: the words \"three four\"\n"
     );
+}
+
+/// Words change. So nothing is decided by them: the code of an error says which one it is, and
+/// a value stands beside its text.
+#[test]
+fn no_code_reads_a_sentence() {
+    let mut codes = Vec::new();
+    for (folder, _) in DOORS {
+        sources(&repository().join(folder), &mut Vec::new(), &mut codes);
+    }
+    assert!(codes.len() > 200, "{}", codes.len());
+    let found: Vec<String> = codes
+        .iter()
+        .flat_map(|(name, code)| reads_in(name, code))
+        .collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The places that there were, and others of their kind.
+#[test]
+fn each_way_to_read_a_sentence_is_seen() {
+    let page = "import * as texts from './texts/a.ts';\n";
+    let area = "use bigjson_text::{Text, files as files_texts, sessions};\n";
+    for (name, code) in [
+        (
+            "a.ts",
+            "if (error.message.includes(' cannot be saved: ')) go();",
+        ),
+        ("a.ts", "const [first] = message.split('. ');"),
+        (
+            "a.ts",
+            "const said = error.message.replace('The session', name);",
+        ),
+        ("a.ts", "if (message === 'No space') go();"),
+        (
+            "a.ts",
+            "all.find(({ label }) => label === texts.startFromFields);",
+        ),
+        ("a.ts", "return texts.badPattern !== message;"),
+        ("a.ts", "names.filter((name) => name === 'stdin');"),
+        ("a.ts", "switch (said) { case texts.gone: go(); }"),
+        ("a.rs", "failure.message.replacen(begins, name, 1)"),
+        ("a.rs", "if failure.message.contains(\"No space\") {}"),
+        ("a.rs", "let first = alone.as_str().split_once(\". \");"),
+        ("a.rs", "if message == \"No space\" {}"),
+        ("a.rs", "if text == files_texts::GONE {}"),
+        ("a.rs", "if *text != &sessions::GONE {}"),
+        ("a.rs", "if sessions::GONE == text {}"),
+    ] {
+        let code = format!("{}{code}", if name == "a.ts" { page } else { area });
+        assert_eq!(reads_in(name, &code).len(), 1, "{code}");
+    }
+    for (name, code) in [
+        ("a.ts", "if (error.code === 'unsaved') say(texts.gone);"),
+        ("a.ts", "if (message === '' || message === null) go();"),
+        ("a.ts", "if (file.texts.length === 0) go();"),
+        ("a.ts", "const line = error.message.replace(/\\s+/g, ' ');"),
+        (
+            "a.rs",
+            "if failure.code == ErrorCode::Unsaved { say(&sessions::GONE) }",
+        ),
+        ("a.rs", "match code { Code::A => sessions::GONE.clone() }"),
+    ] {
+        let code = format!("{}{code}", if name == "a.ts" { page } else { area });
+        assert_eq!(reads_in(name, &code), [""; 0], "{code}");
+    }
 }
 
 /// What is found in a file with this name and this code.

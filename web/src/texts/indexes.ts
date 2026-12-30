@@ -1,6 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
+import { formatBytes, formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** error: The index cannot be written: {reason:system} */
@@ -21,8 +22,8 @@ export const folderTaken: Text = /* @__PURE__ */ made(`a link or a file is in th
 /** error: A list inside a record cannot be indexed. Go back to the file. */
 export const listInRecord: Text = /* @__PURE__ */ made(`A list inside a record cannot be indexed. Go back to the file.`);
 
-/** error: All indexes on fields together take {used} of the {max} that they may take. Delete some of them to make room. */
-export const noRoom = (max: string, used: string): Text => made(`All indexes on fields together take ${used} of the ${max} that they may take. Delete some of them to make room.`);
+/** error: All indexes on fields together take {used:bytes} of the {max:bytes} that they may take. Delete some of them to make room. */
+export const noRoom = (max: number, used: number): Text => made(`All indexes on fields together take ${formatBytes(used)} of the ${formatBytes(max)} that they may take. Delete some of them to make room.`);
 
 /** error: There is not enough space for the index */
 export const noSpace: Text = /* @__PURE__ */ made(`There is not enough space for the index`);
@@ -51,5 +52,5 @@ export const stateNotSaved: Text = /* @__PURE__ */ made(`the state of the indexe
 /** error: An index on {field} would take more than half as much space as the file */
 export const tooLargeForFile = (field: string): Text => made(`An index on ${field} would take more than half as much space as the file`);
 
-/** error: {max:plain} fields are indexed. Delete one to add another. */
-export const tooMany = (max: number): Text => made(`${max} fields are indexed. Delete one to add another.`);
+/** error: {max:number} fields are indexed. Delete one to add another. */
+export const tooMany = (max: number): Text => made(`${formatCount(max)} fields are indexed. Delete one to add another.`);

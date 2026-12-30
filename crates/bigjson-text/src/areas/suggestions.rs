@@ -23,6 +23,9 @@ pub static LARGE_RECORDS: Text = Text::fixed("Large records");
 /// label: Missing fields
 pub static MISSING_FIELDS: Text = Text::fixed("Missing fields");
 
+/// empty: No suggestions for these records
+pub static NONE: Text = Text::fixed("No suggestions for these records");
+
 /// hint: {count:number} more are not listed
 pub fn not_listed(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} more are not listed")) }
 

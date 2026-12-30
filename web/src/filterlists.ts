@@ -249,6 +249,7 @@ export function filterLists(popup: Host): Part {
       });
       return h('section', {}, h('h2', {}, title), ...buttons);
     });
+    if (listed === 0) sections.push(h('p.empty-note', {}, suggested.none));
     const rest = profile.suggestions.length - listed;
     const hadFocus = document.activeElement !== list && list.contains(document.activeElement);
     list.replaceChildren(...sections, ...(rest > 0 ? [h('p.rest', {}, suggested.notListed(rest))] : []));

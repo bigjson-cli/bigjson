@@ -10,8 +10,8 @@ export const about = (field: string): Text => made(`About ${field}`);
 /** label: All files */
 export const allFiles: Text = /* @__PURE__ */ made(`All files`);
 
-/** status: {count:plain} billion */
-export const billion = (count: number): Text => made(`${count} billion`);
+/** status: {billions:plain} billion records · {size:bytes} */
+export const billionsAndSize = (billions: number, size: number): Text => made(`${billions} billion records · ${formatBytes(size)}`);
 
 /** action: Close and delete */
 export const closeAndDelete: Text = /* @__PURE__ */ made(`Close and delete`);
@@ -64,8 +64,8 @@ export const filesStay = (sentence: Text): Text => made(`${sentence}. The files 
 /** action: Find it… */
 export const findIt: Text = /* @__PURE__ */ made(`Find it…`);
 
-/** hint: Only the first {count:plain} files and folders are shown */
-export const firstEntries = (count: number): Text => made(`Only the first ${count} files and folders are shown`);
+/** hint: Only the first {count:number} files and folders are shown */
+export const firstEntries = (count: number): Text => made(`Only the first ${formatCount(count)} files and folders are shown`);
 
 /** reader: Folder */
 export const folder: Text = /* @__PURE__ */ made(`Folder`);
@@ -91,6 +91,9 @@ export const indexesOfSome = (count: number, size: number): Text => made(`The in
 /** label: JSON files */
 export const jsonFiles: Text = /* @__PURE__ */ made(`JSON files`);
 
+/** status: {kind} · {state:text} */
+export const kindAndState = (kind: string, state: Text): Text => made(`${kind} · ${state}`);
+
 /** hint: {share} look like {kind} */
 export const lookLike = (kind: string, share: string): Text => made(`${share} look like ${kind}`);
 
@@ -109,8 +112,8 @@ export const notFound: Text = /* @__PURE__ */ made(`Not found`);
 /** status: Not opened: somebody else made this session */
 export const notOpened: Text = /* @__PURE__ */ made(`Not opened: somebody else made this session`);
 
-/** action: Open {count:plain} files */
-export const openCount = (count: number): Text => made(`Open ${count} files`);
+/** action: Open {count:file} */
+export const openCount = (count: number): Text => made(`Open ${plural(count, 'file', 'files')}`);
 
 /** action: Open file */
 export const openFile: Text = /* @__PURE__ */ made(`Open file`);
@@ -136,8 +139,8 @@ export const partly: Text = /* @__PURE__ */ made(`Only a part of the fields is l
 /** label: Recent */
 export const recent: Text = /* @__PURE__ */ made(`Recent`);
 
-/** status: {count:text} records · {size:bytes} */
-export const recordsAndSize = (count: Text, size: number): Text => made(`${count} records · ${formatBytes(size)}`);
+/** status: {count:record} · {size:bytes} */
+export const recordsAndSize = (count: number, size: number): Text => made(`${plural(count, 'record', 'records')} · ${formatBytes(size)}`);
 
 /** action: Reopen as JSON */
 export const reopenJson: Text = /* @__PURE__ */ made(`Reopen as JSON`);

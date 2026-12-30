@@ -10,7 +10,7 @@ import { type ListedFile, mountFileList } from './filelist.ts';
 import type { FileTab, Place } from './files.ts';
 import { shareWriter, totalOf } from './filterlists.ts';
 import { formatNumber, formatPercent, formatShare } from './format.ts';
-import { buildingText, indexEntry } from './indexpanel.ts';
+import { buildingOf, indexEntry } from './indexpanel.ts';
 import { arrowKeys } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type { Field, FileId, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
@@ -238,12 +238,12 @@ function mountFiles(session: Session, to: SidebarActions): void {
   function listed(file: FileTab): ListedFile {
     const { info, indexed, found, pending } = file;
     // The index of the records comes first; then those of the fields.
-    const building = indexed < 1 ? null : buildingText(session, file);
-    const share = indexed < 1 ? Math.floor(indexed * 100) : Number(/(\d+)%$/.exec(building ?? '')?.[1] ?? 0);
+    const building = buildingOf(file);
+    const share = building?.percent ?? (indexed < 1 ? Math.floor(indexed * 100) : 0);
     return {
       ...{ id: info.id, name: info.name, path: info.path, isList: info.holds === 'list' },
       ...{ records: found, size: info.size, share },
-      state: indexed < 1 ? statusBar.indexingPercent(share) : building && data(building),
+      state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
       hasChanges: session.canEdit && pending.count > 0,
     };
   }
@@ -340,27 +340,28 @@ function mountFields(session: Session, to: SidebarActions): void {
     if (!same || card.focused === null) (same ?? $('viewport')).focus({ preventScroll: true });
   }
 
-  function row(name: Text, badge: Text, share: Text | null, onclick: () => void): HTMLButtonElement {
+  function row(name: Text, types: ValueType[], share: Text | null, onclick: () => void): HTMLButtonElement {
+    const [type, ...others] = types;
+    const isMixed = others.length > 0;
     return h(
       'button.field',
       { type: 'button', onclick },
       h('span.path', {}, name),
-      h(`span.type${badge === filters.typeMix ? '.mix' : ''}`, {}, badge),
+      h(`span.type${isMixed ? '.mix' : ''}`, {}, isMixed ? filters.typeMix : BADGES[type ?? 'null']),
       h('span.share', {}, share),
     );
   }
 
   function memberRow(member: Member, index: number): HTMLLIElement {
     const jump = () => session.goTo({ number: index + 1 });
-    return h('li', {}, row(data(member.key), BADGES[member.type], null, jump));
+    return h('li', {}, row(data(member.key), [member.type], null, jump));
   }
 
   function fieldRow(field: Field, exact: boolean): HTMLLIElement {
-    const types = field.types.filter(({ type }) => type !== 'null');
-    const badge = types.length > 1 ? filters.typeMix : BADGES[types[0]?.type ?? 'null'];
+    const types = field.types.map(({ type }) => type).filter((type) => type !== 'null');
     let share = '';
     if (field.presence < 1) share = exact ? formatPercent(field.presence) : formatShare(field.presence);
-    const button = row(data(field.path), badge, share === '' ? null : data(share), () => {
+    const button = row(data(field.path), types, share === '' ? null : data(share), () => {
       card.close(); // it would lie over the popup
       to.openFilter(field.path);
     });

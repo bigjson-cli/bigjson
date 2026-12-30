@@ -78,7 +78,7 @@ text = "Index {field}"
 
 [index_fields]
 kind = "action"
-text = "Index {count:plain} fields"
+text = "Index {count:number} fields"
 
 [go_placeholder]
 kind = "placeholder"

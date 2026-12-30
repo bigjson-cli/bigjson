@@ -2223,3 +2223,31 @@ fn trees_are_kept_without_being_named() {
     let hello = tab.ask("hello", json!({}));
     assert_eq!(view_of(&hello)["places"], json!(expected));
 }
+
+/// The terminal writes the size that the page writes.
+#[cfg(unix)]
+#[test]
+fn a_session_has_one_size() {
+    let place = Arc::new(Place::new());
+    let sessions = place.folders().sessions;
+    for (name, bytes) in [("small", 12_345), ("large", 3_400_000)] {
+        let id = format!("{name}-12345678");
+        forge(&sessions, &id, &state_of(name, &["/x/a.json"]));
+        let copies = sessions.join(&id).join("copies");
+        fs::create_dir_all(&copies).expect("a folder");
+        fs::write(copies.join("0123456789abcdef"), vec![b'x'; bytes]).expect("a copy");
+    }
+    let (code, out, _) = Program::start(Arc::clone(&place), &["--sessions"]).end();
+    assert_eq!(code, Some(0));
+    let program = Program::start(place, &[]);
+    let list = program.greeted_tab().0.ask("session.list", json!({}));
+    let list = list["sessions"].as_array().expect("a list");
+    assert_eq!(list.len(), 2);
+    for session in list {
+        let name = session["name"].as_str().expect("a name");
+        let size = bigjson_text::format::bytes(session["bytes"].as_u64().expect("a size"));
+        let line = out.lines().find(|line| line.starts_with(name));
+        let line = line.expect("its line");
+        assert!(line.contains(&format!("  {size}  ")), "{line}: {size}");
+    }
+}
