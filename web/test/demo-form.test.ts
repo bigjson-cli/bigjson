@@ -131,6 +131,9 @@ describe('the demo gives the trees of the program', () => {
   it('a text comes without its quotes', () => {
     const text = String.raw`a in ["x\"y", 'it\'s', "\u00e9\ud83d\ude00", 1, null] or b == "" or c == d`;
     expect(nodesOf(text).flatMap(plainOf)).toEqual(['x"y', "it's", 'é😀', '']);
+    // Half of a pair, before a whole one and alone.
+    const halves = String.raw`a in ["\ud83d\ud83d\ude00", "x\ude00"]`;
+    expect(nodesOf(halves).flatMap(plainOf)).toEqual(['\ufffd😀', 'x\ufffd']);
   });
 
   it('five hundred nodes at most, levels among them', () => {
