@@ -10,6 +10,11 @@ const COUNTING = '?filtering=60000,500';
 /** The filter that the popup shows. */
 const FILTER =
   'level == "error" and latency_ms > timeout_ms and (service == "api" or path startswith "/v1/orders")';
+/** The filter and the fields that the export window shows. */
+const EXPORTED = `$.filter(
+  latency_ms > timeout_ms
+  and (service == "api" or path startswith "/v1/orders")
+).map(r => ({ts: r.ts, service: r.service, who: r.user.email}))`;
 /** … or have been counted, in thirteen seconds: so long that an index is offered. */
 const COUNTED = '?filtering=100000,1300';
 const COUNTED_IN = 14_500;
@@ -189,6 +194,17 @@ class Demo {
       await this.page.hover('.oper:nth-of-type(8)');
       await this.wait(400);
     }
+  }
+
+  async exportFilter(view: 'code' | 'tree'): Promise<void> {
+    await this.simpleFilter(ERRORS);
+    await this.click('#dots');
+    await this.click('[data-m=export]');
+    await this.click('#t-code');
+    await this.page.fill('#area', EXPORTED);
+    await this.click('#tidy');
+    await this.click(`#t-${view}`);
+    await this.leave();
   }
 }
 
@@ -549,6 +565,8 @@ const STEPS: Record<string, Steps> = {
   FilterTree: ['', (demo) => demo.filterPopup('tree')],
   FilterCode: ['', (demo) => demo.filterPopup('code')],
   FilterHelp: ['', (demo) => demo.filterPopup('tree', 'syn')],
+  ExportFilterTree: ['', (demo) => demo.exportFilter('tree')],
+  ExportFilterCode: ['', (demo) => demo.exportFilter('code')],
   GenerateMenu: [
     '',
     async (demo) => {

@@ -21,7 +21,11 @@ Their options (`--help` has all of them):
 | `--minutes <N>` | `fuzz`: how long each fuzz target runs |
 | `--write <FILE.md>` | Where the table goes. Without it: to the terminal alone |
 
-`large` needs 25 GB of free disk for 10 GB, `measure` the size of its files. They lie below `target/`. `large` deletes its own at the end; those of `measure` stay in `target/gen/measure`, for the next time: delete them afterwards.
+`large` needs 35 GB of free disk for 10 GB, because it edits a copy, and a save writes a new file beside that. It looks before it begins. `measure` needs the size of its files (16 GB), and 22 GB more for the rows about Save, which are left out without them. All files lie below `target/`. `large` deletes its own at the end; those of `measure` stay in `target/gen/measure`, for the next time: delete them afterwards.
+
+One step of `large`, the save on a disk without room, needs a small disk in memory. Linux gives one to root alone. For any other user the step is left out, and the table says so.
+
+Either command can be ended with `Ctrl+C` or `kill`: on Linux and macOS the bigjson that it has started ends with it. What was not deleted then goes when the same command runs again: all files of `large`, and the copies that `measure` edits. The test files of `measure` stay, as after every run.
 
 `fuzz` needs a toolchain and a tool of its own. It names the two lines that install them when they are not there:
 
