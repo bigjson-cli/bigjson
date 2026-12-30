@@ -73,5 +73,5 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Limit | What to do |
 |---|---|
 | English only, one user | |
-| No encryption with `--host` | Forward the port through SSH: see [a file on a server](remote.md) |
+| No password and no encryption with `--host` | Forward the port through SSH: see [a file on a server](remote.md) |
 | On a computer shared with other people, the link with its token can show in the list of running programs while the browser starts | `--no-open` |

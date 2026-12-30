@@ -80,12 +80,17 @@ bigjson --session api-errors events.jsonl
 **9. Make a filter on a large file fast** with an index on a field: in a session, take
 `Index this field` in the card of the field ([more](docs/guide/sessions.md#indexes)).
 
-**10. Look at a file on a server** through SSH, and nothing is open to the network
+**10. Look at a file on a server** through SSH, so that nothing is open to the network
 ([more](docs/guide/remote.md)):
 
 ```sh not run: needs a server
 ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
 ```
+
+SSH is the safer way. With `--host` instead, there is no password: whoever has the link can
+list every folder, open every file that you can read, and change or write files wherever you
+can write. The link is `http://`, not encrypted, so whoever can read the traffic of the
+network can read the key and the records.
 
 ## Limits
 
