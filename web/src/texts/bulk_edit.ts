@@ -16,9 +16,6 @@ export const affected = (count: number): Text => made(`${plural(count, 'record',
 /** status: {count:record} affected, still counting */
 export const affectedSoFar = (count: number): Text => made(`${plural(count, 'record', 'records')} affected, still counting`);
 
-/** hint: Apply a filter first */
-export const applyFirst: Text = /* @__PURE__ */ made(`Apply a filter first`);
-
 /** status: {count:number} broken record stays as it is | {count:number} broken records stay as they are */
 export const brokenStay = (count: number): Text => count === 1 ? made(`${formatCount(count)} broken record stays as it is`) : made(`${formatCount(count)} broken records stay as they are`);
 
@@ -33,9 +30,6 @@ export const deleteMatches: Text = /* @__PURE__ */ made(`Delete matching records
 
 /** title: Delete matching records */
 export const deleteTitle: Text = /* @__PURE__ */ made(`Delete matching records`);
-
-/** action: Export matching records… */
-export const exportMatches: Text = /* @__PURE__ */ made(`Export matching records…`);
 
 /** label: Field */
 export const field: Text = /* @__PURE__ */ made(`Field`);

@@ -32,9 +32,6 @@ pub static APPLY_RECORD: Text = Text::fixed("Apply the new JSON of a record");
 /// help: Apply the new value
 pub static APPLY_VALUE: Text = Text::fixed("Apply the new value");
 
-/// help: Back to the applied filter
-pub static BACK_TO_APPLIED: Text = Text::fixed("Back to the applied filter");
-
 /// help: Back to the parent list
 pub static BACK_TO_PARENT: Text = Text::fixed("Back to the parent list");
 
@@ -58,9 +55,6 @@ pub static EXPORT_KEYS: Text = Text::fixed("Export, in the export dialog");
 
 /// help: First, last record
 pub static FIRST_LAST: Text = Text::fixed("First, last record");
-
-/// help: Focus the filter
-pub static FOCUS_FILTER: Text = Text::fixed("Focus the filter");
 
 /// help: Go to a record or percentage
 pub static GO_TO: Text = Text::fixed("Go to a record or percentage");
