@@ -281,11 +281,21 @@ export interface Pause {
   end(isOpen: Promise<boolean> | boolean): void;
 }
 
+/** What is known of a list when the file is another one, in which its path leads elsewhere. */
+interface Lost {
+  /** Of the member of the document that it is, or is in. `null`: it had none, so nothing leads there. */
+  readonly name: string | null;
+  /** As they were. Only the file itself can be gone to. */
+  readonly crumbs: readonly Crumb[];
+}
+
 /** `Place`, with what only the session needs. */
 export class TabPlace extends InScope implements Place {
   readonly file: TabFile;
-  /** Only a save changes it. */
+  /** A save changes it, and a reload of a file that is another one. */
   path: ContainerPath;
+  /** Until the server has found it again after such a reload. Its path says nothing until then. */
+  lost: Lost | null = null;
   folds = new Folds();
   windows: Windows | null = null;
   failed: RequestError | null = null;
@@ -340,7 +350,8 @@ export class TabPlace extends InScope implements Place {
     this.folds.depth = depth;
   }
 
-  get crumbs(): Crumb[] {
+  get crumbs(): readonly Crumb[] {
+    if (this.lost) return this.lost.crumbs;
     const crumbs: Crumb[] = [{ label: this.file.info.name, path: [] }];
     for (let length = 1; length <= this.path.length; length++) {
       const path = this.path.slice(0, length);
@@ -410,7 +421,8 @@ export class TabPlace extends InScope implements Place {
 
   /** The records whose new ids are wanted after a save. The most important ones come first. */
   kept(): RecordId[] {
-    const lists = this.path.length > 0 ? [] : this.file.places.map(({ path }) => path[0]);
+    const known = this.file.places.filter(({ lost }) => !lost);
+    const lists = this.path.length > 0 ? [] : known.map(({ path }) => path[0]);
     const all = [this.editor?.id, ...this.above.ids, ...lists, this.current?.id, ...this.folds.ids];
     return [...new Set(all.flatMap((id) => (id ? [String(id)] : [])))];
   }
@@ -463,6 +475,23 @@ export class TabPlace extends InScope implements Place {
     this.editor = editor && id !== undefined ? { ...editor, id } : null;
   }
 
+  /**
+   * The file is another one: no record of before is there any more. What was typed here stays, and the
+   * share of the bytes.
+   */
+  forgetRecords(): void {
+    this.dropView();
+    this.#before = null;
+    this.#above = NONE_ABOVE;
+    this.folds = this.folds.movedTo(new Map());
+    this.anchor = null;
+    this.current = null;
+    this.editor = null;
+    this.profile = null;
+    this.waiting = null;
+    this.wasReached = false;
+  }
+
   /** Lets go of the view. The place itself stays, with its filter. */
   dropView(): void {
     if (this.windows) this.#before = { view: this.windows.view.id, top: this.windows.told };
@@ -481,6 +510,11 @@ export class TabPlace extends InScope implements Place {
 
 const idsOf = (saved: SavedAnchor | null): ReadonlyMap<RecordId, RecordId> =>
   new Map(Object.entries(saved?.ids ?? {}) as [RecordId, RecordId][]);
+
+const keyOfPlace = (place: TabPlace): string | TabPlace => (place.lost ? place : keyOf(place.path));
+
+/** The file was read again and is another one, so that a path in it leads elsewhere now. */
+export const hasMoved = (before: OpenFile, now: OpenFile): boolean => before.moved !== now.moved;
 
 /** `FileTab`, with what only the session needs. */
 export class TabFile implements FileTab {
@@ -506,7 +540,8 @@ export class TabFile implements FileTab {
   /** What a session has brought back, as JSON text. */
   restored = '[]';
   #place: TabPlace;
-  readonly #places = new Map<string, TabPlace>();
+  /** By their paths. One that is lost has none, and stands under itself. */
+  readonly #places = new Map<string | TabPlace, TabPlace>();
   readonly #labels = new Map<string, Label>();
 
   /** @param depth  how deep records open at first */
@@ -525,7 +560,7 @@ export class TabFile implements FileTab {
   /** It is the last one of `places` from now on. */
   set place(place: TabPlace) {
     this.#place = place;
-    const key = keyOf(place.path);
+    const key = keyOfPlace(place);
     this.#places.delete(key);
     this.#places.set(key, place);
   }
@@ -549,7 +584,56 @@ export class TabFile implements FileTab {
 
   forget(place: TabPlace): void {
     place.dropView();
-    this.#places.delete(keyOf(place.path));
+    this.#places.delete(keyOfPlace(place));
+  }
+
+  /** The file is another one: all lists in it have to be found again. See `putBack`. */
+  #loseLists(): void {
+    const places = this.places.map((place) => {
+      const { path, crumbs } = place;
+      if (path.length === 0) return place;
+      const label = this.#labels.get(keyOf(path.slice(0, 1)));
+      place.lost ??= {
+        name: label && !label.isNumber ? label.text : null,
+        crumbs: crumbs.map(({ label }) => ({ label, path: [] })),
+      };
+      place.forgetRecords();
+      return place;
+    });
+    this.#labels.clear();
+    this.#setPlaces(places);
+  }
+
+  #setPlaces(places: readonly TabPlace[]): void {
+    this.#places.clear();
+    for (const place of places) this.#places.set(keyOfPlace(place), place);
+  }
+
+  /**
+   * A lost place is here again, or it is given up for the nearest one around it: `false`. `id` is
+   * that of the member with its name, `null` when there is none. An item of a list has only its
+   * position, and another one can stand there now: see `followed`.
+   */
+  putBack(place: TabPlace, id: RecordId | null, depth: number): boolean {
+    const { lost, path } = place;
+    if (!lost || !this.#places.has(place)) return true;
+    const [, ...inside] = path;
+    const position = inside.findIndex((step) => typeof step === 'number');
+    const names = position < 0 ? inside : inside.slice(0, position);
+    const to: ContainerPath = id === null ? [] : [id, ...names];
+    if (id !== null && lost.name !== null) this.setLabel([id], lost.name);
+    // The user can have gone there meanwhile.
+    const known = this.knownPlace(to);
+    if (known || to.length < path.length) {
+      this.forget(place);
+      if (this.#place === place) this.place = known ?? this.placeAt(to, depth);
+      return to.length === path.length;
+    }
+    const { places } = this;
+    place.lost = null;
+    place.path = to;
+    this.#setPlaces(places);
+    return true;
   }
 
   /**
@@ -566,6 +650,10 @@ export class TabFile implements FileTab {
     this.#places.clear();
     this.#labels.clear();
     for (const place of places) {
+      if (place.lost) {
+        this.#places.set(place, place);
+        continue;
+      }
       const saved = place.anchorIn(anchors);
       const to = saved ? saved.container : followed(place.path, ids);
       place.moveTo(anchors);
@@ -628,6 +716,7 @@ export class TabFile implements FileTab {
     this.#takePending();
     // Reopened as the other kind: no container of before is there any more.
     if (info.kind !== before.kind) this.#startAgain(depth);
+    else if (hasMoved(before, info)) this.#loseLists();
     if (info.records !== before.records || info.kind !== before.kind) this.#takeRecords(info.records);
     return true;
   }

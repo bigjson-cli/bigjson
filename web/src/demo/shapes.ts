@@ -187,6 +187,7 @@ const SHAPES: Record<Op, Fields> = {
   'changes.export': inFile,
   'bulk.preview': { view: count, action },
   'container.find': { ...inList, record: text, path, rev: maybe(count) },
+  'container.named': { ...inFile, name: text },
   save: { ...inFile, force: absentOr(flag) },
   'save.as': { ...inFile, path: text, overwrite: absentOr(flag) },
   'schema.infer': inList,

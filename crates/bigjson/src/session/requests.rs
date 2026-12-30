@@ -203,7 +203,8 @@ fn stops(request: &ClientRequest) -> Stops {
         | ClientRequest::RecordGet(_)
         | ClientRequest::ProfileGet(_)
         | ClientRequest::Export(_)
-        | ClientRequest::ExportPreview(_) => Stops::AtOnce,
+        | ClientRequest::ExportPreview(_)
+        | ClientRequest::ContainerNamed(_) => Stops::AtOnce,
         ClientRequest::ChangeAdd(_)
         | ClientRequest::ChangeUndo(_)
         | ClientRequest::ChangeRedo(_)
@@ -306,6 +307,7 @@ impl Context {
             ClientRequest::ChangeList(request) => changes::list(self, request).await,
             ClientRequest::BulkPreview(request) => bulk::preview(self, request).await,
             ClientRequest::ContainerFind(request) => changes::find(self, request).await,
+            ClientRequest::ContainerNamed(request) => changes::find_named(self, request).await,
             ClientRequest::ChangesExport(request) => bulk::export(self, request).await,
             ClientRequest::Save(request) => save::save(self, request).await,
             ClientRequest::SaveAs(request) => save_as::save_as(self, request).await,
@@ -1327,7 +1329,8 @@ mod tests {
             | ClientRequest::RecordGet(_)
             | ClientRequest::ProfileGet(_)
             | ClientRequest::Export(_)
-            | ClientRequest::ExportPreview(_) => (false, Stops::AtOnce),
+            | ClientRequest::ExportPreview(_)
+            | ClientRequest::ContainerNamed(_) => (false, Stops::AtOnce),
             ClientRequest::Hello(_)
             | ClientRequest::PrefsGet(_)
             | ClientRequest::PrefsSet(_)

@@ -360,6 +360,8 @@ describe('requests that no page sends', () => {
         ['view.window', { ...window, view: 9_999, from: { number: -1 } }],
         ['container.find', { ...at, file: 99 }],
         ['container.find', { ...at, path: [] }],
+        ['container.named', { file: 99, name: 'a' }],
+        ['container.named', { file, name: 5 }],
         ['view.hint', { view: view.id }],
         ['session.mend', { files: ['/x'], how: 'bad' }],
         ['session.open', {}],
@@ -557,6 +559,20 @@ describe('the demo server and the program', () => {
         }
       }
       expect(told).toEqual(new Set([undefined, 'bad_id', 'change_refused', 'container_gone', 'exists']));
+    });
+  });
+
+  it('a list is found by its name', async () => {
+    await onBoth([lines, orders], async (sides) => {
+      for (const { name, content } of [lines, orders]) {
+        const file = await compare(sides, (side) => side.open(name));
+        const names = Array.isArray(content) ? content.map(({ key }) => key) : ['n', 'items'];
+        const found = await compare(sides, (side) =>
+          inTurn([...names, 'nothing', ''], (key) => side.ask('container.named', { file, name: key })),
+        );
+        const isDocument = Array.isArray(content);
+        expect(found.some((answer) => 'container' in (answer as object))).toBe(isDocument);
+      }
     });
   });
 
