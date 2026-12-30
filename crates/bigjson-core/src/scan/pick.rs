@@ -331,9 +331,9 @@ mod tests {
         for step in steps {
             crate::growth::assert_grows_with_its_size(32_000, |count| {
                 let paths: Vec<_> = (0..count).map(|at| vec![step(at)]).collect();
-                let start = std::time::Instant::now();
+                let start = crate::growth::worked();
                 let tree = Tree::new(&paths);
-                let time = start.elapsed();
+                let time = crate::growth::worked() - start;
                 assert_eq!(tree.nodes.len(), count + 1);
                 time
             });

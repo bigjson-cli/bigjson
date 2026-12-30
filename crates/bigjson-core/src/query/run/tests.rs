@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::cond::STACK_BYTES;
+use crate::growth::worked;
 use crate::limits::{MIB, QUERY_MAX_STEPS, TESTED_RECORD_MAX_BYTES};
 use crate::path::PathStep;
 use crate::query::{Outputs, compile};
@@ -1772,10 +1773,8 @@ fn an_output_costs_no_steps() {
     }
 }
 
-/// How often an operation may take as long for a step as the slowest that is known. The slowest of
-/// all is compared with the next one, and honestly takes up to 3.4 times as long on a busy
-/// machine. One that takes ten times as long is found.
-const SLOWER_MAX: u32 = 6;
+/// How often an operation may take as long for a step as the slowest that is known.
+const SLOWER_MAX: u32 = 4;
 
 /// Honest operations that take the longest for a step.
 const SLOWEST: [&str; 4] = [
@@ -1793,24 +1792,13 @@ const ROUNDS_MOST: usize = 12;
 /// [`SLOWER_MAX`] times as long. Other tests run beside this one, and that only makes a time
 /// longer. So both are measured in turns, under the same load, and the shortest time of each
 /// counts: one that is slow by itself is slow each time.
-///
-/// The known one is repeated until it has taken as long as the work, and its time is that of one
-/// among them: a time of a few milliseconds can pass without a wait for the processor, on a
-/// machine where a longer one always has many.
 fn too_slow(
     mut work: impl FnMut() -> Duration,
     mut known: impl FnMut() -> Duration,
 ) -> Option<(Duration, Duration)> {
     let mut least = (Duration::MAX, Duration::MAX);
     for round in 1..=ROUNDS_MOST {
-        let time = work();
-        let (mut all, mut count) = (known(), 1);
-        // With so many it is too slow, whatever comes.
-        while all < time && count < 2 * SLOWER_MAX {
-            all += known();
-            count += 1;
-        }
-        least = (least.0.min(time), least.1.min(all / count));
+        least = (least.0.min(work()), least.1.min(known()));
         if round >= ROUNDS_LEAST && least.0 <= SLOWER_MAX * least.1 {
             println!("{least:?} after {round}");
             return None;
@@ -1854,33 +1842,24 @@ impl Rounds {
         (query, to_begin)
     }
 
-    /// How it ends, and when: from the first output on when it may take `steps`, and else from
-    /// the signal that stops it.
-    fn run(&self, prepared: &Prepared, steps: Option<u64>) -> (Result<Ran, Error>, Duration) {
-        let (query, to_begin) = prepared;
+    /// How it ends, and how long after the signal that stops it.
+    fn stop(&self, (query, _): &Prepared) -> (Result<Ran, Error>, Duration) {
         let cancel = Cancel::new();
         let (started, start) = mpsc::channel();
         let signal = cancel.clone();
         thread::scope(|scope| {
             let stopper = scope.spawn(move || {
-                let first = start.recv_timeout(3 * PATIENCE).expect("it starts");
-                if steps.is_some() {
-                    return first;
-                }
+                start.recv_timeout(3 * PATIENCE).expect("it starts");
                 thread::sleep(Duration::from_millis(20));
                 signal.cancel();
                 Instant::now()
             });
             let ran = query.run_with(
-                &Limits::new(
-                    steps.map_or(QUERY_MAX_STEPS, |steps| to_begin + steps),
-                    IDLE_MAX,
-                ),
+                &Limits::new(QUERY_MAX_STEPS, IDLE_MAX),
                 &record(self.text.as_bytes()),
                 &cancel,
                 &mut |_, _| {
-                    // Taken here: the other thread may wake up late, and the time be too short.
-                    let _ = started.send(Instant::now());
+                    let _ = started.send(());
                     Ok(())
                 },
             );
@@ -1890,14 +1869,24 @@ impl Rounds {
         })
     }
 
-    /// The time in which so many steps are taken.
-    fn time(&self, prepared: &Prepared, steps: u64) -> Duration {
-        let (ran, time) = self.run(prepared, Some(steps));
+    /// How long the processor works for so many steps, from the first output on.
+    fn time(&self, (query, to_begin): &Prepared, steps: u64) -> Duration {
+        let mut begun = None;
+        let ran = query.run_with(
+            &Limits::new(to_begin + steps, IDLE_MAX),
+            &record(self.text.as_bytes()),
+            &Cancel::new(),
+            &mut |_, _| {
+                begun = Some(worked());
+                Ok(())
+            },
+        );
+        let now = worked();
         assert!(
             matches!(ran, Ok(Ran::Failed)),
             "it ends without them: {ran:?}"
         );
-        time
+        now - begun.expect("the values are there")
     }
 
     /// All of [`SLOWEST`] with their shortest times. The one that takes the longest comes first.
@@ -1939,7 +1928,7 @@ fn every_operation_ends_and_can_be_stopped() {
             let line = format!("{body}: {time:?} for steps that take {slowest:?} at most");
             wrong.lock().expect("no panic").push(line);
         }
-        let (ran, time) = rounds.run(&prepared, None);
+        let (ran, time) = rounds.stop(&prepared);
         if !matches!(ran, Err(Error::Cancelled) | Ok(Ran::Failed)) || time > Duration::from_secs(1)
         {
             let line = format!("{body}: {ran:?} {time:?} after the signal");

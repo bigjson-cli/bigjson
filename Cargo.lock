@@ -222,6 +222,7 @@ dependencies = [
  "rayon",
  "regex",
  "regex-automata",
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",

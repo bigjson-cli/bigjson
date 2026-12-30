@@ -427,9 +427,9 @@ fn a_long_chain_is_written_quickly() {
     for (most, text) in texts {
         assert_grows_with_its_size(most, |count| {
             let text = text(count);
-            let start = std::time::Instant::now();
+            let start = crate::growth::worked();
             let copy = text_of(&[rest(&text), rest(&text)]);
-            let time = start.elapsed();
+            let time = crate::growth::worked() - start;
             assert!(copy.len() > 2 * text.len());
             time
         });
