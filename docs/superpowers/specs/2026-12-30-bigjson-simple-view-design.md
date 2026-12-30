@@ -54,12 +54,12 @@ Both stand side by side where there is room, else one below the other. The reaso
 | `Export…`, or `Export N records…` | Opens the export dialog, with what is listed |
 | `Bulk edit`, or `Bulk edit N records` | Opens the four entries below it: `Set a field…`, `Remove a field…`, `Rename a field…`, `Delete these records…` |
 | `Expand levels`: `1`, `2`, `3`, `All` | Opens every record to that depth |
-| `Collapse all` | Closes every record to one line. `Close` is said of files only (the owner) |
+| `Collapse all` | Closes every record to one line. The menu stays open (the owner), and the entry is off until a record is open again. `Close` is said of files only (the owner) |
 | `Colours`, `Wrap long lines` | On or off |
 
 - `Bulk edit` is off without a search or a filter, and says so: `search or filter first`. In a schema check it is off as well: `not in a schema check`.
 - With nothing listed, `Export…` is off.
-- **[filled in]** The dictionary says "fold, unfold" and not "collapse, expand". It takes in these two entries when the menu is built.
+- **[filled in]** The dictionary said "fold, unfold". It says "collapse, expand" since package l6a.
 
 ## 7. The files in view
 
