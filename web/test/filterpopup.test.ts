@@ -494,6 +494,18 @@ it('a question that the server refuses has its reason in the foot', async () => 
   expect([popup.isOpen, state(), set.mock.calls.length]).toEqual([true, 'Not like this', 0]);
 });
 
+it('what is shown is what is sent, also for half of a pair', async () => {
+  const opened = await page();
+  await openCode(opened);
+  type('level == "\ud83d"');
+  expect(area().value).toBe('level == "\ufffd"');
+  expect(area().selectionStart).toBe(11);
+  await says(filterPopup.notAppliedYet);
+  key('Enter', { ctrlKey: true });
+  await until(() => !opened.popup.isOpen, 'the popup to close');
+  expect(opened.session.place?.filter?.text).toBe('level == "\ufffd"');
+});
+
 it('apply takes back a filter that is empty now', async () => {
   const opened = await page();
   const { session, popup } = opened;
