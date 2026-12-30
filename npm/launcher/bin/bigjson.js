@@ -56,7 +56,7 @@ function atTerminal() {
 	}
 }
 
-const child = spawn(program(), process.argv.slice(2), { stdio: "inherit" });
+const file = program();
 
 // The launcher stays until the program has ended, and passes signals on.
 // Ctrl+C is different: the terminal sends it to the program too, and a second
@@ -75,6 +75,11 @@ const listeners = passedOn.map((signal) => {
 	process.on(signal, listener);
 	return [signal, listener];
 });
+
+// After the listeners: a signal that came between the two would end the launcher alone, and
+// the program would go on without it. A listener is called when this script has run, so the
+// child is there.
+const child = spawn(file, process.argv.slice(2), { stdio: "inherit" });
 
 child.on("error", (error) => fail(texts.cannotStart(error.message)));
 
