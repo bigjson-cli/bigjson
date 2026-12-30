@@ -28,10 +28,10 @@ use super::{
 };
 use crate::browse::shown_path;
 use crate::failure::Failure;
-use crate::prefs::check_query_length;
+use crate::prefs::{check_length, check_query_length};
 use crate::protocol::{
     ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionCheck, SessionPlace,
-    SessionStage, SessionView, StageId,
+    SessionStage, SessionView, SessionWanted, StageId,
 };
 
 const FORMAT: u64 = 1;
@@ -244,6 +244,10 @@ struct IndexedEntry {
 struct ViewEntry {
     active: Option<FileName>,
     places: Vec<PlaceEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    chosen: Vec<FileName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wanted: Option<Box<SessionWanted>>,
     #[serde(flatten)]
     unknown: Others,
 }
@@ -264,6 +268,8 @@ struct PlaceEntry {
     container: ContainerPath,
     #[serde(skip_serializing_if = "Option::is_none")]
     filter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    search: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     query: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -420,6 +426,8 @@ impl Content {
         };
         // What it has too much was never there for this bigjson, so nobody is told.
         cut(&mut state);
+        // An older bigjson takes a file out of the session and leaves its name here.
+        drop_strange_choice(&mut state, context);
         Ok(Self {
             state,
             used_at,
@@ -464,6 +472,10 @@ impl Content {
                     .iter()
                     .map(|place| place_entry(place, context, unknown))
                     .collect(),
+                chosen: (state.view.chosen.iter())
+                    .map(|file| context.name_of(file))
+                    .collect(),
+                wanted: state.view.wanted.clone(),
                 unknown: unknown.of(&["view"]),
             },
             named: state
@@ -548,6 +560,7 @@ impl Content {
                 refused.push(not_remembered(ErrorCode::TooLarge, &file, &room));
             }
             drop_names(state, context);
+            drop_strange_choice(state, context);
         }
     }
 
@@ -608,6 +621,14 @@ impl Context<'_> {
         match name {
             FileName::Path(text) => Ok(shown_path(&self.place.path_of(&text)?)),
             FileName::Copy { copy } => Ok(self.shown_copy(&copy_name(copy)?)),
+        }
+    }
+
+    /// The path of a file of the state, as it is shown.
+    fn shown(&self, file: &SavedFile) -> String {
+        match &file.place {
+            FilePlace::Path(path) => shown_path(path),
+            FilePlace::Copy(name) => self.shown_copy(name),
         }
     }
 
@@ -762,9 +783,9 @@ fn view_of(
         // No export takes one that is too long, and a page would send it back for ever.
         let query: Option<String> = place.take("query")?;
         places.push(SessionPlace {
-            search: None,
             file: context.file_of(file)?,
             filter: place.take("filter")?,
+            search: search_with_room(place.take("search")?),
             query: query.filter(|query| check_query_length(query).is_ok()),
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
@@ -779,13 +800,34 @@ fn view_of(
     }
     let active: Option<FileName> = entry.take("active")?;
     let active = active.map(|active| context.file_of(active));
+    let chosen: Vec<FileName> = entry.take("chosen")?.unwrap_or_default();
+    let chosen = chosen.into_iter().map(|file| context.file_of(file));
+    let chosen = chosen.collect::<Result<_, _>>()?;
+    let wanted = wanted_with_room(entry.take("wanted")?);
     unknown.keep(&["view"], entry.others());
-    Ok(SessionView {
-        chosen: Vec::new(),
-        wanted: None,
+    let mut view = SessionView {
         active: active.transpose()?,
         places,
-    })
+        chosen,
+        wanted,
+    };
+    if !is_of_one_time(&view) {
+        view.chosen.clear();
+        view.wanted = None;
+    }
+    Ok(view)
+}
+
+/// Whether the files in view and what narrows them belong to the rest of the state. An older
+/// bigjson keeps both as they were, and changes the file on the screen and its filter.
+fn is_of_one_time(view: &SessionView) -> bool {
+    let (Some(active), Some(wanted)) = (&view.active, &view.wanted) else {
+        return false;
+    };
+    let mut places = view.places.iter();
+    let whole = places.find(|place| place.file == *active && place.container.0.is_empty());
+    let filter = whole.and_then(|place| place.filter.as_deref());
+    view.chosen.contains(active) && filter.unwrap_or_default() == wanted.filter
 }
 
 fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> PlaceEntry {
@@ -796,6 +838,7 @@ fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> Pla
         file,
         container: place.container.clone(),
         filter: place.filter.clone(),
+        search: place.search.clone(),
         query: place.query.clone(),
         anchor: place.anchor.clone(),
         fraction: place.fraction,
@@ -815,6 +858,19 @@ pub(crate) fn check_with_room(check: Option<SessionCheck>) -> Option<SessionChec
         };
         has_room(&check.schema, SCHEMA_MAX_BYTES)
             && has_room(&check.kind, VIOLATION_KIND_ASKED_MAX_BYTES as u64)
+    })
+}
+
+/// The search of a list, unless it is longer than a filter can be: no view takes it then, and
+/// a page would send it back for ever.
+pub(crate) fn search_with_room(search: Option<String>) -> Option<String> {
+    search.filter(|search| check_length(search).is_ok())
+}
+
+/// The same for what narrows the files in view. Half of it would show other records.
+pub(crate) fn wanted_with_room(wanted: Option<Box<SessionWanted>>) -> Option<Box<SessionWanted>> {
+    wanted.filter(|wanted| {
+        check_length(&wanted.search).is_ok() && check_length(&wanted.filter).is_ok()
     })
 }
 
@@ -894,6 +950,7 @@ pub(super) fn tidy(state: &mut State, name: &str) -> LeftOut {
     let view = &mut state.view;
     view.active = view.active.take().filter(|file| is_full(file));
     view.places.retain(|place| is_full(&place.file));
+    view.chosen.retain(|file| is_full(file));
     let trees = cut(state);
     LeftOut {
         files: refused,
@@ -999,16 +1056,22 @@ fn make_right(fraction: &mut f64, anchor: &mut Option<SessionAnchor>) {
     *anchor = anchor.take().filter(|anchor| anchor.px.is_finite());
 }
 
+/// Drops from the files in view what is no file of the session, and what is there twice.
+fn drop_strange_choice(state: &mut State, context: Context) {
+    if state.view.chosen.is_empty() {
+        return;
+    }
+    let files = state.files.iter();
+    let mut left: HashSet<String> = files.map(|file| context.shown(file)).collect();
+    state.view.chosen.retain(|file| left.remove(file));
+}
+
 /// Drops the names of containers that are neither in the view nor indexed any more.
 fn drop_names(state: &mut State, context: Context) {
     let mut used = HashSet::new();
     let mut keys = HashMap::new();
     for file in &state.files {
-        let shown = match &file.place {
-            FilePlace::Path(path) => shown_path(path),
-            FilePlace::Copy(name) => context.shown_copy(name),
-        };
-        keys.insert(shown, &file.key);
+        keys.insert(context.shown(file), &file.key);
         let indexed = file.indexed.iter();
         used.extend(indexed.map(|indexed| (&file.key, &indexed.container)));
     }

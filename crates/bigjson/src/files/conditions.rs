@@ -13,7 +13,7 @@ use bigjson_core::cond::Condition;
 use bigjson_core::limits::{GIB, MIB};
 use bigjson_text::{Text, filters};
 
-use super::guess::filter_bytes;
+use super::guess::{filter_bytes, search_bytes};
 use super::lock;
 use super::passes::threads;
 use crate::failure::Failure;
@@ -156,7 +156,10 @@ impl Conditions {
             return Ok(room);
         }
         // Without the lock: the text can be long.
-        let bytes = chain.texts().map(|text| filter_bytes(text, threads()));
+        let bytes = chain.links().map(|link| match link.search {
+            true => search_bytes(&link.text, threads()),
+            false => filter_bytes(&link.text, threads()),
+        });
         self.room_for(name, bytes.fold(0, u64::saturating_add), list)
     }
 
