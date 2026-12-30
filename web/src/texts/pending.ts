@@ -43,6 +43,9 @@ export const deletesCopy: Text = /* @__PURE__ */ made(`After the save, bigjson d
 /** notification: The file was saved or read again. Open the dialog again. */
 export const dialogClosed: Text = /* @__PURE__ */ made(`The file was saved or read again. Open the dialog again.`);
 
+/** notification: The records were opened again. Open the dialog again. */
+export const dialogOutdated: Text = /* @__PURE__ */ made(`The records were opened again. Open the dialog again.`);
+
 /** action: Discard all */
 export const discardAll: Text = /* @__PURE__ */ made(`Discard all`);
 
@@ -61,11 +64,14 @@ export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
 /** notification: Nothing was saved. First apply the record that you are editing. */
 export const draftNotSaved: Text = /* @__PURE__ */ made(`Nothing was saved. First apply the record that you are editing.`);
 
-/** warning: After the save, bigjson stops reading the piped data. What is added after that is lost. */
-export const endsReading: Text = /* @__PURE__ */ made(`After the save, bigjson stops reading the piped data. What is added after that is lost.`);
+/** warning: What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data. */
+export const endsReading: Text = /* @__PURE__ */ made(`What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.`);
 
 /** action: Export pending changes */
 export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
+
+/** notification: The export was stopped. Start it again. */
+export const exportStopped: Text = /* @__PURE__ */ made(`The export was stopped. Start it again.`);
 
 /** hint: The files on disk stay as they are */
 export const filesStay: Text = /* @__PURE__ */ made(`The files on disk stay as they are`);

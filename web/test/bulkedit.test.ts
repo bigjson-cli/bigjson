@@ -840,6 +840,7 @@ it('a change of the filter closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.setFilter('n > 3');
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBe(pending.dialogOutdated);
 });
 
 it('a count that moves asks for the preview again, not too often', async () => {
@@ -991,6 +992,7 @@ it('another file closes the dialog', async () => {
   await of.open(bulkEdit.deleteMatches);
   await of.session.openFiles(['/data/logs/other.jsonl']);
   await until(() => of.dialog() === null, 'the dialog has closed');
+  expect(of.session.notice).toBeNull();
 });
 
 it('a quoted name with a dot or brackets is one name', async () => {

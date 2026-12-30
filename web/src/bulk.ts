@@ -216,13 +216,16 @@ const SEPARATOR = ' › ';
 const LABEL_SHOWN = 200;
 
 /**
- * Says whether a place shows what it shows now, also in a view that was opened again: the file was
- * saved or read again, and nobody has chosen another filter, stage or file.
+ * Why a dialog about the records of a place goes: they are shown in another view now. To be called
+ * when the dialog opens. `null`: something else is on the screen, and that says enough.
  */
-export function sameChoice(session: Session, place: Place): () => boolean {
-  const chosen = () => JSON.stringify([place.stage, place.filter?.text ?? null]);
-  const before = chosen();
-  return () => session.place === place && chosen() === before;
+export function whyClosed(session: Session, place: Place): () => Text | null {
+  const { file } = place;
+  const { readings } = file;
+  return () => {
+    if (session.place !== place) return null;
+    return file.readings === readings ? pending.dialogOutdated : pending.dialogClosed;
+  };
 }
 
 /**
@@ -274,7 +277,7 @@ export function mountExport(session: Session): { open(): void } {
 
 function openExport(session: Session, place: Place): void {
   const { windows } = place;
-  const isSameChoice = sameChoice(session, place);
+  const why = whyClosed(session, place);
   const isFiltered = place.filter !== null;
   const path = h('input.text-input.mono.write-to', {
     value: data(suggestedPath(place.file.info, 'jsonl', isFiltered)),
@@ -747,6 +750,12 @@ function openExport(session: Session, place: Place): void {
       }
       const refused =
         error instanceof RequestError ? error : new RequestError('internal', data(String(error)));
+      // Its file or the connection has gone: that alone would not say what became of the export.
+      if (refused.code === 'not_open' || refused.code === 'disconnected') {
+        close();
+        session.tell(pending.exportStopped);
+        return;
+      }
       if (!isCurrent()) {
         close();
         const reason = reasonOf(refused, to === null);
@@ -824,12 +833,13 @@ function openExport(session: Session, place: Place): void {
       showState();
       if (isTable() && !hasQuery() && place.profile !== asked.profile) refresh(true);
     }),
-    // What the dialog speaks of is not on screen any more. An export that runs goes on when the
-    // file is saved, with the state that it began with. Whatever else ends it, the server tells.
+    // What the dialog speaks of is not on screen any more. An export that runs needs no view: it
+    // goes on, also when the file is saved. Only the server knows when something ends it.
     session.on('filter place files', () => {
-      if (isCurrent() || (running && isSameChoice())) return;
+      if (isCurrent() || running) return;
       close();
-      if (isSameChoice()) session.tell(pending.dialogClosed);
+      const reason = why();
+      if (reason) session.tell(reason);
     }),
   ];
   showControls();

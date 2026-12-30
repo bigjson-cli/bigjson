@@ -279,7 +279,7 @@ text = "Path"
 [ends_reading]
 kind = "warning"
 where = "in Save as, for piped data that still arrives"
-text = "After the save, bigjson stops reading the piped data. What is added after that is lost."
+text = "What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data."
 
 [deletes_copy]
 kind = "warning"
@@ -312,6 +312,16 @@ text = "This file changed on disk. Its pending changes cannot be applied to it."
 kind = "notification"
 where = "the dialog of a bulk change or an export was open while another tab saved the file"
 text = "The file was saved or read again. Open the dialog again."
+
+[dialog_outdated]
+kind = "notification"
+where = "the same, when the records were opened again for another reason, such as a lost connection"
+text = "The records were opened again. Open the dialog again."
+
+[export_stopped]
+kind = "notification"
+where = "an export that ran when its file was closed or read again, or when the connection was lost"
+text = "The export was stopped. Start it again."
 
 [late_changes]
 kind = "warning"

@@ -149,6 +149,8 @@ export interface FileTab {
    * is another one after Save as.
    */
   readonly late: string | null;
+  /** How often it was saved, or read again, while this tab had it open. */
+  readonly readings: number;
   /** What happened on disk and was not answered by a reload. */
   readonly disk: FileChanged | null;
   readonly place: Place;
@@ -466,6 +468,7 @@ export class TabFile implements FileTab {
   /** This tab has heard what is pending. Before that it knows only the number in `info`. */
   isPendingKnown = false;
   late: string | null = null;
+  readings = 0;
   /** When the last save of it ran. */
   nameAtSave: string | null = null;
   disk: FileChanged | null = null;

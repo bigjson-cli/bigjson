@@ -47,6 +47,9 @@ pub static DELETES_COPY: Text = Text::fixed("After the save, bigjson deletes its
 /// notification: The file was saved or read again. Open the dialog again.
 pub static DIALOG_CLOSED: Text = Text::fixed("The file was saved or read again. Open the dialog again.");
 
+/// notification: The records were opened again. Open the dialog again.
+pub static DIALOG_OUTDATED: Text = Text::fixed("The records were opened again. Open the dialog again.");
+
 /// action: Discard all
 pub static DISCARD_ALL: Text = Text::fixed("Discard all");
 
@@ -65,11 +68,14 @@ pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
 /// notification: Nothing was saved. First apply the record that you are editing.
 pub static DRAFT_NOT_SAVED: Text = Text::fixed("Nothing was saved. First apply the record that you are editing.");
 
-/// warning: After the save, bigjson stops reading the piped data. What is added after that is lost.
-pub static ENDS_READING: Text = Text::fixed("After the save, bigjson stops reading the piped data. What is added after that is lost.");
+/// warning: What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.
+pub static ENDS_READING: Text = Text::fixed("What is added while the file is saved, or after that, is lost. bigjson stops reading the piped data.");
 
 /// action: Export pending changes
 pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");
+
+/// notification: The export was stopped. Start it again.
+pub static EXPORT_STOPPED: Text = Text::fixed("The export was stopped. Start it again.");
 
 /// hint: The files on disk stay as they are
 pub static FILES_STAY: Text = Text::fixed("The files on disk stay as they are");

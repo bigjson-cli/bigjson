@@ -741,6 +741,7 @@ export class Session {
   #reloaded(file: TabFile, info: OpenFile): void {
     for (const place of file.places) this.#drop(place);
     file.take(info, this.#depth);
+    file.readings += 1;
     file.disk = null;
     this.#forgetLate(file);
     this.#forgetChange(file);

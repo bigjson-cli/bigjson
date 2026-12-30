@@ -432,14 +432,51 @@ it('a download is a link', async () => {
 it('the dialog goes with its filter', async () => {
   const { session, dialogs, backend, click } = await exporting();
   backend.reply = ({ op }) => (op === 'export' ? 'hold' : undefined);
-  await click(exportTexts.doExport);
-  await session.setFilter('n > 3'); // by another part of the page
+  await session.setFilter('n > 3'); // by another part of the page, or of a stage in another tab
   expect(dialogs()).toEqual([]);
-  expect(backend.count('cancel')).toBe(1);
+  // Nobody has saved or read the file.
+  expect(session.notice).toBe(pending.dialogOutdated);
   $('bulk-edit').click();
   expect(dialogs()).toHaveLength(1);
+  // An export that runs needs no view.
+  await click(exportTexts.doExport);
+  await session.setFilter('n > 4');
+  expect(dialogs()).toHaveLength(1);
+  expect(backend.count('cancel')).toBe(0);
+});
+
+it('the dialog goes with its file', async () => {
+  const { session, dialogs } = await exporting({ others: [{ ...lines(), name: 'b.jsonl' }] });
   await session.close(session.files[0] as never);
   expect(dialogs()).toEqual([]);
+  // Another file is on the screen, and that says enough.
+  expect(session.notice).toBeNull();
+});
+
+it('an export that something else stops is named', async () => {
+  for (const isLost of [false, true]) {
+    const { session, dialogs, backend, click } = await exporting();
+    backend.reply = ({ op }) => {
+      if (op !== 'export') return undefined;
+      return isLost ? 'hold' : failure('not_open', 'This file is not open');
+    };
+    await click(exportTexts.doExport);
+    if (isLost) backend.lose();
+    await until(() => dialogs().length === 0, 'the end');
+    expect(session.notice).toBe(pending.exportStopped);
+    // Also when the connection is there again.
+    await until(() => session.client.state === 'open' && session.place?.windows != null, 'the view');
+    await settle();
+    expect(session.notice).toBe(pending.exportStopped);
+    closePages();
+  }
+});
+
+it('a lost connection is no save', async () => {
+  const { session, dialogs, backend } = await exporting();
+  backend.lose();
+  await until(() => dialogs().length === 0, 'the end of the dialog');
+  expect(session.notice).toBe(pending.dialogOutdated);
 });
 
 it('the question goes with its dialog', async () => {
