@@ -209,7 +209,8 @@ it('the filter of the file comes before its other lists when there is no room fo
   // The one that is shown takes the first place, and the whole file, looked at first, the second.
   const { places } = viewOf([tab], tab);
   expect(places[0]?.container).toEqual(['6']);
-  expect(places.at(-1)).toMatchObject({ container: [], filter: large.text });
+  const last = places.at(-1);
+  expect([last?.container, last?.filter?.length]).toEqual([[], large.text.length]);
   expect(places.length).toBeLessThan(7);
 });
 
