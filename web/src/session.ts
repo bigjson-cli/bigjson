@@ -18,7 +18,8 @@ import {
 import { FilterDraft } from './filterdraft.ts';
 import { wordsOf } from './filtertext.ts';
 import { keyOf } from './folds.ts';
-import { EDITS_SEVERAL_FILES, SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
+import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
+import { EDITS_SEVERAL_FILES } from './onelist.ts';
 import { pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
