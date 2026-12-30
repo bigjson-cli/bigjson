@@ -1,1 +1,234 @@
-/* The bar above the records, its second line and its menu. Package v8. */
+/* The bar above the records, the lines below it, and the menu with the three dots. */
+
+.no-file :is(.search-bar, .lines) {
+  display: none;
+}
+
+/* ----------------------------------------------------------------- the bar */
+/* 45px with its border: the records begin right below it. */
+.search-bar {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 8px;
+  height: 45px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+.search-field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--border-field);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text-faint);
+}
+.search-field:focus-within {
+  border-color: var(--focus);
+  outline: 1px solid var(--focus);
+}
+.search-field > .i {
+  flex: none;
+}
+.search-field .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  appearance: none;
+}
+.search-input::placeholder {
+  color: var(--text-faint);
+  opacity: 1;
+}
+/* The field has a button of its own, which the keyboard reaches too. */
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-count {
+  flex: none;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.search-count:empty {
+  padding: 0;
+}
+.search-bar > .btn {
+  height: 30px;
+  padding: 0 11px;
+}
+.search-bar > .btn .i {
+  width: 14px;
+  height: 14px;
+}
+.search-bar > .icon-btn {
+  width: 30px;
+  height: 30px;
+}
+.search-bar > [aria-expanded="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+}
+.search-bar > .btn.on {
+  border-color: var(--accent);
+  /* On the ground of the page: on that of the bar the word has too little contrast in the light look. */
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------------- the lines */
+.place-line,
+.filter-line {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.place-line {
+  gap: 12px;
+}
+.place-line .btn,
+.filter-line .btn {
+  height: 24px;
+  font-size: 12px;
+}
+.filter-line .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.filter-text {
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: 12px / 22px var(--font-data);
+  font-variant-ligatures: none;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.filter-text.plain {
+  white-space: nowrap;
+}
+.filter-text:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+/* ---------------------------------------------------------------- the menu */
+.view-menu .item {
+  min-height: 28px;
+}
+.view-menu .item .i {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.view-menu .item[aria-expanded="true"] .i {
+  transform: rotate(90deg);
+}
+.view-menu .item[aria-checked="false"] .i {
+  visibility: hidden;
+}
+/* Its reason stands there, or nothing can be opened. */
+.view-menu .item[aria-disabled="true"] .i {
+  display: none;
+}
+.view-menu .item[aria-disabled="true"] {
+  color: var(--text-faint);
+}
+.view-menu .item[aria-disabled="true"]:hover:not(:focus-visible) {
+  background: none;
+}
+.menu-inside {
+  padding-left: 14px;
+}
+.levels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 0 4px 0 8px;
+}
+.levels .seg button {
+  min-width: 24px;
+}
+.levels .seg button[aria-checked="true"] {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------- narrow windows */
+@media (max-width: 520px) {
+  /* The names stay for a reader. */
+  .search-bar > .btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* ---------------------------------------------------------------- a finger */
+@media (pointer: coarse) {
+  .search-bar {
+    height: 55px;
+  }
+  .search-field,
+  .search-bar > .btn {
+    height: 40px;
+  }
+  .search-bar > .btn {
+    min-width: 40px;
+  }
+  .search-bar > .icon-btn,
+  .search-field .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  /* A smaller text makes a phone zoom into the field. */
+  .search-input {
+    font-size: 16px;
+  }
+  .place-line,
+  .filter-line {
+    height: 46px;
+  }
+  .place-line :is(.btn, .crumbs button),
+  .filter-line :is(.btn, .icon-btn, .filter-text) {
+    min-width: 36px;
+    height: 36px;
+  }
+  .filter-text {
+    line-height: 34px;
+  }
+  .view-menu .item,
+  .view-menu .levels .seg {
+    height: 40px;
+  }
+  .levels .seg button {
+    min-width: 32px;
+  }
+}
