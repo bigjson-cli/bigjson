@@ -1355,10 +1355,10 @@ const INDEXES: Action[] = [
       await answered(page, '/(\\w+\\W+){60}\\d{9}/');
       if ((await query(page).getAttribute('aria-expanded')) === 'true') await press('Escape');
       await press('Enter');
-      await expect(count(page)).toHaveText(/^counting… \d+%/);
+      await expect(count(page)).toHaveText(/^Counting… \d+%/);
       await tab(page.locator('#st-cancel'));
       await press('Enter');
-      await expect(count(page)).toHaveText(/^counting stopped at/);
+      await expect(count(page)).toHaveText(/^Counting stopped at/);
     },
   ],
 ];

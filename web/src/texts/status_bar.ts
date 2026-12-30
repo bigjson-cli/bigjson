@@ -7,11 +7,11 @@ import { made, type Text } from '../text.ts';
 /** notification: Copied */
 export const copied: Text = /* @__PURE__ */ made(`Copied`);
 
-/** status: counted in {elapsed:seconds} */
+/** part: counted in {elapsed:seconds} */
 export const countedIn = (elapsed: number): Text => made(`counted in ${formatSeconds(elapsed)}`);
 
-/** status: counting… {percent:plain}% */
-export const counting = (percent: number): Text => made(`counting… ${percent}%`);
+/** status: Counting… {percent:plain}% */
+export const counting = (percent: number): Text => made(`Counting… ${percent}%`);
 
 /** hint: Answered from the index on {fields} */
 export const fromIndexOn = (fields: string): Text => made(`Answered from the index on ${fields}`);
@@ -49,35 +49,35 @@ export const indexFields = (count: number): Text => made(`Index ${count} fields`
 /** status: · index */
 export const indexMark: Text = /* @__PURE__ */ made(`· index`);
 
-/** status: indexed */
+/** part: indexed */
 export const indexed: Text = /* @__PURE__ */ made(`indexed`);
 
-/** status: indexing */
+/** part: indexing */
 export const indexing: Text = /* @__PURE__ */ made(`indexing`);
 
-/** status: indexing {percent:plain}% */
+/** part: indexing {percent:plain}% */
 export const indexingPercent = (percent: number): Text => made(`indexing ${percent}%`);
 
 /** status: Looking for record {number:number}… */
 export const lookingFor = (number: number): Text => made(`Looking for record ${formatCount(number)}…`);
 
-/** status: {count:number} match */
-export const matches = (count: number): Text => made(`${formatCount(count)} match`);
+/** status: {count:match} */
+export const matches = (count: number): Text => made(`${plural(count, 'match', 'matches')}`);
 
-/** status: member ≈{number:number} · {share:percent} */
-export const memberAbout = (number: number, share: number): Text => made(`member ≈${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Key ≈{number:number} · {share:percent} */
+export const memberAbout = (number: number, share: number): Text => made(`Key ≈${formatCount(number)} · ${formatPercent(share)}`);
 
-/** status: member {number:number} · {share:percent} */
-export const memberAt = (number: number, share: number): Text => made(`member ${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Key {number:number} · {share:percent} */
+export const memberAt = (number: number, share: number): Text => made(`Key ${formatCount(number)} · ${formatPercent(share)}`);
 
-/** status: {count:member} */
-export const members = (count: number): Text => made(`${plural(count, 'member', 'members')}`);
+/** status: {count:key} */
+export const members = (count: number): Text => made(`${plural(count, 'key', 'keys')}`);
 
-/** status: record ≈{number:number} · {share:percent} */
-export const recordAbout = (number: number, share: number): Text => made(`record ≈${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Record ≈{number:number} · {share:percent} */
+export const recordAbout = (number: number, share: number): Text => made(`Record ≈${formatCount(number)} · ${formatPercent(share)}`);
 
-/** status: record {number:number} · {share:percent} */
-export const recordAt = (number: number, share: number): Text => made(`record ${formatCount(number)} · ${formatPercent(share)}`);
+/** status: Record {number:number} · {share:percent} */
+export const recordAt = (number: number, share: number): Text => made(`Record ${formatCount(number)} · ${formatPercent(share)}`);
 
 /** status: {count:record} */
 export const records = (count: number): Text => made(`${plural(count, 'record', 'records')}`);
@@ -85,11 +85,11 @@ export const records = (count: number): Text => made(`${plural(count, 'record', 
 /** notification: Session {name} was opened in another tab */
 export const sessionElsewhere = (name: string): Text => made(`Session ${name} was opened in another tab`);
 
-/** status: counting stopped at {share:percent0} */
-export const stoppedAt = (share: number): Text => made(`counting stopped at ${formatPercent(share, 0)}`);
+/** status: Counting stopped at {share:percent0} */
+export const stoppedAt = (share: number): Text => made(`Counting stopped at ${formatPercent(share, 0)}`);
 
-/** status: {count:record} too large to test */
-export const tooLarge = (count: number): Text => made(`${plural(count, 'record', 'records')} too large to test`);
+/** status: {count:number} untested */
+export const tooLarge = (count: number): Text => made(`${formatCount(count)} untested`);
 
-/** status: Matches of the pattern are not marked */
-export const unmarked: Text = /* @__PURE__ */ made(`Matches of the pattern are not marked`);
+/** status: Matches of the regular expression are not marked */
+export const unmarked: Text = /* @__PURE__ */ made(`Matches of the regular expression are not marked`);
