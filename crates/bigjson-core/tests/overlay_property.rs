@@ -563,7 +563,14 @@ fn random_change(
     let (doing, change) = match kind {
         0..4 => {
             let path = path(chance);
-            (Doing::Set(path.clone(), compact(text)), set(&path, text))
+            // A value on one line keeps its spacing.
+            let is_line = !text.contains(['\n', '\r']);
+            let after = if is_line {
+                text.trim().to_owned()
+            } else {
+                compact(text)
+            };
+            (Doing::Set(path.clone(), after), set(&path, text))
         }
         4 | 5 => {
             let is_member = list.is_none() || chance.below(2) == 0;

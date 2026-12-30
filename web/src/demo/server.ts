@@ -34,6 +34,7 @@ import { type Count, type Filtering, type Kept, Pace } from './passes.ts';
 import { DemoPending } from './pending.ts';
 import type { SaveStep, SavingOptions } from './saving.ts';
 import { DEMO_SESSIONS, type DemoSession, DemoSessions } from './sessions.ts';
+import { faultIn } from './shapes.ts';
 import { DemoStages } from './stages.ts';
 
 export { Stepper } from './passes.ts';
@@ -445,7 +446,7 @@ export class DemoTab {
         stopped,
       ]);
       const handler = handlers.get(op);
-      if (!handler) throw new Refusal('internal', demo.noHandler(op));
+      if (!handler) throw new Refusal('internal', terminal.notYet);
       const answer = await Promise.race([handler(fields as Parameters<typeof handler>[0], call), stopped]);
       this.send({ ...answer, re: id });
       for (const work of later) await Promise.race([work(), stopped]);
@@ -484,5 +485,6 @@ function readRequest(text: string): Envelope {
   const { id, op } = (message ?? {}) as { id?: unknown; op?: unknown };
   if (typeof id !== 'number') return refuse('missing field `id`'); // not a text: as the library of the program says it
   if (typeof op !== 'string') return refuse('missing field `op`', id); // not a text: as the library of the program says it
-  return { request: message as RequestMessage };
+  const fault = faultIn(message as RequestMessage);
+  return fault === null ? { request: message as RequestMessage } : refuse(fault, id);
 }

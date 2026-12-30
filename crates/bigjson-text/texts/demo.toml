@@ -12,12 +12,6 @@ code = "internal"
 where = "a sample file that is opened or reloaded as the other kind"
 text = "The demo server reads `{name}` only as {kind}."
 
-[no_handler]
-kind = "error"
-code = "internal"
-where = "a request that the demo does not know"
-text = "The demo server has no handler for `{op}`."
-
 [failed_on]
 kind = "error"
 code = "internal"

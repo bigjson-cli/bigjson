@@ -3,7 +3,6 @@ import type { HistoryEntry, PrefsSet } from '../../protocol/index.ts';
 import type { Text } from '../../text.ts';
 import * as filters from '../../texts/filters.ts';
 import * as queries from '../../texts/queries.ts';
-import * as terminal from '../../texts/terminal.ts';
 import { type Handlers, Refusal } from '../handler.ts';
 import {
   FILTER_BYTES,
@@ -120,10 +119,6 @@ export default {
     const { prefs } = server;
     if (changeHistory(server.sessions.current ?? prefs, change)) return {};
     const { key, value } = change;
-    // The histories change in steps.
-    if (['history', 'queries'].includes(key) || !Object.hasOwn(prefs, key))
-      // not a text: the words of the library with which the program reads a message
-      throw new Refusal('bad_request', terminal.messageUnreadable(`unknown variant \`${key}\``));
     Object.assign(prefs, { [key]: value });
     return {};
   },

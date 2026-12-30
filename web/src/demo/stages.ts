@@ -21,6 +21,7 @@ import { Refusal } from './handler.ts';
 import {
   FILTER_BYTES,
   STAGE_DEPTH,
+  STAGE_LISTS,
   STAGE_NAME_CHARS,
   STAGE_TEXTS_BYTES,
   STAGES,
@@ -80,6 +81,12 @@ export class DemoStages {
     if ('text' in change) check(change.text);
     // Stages that are there can always be deleted.
     if (change.kind !== 'delete') lookForList();
+    if (change.kind === 'add' && tree.stages.length === 0) {
+      const lists = [...(this.#files.get(file.info.id)?.values() ?? [])].filter(
+        ({ stages }) => stages.length > 0,
+      );
+      if (lists.length >= STAGE_LISTS) throw refused(texts.tooManyLists(STAGE_LISTS));
+    }
     const answer = changed(tree, change);
     if (answer.stages !== tree.stages) {
       const bytes = answer.stages.reduce((sum, stage) => sum + bytesOf(stage), 0);

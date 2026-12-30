@@ -133,6 +133,12 @@ it('what cannot be opened says why', async () => {
   await expect(tab.ask('session.open', { session: damaged?.id ?? '' })).rejects.toEqual(
     refusal('session_damaged'),
   );
+  // The new name is looked at before the state.
+  for (const { id: session } of sessions) {
+    for (const op of ['session.rename', 'session.duplicate'] as const) {
+      await expect(tab.ask(op, { session, name: 'a/b' })).rejects.toEqual(refusal('bad_name'));
+    }
+  }
   await expect(tab.ask('session.open', { session: '../..' })).rejects.toEqual(
     refusal('not_found', sessionTexts.noSuchSession),
   );
@@ -682,7 +688,9 @@ it('a move is for one file and needs its place', async () => {
   );
   await expect(tab.ask('session.mend', { files: [one], how: 'move' })).rejects.toEqual(onlyMove);
   // `path` is only for `move`.
-  await tab.ask('session.mend', { files: [one], how: 'open', path: USERS });
+  for (const how of ['open', 'remove'] as const) {
+    await expect(tab.ask('session.mend', { files: [one], how, path: USERS })).rejects.toEqual(onlyMove);
+  }
   expect([await paths(tab), await missing()]).toEqual([[EVENTS], [one, two]]);
 
   await tab.ask('session.mend', { files: [one], how: 'move', path: USERS });

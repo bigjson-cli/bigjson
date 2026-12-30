@@ -553,6 +553,14 @@ impl Context {
         };
         let (file, track) = self.track(request.file, request.container).await?;
         let files = &self.app.files;
+        let laid = files.moment(&file, &track).laid;
+        if !laid.is_empty() {
+            let (work, cancel) = (&self.app.work, self.call.cancel.clone());
+            let ask = move || laid.is_gone(&cancel);
+            if work.run(&work.records, ask).await?? {
+                return Err(bigjson_core::error::Error::ContainerGone.into());
+            }
+        }
         if condition.is_some() {
             // So that the pass has them from its first chunk on.
             let work = &self.app.work;

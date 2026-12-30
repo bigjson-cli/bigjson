@@ -79,6 +79,23 @@ it('file.open refuses a path without a file, and a folder', async () => {
   });
 });
 
+it('a path that is not whole begins in the folder of the program', async () => {
+  const { ask } = connect();
+  const START = '/var/log/shop';
+  for (const path of ['', '.', '../shop/']) {
+    await expect(ask('file.open', { path }), path).rejects.toMatchObject({
+      code: 'is_folder',
+      message: texts.isFolder(START),
+    });
+  }
+  await expect(ask('file.open', { path: 'no.json' })).rejects.toMatchObject({
+    code: 'not_found',
+    message: texts.notFound('no.json'),
+  });
+  const { file } = await ask('file.open', { path: './events-2026-12.jsonl' });
+  expect(file.path).toBe(`${START}/events-2026-12.jsonl`);
+});
+
 it('file.open refuses to read a sample as another kind', async () => {
   const { ask } = connect();
   const { file } = await ask('file.open', { path: USERS });

@@ -8,10 +8,7 @@
 //
 //  6. Integers above 2^53 are compared as doubles.
 //  7. `is integer` judges the number after rounding: `9007199254740992.5` is one, `1e400` is not.
-// 11. Patterns have the syntax of the browser, with look-around and back-references.
-// 12. The flags are `i m s u v d`; `g` and `y` are ignored, and `x` is an error.
-// 13. In patterns a character is a UTF-16 unit, and `\d` and `\w` are ASCII.
-// 14. There is one message for every wrong pattern, but for a flag that neither knows.
+// 11. Patterns are read as in queries: what is still different stands in `queries/pattern.ts`.
 // 15. A pattern or a date without quotes that is used as a value is an object or a
 //     boolean, not missing.
 // 17. The text of an item, `text(…)` of a list or an object and of a number are those of
@@ -40,6 +37,7 @@ import type { Text } from '../text.ts';
 import * as filterBar from '../texts/filter_bar.ts';
 import * as filters from '../texts/filters.ts';
 import { CONDITION_DEPTH, CONDITION_PATTERN_MAX_BYTES } from './limits.ts';
+import { readPattern as regexOf } from './queries/pattern.ts';
 import { utf8Length } from './text.ts';
 
 // not a text: the words of the language
@@ -207,9 +205,6 @@ export function isPlain(source: string): boolean {
   return true;
 }
 
-/** Those of the browser, and `x`, which the program knows. */
-const FLAGS = 'dgimsuvxy';
-
 /** Whether an expression, without its slashes and flags, is refused for its length. */
 function isTooLong(source: string): boolean {
   const length = utf8Length(source);
@@ -227,15 +222,9 @@ function readPattern(text: string, at: number): Read {
   const flags = text.slice(bodyEnd, end);
   // Before the flags, and before the browser reads it.
   if (isTooLong(pattern)) return badPattern(end, filters.patternTooLarge);
-  const unknown = [...flags].find((flag) => !FLAGS.includes(flag));
-  if (unknown) return badPattern(end, filters.flagNotSupported(unknown));
-  try {
-    // With `g` and `y` it would remember a place from one record to the next.
-    const test = new RegExp(pattern, flags.replace(/[gy]/g, ''));
-    return { type: 'regex', end, value: '', pattern: { test, typed: { kind: 'pattern', pattern, flags } } };
-  } catch {
-    return badPattern(end, filters.patternNotValid);
-  }
+  const test = regexOf(pattern, flags);
+  if (!(test instanceof RegExp)) return badPattern(end, test);
+  return { type: 'regex', end, value: '', pattern: { test, typed: { kind: 'pattern', pattern, flags } } };
 }
 
 /** What a word is depends on its place. */

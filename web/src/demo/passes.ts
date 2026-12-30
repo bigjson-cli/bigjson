@@ -146,14 +146,14 @@ export class Kept {
     this.#condition = condition;
   }
 
-  /** Before a change of these records. A new one is listed wherever it comes. */
+  /** Before a change of these records. */
   note(touched: KeySet, rows: DemoRows): void {
     if (touched.size > TESTED_AT_ONCE) {
       this.#before.push({ touched, rows });
       return;
     }
     for (const index of touched.positions()) this.#noteOne(index, rows);
-    for (const id of touched.news) this.#keys.add(id);
+    for (const id of touched.news) this.#noteOne(id, rows);
   }
 
   #noteOne(key: Key, rows: DemoRows): void {
@@ -189,6 +189,8 @@ export class Count {
   readonly #news = new Map<Key, { result: number; part: number }>();
   /** What a large change has touched and is still to be tested again. */
   #again: Iterator<number, void>[] = [];
+  /** What has changed while the list was gone. */
+  readonly #missed: KeySet[] = [];
   /** So many records have each result. */
   readonly #sums = new Array<number>(LARGE_MATCH + 1).fill(0);
   readonly #ticks = new Array<number>(DENSITY_PARTS).fill(0);
@@ -257,7 +259,11 @@ export class Count {
    */
   follow(touched: KeySet): () => void {
     const rows = this.#rows();
-    if (rows.isGone) return () => {};
+    if (rows.isGone) {
+      this.#missed.push(touched);
+      return () => this.#report();
+    }
+    for (const one of this.#missed.splice(0)) this.follow(one);
     for (const id of touched.news) {
       const row = rows.newRow(id);
       if (row) this.#testNew(row);
@@ -287,12 +293,14 @@ export class Count {
 
   /** How many of those that were found so far are too large to be read. */
   get large(): number {
-    return this.#sums[LARGE_MATCH] ?? 0;
+    return this.#rows().isGone ? 0 : (this.#sums[LARGE_MATCH] ?? 0);
   }
 
   /** Those that were found so far. */
   counted(): KeySet {
     const set = new KeySet();
+    // Nothing counts in a list that a change has taken away.
+    if (this.#rows().isGone) return set;
     for (const index of this.#results.matches()) set.add(index);
     for (const [id, { result }] of this.#news) {
       if (isMatching(result)) set.add(id);
@@ -371,20 +379,20 @@ export class Count {
     const { start, end, count, record } = rows.container;
     const isDone = this.#isDone;
     const next = this.#at < count ? record(this.#at).at : end;
-    const [, none = 0, matching = 0, broken = 0, skipped = 0] = this.#sums;
+    const [, none = 0, matching = 0, broken = 0, skipped = 0] = rows.isGone ? [] : this.#sums;
     const large = this.large;
     if (isDone) this.#elapsed ??= Math.round(this.#toldAt - this.#startedAt);
     this.#tell({
       matched: matching + broken + large,
       checked: none + matching + broken + large + skipped,
-      total: this.#index.done ? count - rows.deleted + rows.added : null,
+      total: rows.isGone ? 0 : this.#index.done ? count - rows.deleted + rows.added : null,
       share: isDone || end === start ? 1 : (next - start) / (end - start),
       done: isDone,
       ...(this.#isStopped && { cancelled: true }),
       skipped,
       broken,
       elapsed: this.#elapsed ?? Math.round(this.#toldAt - this.#startedAt),
-      ticks: this.#ticks,
+      ticks: rows.isGone ? this.#ticks.map(() => 0) : this.#ticks,
     });
   }
 }

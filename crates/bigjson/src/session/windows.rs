@@ -487,13 +487,17 @@ fn rows_from(
     rows_or_ahead(container, laid, &query, cancel)
 }
 
-/// [`rows`]. `None` when it starts at a record that the index has not reached. Blocks.
+/// [`rows`]. `None` when it starts at a record that the index has not reached. A container that a
+/// change has taken away closes (design spec, section 10). Blocks.
 pub(super) fn rows_or_ahead(
     container: &dyn Container,
     laid: &dyn Laid,
     query: &RowQuery,
     cancel: &Cancel,
 ) -> Result<Option<FoundRows>, Error> {
+    if laid.is_gone(cancel)? {
+        return Err(Error::ContainerGone);
+    }
     let before = container.progress();
     // Next to a new record stands the one that it follows.
     let named = match query.from {

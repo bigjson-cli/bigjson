@@ -12,7 +12,7 @@ import type { DemoServer } from '../server.ts';
 const LIST_MAX = 10_000;
 const COMPLETE_MAX = 20;
 /** The folder in which the demo was "started". */
-const START = '/var/log/shop';
+export const START = '/var/log/shop';
 
 const day = (month: number, date: number, year = 2026) => Date.UTC(year, month - 1, date, 12);
 const KB = 1000;
@@ -93,10 +93,49 @@ function entriesOf(disk: Disk, folder: string): FsEntry[] {
   return [...folders.sort((a, b) => byName(a.name, b.name)), ...files.sort((a, b) => byName(a.name, b.name))];
 }
 
+/** The whole path, as the program works it out. Another one than `/…` begins in its folder. */
+export function absolute(path: string): string {
+  const steps: string[] = [];
+  for (const step of (path.startsWith('/') ? path : `${START}/${path}`).split('/')) {
+    if (step === '..') steps.pop();
+    else if (step !== '' && step !== '.') steps.push(step);
+  }
+  return `/${steps.join('/')}`;
+}
+
+/** Where a file is to be written. */
+export interface NewFile {
+  path: string;
+  /** Its folder is there. */
+  hasFolder: boolean;
+  isFolder: boolean;
+  /** Something is there. */
+  exists: boolean;
+}
+
+/** The paths to which something was exported. Nobody can open them: nothing was written in truth. */
+const exported = new WeakMap<DemoServer, Set<string>>();
+
+/** Throws a `Refusal` when the path has no name of a file. */
+export function newFile(server: DemoServer, given: string): NewFile {
+  if (/(?:^|\/)\.{0,2}$/.test(given)) throw new Refusal('not_found', paths.noFileName);
+  const disk = diskOf(server);
+  const path = absolute(given);
+  const isFolder = disk.folders.has(path);
+  const exists = isFolder || disk.files.has(path) || Boolean(exported.get(server)?.has(path));
+  return { path, hasFolder: disk.folders.has(parentOf(path)), isFolder, exists };
+}
+
+/** An export has written this file. */
+export function noteExport(server: DemoServer, path: string): void {
+  const paths = exported.get(server) ?? new Set();
+  exported.set(server, paths.add(path));
+}
+
 export default {
   'fs.list': ({ path, all }, { server }): FsListAnswer => {
     const disk = diskOf(server);
-    const folder = path === '' ? START : path.replace(/(.)\/+$/, '$1');
+    const folder = absolute(path);
     if (!disk.folders.has(folder)) {
       // As it was asked for: a file has no slash at its end.
       if (disk.files.has(path)) throw new Refusal('not_found', paths.notAFolder(path));
