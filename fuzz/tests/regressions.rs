@@ -262,3 +262,25 @@ fn the_held_fault_is_told_apart() {
     input.extend([12, 0, 0, 0]);
     bigjson_fuzz::changes(&input);
 }
+
+/// Run by the next test, in a process of its own.
+#[test]
+#[ignore = "a_save_leaves_nothing_behind runs it"]
+fn one_save() {
+    bigjson_fuzz::save_with(EDITED, None, true);
+}
+
+#[test]
+fn a_save_leaves_nothing_behind() {
+    let room = Path::new(env!("CARGO_TARGET_TMPDIR")).join("room");
+    fs::create_dir_all(&room).expect("a folder is made");
+    let this = std::env::current_exe().expect("the test has a path");
+    let run = Command::new(this)
+        .args(["--exact", "one_save", "--ignored"])
+        .env("TMPDIR", &room)
+        .output()
+        .expect("the test runs");
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success() && said.contains("1 passed"), "{said}");
+    assert_eq!(files(&room), Vec::<PathBuf>::new());
+}
