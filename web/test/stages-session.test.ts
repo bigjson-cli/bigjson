@@ -866,7 +866,7 @@ describe('a stage that was deleted is left, whatever becomes of the view above',
     await answers.give();
     expect(place).toMatchObject({
       isBroken: false,
-      opening: { text: 'n > 950' },
+      opening: { wanted: { filter: 'n > 950' } },
       count: { cancelled: true },
     });
     await answers.give();
@@ -1711,7 +1711,7 @@ it('a filter that is called back while the right records come', async () => {
   hold();
   await first;
   // The page asks for the right records by itself.
-  await until(() => place.opening?.text === '', 'the next view');
+  await until(() => place.opening?.wanted.filter === '', 'the next view');
   const entered = session.setFilter('n < 850');
   session.callBackFilter();
   backend.release();

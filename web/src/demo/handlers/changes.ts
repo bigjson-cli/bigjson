@@ -10,8 +10,8 @@ export default {
     return answer;
   },
 
-  'change.undo': ({ file }, { server, afterAnswer }) => {
-    afterAnswer(server.pending.step(server.file(file), 'undo'));
+  'change.undo': ({ file, seq }, { server, afterAnswer }) => {
+    afterAnswer(server.pending.step(server.file(file), seq === undefined ? 'undo' : { undo: seq }));
     return {};
   },
 

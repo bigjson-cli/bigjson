@@ -11,6 +11,7 @@ use bigjson_core::cond::{self, ChainError, Link, joined_text};
 use bigjson_text::stages;
 
 use super::chain::Chain;
+use super::message::bad_request;
 use super::requests::Context;
 use super::tab::{Call, Event, Kind, Tab};
 use crate::browse::shown_path;
@@ -332,6 +333,10 @@ async fn tell_copy(
 
 /// A chain as one filter that a filter bar takes.
 fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
+    if within.iter().any(|link| link.search) {
+        // not a text: no page of ours asks for it
+        return Err(bad_request("a search is no filter"));
+    }
     // The limits of a chain are those of a view.
     if Chain::of(String::new(), within.clone())?.is_none() {
         filter_of("")?;
