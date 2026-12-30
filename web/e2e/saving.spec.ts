@@ -979,7 +979,7 @@ for (const way of ['save', 'save as'] as const) {
       await expect(toast(page, pending.savedAs(name))).toBeVisible();
     }
     // A session that is opened again has its stage and the filter below it as one filter.
-    const isBack = async (stage: string, filter: string) => {
+    const isBack = async () => {
       await expect(page.locator('#file-name')).toHaveText(name);
       await expect(page.locator('#files .file')).toHaveCount(1);
       await expect(applied(page)).toHaveText(FILTER);
@@ -991,7 +991,7 @@ for (const way of ['save', 'save as'] as const) {
       await isIndexed();
       await page.keyboard.press('Escape');
     };
-    await isBack(stage, filter);
+    await isBack();
     // The page tells the session where it is some seconds later. Until then the place of before
     // stands there, or only its share of the bytes.
     const isTold = () => {
@@ -1002,7 +1002,7 @@ for (const way of ['save', 'save as'] as const) {
     await program.stop();
     const next = await run({ args });
     await page.goto(next.url);
-    await isBack(filterBar.allRecords, filter || STAGE);
+    await isBack();
     // Nothing of it is told as a change of somebody else.
     await expect(page.locator('.banner.since')).toBeHidden();
   });
