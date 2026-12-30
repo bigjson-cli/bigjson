@@ -126,6 +126,21 @@ describe('Save as', () => {
     expect([file.pending.count, session.active]).toEqual([0, file]);
   });
 
+  it('says what becomes of piped data', async () => {
+    const { session, backend, file } = await dialogOf();
+    const tell = (state?: 'arriving' | 'ended') =>
+      backend.push({
+        ev: 'files.updated',
+        files: session.files.map(({ info }) => (info.id === file.info.id ? { ...info, input: state } : info)),
+      });
+    expect(paragraphs()).toEqual([]);
+    // It ends while the dialog is open.
+    tell('arriving');
+    expect(paragraphs()).toEqual([pending.endsReading]);
+    tell('ended');
+    expect(paragraphs()).toEqual([pending.deletesCopy]);
+  });
+
   it('save as that runs', async () => {
     const stepper = new Stepper();
     const { backend, change, file, open } = await dialogOf({ saving: { steps: 2, step: stepper } });

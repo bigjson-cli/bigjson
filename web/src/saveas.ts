@@ -139,6 +139,8 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
     });
     const state = h('p.form-note', { role: 'status', hidden: true });
     const problem = h('p.dialog-error', { role: 'alert', hidden: true });
+    /** What becomes of piped data. */
+    const piped = h('p', { hidden: true });
 
     const dialog = openDialog({
       title: pending.saveAsTitle,
@@ -146,6 +148,7 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
         'div.form',
         {},
         reason === undefined ? null : h('p', {}, sentence(reason)),
+        piped,
         h('label', {}, h('span', {}, pending.path), input),
         ...[state, problem],
       ),
@@ -192,6 +195,13 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
       cancelButton.disabled = isRunning && isStopped;
       say(cancelButton, isRunning ? pending.stopSaving : common.cancel);
       say(saveButton, replacing === null ? pending.save : pending.replace);
+    }
+
+    function showPiped(): void {
+      const { input: state } = (file as FileTab).info;
+      piped.hidden = state === undefined;
+      const text = state === 'arriving' ? pending.endsReading : pending.deletesCopy;
+      if (piped.textContent !== text) say(piped, text);
     }
 
     async function write(): Promise<void> {
@@ -248,8 +258,10 @@ export function mountSaveAs(session: Session): { open(file?: FileTab, reason?: s
       session.on('changes', showState),
       session.on('files', () => {
         if (!session.files.includes(file)) dialog.close();
+        else showPiped();
       }),
     ];
+    showPiped();
     input.focus();
     // The name without its ending: what is typed takes its place.
     const { value } = input;

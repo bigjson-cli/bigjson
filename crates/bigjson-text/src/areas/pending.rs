@@ -41,6 +41,9 @@ pub fn close_files(files: u64) -> Text { let files = format::counted(files, "fil
 /// action: Close without saving
 pub static CLOSE_WITHOUT_SAVING: Text = Text::fixed("Close without saving");
 
+/// warning: After the save, bigjson deletes its copy of the piped data
+pub static DELETES_COPY: Text = Text::fixed("After the save, bigjson deletes its copy of the piped data");
+
 /// action: Discard all
 pub static DISCARD_ALL: Text = Text::fixed("Discard all");
 
@@ -55,6 +58,9 @@ pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format
 
 /// question: Discard all changes?
 pub static DISCARD_TITLE: Text = Text::fixed("Discard all changes?");
+
+/// warning: After the save, bigjson stops reading the piped data. What is added after that is lost.
+pub static ENDS_READING: Text = Text::fixed("After the save, bigjson stops reading the piped data. What is added after that is lost.");
 
 /// action: Export pending changes
 pub static EXPORT_CHANGES: Text = Text::fixed("Export pending changes");

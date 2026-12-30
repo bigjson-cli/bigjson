@@ -266,6 +266,16 @@ kind = "label"
 where = "the field in Save as"
 text = "Path"
 
+[ends_reading]
+kind = "warning"
+where = "in Save as, for piped data that still arrives"
+text = "After the save, bigjson stops reading the piped data. What is added after that is lost."
+
+[deletes_copy]
+kind = "warning"
+where = "in Save as, for piped data that has ended"
+text = "After the save, bigjson deletes its copy of the piped data"
+
 [path_missing]
 kind = "error"
 text = "Type a path"

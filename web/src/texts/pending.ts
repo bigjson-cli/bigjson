@@ -37,6 +37,9 @@ export const closeFiles = (files: number): Text => made(`Close ${plural(files, '
 /** action: Close without saving */
 export const closeWithoutSaving: Text = /* @__PURE__ */ made(`Close without saving`);
 
+/** warning: After the save, bigjson deletes its copy of the piped data */
+export const deletesCopy: Text = /* @__PURE__ */ made(`After the save, bigjson deletes its copy of the piped data`);
+
 /** action: Discard all */
 export const discardAll: Text = /* @__PURE__ */ made(`Discard all`);
 
@@ -51,6 +54,9 @@ export const discardText = (count: number, file: string): Text => made(`This dis
 
 /** question: Discard all changes? */
 export const discardTitle: Text = /* @__PURE__ */ made(`Discard all changes?`);
+
+/** warning: After the save, bigjson stops reading the piped data. What is added after that is lost. */
+export const endsReading: Text = /* @__PURE__ */ made(`After the save, bigjson stops reading the piped data. What is added after that is lost.`);
 
 /** action: Export pending changes */
 export const exportChanges: Text = /* @__PURE__ */ made(`Export pending changes`);
