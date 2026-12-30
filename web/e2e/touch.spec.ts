@@ -109,7 +109,7 @@ test('a tap after a flick to an end of the list is a tap', async ({ page, run },
   await expect(record(page, '1')).toBeVisible();
   const hand = await handOn(page);
   const tapOn = async (number: string) => {
-    const box = await record(page, number).locator('.num').boundingBox();
+    const box = await record(page, number).boundingBox();
     if (!box) throw new Error('no row');
     await hand.down([box.x + box.width / 2, box.y + box.height / 2]);
     await hand.lift();
@@ -120,9 +120,15 @@ test('a tap after a flick to an end of the list is a tap', async ({ page, run },
   await tapOn('5');
   await page.keyboard.press('End');
   await expect(record(page, '2,000')).toBeVisible();
-  await hand.swipe([200, 700], [200, 200], true);
+  // One of 200 pixels, after which Chromium gives a click in any case.
+  await hand.swipe([200, 700], [200, 500], true);
   await screen(page);
   await tapOn('1,995');
+  // And one that ends in the middle, when all rows that the finger has touched are gone.
+  await hand.swipe([200, 200], [200, 700], true);
+  const middle = await topNumber(page);
+  expect(middle).toBeLessThan(1_940);
+  await tapOn((middle + 5).toLocaleString('en-US'));
 });
 
 test('a finger that selects text moves nothing', async ({ page, run }, testInfo) => {

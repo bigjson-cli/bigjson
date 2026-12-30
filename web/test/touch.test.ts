@@ -470,6 +470,36 @@ describe('a long press', () => {
   });
 });
 
+describe('what the browser is told of a swipe', () => {
+  /** Whether the browser may still take the movement for its own. */
+  function isLeft(
+    shown: Shown,
+    to: [x: number, y: number],
+    more?: (touch: ReturnType<typeof finger>) => void,
+  ) {
+    const touch = finger(shown);
+    touch.down(300);
+    touch.move(to[1], FRAME, to[0]);
+    more?.(touch);
+    const event = new Event('touchmove', { bubbles: true, cancelable: true });
+    shown.rows()[5]?.dispatchEvent(event);
+    return !event.defaultPrevented;
+  }
+
+  it('up or down it is ours: a browser that waits for it to end gives no click', async () => {
+    const shown = await show();
+    expect(isLeft(shown, [104, 290])).toBe(false);
+  });
+
+  it('sideways, with two fingers and in a tap it is the browser’s', async () => {
+    const shown = await show();
+    expect(isLeft(shown, [120, 304])).toBe(true);
+    expect(isLeft(shown, [100, 295])).toBe(true);
+    const second = { pointerId: 8, isPrimary: false };
+    expect(isLeft(shown, [100, 250], ({ send }) => send('pointerdown', 100, second))).toBe(true);
+  });
+});
+
 it('two fingers move nothing, until both have left', async () => {
   const shown = await show();
   const touch = finger(shown);

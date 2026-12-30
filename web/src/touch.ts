@@ -57,6 +57,8 @@ interface Finger {
   x: number;
   y: number;
   isSwipe: boolean;
+  /** It goes up or down, and not sideways. */
+  isUpright: boolean;
   /** What was selected when it came. */
   selected: Selected;
   /** Where it was in the last moments. */
@@ -95,6 +97,12 @@ export class Touch {
     host.addEventListener('pointermove', (event) => this.#move(event));
     host.addEventListener('pointerup', (event) => this.#leave(event));
     host.addEventListener('pointercancel', () => this.#drop());
+    // `touch-action` keeps Chromium from scrolling, but not from waiting for a scrolling of its own to
+    // run out: for two seconds after a fast swipe a tap would be no click.
+    const own = (event: Event) => {
+      if (this.#finger?.isUpright) event.preventDefault();
+    };
+    host.addEventListener('touchmove', own, { passive: false });
     host.addEventListener('contextmenu', () => this.#drop());
     host.addEventListener('click', (event) => this.#click(event), true);
   }
@@ -117,7 +125,16 @@ export class Touch {
     const isOurs = event.isPrimary && !target.closest('textarea, .popover, .track');
     const { pointerId: id, clientX: x, clientY: y, timeStamp: at } = event;
     if (event.pointerType !== 'touch' || !isOurs) this.#drop();
-    else this.#finger = { id, x, y, isSwipe: false, selected: selected(), recent: [{ y, at }] };
+    else
+      this.#finger = {
+        id,
+        x,
+        y,
+        isSwipe: false,
+        isUpright: false,
+        selected: selected(),
+        recent: [{ y, at }],
+      };
   }
 
   #move({ pointerId, clientX: x, clientY: y, timeStamp: at }: PointerEvent): void {
@@ -132,6 +149,7 @@ export class Touch {
         return;
       }
       finger.isSwipe = true;
+      finger.isUpright = Math.abs(y - finger.y) > Math.abs(x - finger.x);
       this.#isNoTap = true;
       // The row under the finger can leave the screen. Not before: a tap clicks on what has the finger.
       this.#host.setPointerCapture(pointerId);
