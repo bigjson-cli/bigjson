@@ -2538,3 +2538,102 @@ fn a_file_without_room_is_not_in_view() {
     assert!((1..count).contains(&state.files.len()));
     assert_eq!(state.view.chosen.len(), state.files.len());
 }
+
+/// The place of the file on the screen follows what narrows the files in view, in each change
+/// that no page has made.
+#[test]
+fn the_shown_file_has_the_filter_of_all() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let file = Path::new("/data/a.jsonl");
+    let list = SessionPlace {
+        container: inside(&["0", "orders"]),
+        filter: Some("id > 1".to_owned()),
+        ..place_in(file)
+    };
+    let whole = |filter: Option<&str>| SessionPlace {
+        filter: filter.map(str::to_owned),
+        ..place_in(file)
+    };
+    let staged = SessionPlace {
+        stages: vec![stage(1, "b == 1")],
+        stage: Some(StageId(1)),
+        ..whole(Some("b == 1"))
+    };
+    let new = SessionPlace {
+        fraction: 0.0,
+        ..whole(Some("a == 1"))
+    };
+    let unstaged = SessionPlace {
+        stage: None,
+        filter: Some("a == 1".to_owned()),
+        ..staged.clone()
+    };
+    for (number, (filter, before, after)) in [
+        ("a == 1", vec![list.clone()], vec![list.clone(), new]),
+        (
+            "a == 1",
+            vec![list.clone(), staged],
+            vec![list.clone(), unstaged],
+        ),
+        ("", vec![whole(Some("a == 1"))], vec![whole(None)]),
+        ("", vec![list.clone()], vec![list.clone()]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let shown = shown_path(file);
+        let mut state = with_files([named(1, file)]);
+        state.view = SessionView {
+            active: Some(shown.clone()),
+            places: before,
+            chosen: vec![shown],
+            wanted: wanted("s", filter),
+        };
+        let made = make(&sessions, &format!("s{number}"), state.clone());
+        state.view.places = after;
+        // What it was given, and what the next run reads.
+        assert_eq!(open(&sessions, &made).state().view, state.view, "{number}");
+    }
+}
+
+/// The oldest places go first, and not the one that the files in view need.
+#[test]
+fn a_full_state_keeps_the_choice() {
+    let place = Place::new();
+    let sessions = place.of_user();
+    let shown = "/data/0.jsonl";
+    let mut state = with_files((0..100).map(|at| named(at, format!("/data/{at}.jsonl"))));
+    let list = SessionPlace {
+        container: inside(&["0", "orders"]),
+        ..place_in(Path::new(shown))
+    };
+    state.name = "a".to_owned();
+    state.view.places = vec![list];
+    let others = (1..100).map(|at| place_in(Path::new(&format!("/data/{at}.jsonl"))));
+    state.view.places.extend(others);
+    state.view.places.push(SessionPlace {
+        filter: Some("a == 1".to_owned()),
+        ..place_in(Path::new(shown))
+    });
+    state.view.active = Some(shown.to_owned());
+    state.view.chosen = vec![shown.to_owned()];
+    state.view.wanted = wanted("s", "a == 1");
+    let content = Content::new(state, 0);
+    let copies = place.root.join("copies");
+    let context = sessions.context(&copies);
+    let all = content
+        .fitted(context, u64::MAX)
+        .expect("all fit")
+        .line
+        .len();
+    let fitted = content
+        .fitted(context, all as u64 * 3 / 4)
+        .expect("some fit");
+    assert!(fitted.refused.is_empty());
+    let view = fitted.content.state.view;
+    assert!(view.places.len() < 101);
+    let read = Content::read(&fitted.line, context).map_err(|damaged| damaged.reason);
+    assert_eq!(read.expect("it can be read").state.view, view);
+    assert_eq!(view.wanted, wanted("s", "a == 1"));
+}
