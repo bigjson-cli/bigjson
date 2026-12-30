@@ -263,12 +263,17 @@ function openFrame(
     showState();
   }
 
+  /** Why the server has not read this text. `null`: nothing was refused. */
+  const unread = (): string | null => (place.unread?.text === draft.text ? place.unread.message : null);
+
   /** `null`: not known yet. */
   function sentenceOf(now: DraftState): Sentence | null {
     if (refusal) return { text: withPlace(refusal.message, refusal.at), tone: 'error' };
     switch (now.is) {
-      case 'asking':
-        return null;
+      case 'asking': {
+        const reason = unread();
+        return reason === null ? null : { text: withPlace(reason, null), tone: 'error' };
+      }
       case 'wrong': {
         // Of a row that is drawn, the place in the text says nothing.
         const isPlaced = now.end > 0 && (view === 'code' || !draft.tree);
@@ -386,7 +391,8 @@ function openFrame(
       isImpatient = true;
       const now = stateNow().is;
       // Whether the text says what the tree shows, only its answer tells.
-      if (now === 'asking' && draft.tree) tell({ text: filterPopup.reading, tone: '' });
+      if (now === 'asking' && draft.tree)
+        tell(sentenceOf(stateNow()) ?? { text: filterPopup.reading, tone: '' });
       else if (now === 'wrong' || now === 'unfinished') showState();
       else await send(mine.text, isWanted);
     } finally {
