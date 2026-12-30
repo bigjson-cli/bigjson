@@ -110,6 +110,14 @@ impl List {
 }
 
 impl Use {
+    /// Whether only the tally of this tab still has it: the view has gone on, more than once
+    /// perhaps, and the tally follows. That must not stand in the way of the user, so for that
+    /// moment there can be one more than [`Conditions::room`] says.
+    fn is_left_to_tally(&self, tab: u64) -> bool {
+        let tally = List::of_tally(tab);
+        !self.rooms.is_empty() && self.rooms.iter().all(|room| room.list == tally)
+    }
+
     /// A window or an export can still have it when the view is closed.
     fn is_live(&self) -> bool {
         !self.rooms.is_empty() || self.slot.upgrade().is_some_and(|slot| slot.is_taken())
@@ -264,7 +272,10 @@ impl Limits {
         }
         let replaced = [true, false].map(|is_open| uses.replaced(list, is_open));
         let others = uses.by_name.iter().filter(|(other, one)| {
-            *other != name && !replaced.contains(&Some(other.as_str())) && one.is_live()
+            *other != name
+                && !replaced.contains(&Some(other.as_str()))
+                && one.is_live()
+                && !one.is_left_to_tally(list.tab)
         });
         let is_small = bytes < self.small;
         // The large ones have to fit beside all others, the small ones beside the
@@ -565,12 +576,17 @@ mod tests {
         assert!(tally.is_ok() && views.iter().all(Result::is_ok));
         drop((full, small, tally, views));
 
-        // The newest one of a view is that of the view.
-        let view = open(&all, "a", 60, list(1)).expect("the first");
-        let tally = open(&all, "b", 40, List::of_tally(1)).expect("it just fits");
-        let next = open(&all, "c", 60, list(1));
-        assert!(next.is_ok(), "it replaces the view, and not the tally");
-        drop((view, tally));
+        // The view goes on twice before its tally follows. That of another tab stays.
+        let tally = open(&all, "a", 60, List::of_tally(1)).expect("the first");
+        let view = open(&all, "a", 60, list(1)).expect("the same");
+        let next = open(&all, "b", 60, list(1)).expect("the next filter");
+        drop(view);
+        assert!(is_full(open(&all, "c", 60, list(2))));
+        let last = open(&all, "c", 60, list(1)).expect("the one after it");
+        drop(next);
+        let follows = open(&all, "c", 60, List::of_tally(1));
+        assert!(follows.is_ok());
+        drop((tally, last, follows));
     }
 
     #[test]

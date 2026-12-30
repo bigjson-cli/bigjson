@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The bar above the records: the search, its count, the two buttons, and the lines below it.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { LineRef, Place } from '../src/files.ts';
@@ -24,7 +24,8 @@ afterEach(() => {
 
 const search = () => $('search') as HTMLInputElement;
 const toasts = () => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent);
-const isOff = (id: string) => ($(id) as HTMLButtonElement).disabled;
+const isOff = (id: string) =>
+  ($(id) as HTMLButtonElement).disabled || $(id).getAttribute('aria-disabled') === 'true';
 const isShown = (id: string) => $(id).closest('[hidden]') === null;
 const draftOf = (session: Session) => session.draftOf(session.place as Place);
 /** What was asked of the search, in order. */
@@ -447,7 +448,10 @@ it('the buttons say what is on', async () => {
 it('an object container has no search, but a filter and the menu of its lists', async () => {
   const { session } = await openBar({ samples: [orders] });
   expect(['search', 'filter-button', 'schema-button'].map(isOff)).toEqual([true, false, true]);
-  expect(search().title).toBe(viewBar.noSearchInObject);
+  expect([search().title, search().placeholder]).toEqual([
+    viewBar.noSearchInObject,
+    viewBar.noSearchInObject,
+  ]);
   // Also at the root, where the file is the object.
   expect(isShown('place-line')).toBe(true);
   expect(text('crumbs')).toBe('orders.json');
@@ -468,8 +472,64 @@ it('an object container has no search, but a filter and the menu of its lists', 
   expect(zoomTo).toHaveBeenCalledExactlyOnceWith([id], 'orders');
   await viewOf(session);
   expect(['search', 'filter-button'].map(isOff)).toEqual([false, false]);
-  expect(search().title).toBe('');
+  expect([search().title, search().placeholder]).toEqual(['', viewBar.search]);
   expect(isShown('zoom-into')).toBe(false);
+});
+
+describe('a search and an object', () => {
+  const ask = () => ({
+    field: search().value,
+    ...{ isOff: isOff('search'), isReadOnly: search().readOnly, canClear: isShown('search-clear') },
+  });
+  const off = { field: '', isOff: true, isReadOnly: true, canClear: false };
+  const on = (field: string) => ({ field, isOff: false, isReadOnly: false, canClear: field !== '' });
+  const fileOf = (session: Session, isDocument: boolean) =>
+    session.files.find(({ info }) => (info.name === 'orders.json') === isDocument) as never;
+
+  it('it is not in the field there, and comes back with the other file', async () => {
+    const { session } = await openBar({ samples: [events, orders] });
+    session.activate(fileOf(session, false));
+    await viewOf(session);
+    await session.setSearch('timed out', { isNow: true });
+    expect(ask()).toEqual(on('timed out'));
+    session.activate(fileOf(session, true));
+    // At once, also before the view of the object is open.
+    expect(ask()).toEqual(off);
+    await viewOf(session);
+    await settle();
+    expect([ask(), text('search-count')]).toEqual([off, '']);
+    // Its keys lead to the records, and change nothing.
+    const calls = searches(session);
+    for (const key of ['Enter', 'Escape']) {
+      search().focus();
+      expect(document.activeElement).toBe(search());
+      press(key, search());
+      expect(document.activeElement).toBe($('viewport'));
+    }
+    expect(calls).not.toHaveBeenCalled();
+    session.activate(fileOf(session, false));
+    await viewOf(session);
+    expect(ask()).toEqual(on('timed out'));
+  });
+
+  it('it comes back with the list in the object', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    await until(() => isShown('zoom-into'), 'the lists');
+    const member = session.place?.profile?.members?.find(({ key }) => key === 'orders');
+    const zoomIn = async () => {
+      session.zoomTo([member?.id ?? ''], 'orders');
+      await viewOf(session);
+    };
+    expect(ask()).toEqual(off);
+    await zoomIn();
+    await session.setSearch('a', { isNow: true });
+    expect(ask()).toEqual(on('a'));
+    session.up();
+    await viewOf(session);
+    expect(ask()).toEqual(off);
+    await zoomIn();
+    expect(ask()).toEqual(on('a'));
+  });
 });
 
 it('an object can be filtered by its names', async () => {

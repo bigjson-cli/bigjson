@@ -26,8 +26,11 @@ const SHOWN_MESSAGE = 300;
 /** A question that a newer one has replaced is asked again after this time. In milliseconds. */
 const ASK_AGAIN = 200;
 
-/** Whether the records are the members of one object. Not known before its view is open. */
-export const isObject = (place: Place | null): boolean => place?.windows?.view.kind === 'object';
+/** Whether the records are the members of one object. Known at once of a whole file, else when the view is open. */
+export function isObject(place: Place | null): boolean {
+  const { holds } = place?.path.length === 0 ? place.file.info : {};
+  return (place?.windows?.view.kind ?? holds) === 'object';
+}
 
 /** Whether the search in the field is not that of the records yet. Blanks alone are none. */
 const isSearchWaiting = ({ search, filter }: Place): boolean =>
@@ -38,7 +41,9 @@ const isSearchWaiting = ({ search, filter }: Place): boolean =>
  * was typed or applied: the count of before would stand beside a search to which it does not belong.
  */
 function countOf(place: Place | null): Text | '' {
-  if (!place?.count || place.isBroken || place.applying !== null || isSearchWaiting(place)) return '';
+  if (!place?.count || place.isBroken || place.applying !== null) return '';
+  // An object has no records to search: a count there is that of a filter, or it is none.
+  if (isObject(place) ? place.filter?.search : isSearchWaiting(place)) return '';
   const { matched, checked, done, cancelled } = place.count;
   if (cancelled) return '';
   return done ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
@@ -149,12 +154,20 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   function showSearch(): void {
     const { place } = session;
-    const typed = place?.search ?? '';
+    const isOff = isObject(place);
+    // It is empty there, and stands in the field again when a list is shown.
+    const typed = isOff ? '' : (place?.search ?? '');
     input.value = typed;
-    input.disabled = isObject(place);
-    if (input.disabled) sayAs(input, 'title', viewBar.noSearchInObject);
-    else input.removeAttribute('title');
-    clear.hidden = typed === '' || input.disabled;
+    // Not `disabled`: the keyboard reaches the reason too, and a reader says it.
+    input.readOnly = isOff;
+    sayAs(input, 'placeholder', isOff ? viewBar.noSearchInObject : viewBar.search);
+    if (isOff) {
+      input.setAttribute('aria-disabled', 'true');
+      sayAs(input, 'title', viewBar.noSearchInObject);
+    } else {
+      for (const name of ['aria-disabled', 'title']) input.removeAttribute(name);
+    }
+    clear.hidden = typed === '';
     say(count, countOf(place));
     const isCounting = place?.count && !place.count.done && !place.count.cancelled;
     count.setAttribute('aria-busy', String(Boolean(isCounting)));
@@ -180,7 +193,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     if (event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      void session.setSearch(input.value, { isNow: true });
+      if (!input.readOnly) void session.setSearch(input.value, { isNow: true });
       session.view.focus();
     } else if (event.key === 'Escape') {
       event.preventDefault();
