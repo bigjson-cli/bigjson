@@ -151,7 +151,7 @@ function buildMenu(
   });
 
   function draw(): void {
-    const { place, canEditRows: canEdit, look } = session;
+    const { place, canEditBulk: canEdit, look } = session;
     const isNarrowed = Boolean(place?.filter);
     const count = place?.count ?? null;
     const found = count?.matched ?? 0;

@@ -144,13 +144,13 @@ it('of many files only the next ones are opened', async () => {
   expect(opened).toBeLessThanOrEqual(10);
 });
 
-it('no record is edited while several files are one list, and with one file it is as before', async () => {
+it('all matches are changed at once only with one file in view', async () => {
   const shown = await show([2, 2]);
   await choose(shown, 'ab');
-  expect(shown.session.canEditRows).toBe(false);
-  expect(shown.session.canEdit).toBe(true); // what was changed can still be saved
+  expect(shown.session.canEditBulk).toBe(false);
+  expect(shown.session.canEdit).toBe(true);
   await choose(shown, 'b');
-  expect(shown.session.canEditRows).toBe(true);
+  expect(shown.session.canEditBulk).toBe(true);
 });
 
 it('what is known of a value is that of its own file', async () => {
