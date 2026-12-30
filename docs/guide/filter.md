@@ -12,7 +12,7 @@ One search and one filter count for all [files in view](files.md#one-some-or-all
 
 The field **Search the records**, above the records, finds a text anywhere in a record: in names, values and numbers, in any letter case. The key `/` goes there.
 
-- The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc empties the field, and when it is empty, goes to the records.
+- The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc clears the field, and when it is empty, goes to the records.
 - The field counts what is found, such as `28 match · 2.8%`, or `so far` while bigjson still reads.
 - What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
 - An object has no records to search, so the field is off there. The filter stays: `$key startswith "user_"`.
@@ -38,10 +38,10 @@ missing(trace_id)
 
 The popup shows one filter in two ways. A change in one shows in the other, and bigjson remembers which one you used last.
 
-- **Code** is a text field. Enter makes a new line, **Tidy up** lays the text out again, and it offers the completions of fields, operators and values as you type.
-- **Tree** has one line for each test: a field, a comparison and a value. It begins with one empty line: type or choose the field, choose the comparison, type the value. The switch at the left of the value, which says **value** or **field**, says whether the right side is a value or another field; click it to change. **and** and **or** at the head of a level say how its lines join; click the one you want. **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. Tree can show a filter only when its text has no error.
+- `Code` is a text field. Enter makes a new line, **Tidy up** lays the text out again, and it offers the completions of fields, operators and values as you type.
+- `Tree` has one line for each test: a field, a comparison and a value. It begins with one empty line: type or choose the field, choose the comparison, type the value. The switch at the left of the value, which says **value** or **field**, says whether the right side is a value or another field; click it to change. **and** and **or** at the head of a level say how its lines join; click the one you want. **not** turns the result of the level around, **+ Filter** adds a line and **+ and/or level** a level of its own. A test that is not one field and one value, such as `any(items, price > 100 and qty >= 2)`, stands there as one line of text that you can edit. `Tree` can show a filter only when its text has no error.
 
-In Tree you type the value without quotes: `error` becomes `"error"`. Numbers, `true`, `false`, `null` and dates are read as they look, and in a field that holds only text, `200` is a text.
+In `Tree` you type the value without quotes: `error` becomes `"error"`. Numbers, `true`, `false`, `null` and dates are read as they look, and in a field that holds only text, `200` is a text.
 
 Beside the text stand three lists:
 

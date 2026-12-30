@@ -13,7 +13,7 @@ cargo xtask gen --dataset orders --records 200 --out orders.json
 
 The button **⋮** (**More**) at the end of the bar above the records has **Export…**. With a search or a filter it says how many records are listed, such as **Export 28 records…**, and writes only those.
 
-With [several files in view](files.md#one-some-or-all-files-at-once), **Export…** writes one of them: the file of the record at the top of the list, with the number of its records that are listed. View that file alone to be sure which one you export. A file on the command line has one file at a time too.
+With [several files in view](files.md#one-some-or-all-files-at-once), **Export…** writes one of them: the file of the record at the top of the list, with the number of its records that are listed. Show that file alone to be sure which one you export. A file on the command line has one file at a time too.
 
 The dialog **Export records**, or **Export matching records** with a search or a filter, says which search and filter apply, and has:
 
@@ -27,7 +27,7 @@ The dialog **Export records**, or **Export matching records** with a search or a
 | **Preview** | The first outputs, before the export |
 | **Write to** | A path on the computer where bigjson runs |
 
-**Export** writes to that path. **Download** lets your browser save the file. bigjson asks before it replaces a file, and never replaces one that is open in it. **Cancel** stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
+**Export** writes to that path. **Download** lets your browser save the file. bigjson asks before it replaces a file, and never replaces one that is open in it. `Cancel` stops an export that runs. The keys Ctrl Enter (⌘ Enter) export.
 
 The dialog says how many records are left out: broken records, and records that a query did not finish.
 

@@ -68,17 +68,17 @@ While several files are shown, there is no editing: show one file to edit its re
 
 ## In the list of files
 
-↑ and ↓ move along the names or along the boxes. Enter on a name views only that file; Space on it adds the file to the view or takes it out. Ctrl A (⌘ A on a Mac) views all files.
+↑ and ↓ move along the names or along the boxes. Enter on a name shows only that file; Space on it adds the file to the files in view or removes it from them. Ctrl A (⌘ A on a Mac) puts all files in view.
 
 ## In the filter popup
 
-Ctrl Z and Ctrl Shift Z undo and redo what you did in the popup, not the changes of your file. In the box of a **Tree** line, Enter applies the filter.
+Ctrl Z and Ctrl Shift Z undo and redo what you did in the popup, not the changes of your file. In the box of a `Tree` line, Enter applies the filter.
 
 ## What a screen reader is told
 
 - The count of a search is said when it is complete, not at each step.
-- The popup is a dialog with the name **Filter**. **Code** and **Tree** are tabs, and so are **Suggested**, **Recent** and **Syntax**. The line that says how the filter stands is announced when it changes.
-- The buttons of a line in **Tree** say what they act on, such as `Remove the filter on level`.
+- The popup is a dialog with the name **Filter**. `Code` and `Tree` are tabs, and so are **Suggested**, **Recent** and **Syntax**. The line that says how the filter stands is announced when it changes.
+- The buttons of a line in `Tree` say what they act on, such as `Remove the filter on level`.
 - A line with a change says `new record`, `deleted` or `changed`, and a record that was changed and no longer matches says so.
 - After **Undo** and **Redo** it says that the step is done.
 

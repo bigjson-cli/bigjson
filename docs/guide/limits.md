@@ -30,8 +30,8 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 
 | Limit | What to do |
 |---|---|
-| No editing and no bulk change | View one file |
-| An export writes one file, that of the record at the top of the list | View that file alone, or export one after the other |
+| No editing and no bulk change | Show one file |
+| An export writes one file, that of the record at the top of the list | Show that file alone, or export one after the other |
 
 ## Editing and saving
 

@@ -104,7 +104,7 @@ With more than one file open, the sidebar lists them under **All files**, each w
 | Click on | What happens |
 |---|---|
 | A file | Only this file is in view. On the file that is in view alone: back to the files before |
-| The box at its start | The file is added to the view, or taken out of it. One file always stays in view |
+| The box at its start | The file is added to the files in view, or removed from them. One file always stays in view |
 | **All files**, its name or its box | All files are in view. Once more: back to the files before |
 | A file with Shift | Every file from the last one that you clicked to this one is added |
 | A file with Ctrl (⌘ on a Mac) | The same as its box |
