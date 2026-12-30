@@ -6,7 +6,7 @@ import { mountDataView } from '../src/dataview.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
-import type { FileTab, LineRef } from '../src/files.ts';
+import type { FileTab, LineRef, TabFile } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
 import { isGivenUp, Marks } from '../src/marks.ts';
 import { mountPanels } from '../src/panels.ts';
@@ -291,7 +291,7 @@ it('the count of an old view stands in for no tally', async () => {
   await show(0, 1);
   await session.setFilter('n >= 2');
   await settle();
-  const { place } = file(1);
+  const { place } = file(1) as TabFile;
   const own = { matched: 2, checked: 4, isWhole: true, hasFailed: false, isCounting: false };
   const { tallies } = session;
   const of = tallies.of.bind(tallies);
