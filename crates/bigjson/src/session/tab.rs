@@ -908,6 +908,7 @@ mod tests {
 
     fn listed(size: u64) -> Event {
         let file = crate::protocol::OpenFile {
+            holds: crate::protocol::ViewKind::Object,
             id: FileId(1),
             path: String::new(),
             name: String::new(),
