@@ -1,13 +1,13 @@
 # bigjson
 
 bigjson opens JSON and JSONL files of any size in a web UI on your own computer.
-Records can be viewed, filtered, edited one at a time or in bulk, and exported. It
-is one Rust program.
+It filters records, edits them one at a time or in bulk, and exports them. It is one
+Rust program.
 
 ## State
 
 In development. Built: the viewer, the filter, editing, export, also with a query,
-sessions, field indexes and stages. The schema check is being built.
+sessions, stages, and indexes on fields. The schema check is being built.
 
 Nothing is published yet: there is nothing to install from npm. To run it, build it
 as under "For contributors".
@@ -41,9 +41,9 @@ kubectl logs -f my-pod | bigjson --from-pipe    # what another program writes
 
 - Paths in a manifest count from its folder. Without `--recursive`, `--from-dir`
   leaves out the subfolders.
-- `--from-pipe` shows the data while it arrives, from a copy that is deleted when
-  bigjson ends, unless a [session](#sessions) is open. A JSON document opens when
-  all of it is here.
+- `--from-pipe` shows the data while it arrives, from a copy. The copy is deleted when
+  you close the file or save it under a name, and when bigjson ends, unless a
+  [session](#sessions) is open then. A JSON document opens when all of it is here.
 - `--from-pipe=paths` reads a list of files instead, one on each line:
   `ls -t logs/*.jsonl | bigjson --from-pipe=paths`. With `=paths0` they end with a
   zero byte: `git ls-files -z '*.json' | bigjson --from-pipe=paths0`.
@@ -62,9 +62,9 @@ missing(trace_id)
 ```
 
 The status bar shows the matches as they are counted; `Cancel` there stops the
-count and the search. `Search on`, or scrolling on, starts the search again from
+count and the search. `Continue`, or more scrolling, starts the search again from
 the same place. The two buttons beside the input show your recent filters and the
-syntax, and the suggested filters below can be clicked (Shift-click adds one
+syntax, and the suggested filters below can be clicked (Shift click adds one
 with `and`).
 
 ### The filter language
@@ -186,15 +186,16 @@ kubectl logs my-pod | bigjson export - --as jsonl --filter 'status >= 500' > fai
 - Without `--format`, the ending of `--out` tells the format, else it is JSONL. A file that
   exists is replaced only with `--overwrite`. `bigjson export --help` lists all options.
 - The export goes to standard output or to `--out`; progress and the closing sentence,
-  such as `Wrote 1,204 records. Left out 3 broken ones.`, go to the error output.
+  such as `Exported 1,204 records. Left out 3 broken records.`, go to the error output.
 - The exit code is 0 when the export is written, also when records were left out or
-  `head` stopped reading; 1 when a file cannot be read or written, or after Ctrl+C, which
-  leaves no file; 2 for a wrong option, filter or query, with its line and column.
+  `head` stopped reading; 1 when a file cannot be read or written, when a JSON document
+  breaks off in the middle, or after Ctrl+C, which leaves no file; 2 for a wrong option,
+  filter or query, with its line and column.
 - A JSON document that breaks off in the middle is written up to there. A second sentence
-  says so, and the exit code is still 0.
-- `-` reads standard input to its end before anything is written, so a pipe that never
-  ends gives nothing. A single line is read as one JSON document, whose members or items
-  are then the records: for a log, which can have one line only, give `--as jsonl`.
+  says so, and the exit code is 1.
+- `-` reads piped data to its end before anything is written, so data that never ends
+  gives nothing. A single line is read as one JSON document, whose keys or items are
+  then the records: for a log, which can have one line only, give `--as jsonl`.
 
 ### The language
 
@@ -207,17 +208,17 @@ as you like. Each works on one record:
 | `.map(r => …)` | writes what the function gives |
 | `.flatMap(r => …)` | writes each item of the list that it gives |
 | Values | `1.5` `"text"` `` `${r.a} and ${r.b}` `` `true` `null` `[a, ...list]` `{name: a, short, ...object}` |
-| Members and items | `r.a.b` `r["odd name"]` `r.list[0]` `r.list.at(-1)` |
+| Keys and items | `r.a.b` `r["odd name"]` `r.list[0]` `r.list.at(-1)` |
 | Calculating | `+ - * / %`, and `+` for two texts |
 | Comparing | `== != < <= > >=`, `"name" in r` |
 | Choosing | `&&` `\|\|` `!` `c ? a : b`, and `a ?? b` when `a` is missing or `null` |
 | Lists | `map flatMap reduce` with a function; `filter some every find` with a filter; `includes slice at concat join length` |
 | Texts | `includes startsWith endsWith toLowerCase toUpperCase trim slice at split replaceAll padStart length` |
-| Patterns | `/time(d)? out/i.test(r.msg)` |
+| Regular expressions | `/time(d)? out/i.test(r.msg)` |
 | Objects | `Object.keys` `Object.values` `Object.entries` `Object.fromEntries` |
 | Converting | `Number(x)` `String(x)` `JSON.parse(s)` `JSON.stringify(x)` |
 | Numbers | `Math.floor ceil round trunc abs min max` |
-| Kinds | `Array.isArray(x)`, `is(x, "date-time")` and the other kinds of the filter |
+| Types and formats | `Array.isArray(x)`, `is(x, "date-time")` and the others of the filter |
 | The record | `$line` `$bytes`, and `$key`, its name in an object |
 | Comments | `// to the end of the line` and `/* between */`; not inside of a filter |
 
@@ -234,9 +235,9 @@ $.map(r => ({id: r.id, dear: r.items.filter(price > r.limit).map(i => i.sku)}))
 The [queries reference](docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md)
 describes all of it, with examples.
 
-**What differs from JavaScript.** Nothing fails half way: a member that is not there, a
-calculation without a result or a method on the wrong kind of value gives a value that is
-*not there*, and the rest goes on. Nothing is converted by itself: `"1" == 1` is false, and
+**What differs from JavaScript.** Nothing fails half way: a key that is not there, a
+calculation without a result or a method on the wrong type of value gives a value that is
+*not there*, and the rest continues. Nothing is converted by itself: `"1" == 1` is false, and
 `1 + "a"` is not there. A value that is not there equals nothing, not even another one.
 `==` compares lists and objects by their content. Whole numbers are
 exact up to 64 bits, and a number that is only handed on keeps its digits: `1.0` stays
@@ -275,8 +276,9 @@ removes or renames a field in all records that match the filter, or deletes them
 **Changes are pending until you save.** They are kept in memory, all tabs show them, and
 your file is not touched. The bar below the records says how many there are. `Changes` lists
 them, takes one back or shows its record; `Undo` and `Redo` go through all of them.
-bigjson asks before it closes a file, reads it again, switches the session or ends with
-pending changes. They are gone when bigjson has ended or crashed, also in a session.
+With pending changes, bigjson asks before it closes a file, reads it again, switches the
+session or ends after Ctrl+C. It does not ask when the terminal is closed or the system
+ends it. The changes are gone when bigjson has ended or crashed, also in a session.
 
 **Save** (`Ctrl S`, `⌘ S` on a Mac) writes a new file beside yours, `.<name>.bigjson-….tmp`,
 and gives it the name of your file in one step.
@@ -332,23 +334,23 @@ Apply a filter and press `N`, or `Next stage` beside the filter. The filter beco
 stage, the input is empty again, and the next filter searches only the records of that
 stage. `Ctrl Enter` (`⌘ Enter` on a Mac) applies and makes the stage in one step. The
 line above the filter shows the way from `All records` to where you are: click a part
-to go back to it. The panel `Stages` in the sidebar shows all of them as a tree; `T`
-goes there. In its menu you can rename a stage, edit its filter, which changes
+to go back to it. The panel `Stages` in the sidebar shows all of them, each below the one it
+comes from; `T` goes there. In its menu you can rename a stage, edit its filter, which changes
 everything below it, too, and delete it. The export writes the records of the stage on
 the screen.
 
 **The rest** of a stage, in the same menu, has the records that its filter did not
 match. So you can put one kind of record after the other aside until nothing is left.
-It is not the same as `not (…)`: a broken line has no `level`, so neither
+It is not the same as `not (…)`: a broken record has no `level`, so neither
 `level == "error"` nor `not (level == "error")` finds it, and a filter cannot look into
 a record above 64 MiB at all. The rest has both, so a stage and its rest are always all
 records of the stage above.
 
-`Copy as one filter` gives a stage, with all stages above it, as one condition that you
+`Copy as one filter` gives a stage, with all stages above it, as one filter that you
 can use anywhere.
 
-- Each file, and each list inside a JSON document, has a tree of its own, with at most
-  500 stages, 20 below each other. A count that is not known yet shows `…` until you
+- Each file, and each list inside a JSON document, has stages of its own, at most
+  500 of them, 20 below each other. A count that is not known yet shows `…` until you
   look at the stage.
 - **Stages are kept in a [session](#sessions)**, with their names and the place in each,
   also after a crash. Without a session they are there until you close the file or
@@ -360,13 +362,13 @@ can use anywhere.
 ## Sessions
 
 A session is a named piece of work. It remembers the open files, their filters and
-stages, the places you were at, the filter history and the indexes, so you can go on where you
+stages, the places you were at, the filter history and the indexes, so you can continue where you
 stopped, also after a crash. Without one, bigjson remembers only recent files, recent
 filters and the look of the page.
 
 ```sh
 bigjson --session "api errors" events.jsonl     # makes it, or opens it and adds the file
-bigjson --session "api errors"                  # goes on where you stopped
+bigjson --session "api errors"                  # continues where you stopped
 bigjson --sessions                              # lists them
 ```
 
@@ -383,7 +385,7 @@ duplicate and delete them. All tabs of the browser show the same session.
   `--session` to add what is new.
 - What comes through `--from-pipe` in a session, and dropped files that were copied,
   stay in the session until you close the file or delete the session.
-- Closing a file takes it out of the session. Your own files are never deleted.
+- Closing a file removes it from the session. Your own files are never deleted.
 - Sessions are not encrypted. They hold paths and filters, and their indexes and
   copies hold values from your files. On Linux and macOS only your user can read them.
 
@@ -399,7 +401,7 @@ such as in a project:
 bigjson --session-dir ./sessions --session "api errors" logs/a.jsonl
 ```
 
-Paths of files inside the project, the folder around `sessions`, are stored relative
+Paths of files inside the project, the folder around `sessions`, are saved relative
 to it, so the project can be moved or shared with its sessions. bigjson writes a
 `.gitignore` into the folder, unless one is there. It leaves out `indexes`, `copies`
 and `lock` of every session, because indexes and copies hold values from your files.
@@ -412,10 +414,11 @@ by itself. It lists the others and asks first, and it builds all indexes anew.
 
 A filter reads the whole file. An index on the fields that it names saves that. It is
 made only when you ask for it: press `I`, or `Index this field` in the card of a
-field, or take the offer in the status bar after a slow filter. Indexes are kept in a
-session, and are offered for files, and for lists in a JSON document, from 256 MiB on.
-A filter that was answered from one says `· index` in the status bar. Its result is
-always the same as without.
+field while a session is open, or take the offer in the status bar after a slow
+filter. Indexes are kept in a session, and are offered for files, and for lists in a
+JSON document, from 256 MiB on.
+When indexes answered for at least half of the file, the status bar says `· index`. The
+result is always the same as without.
 
 Measured on 10 GB of log lines (29.5 million records) on a cloud machine with 4
 virtual cores at 2.1 GHz, one run each:
@@ -434,7 +437,7 @@ of all for files that are larger than your memory.
 **They do not help**
 
 - a rare literal text, such as `user.id startswith "da28"`: without an index bigjson
-  skips records without the text already, so an index saves no computing time, only
+  passes over records without the text already, so an index saves no computing time, only
   reading from the disk. `startswith` on an indexed field is no faster than without;
 - a filter that searches the whole record (`"timeout"`), or one that reads another
   field without an index and joins it with `or`;
@@ -535,6 +538,6 @@ lists the options.
 - [Design spec](docs/superpowers/specs/2026-12-23-bigjson-design.md)
 - [Plans](docs/superpowers/plans/)
 
-## Licence
+## License
 
 [MIT](LICENSE)
