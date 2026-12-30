@@ -36,6 +36,7 @@ import type {
   SessionId,
   SessionListAnswer,
   SessionOpenAnswer,
+  StageFilter,
   StorageGetAnswer,
   StorageKind,
   Theme,
@@ -44,6 +45,7 @@ import type {
   ViewCount,
   ViewId,
   ViewRecord,
+  ViewSpec,
 } from './protocol/index.ts';
 import { placesFor, viewOf } from './savestate.ts';
 import { chainOf, type Shown, type StageHost, Stages } from './stages.ts';
@@ -53,6 +55,7 @@ import * as filterBar from './texts/filter_bar.ts';
 import * as records from './texts/records.ts';
 import * as statusBar from './texts/status_bar.ts';
 import type { Fields } from './transport.ts';
+import { keyOf as keyOfWanted, NOTHING, specOf, type Wanted } from './wanted.ts';
 import { Windows } from './windows.ts';
 
 export type Topic =
@@ -166,6 +169,13 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
  * come for so many milliseconds, none will.
  */
 const EVENT_PATIENCE = 5_000;
+
+/** The records of a stage that pass a spec: a chain with the links of the spec first. */
+function belowStage(spec: ViewSpec | null, chain: readonly StageFilter[]): ViewSpec | null {
+  if (chain.length === 0) return spec;
+  const own = spec ?? { mode: 'filter', text: '' };
+  return { ...own, within: [...(own.within ?? []), ...chain] };
+}
 
 /** The files of a session that are not open, for comparing. */
 const missingOf = (saved: OpenSession | null): string =>
@@ -366,7 +376,7 @@ export class Session {
         if (stage === place.stage) return this.#open(place, undefined, { stage });
         // A filter on its way was for the stage that is left: nobody misses it.
         this.#wishes.delete(place);
-        return this.#open(place, '', { stage });
+        return this.#open(place, NOTHING, { stage });
       },
       enterFilter: (text) => this.enterFilter(text),
       changed: (place) => {
@@ -1134,10 +1144,10 @@ export class Session {
     // enough, only the whole file can tell: this comes many times in a second.
     const isReached = !place.wasReached && Number(place.path[0]) < bytes;
     if (indexed < 1 && !isReached) return;
-    const { text, stage } = place.waiting;
+    const { wanted, stage } = place.waiting;
     place.waiting = null;
     place.wasReached = true;
-    void this.#open(place, text, { stage });
+    void this.#open(place, wanted, { stage });
     void this.#loadProfile(place);
     void this.#loadIndexes(place);
   }
@@ -1287,16 +1297,16 @@ export class Session {
   }
 
   /**
-   * Opens a view of a place, in which the records of its stage are that match `text`; empty:
-   * all of them. The view of before stays until then. `false` when it was refused, has
+   * Opens a view of a place, in which the records of its stage are that pass all of `wanted`.
+   * The view of before stays until then. `false` when it was refused, has
    * failed, or another view was asked for.
    */
-  async #open(place: TabPlace, text = place.filter?.text ?? '', to: Opening = {}): Promise<boolean> {
+  async #open(place: TabPlace, wanted = place.applied, to: Opening = {}): Promise<boolean> {
     const { held, stage = place.stage } = to;
     const { client } = this;
     const { limits } = client.hello ?? {};
     if (client.state !== 'open' || !limits) return false; // done when the connection is back
-    const request = { text, stage };
+    const request = { wanted, stage };
     place.opening = request;
     place.failed = null;
     const { draft } = place;
@@ -1313,7 +1323,7 @@ export class Session {
       }
     }, SLOW_OPENING);
     if (place.outline) {
-      const isThere = await this.#fetchStages(place, isWanted);
+      const isThere = await this.#fetchStages(place, wanted, isWanted);
       if (!isThere) {
         clearTimeout(slow);
         return false;
@@ -1324,20 +1334,19 @@ export class Session {
       // the text was a filter in it: it stays in the bar, and the user is told of the stage.
       clearTimeout(slow);
       this.#wishes.delete(place);
-      await this.#open(place, '', { stage: place.stage });
+      await this.#open(place, NOTHING, { stage: place.stage });
       return false;
     }
-    const within = chainOf(place.stages, stage);
-    const isFiltered = text !== '' || within.length > 0;
-    const spec = isFiltered ? { mode: 'filter' as const, text, ...(within.length > 0 && { within }) } : null;
+    const spec = belowStage(specOf(wanted), chainOf(place.stages, stage));
+    const isFiltered = spec !== null;
     place.waiting = null; // or it would take the place of this one
     const wasIndexed = place.file.indexed === 1;
     const opened = await this.#openView({ file: info.id, container: place.path, spec }).catch((error) => {
       if (!isWanted()) return null;
       const failure = asError(error);
       const isEarly = failure.code === 'container_gone' && place.path.length > 0 && !wasIndexed;
-      if (isEarly && !place.windows) this.#waitForIndex(place, text, stage);
-      else this.#openFailed(place, text, failure);
+      if (isEarly && !place.windows) this.#waitForIndex(place, request);
+      else this.#openFailed(place, wanted, failure);
       return null;
     });
     clearTimeout(slow);
@@ -1367,10 +1376,10 @@ export class Session {
       const typed = place.draft;
       place.goTo(stage);
       // What was typed since the call stays.
-      place.draft = isTyped || typed !== draft ? typed : text;
+      place.draft = isTyped || typed !== draft ? typed : wanted.filter;
     }
     place.filter = isFiltered
-      ? { text, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
+      ? { text: wanted.filter, highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] }
       : null;
     place.count = early.count ?? null;
     place.isBroken = early.isBroken ?? false;
@@ -1406,7 +1415,7 @@ export class Session {
    * The tree of a place of which the session told only the outline. `false`: it did not come, or
    * nobody waits for it any more.
    */
-  async #fetchStages(place: TabPlace, isWanted: () => boolean): Promise<boolean> {
+  async #fetchStages(place: TabPlace, wanted: Wanted, isWanted: () => boolean): Promise<boolean> {
     const fields = { file: place.file.info.id, container: place.path };
     try {
       const { stages } = await this.client.request('stages.get', fields);
@@ -1414,7 +1423,7 @@ export class Session {
       if (place.outline) this.stages.takeFirst(place, stages, 'question');
       return isWanted();
     } catch (error) {
-      if (isWanted()) this.#openFailed(place, place.filter?.text ?? '', asError(error));
+      if (isWanted()) this.#openFailed(place, wanted, asError(error));
       return false;
     }
   }
@@ -1460,9 +1469,9 @@ export class Session {
    * The index had not come to this list when it was asked for, so nobody knows whether it is
    * gone. The place stays as it is, with its stage and its filter, until that is known.
    */
-  #waitForIndex(place: TabPlace, text: string, stage: Shown): void {
+  #waitForIndex(place: TabPlace, request: NonNullable<TabPlace['opening']>): void {
     place.opening = null;
-    place.waiting = { text, stage };
+    place.waiting = request;
     if (place === this.#place) {
       this.emit('filter');
       if (place.file.indexed < 1) this.tell(records.notReadYet);
@@ -1471,7 +1480,7 @@ export class Session {
     if (place.file.indexed === 1) this.#openReached(place.file, 0);
   }
 
-  #openFailed(place: TabPlace, text: string, error: RequestError): void {
+  #openFailed(place: TabPlace, { filter: text }: Wanted, error: RequestError): void {
     place.opening = null;
     const { code, message, span, link } = error;
     if (code === 'container_gone' && place.path.length > 0) {
@@ -1603,13 +1612,13 @@ export class Session {
     }
     this.draftFilter(text);
     place.refused = null;
-    const wanted = text.trim();
+    const wanted = { ...place.applied, filter: text.trim() };
     const wish = Symbol('filter');
     this.#wishes.set(place, wish);
     // When another stage is on its way, the text is for that one.
     const { stage } = place.opening ?? place;
     const isWhole = place.windows !== null && !place.isBroken && !place.count?.cancelled;
-    const isSame = isWhole && stage === place.stage && wanted === (place.filter?.text ?? '');
+    const isSame = isWhole && stage === place.stage && keyOfWanted(wanted) === keyOfWanted(place.applied);
     // Records that were changed since stay listed until the filter is applied again: now.
     const { windows, filter, file } = place;
     const hasKept =
@@ -1617,10 +1626,10 @@ export class Session {
     if (isSame && !hasKept) {
       place.opening = null; // a view that is on its way is not wanted any more
     } else if (!(await this.#open(place, wanted, { stage }))) {
-      if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted);
+      if (this.#wishes.get(place) === wish) this.#tellLost(place, wanted.filter);
       return false;
     }
-    if (wanted) this.#remember('filter', wanted);
+    if (wanted.filter) this.#remember('filter', wanted.filter);
     return true;
   }
 
@@ -1656,9 +1665,9 @@ export class Session {
       this.stages.stopEditing();
       return;
     }
-    const applying = place?.opening?.text;
+    const applying = place?.applying ?? null;
     // Opening the applied filter again is nothing to call back. Removing it is.
-    if (!place || applying === undefined || applying === (place.filter?.text ?? '')) return;
+    if (!place || applying === null || applying === (place.filter?.text ?? '')) return;
     this.#wishes.delete(place);
     place.opening = null;
     // Before the first view there is nothing to stay with, so it is asked for again.
@@ -1688,7 +1697,7 @@ export class Session {
     const opening = this.#place?.opening;
     let before = place?.filter?.text ?? '';
     if (place && place.editing !== null) before = place.draft;
-    else if (opening && opening.stage !== place?.stage) before = opening.text;
+    else if (opening && opening.stage !== place?.stage) before = opening.wanted.filter;
     return this.setFilter(add ? combine(before, text) : text);
   }
 
@@ -1703,7 +1712,7 @@ export class Session {
     this.#wishes.delete(place);
     // Without a filter in the bar it is the stage that hides the neighbours.
     const above = place.stages.find(({ id }) => id === place.stage)?.parent ?? null;
-    await this.#open(place, '', { held: line, ...(place.filter.text === '' && { stage: above }) });
+    await this.#open(place, NOTHING, { held: line, ...(place.filter.text === '' && { stage: above }) });
   }
 
   /** Stops the count of the view, and with it what still searches for its records. */

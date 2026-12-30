@@ -533,7 +533,7 @@ describe('a list whose stages a message had no room for', () => {
     const [older, newer] = backend.requests('stages.get').filter(({ container }) => container.length > 0);
     backend.push({ ...failure('internal'), re: older?.id });
     await settle();
-    expect(place).toMatchObject({ failed: null, opening: { text: 'total > 5' } });
+    expect(place).toMatchObject({ failed: null, opening: { wanted: { filter: 'total > 5' } } });
     backend.push({ ...failure('internal'), re: newer?.id });
     expect(await entered).toBe(false);
     expect(place.failed).toMatchObject({ code: 'internal' });

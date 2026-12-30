@@ -21,6 +21,7 @@ import type {
 } from './protocol/index.ts';
 import type { Left, Shown } from './stages.ts';
 import * as records from './texts/records.ts';
+import { NOTHING, type Wanted } from './wanted.ts';
 import type { Windows } from './windows.ts';
 
 export type LineKind =
@@ -251,6 +252,12 @@ function followed(path: ContainerPath, ids: ReadonlyMap<RecordId, RecordId>): Co
   return id === undefined || inside.some((step) => typeof step === 'number') ? null : [id, ...inside];
 }
 
+/** A view that was asked for. */
+interface Asked {
+  readonly wanted: Wanted;
+  readonly stage: Shown;
+}
+
 /** `Place`, with what only the session needs. */
 export class TabPlace implements Place {
   readonly file: TabFile;
@@ -277,7 +284,7 @@ export class TabPlace implements Place {
   /** That its stage is gone, until somebody looks at the place. */
   untold: string | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
-  waiting: { readonly text: string; readonly stage: Shown } | null = null;
+  waiting: Asked | null = null;
   /** It was asked for again when the index had come to it. Only the end can bring news then. */
   wasReached = false;
   /** The server was asked for the tree. It ends with the view: from then on it can be another one. */
@@ -302,10 +309,10 @@ export class TabPlace implements Place {
   /** Stops the count of the view. */
   stopCount: () => void = () => {};
   /**
-   * The view that is being opened, the text of its filter, and its stage. An answer to an
-   * older request is dropped.
+   * The view that is being opened: what narrows it, and its stage. An answer to an older request
+   * is dropped.
    */
-  opening: { readonly text: string; readonly stage: Shown } | null = null;
+  opening: Asked | null = null;
   /** The last view that was let go: the server can still speak of it after a save. */
   #before: Told | null = null;
   /** The newest request for the profile. */
@@ -329,7 +336,12 @@ export class TabPlace implements Place {
   }
 
   get applying(): string | null {
-    return this.opening?.text ?? null;
+    return this.opening?.wanted.filter ?? null;
+  }
+
+  /** What narrows the records on the screen. Its stage is `stage`. */
+  get applied(): Wanted {
+    return { ...NOTHING, filter: this.filter?.text ?? '' };
   }
 
   get isDraft(): boolean {
