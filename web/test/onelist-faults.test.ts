@@ -167,3 +167,29 @@ it('a file of the list that is read again is there again, and the place stays', 
   expect(rowsOf(shown)).toEqual(ALL);
   expect(session.active?.info.name).toBe('a.jsonl');
 });
+
+it('a syntax error stands behind the records of its file, and the next file follows', async () => {
+  const shown = await show();
+  const syntaxError = { offset: 9, reason: 'unexpected character', context: '}}' };
+  const second = file(shown, 1).info.id;
+  await chooseAll(shown);
+  const windows = file(shown, 1).place.windows as NonNullable<FileTab['place']['windows']>;
+  vi.spyOn(windows, 'syntaxError', 'get').mockReturnValue(syntaxError);
+  shown.session.view.update(() => {});
+  await settle();
+  const kinds = shown.rows().map((_, at) => shown.line(at));
+  const at = kinds.findIndex(({ kind }) => kind === 'syntax-error');
+  expect(at).toBe(6);
+  expect(kinds[at]?.file).toBe(second);
+  expect(rowsOf(shown).filter((_, row) => row !== at)).toEqual(ALL);
+  // The arrows lead over it into the next file.
+  shown.session.view.select?.(shown.line(5));
+  for (const row of [6, 7]) {
+    shown.key('ArrowDown');
+    await settle();
+    expect(shown.session.view.current).toMatchObject({
+      file: shown.line(row).file,
+      kind: shown.line(row).kind,
+    });
+  }
+});
