@@ -59,7 +59,7 @@ On GitHub, in the repository:
 The coordinator first does [its part](#for-the-coordinator) and gives you the full hash of the commit. Then:
 
 1. If the repository is private: your picture → **Settings → Billing and licensing**: a budget for Actions of at least $20, or the run may stop in the middle.
-2. **Actions → Release → Run workflow** → branch `main` → **Run workflow**. It publishes nothing.
+2. **Actions → Release → Run workflow** → the branch `claude/release-0.2.0` → **Run workflow**. It publishes nothing. That branch stays on the commit of the release, so that work on `main` can go on.
 3. It is good when every box but `publish` is green. `publish` is grey: skipped.
 4. If a box is red, stop here and give the coordinator the address of the run. bigjson has never run on Windows, and its Rust tests never on macOS, so the first run may well find something. Nothing is lost but the price.
 
