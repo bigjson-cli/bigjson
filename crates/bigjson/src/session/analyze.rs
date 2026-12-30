@@ -115,15 +115,18 @@ pub(super) fn several(
         return Ok(None);
     }
     if !container.0.is_empty() {
+        // not a text: for whoever writes a page, ours never asks so
         return Err(bad_request("several files, and a list inside one of them"));
     }
     let mut seen = HashSet::new();
     let all = std::iter::once(&file).chain(more).copied();
     let ids: Vec<_> = all.filter(|&id| seen.insert(id)).collect();
     if ids.len() > TALLY_FILES_MAX {
+        // not a text: for whoever writes a page, ours never asks so
         return Err(bad_request("a profile of too many files"));
     }
     if !files.are_lists(&ids) {
+        // not a text: for whoever writes a page, ours never asks so
         return Err(bad_request("one of several files is no list"));
     }
     Ok((ids.len() > 1).then_some(ids))
