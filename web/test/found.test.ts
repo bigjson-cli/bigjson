@@ -2,6 +2,7 @@
 // What the search finds in a record, and what a closed row says of it at its right.
 import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SAMPLE_FILES, type SampleList } from '../src/demo/data.ts';
 import type { AppliedFilter } from '../src/files.ts';
 import { FoldState } from '../src/folds.ts';
 import { around, type Found, foundIn } from '../src/found.ts';
@@ -321,8 +322,10 @@ describe('in the rows', () => {
   });
 
   it('every row that is listed says where', async () => {
+    const content = SAMPLE_FILES[0]?.content as SampleList;
+    const events = Array.from({ length: 500 }, (_, at) => content.make(at).text);
     for (const search of ['post', 'USERS/ME', ':5', '"level":"warn"']) {
-      const shown = await showView();
+      const shown = await showView({ samples: [fileOf(events)] });
       open.push(shown);
       await drawn(shown);
       const [before] = shown.rows();
@@ -426,7 +429,7 @@ describe('in the rows', () => {
     expect(beside).toEqual(['gut', 'code', 'why found-at', 'why']);
   });
 
-  it('a long text and a list to go into', async () => {
+  it('a long text', async () => {
     const { right } = await searched([`"${'x'.repeat(500)}needle"`], 'needle');
     expect(right()?.textContent).toBe('…xxxxxxxxneedle');
   });
