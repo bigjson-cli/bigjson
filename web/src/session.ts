@@ -319,7 +319,7 @@ export class Session {
     client.on('save.progress', (event) => {
       const saved = this.#fileOf(event.file);
       // Before its new name is told.
-      if (saved && !event.done) saved.nameAtSave = saved.info.name;
+      if (saved) saved.nameAtSave = saved.info.name;
       this.changes.progress(event);
     });
     client.on('save.late', ({ file }) => {
