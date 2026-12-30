@@ -28,6 +28,7 @@ use super::sessions::{
     SessionListAnswer, SessionMend, SessionOpen, SessionOpenAnswer, SessionRename, SessionSave,
 };
 use super::stages::{StagesAnswer, StagesChange, StagesGet, StagesText, StagesTextAnswer};
+use super::tallies::{TallyClose, TallyOpen, TallyOpenAnswer};
 use super::views::{
     RecordGet, RecordGetAnswer, ViewClose, ViewHint, ViewOpen, ViewOpenAnswer, ViewWindow,
     ViewWindowAnswer,
@@ -105,6 +106,8 @@ requests! {
     ViewWindow "view.window" => ViewWindowAnswer;
     ViewHint "view.hint" => Empty;
     ViewClose "view.close" => Empty;
+    TallyOpen "tally.open" => TallyOpenAnswer;
+    TallyClose "tally.close" => Empty;
     RecordGet "record.get" => RecordGetAnswer;
     ProfileGet "profile.get" => ProfileGetAnswer;
     Analyze "analyze" => AnalyzeAnswer;

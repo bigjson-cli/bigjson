@@ -126,6 +126,16 @@ kind = "reader"
 where = "the place of the first match, at the right of a closed record"
 text = "Found at {path:data}: {value:data}"
 
+[found_name]
+kind = "reader"
+where = "the same, when the name was found and not the value"
+text = "Found at {path:data}"
+
+[found_near]
+kind = "reader"
+where = "the same, in a broken record, which has no paths"
+text = "Found: {value:data}"
+
 [was_searched]
 kind = "label"
 where = "a change of all matches, in the list of changes"
