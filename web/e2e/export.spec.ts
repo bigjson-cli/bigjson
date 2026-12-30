@@ -110,7 +110,6 @@ test('a question with a long name keeps its buttons in sight', async ({ page, ru
   await openPage(page, await run({ files: [twoThousand()] }));
   await filtered(page);
   const name = `${'a'.repeat(234)}.jsonl`;
-  // The path of a test is long already, and a system has a limit for a whole path too.
   const path = testInfo.outputPath(name);
   writeFileSync(path, 'mine');
   await writeTo(page, path);
