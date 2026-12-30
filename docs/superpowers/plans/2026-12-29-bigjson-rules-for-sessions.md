@@ -43,16 +43,16 @@ Every text that a user can see is born in the catalogue. Read the page "After l1
 - Into `crates/bigjson-text/texts/<area>.toml`, with the exact words of the plan; then `cargo texts`; commit the TOML with what it wrote; show it through a strict door. `cargo test -p bigjson-text-tools` passes.
 - Values stand by name: two numbers that are exchanged still compile, so test the whole sentence.
 - A new text never goes into `old.txt`. If the dictionary refuses a word that the plan gives, do not change the words and do not add a plain word: say in the report which text it is, and what stands there meanwhile.
-- `not-moved.txt` is not touched. Old literal texts stay as they are. Code never reads a sentence: it uses codes.
+- Every text a user sees comes from the catalogue; the test `doors` finds one that does not. A string that is no text gets `// not a text: <reason>`. Code never reads a sentence: it uses codes.
 - Of a generated file take either side at a merge and run `cargo texts`. Never mend one by hand.
 
-**A package that moves old texts**
+**A package that moves old texts** (closed with l7: all old texts have moved)
 
 - **No word changes.** Every letter stays, also a wrong one. Follow "How a file is moved", file by file, with its two commits: the tests pass unchanged first, and only then name the message. A text that cannot be moved without a change of a word or of what happens stays, and the report names it.
 - Use a message that exists with the same words and the same meaning; add no second one. An id goes into `old.txt` only when the old words break a rule. No plain word is added to make an old text pass.
 - **Counts:** old code often wrote a bare number, and a unit of `units.toml` would turn "1000" into "1,000". Use `{n:plain}` with `one` and `other` there, and test the sentence with 1,000. With several numbers, `by = "<name>"` names the one that chooses the form.
 - **A test stays as sharp as it was.** One that looked for a whole sentence, or an anchored pattern, still does. A negative assertion holds nothing when its message can no longer appear at all.
-- At the merge: `not-moved.txt` is written by `cargo not-moved` alone; in a conflict both deletions stand. Then `node crates/bigjson-text-tools/moved.mjs origin/main`.
+- At the merge: `node crates/bigjson-text-tools/moved.mjs origin/main`.
 - Never put words of ours through `data()`, `told()` or `Text::data()`.
 - The report has the whole output of `moved.mjs` with a word on each line below its table, each `not a text` with its reason, and the proof that no word changed: a script that prints every text of the files before and after, with no difference, and for each text that no test holds how it was compared.
 
