@@ -404,6 +404,24 @@ fn the_guard() {
             }
             assert_eq!(cell(&form(false), text(value)), value);
         }
+        // Some programs pass over these, and find the formula behind them.
+        for (value, csv, tsv) in [
+            ("\t=1", "\t=1", "\\t=1"),
+            ("\ta", "\ta", "\\ta"),
+            ("\r=1", "\r=1", "\\r=1"),
+        ] {
+            let is_csv = format == Format::Csv;
+            let quote = if is_csv && value.starts_with('\r') { "\"" } else { "" };
+            let written = if is_csv { csv } else { tsv };
+            for value in [text(value), raw(&format!("\"{tsv}\""))] {
+                assert_eq!(
+                    cell(&form(true), value.clone()),
+                    format!("{quote}'{written}{quote}")
+                );
+                assert_eq!(cell(&form(false), value), format!("{quote}{written}{quote}"));
+            }
+        }
+        assert!(!cell(&form(true), text("\na")).contains('\''));
         assert_eq!(cell(&form(true), raw(r#""\u003d1""#)), "'=1");
         for guard in [false, true] {
             assert_eq!(cell(&form(guard), number("-1")), "-1");
@@ -415,6 +433,8 @@ fn the_guard() {
             }
         }
     }
+    let names = ["\tx"];
+    assert_eq!(head(Format::Csv, &names, true), "'\tx\r\n");
     let names = ["=x", "a.=y", "-z"];
     assert_eq!(head(Format::Csv, &names, true), "'=x,a.=y,'-z\r\n");
     assert_eq!(head(Format::Tsv, &names, true), "'=x\ta.=y\t'-z\n");
@@ -426,9 +446,11 @@ fn quotes_of_a_cell() {
     for (value, csv, tsv) in [
         (",", "\",\"", ","),
         ("\"", "\"\"\"\"", "\""),
-        ("\r", "\"\r\"", "\\r"),
+        ("\r", "\"'\r\"", "'\\r"),
+        ("x\r", "\"x\r\"", "x\\r"),
         ("\n", "\"\n\"", "\\n"),
-        ("\t", "\t", "\\t"),
+        ("\t", "'\t", "'\\t"),
+        ("x\t", "x\t", "x\\t"),
         ("\\", "\\", "\\\\"),
         (" x ", " x ", " x "),
         ("a 'd' ;", "a 'd' ;", "a 'd' ;"),

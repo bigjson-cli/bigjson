@@ -77,9 +77,10 @@ impl Cells<'_> {
     }
 }
 
-/// A text as it is, behind a `'` when a spreadsheet would run it as a formula.
+/// A text as it is, behind a `'` when a spreadsheet would run it as a formula. Some pass over a
+/// tab or a carriage return before one.
 fn plain(text: &str, has_guard: bool, writer: &mut Writer<'_>) -> Result<(), TooLarge> {
-    if has_guard && text.starts_with(['=', '+', '-', '@']) {
+    if has_guard && text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         writer.push(b"'")?;
     }
     writer.push(text.as_bytes())

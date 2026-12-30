@@ -752,7 +752,7 @@ The query is read once before the pass. The scanner picks only the fields that t
 
 - **A table needs columns that the text tells. Decision:** for CSV and TSV the last step must give `{…}` with fixed names, or for `flatMap` a list of such. An object inside becomes columns `who.id`, `who.name`. A cell holds a text as it is, a number as written, `true` or `false`; a list or an object that is no literal is written as JSON in the cell. A query whose columns the text does not tell is refused: "A table needs a query that ends in `{…}` with fixed names."
 - **Start from the fields.** The dialog can write a first query from the field profile: `$.map(r => ({a: r.a, b: r.b}))`. For CSV and TSV without a query it does so by itself.
-- **Decision (owner):** a text cell that begins with `=`, `+`, `-` or `@` gets a `'` in front, because spreadsheet programs run such cells as formulas. A switch "Write texts as they are" turns it off.
+- **Decision (owner):** a text cell that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, because spreadsheet programs can run such cells as formulas. A switch "Write texts as they are" turns it off.
 - The `'` is put before texts and before the names in the first line, in CSV and TSV; never before a number, and never before the text that the user gives for values that are not there. `null` is an empty cell.
 - A table without a query takes the fields of the record itself from the sample of the profile. Above 1,000 fields it is refused. The page and the command say that a rare field can be missing.
 - **Decision (owner):** CSV lines end with `\r\n`, as RFC 4180 says, and TSV lines with `\n`. A switch "For Excel" adds the mark that Excel needs to read UTF-8.
