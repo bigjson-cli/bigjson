@@ -11,10 +11,9 @@ export default defineConfig({
   outputDir: '../target/design-results',
   snapshotPathTemplate: '../design/screens/{arg}{ext}',
   // The demo server counts the matches of every open file, in the time of the page.
+  timeout: 150_000,
   fullyParallel: true,
   workers: 3,
-  // A screen with the count of a million records takes half a minute, and longer on a slow machine.
-  timeout: 180_000,
   updateSnapshots: 'none',
   reporter: 'list',
   use: {
