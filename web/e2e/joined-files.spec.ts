@@ -7,6 +7,8 @@ import type { Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
+import * as records from '../src/texts/records.ts';
+import * as suggestions from '../src/texts/suggestions.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import {
   applyFilter,
@@ -228,4 +230,136 @@ test('an export writes one file, and says so while several are in view', async (
     'n < 40',
   ]);
   expect(readFileSync(path, 'utf8')).toBe(out.toString());
+});
+
+test('a record of the second and of the third file does all that a record does', async ({
+  page,
+  run,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const folder = testInfo.outputPath('files');
+  mkdirSync(folder, { recursive: true });
+  // The numbers are the same in each file, so whoever asks the wrong one shows it.
+  const recordOf = (of: string, n: number) =>
+    JSON.stringify({
+      ...{
+        id: `${of}-${n}`,
+        user: { name: `name-${of}${n}` },
+        items: [{ sku: `sku-${of}${n}` }, { sku: 'x' }],
+      },
+      ...{
+        deep: { a: { b: { c: `depth-${of}${n}` } } },
+        text: `${'long '.repeat(5_000)}the end of ${of}${n}`,
+      },
+    });
+  const paths = ['a', 'b', 'c'].map((of) => {
+    const path = join(folder, `${of}.jsonl`);
+    writeFileSync(path, [1, 2, 3].map((n) => `${recordOf(of, n)}\n`).join(''));
+    return path;
+  });
+  await page.setViewportSize({ width: 1280, height: 1_200 }); // all records, one of them open
+  await page.addInitScript(() => {
+    const copies: string[] = [];
+    Object.assign(window, { copies });
+    navigator.clipboard.write = async (items) => {
+      for (const item of items) copies.push(await (await item.getType('text/plain')).text());
+    };
+    navigator.clipboard.writeText = async (text) => void copies.push(text);
+  });
+  const copied = async (text: string) => {
+    const last = () => page.evaluate(() => (window as unknown as { copies: string[] }).copies.at(-1) ?? '');
+    await expect.poll(last).toBe(text);
+  };
+  await page.goto((await run({ files: paths })).url);
+  await openAlone(page, 'a.jsonl');
+  await page.locator('.all-files .open').click();
+  await expect(rows(page)).toHaveCount(9);
+  const actions = page.getByRole('group', { name: records.lineActions });
+  const pick = async (item: string) => {
+    await actions.getByRole('button', { name: common.more }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  const press = (key: string) => page.keyboard.press(key);
+
+  for (const [at, of] of (['b', 'c'] as const).entries()) {
+    const others = ['a', 'b', 'c'].filter((one) => one !== of);
+    // Of the open record only the first line has a number.
+    const first = record(page, '2').nth(at + 1);
+    const line = (text: string | RegExp) => rows(page).filter({ hasText: text });
+    const isOpenAlone = async () => {
+      await expect(line(`"id": "${of}-2"`).or(line(new RegExp(`^\\s*"id":\\s*"${of}-2"`)))).toHaveCount(1);
+      for (const other of others) await expect(line(`{"id":"${other}-2"`)).toHaveCount(1);
+      await expect(line(`{"id":"${of}-2"`)).toHaveCount(0);
+    };
+    const isClosed = () => expect(line(`{"id":"${of}-2"`)).toHaveCount(1);
+
+    await test.step(`${of}: expand and collapse, by mouse and by keys`, async () => {
+      await first.locator('.gut .fold').click();
+      await isOpenAlone();
+      await first.locator('.gut .fold').click();
+      await isClosed();
+      await first.locator('.num').click();
+      await press('ArrowRight');
+      await isOpenAlone();
+      await press('ArrowLeft');
+      await isClosed();
+      await press('Shift+ArrowRight');
+      await isOpenAlone();
+      await expect(line(`depth-${of}2`)).toBeVisible();
+      await press('ArrowLeft');
+      await isClosed();
+    });
+    await test.step(`${of}: ${records.unfoldFully}, and ${records.showMore}`, async () => {
+      await first.locator('.num').click();
+      await pick(records.unfoldFully);
+      await isOpenAlone();
+      const text = line(/^\s*"text":/);
+      await expect(text).toHaveCount(1);
+      // Its button lies beyond the edge while long lines are not wrapped: `→` does the same.
+      await expect(text.getByRole('button', { name: records.showMore, includeHidden: true })).toHaveCount(1);
+      await text.locator('.code > .k').click();
+      await press('ArrowRight');
+      await expect(text.getByRole('button', { name: records.showMore, includeHidden: true })).toHaveCount(0);
+      await expect(text).toContainText(`the end of ${of}2`);
+    });
+    await test.step(`${of}: copy the value, its path, and the record`, async () => {
+      await line(`name-${of}2`).locator('[data-path=\'["user","name"]\']').last().click();
+      await actions.getByRole('button', { name: records.copyValue }).click();
+      await copied(`name-${of}2`);
+      await pick(records.copyPath);
+      await copied('user.name');
+      await pick(records.copyRecord);
+      await copied(recordOf(of, 2));
+    });
+    await test.step(`${of}: zoom into a list and come back`, async () => {
+      await line(/^\s*"items":/)
+        .locator('.code > .k')
+        .click();
+      await pick(suggestions.zoomIn);
+      await expect(page.locator('#crumbs button')).toHaveText([`${of}.jsonl`, 'Record 2', 'items']);
+      await expect(page.locator('#file-name')).toHaveText(`${of}.jsonl`);
+      await expect(record(page, '1')).toContainText(`sku-${of}2`);
+      await page.locator('#viewport').focus();
+      // Each step goes one level up: the record, and then the files that were in view.
+      await press('Backspace');
+      await expect(page.locator('#crumbs button')).toHaveText([`${of}.jsonl`, 'Record 2']);
+      await press('Backspace');
+      await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+      await isOpenAlone();
+    });
+    await test.step(`${of}: ${records.filterByThis}`, async () => {
+      await line(`name-${of}2`).locator('[data-path=\'["user","name"]\']').last().click();
+      await actions.getByRole('button', { name: records.filterByThis }).click();
+      await page.getByRole('menuitem').first().click();
+      await expect(page.locator('.all-files .matches')).toHaveText(/^1 match · /);
+      await expect(page.locator('#viewport .flow .row .num').filter({ hasText: /\d/ })).toHaveText(['2']);
+      await expect(line(`name-${of}2`).first()).toBeVisible();
+      await page.locator('#filter-remove').click();
+      await expect(page.locator('.all-files .matches')).toHaveCount(0);
+      // It is still open, and closed for the next file.
+      await isOpenAlone();
+      await first.locator('.gut .fold').click();
+      await isClosed();
+    });
+  }
 });
