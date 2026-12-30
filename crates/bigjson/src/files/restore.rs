@@ -808,11 +808,12 @@ impl Files {
             let path = shown_path(&file.path);
             move_places(state, &path, &path, &seat.key, moved);
             if *is_other_kind {
-                // The stages are about the records of before.
+                // The stages and the schema are about the records of before.
                 let places = state.view.places.iter_mut();
                 for place in places.filter(|place| place.file == path) {
                     place.stages.clear();
                     place.stage = None;
+                    place.check = None;
                 }
             }
             for known in state.files.iter_mut().filter(|it| it.key == seat.key) {
@@ -2101,6 +2102,7 @@ mod tests {
             fraction: 0.5,
             stages: vec![stage(1), stage(2)],
             stage: Some(StageId(2)),
+            check: None,
         }
     }
 

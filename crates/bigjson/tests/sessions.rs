@@ -1529,6 +1529,31 @@ fn the_end_writes() {
     }
 }
 
+/// The schema that a user has written is there again after a crash.
+#[cfg(unix)]
+#[test]
+fn a_check_survives_a_kill() {
+    let place = Arc::new(Place::new());
+    let path = place.write("a.json", "[1]");
+    let args = [&["--port", "0"], &SESSION[..], &["a.json"]].concat();
+    let mut program = Program::start(Arc::clone(&place), &args);
+    let mut tab = program.greeted_tab().0;
+    let mut saved = place_in(&path, &json!([]), 0.5);
+    let schema = "{\n  \"type\": \"string\"\n}";
+    saved["check"] =
+        json!({ "on": true, "schema": schema, "show": "violations", "kind": ". · type" });
+    save(&mut tab, &path, std::slice::from_ref(&saved));
+    let on_disk = || state(&place)["view"]["places"].clone();
+    wait_until("the state on the disk", || {
+        on_disk()[0]["check"]["schema"] == schema
+    });
+    program.signal("KILL");
+    assert_eq!(program.end().0, None, "it has ended by itself");
+    program = Program::start(Arc::clone(&place), &args);
+    let hello = program.greeted_tab().1;
+    assert_eq!(view_of(&hello)["places"], json!([saved]));
+}
+
 /// A disk that hangs does not hold up the end for ever.
 #[test]
 fn a_disk_that_hangs_does_not_stop_the_end() {
