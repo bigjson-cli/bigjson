@@ -237,7 +237,8 @@ it('every field has the edge that can be seen', () => {
   const fields = [
     ['layers.css', '.text-input'],
     ['layout.css', '.field-search'],
-    ['filter.css', '.query'],
+    ['bar.css', '.search-field'],
+    ['popup.css', '.code-lines'],
     ['export.css', '.query-lines'],
   ] as const;
   for (const [file, selector] of fields) {
@@ -263,11 +264,17 @@ describe('small targets are 24 pixels large', () => {
 
   it('the buttons for the depth', () => {
     // The group less its two borders is the height of a button, when it has no padding.
-    expect(declared('layout.css', '.stepper').get('padding')).toBe('0');
-    expect(size('layout.css', '.stepper', 'height') - 2).toBeGreaterThanOrEqual(24);
-    expect(size('layout.css', '.stepper button', 'min-width')).toBeGreaterThanOrEqual(24);
-    // The group of this height must fit into the bar of the view.
-    expect(size('layout.css', '.stepper', 'height')).toBeLessThan(size('layout.css', '.toolbar', 'height'));
+    expect(declared('bar.css', '.levels .seg').get('padding')).toBe('0');
+    expect(size('bar.css', '.levels .seg', 'height') - 2).toBeGreaterThanOrEqual(24);
+    expect(size('bar.css', '.levels .seg button', 'min-width')).toBeGreaterThanOrEqual(24);
+  });
+
+  it('the buttons of the bar and its lines', () => {
+    for (const selector of ['.search-field .icon-btn', '.filter-line .icon-btn']) {
+      expect(size('bar.css', selector, 'width'), selector).toBeGreaterThanOrEqual(24);
+      expect(size('bar.css', selector, 'height'), selector).toBeGreaterThanOrEqual(24);
+    }
+    expect(size('bar.css', '.filter-text', 'height')).toBeGreaterThanOrEqual(24);
   });
 
   it('the parts of the folder path', () => {
@@ -289,6 +296,7 @@ const FADED: Record<string, string> = {
   'layers.css from': 'the first moment of a box that fades in',
   'panels.css .file .row-button': 'hidden until hovered or focused',
   'stages.css .stage .more': 'hidden until hovered or focused',
+  'tree.css .ft-act': 'its buttons are icons, faint until the row is hovered or focused',
 };
 
 it('no text is made transparent', () => {
@@ -359,7 +367,7 @@ it('selected text in the filter and the query is readable', () => {
     .flatMap((rule) => /^var\((--[\w-]+)\)$/.exec(rule.declarations.get('color') ?? '')?.[1] ?? []);
   expect(colored.length).toBeGreaterThanOrEqual(8);
   const words = [...new Set(['--text', ...colored])];
-  const pairs = (['filter.css .query-input', 'export.css .query-area'] as const).flatMap((field) => {
+  const pairs = (['popup.css .code-area', 'export.css .query-area'] as const).flatMap((field) => {
     const [file, selector] = field.split(' ') as [string, string];
     const paint = declared(file, `${selector}::selection`).get('background') ?? '';
     const share = /^color-mix\(in srgb, var\(--accent\) (\d+)%, transparent\)$/.exec(paint)?.[1];

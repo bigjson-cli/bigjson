@@ -172,6 +172,11 @@
   min-height: 32px;
   padding: 0 4px 0 8px;
 }
+/* Its buttons are 24 by 24 pixels: the borders are the other two, and no padding takes away. */
+.levels .seg {
+  height: 26px;
+  padding: 0;
+}
 .levels .seg button {
   min-width: 24px;
 }
