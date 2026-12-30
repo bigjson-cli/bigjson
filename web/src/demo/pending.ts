@@ -429,8 +429,18 @@ export class DemoPending {
   }
 
   /** Gives what tells the tabs. */
-  step(file: DemoFile, step: 'undo' | 'redo' | 'discard' | { revert: number }): () => void {
+  step(
+    file: DemoFile,
+    step: 'undo' | 'redo' | 'discard' | { undo: number } | { revert: number },
+  ): () => void {
     const changes = this.#mayStep(file);
+    if (typeof step === 'object' && 'undo' in step) {
+      // Only the step that has made this change.
+      const [made, ...others] = changes.undo.at(-1)?.added ?? [];
+      const isIt = made?.entry.seq === step.undo && others.length === 0;
+      if (!isIt || changes.undo.at(-1)?.removed.length !== 0) throw refused(editing.noSuchChange);
+      return this.step(file, 'undo');
+    }
     if (step === 'undo') {
       const last = changes.undo.pop();
       if (!last) return quiet;
