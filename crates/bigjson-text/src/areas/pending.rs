@@ -41,6 +41,9 @@ pub fn close_files(files: u64) -> Text { let files = format::counted(files, "fil
 /// action: Close without saving
 pub static CLOSE_WITHOUT_SAVING: Text = Text::fixed("Close without saving");
 
+/// notification: {file:apart} was closed before its save was done
+pub fn closed_while_saving(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("{file} was closed before its save was done")) }
+
 /// warning: After the save, bigjson deletes its copy of the piped data
 pub static DELETES_COPY: Text = Text::fixed("After the save, bigjson deletes its copy of the piped data");
 

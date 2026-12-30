@@ -658,6 +658,56 @@ describe('Save', () => {
     await theirs;
   });
 
+  it('the yes of another tab stops it', async () => {
+    const stepper = new Stepper();
+    const one = await page({ samples: [lines(), lines('b.jsonl')], saving: { steps: 3, step: stepper } });
+    const { session, other, id, file } = one;
+    const notices: (string | null)[] = [];
+    session.on('notice', () => notices.push(session.notice));
+    await change(one, set(id(0)));
+    // One that was stopped here says nothing of the next one.
+    save();
+    await until(() => file.pending.saving !== null, 'the first save');
+    $('pending-stop').click();
+    await until(() => file.pending.saving === null, 'its end');
+    expect(notices).toEqual([]);
+    save();
+    await until(() => file.pending.saving !== null, 'the second save');
+    const switched = { name: 'theirs', files: 'none' } as const;
+    // The server takes a yes only from somebody who was asked.
+    await expect(other.ask('session.create', switched)).rejects.toMatchObject({ code: 'busy' });
+    await other.ask('session.create', { ...switched, force: true });
+    await until(() => session.files.length === 0, 'the switch');
+    await settle();
+    expect(notices).toContain('\u2068a.jsonl\u2069 was closed before its save was done');
+  });
+
+  it.each(['a new session', 'one that is there'])(
+    'who stops it with a yes of their own is not told: %s',
+    async (how) => {
+      const stepper = new Stepper();
+      const one = await page({
+        saving: { steps: 3, step: stepper },
+        sessions: [{ name: 'there', files: [] }],
+      });
+      const { session, id, file } = one;
+      const there = (await session.sessions()).sessions[0]?.id ?? '';
+      const notices: (string | null)[] = [];
+      session.on('notice', () => notices.push(session.notice));
+      await change(one, set(id(0)));
+      save();
+      await until(() => file.pending.saving !== null, 'the save');
+      const go = (force: boolean) =>
+        how === 'a new session'
+          ? session.createSession('mine', 'none', force)
+          : session.openSession(there, force);
+      await expect(go(false)).rejects.toMatchObject({ code: 'busy' });
+      await go(true);
+      await settle();
+      expect([session.files.includes(file), notices]).toEqual([false, []]);
+    },
+  );
+
   it('a save of a file that is not on the screen any more names it', async () => {
     const stepper = new Stepper();
     const one = await page({ samples: [lines(), lines('b.jsonl')], saving: { steps: 1, step: stepper } });
@@ -733,8 +783,6 @@ describe('Save', () => {
     for (const [code, told] of [
       ['saving', true],
       ['disconnected', true],
-      ['cancelled', false],
-      ['not_open', false],
       ['bad_request', false],
     ] as const) {
       session.tell('before');
@@ -744,6 +792,14 @@ describe('Save', () => {
       await until(() => backend.count('save') > before && file.pending.saving === null, code);
       await settle();
       expect([session.notice, dialog()]).toEqual([told ? `It was ${code}` : 'before', undefined]);
+    }
+    // Nobody here has stopped it. The program says the second when another session is opened.
+    for (const code of ['cancelled', 'not_open'] as const) {
+      session.tell('before');
+      answer(code, `It was ${code}`);
+      save();
+      await until(() => session.notice !== 'before', code);
+      expect([session.notice, dialog()]).toEqual([pending.closedWhileSaving('a.jsonl'), undefined]);
     }
     expect(file.pending.count).toBe(1);
   });

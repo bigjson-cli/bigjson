@@ -906,12 +906,14 @@ export class Session {
     await this.#saveNow();
     if (isOpen()) return; // another tab was faster
     const fields = { session: id, ...(force && { force }) };
+    if (force) this.changes.leaveSaves();
     await this.#switch(() => this.client.request('session.open', fields));
   }
 
   async createSession(name: string, files: SessionFiles, force = false): Promise<void> {
     await this.#saveNow();
     const fields = { name, files, ...(force && { force }) };
+    if (force) this.changes.leaveSaves();
     // These files stay, whoever has opened them: their places are those of this tab.
     if (files === 'current') this.#arrived.clear();
     await this.#switch(async () => {

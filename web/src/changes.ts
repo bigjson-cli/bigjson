@@ -132,6 +132,8 @@ export class Changes {
   /** So many entries were there when they were listed last. */
   readonly #listed = new WeakMap<TabFile, number>();
   readonly #saves = new WeakMap<TabFile, Saving>();
+  /** Files whose last save this tab has stopped. */
+  readonly #stopped = new WeakSet<FileTab>();
   /** The answer to a save has led on the places of these views, and its event is still to come. */
   readonly #moved = new WeakMap<TabFile, string>();
   #preview: AbortController | null = null;
@@ -692,6 +694,7 @@ export class Changes {
   async #save(file: TabFile, send: (signal: AbortSignal, own: Saving) => Promise<void>): Promise<void> {
     const own: Saving = { stop: new AbortController(), isMoved: false, moved: () => {}, isTold: false };
     this.#saves.set(file, own);
+    this.#stopped.delete(file);
     this.#host.hint(file);
     this.#setSaving(file, 0);
     try {
@@ -710,7 +713,20 @@ export class Changes {
   /** `cancel`. Only the save itself tells how it has ended. One of another tab goes on. */
   stopSaving(file: FileTab): void {
     const tab = this.#host.fileOf(file.info.id);
-    if (tab) this.#saves.get(tab)?.stop.abort();
+    const own = tab && this.#saves.get(tab);
+    if (!own) return;
+    this.#stopped.add(tab);
+    own.stop.abort();
+  }
+
+  /** The yes to the question whether another session is opened: the saves of this tab end with it. */
+  leaveSaves(): void {
+    for (const file of this.#host.files) if (this.#saves.has(file)) this.#stopped.add(file);
+  }
+
+  /** Whether the last save of this tab was stopped here. Another tab can do it, too. */
+  hasStopped(file: FileTab): boolean {
+    return this.#stopped.has(file);
   }
 
   /** A download of the changes as JSON. */
