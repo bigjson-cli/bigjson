@@ -122,23 +122,31 @@ test('a file that is read as one object leaves the list of records, and comes ba
   }
 
   await reopen(sidebar.reopenJson);
-  for (const tab of [page, other]) {
-    await expect(title(tab)).toHaveText(inView.allTitle(2));
-    await expect(rows(tab)).toHaveCount(6);
-    await expect(tab.locator('#viewport')).not.toContainText(records.searching);
-  }
-  await expect(page).toHaveTitle(new RegExp(inView.allTitle(2)));
+  // Where it was asked for, it is shown alone; the other tab goes on with those that are left.
+  await expect(title(page)).toHaveText('one.jsonl');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.locator('#viewport')).toContainText('"x"');
+  await expect(title(other)).toHaveText(inView.allTitle(2));
+  await expect(rows(other)).toHaveCount(6);
+  await expect(other.locator('#viewport')).not.toContainText(records.searching);
   await expect(box('one.jsonl')).toHaveAttribute('aria-disabled', 'true');
+  // A click on its name leads back to the others.
+  await row('one.jsonl').locator('.open').click();
+  await expect(title(page)).toHaveText(inView.allTitle(2));
+  await expect(page).toHaveTitle(new RegExp(inView.allTitle(2)));
+  await expect(rows(page)).toHaveCount(6);
 
   await reopen(sidebar.reopenJsonl);
   await box('one.jsonl').click();
   await expect(title(page)).toHaveText(inView.allTitle(3));
   await expect(rows(page)).toHaveCount(7);
 
-  await test.step('it is the only other one in view', async () => {
+  await test.step('only one other file is in view', async () => {
     await box('a.jsonl').click();
     await expect(title(page)).toHaveText(inView.filesTitle(2));
     await reopen(sidebar.reopenJson);
+    await expect(title(page)).toHaveText('one.jsonl');
+    await row('one.jsonl').locator('.open').click();
     await expect(title(page)).toHaveText('b.jsonl');
     await expect(rows(page)).toHaveCount(3);
     await reopen(sidebar.reopenJsonl);

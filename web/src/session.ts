@@ -966,10 +966,14 @@ export class Session {
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
-    // It can be one object now, which stands beside no other file. The list of the server, which comes
-    // next, has nothing new to say of it.
+    // It can be one object now, which stands beside no other file. The user has asked for it, so it is
+    // shown alone, and a click leads back to the others. The list of the server, which comes next, has
+    // nothing new to say of it.
     if (info.holds !== holds) {
+      const wasInView = this.#choice.files.includes(info.id);
       this.#choice = listChanged(this.#choice, this.listed, null);
+      const isOut = wasInView && !this.#choice.files.includes(info.id);
+      if (isOut) this.#choice = viewOnly(this.#choice, info.id);
       this.#lookAtFields();
     }
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
@@ -978,7 +982,7 @@ export class Session {
     this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
-    if (!this.#leaveObject() && file === this.#active) this.#show();
+    if (!this.#stayInView() && file === this.#active) this.#show();
     this.#findLists(file);
   }
 
@@ -1135,7 +1139,7 @@ export class Session {
         this.emit('place');
         this.#showAny(before.indexOf(active));
       } else {
-        this.#leaveObject();
+        this.#stayInView();
         this.#showAny();
       }
       // Another file of the list can be on the screen already, and nobody is shown anew.
@@ -1144,10 +1148,10 @@ export class Session {
   }
 
   /**
-   * The file on the screen can have become one object, which stands beside no other file: another one
-   * of those in view takes its place. Says whether it did.
+   * A file can have become one object, which stands beside no other: when that on the screen is not in
+   * view any more, the first one of those in view takes its place. Says whether it did.
    */
-  #leaveObject(): boolean {
+  #stayInView(): boolean {
     const [first = null] = this.#choice.files;
     const next = this.#fileOf(first);
     if (!this.#active || !next || this.#choice.files.includes(this.#active.info.id)) return false;
