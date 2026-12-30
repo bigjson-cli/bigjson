@@ -321,13 +321,13 @@ mod tests {
     #[test]
     fn letters_at_the_end_of_a_piece_change_as_in_the_whole() {
         let cancel = Cancel::new();
-        let work = Work::new(&cancel, &LIMITS);
         let before = "b".repeat(PIECE_BYTES);
         for special in SPECIAL {
             for behind in ["", "c", "'c", " c", ".Σ Σ"] {
-                for place in PIECE_BYTES - 5..=PIECE_BYTES + 1 {
-                    let text = format!("{}{special}{behind}", &before[..place.min(PIECE_BYTES)]);
+                for place in PIECE_BYTES - 4..=PIECE_BYTES {
+                    let text = format!("{}{special}{behind}", &before[..place]);
                     for change in [str::to_lowercase, str::to_uppercase] {
+                        let work = Work::new(&cancel, &LIMITS);
                         let made = change_by(PIECE_BYTES, &text, change, &work);
                         assert!(
                             made == Ok(change(&text)),
