@@ -107,8 +107,8 @@ Without `--from-pipe`, bigjson does not read piped data. With it, the data shows
 bigjson --from-pipe < events.jsonl
 ```
 
-- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when bigjson ends. In a [session](sessions.md) it stays.
-- A JSON document opens only when all of it has arrived. Lines show while they arrive.
+- bigjson writes the data to a copy of its own, so it can be larger than your memory. The copy is deleted when bigjson ends, and Ctrl+C does not ask about it. In a [session](sessions.md) it stays.
+- A JSON document opens only when all of it has arrived. Lines show while they arrive, from the second one on. With `--as jsonl` the first one shows at once.
 - Closing `stdin` in the page asks first, because the data cannot be read again. The other program is not stopped.
 - To keep it, use **Save as…** (see [edit and save](edit.md)).
 
@@ -120,7 +120,7 @@ You can also drop files on the page. A browser does not tell a page where a drop
 
 ## JSON or JSONL
 
-A name that ends with `.jsonl` or `.ndjson` is read as JSONL. Any other file is JSONL when its first line is one JSON value and more follows; else it is one JSON document. `--as json` or `--as jsonl` decides for the files of the command line.
+A name that ends with `.jsonl` or `.ndjson` is read as JSONL. Any other file is JSONL when its first line is one JSON value and more follows; else it is one JSON document. `--as json` or `--as jsonl` decides for the files of the command line and for piped data.
 
 ```sh
 bigjson --as jsonl events.jsonl
@@ -158,7 +158,7 @@ The button at a file in the sidebar closes it. Nothing on the disk changes. With
 
 ## When a file does not open
 
-bigjson says why in the terminal and in the page, and opens the others. When none of the files can be opened, it ends with exit code 1.
+bigjson says why in the terminal and in the page, and opens the others. When none of the files can be opened, it ends with exit code 1. With `--session` it starts all the same, and the session lists the files with the reason.
 
 ```sh
 bigjson missing.json
