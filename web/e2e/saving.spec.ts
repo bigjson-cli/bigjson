@@ -753,7 +753,7 @@ test('an export and a save', async ({ page, context, run }, testInfo) => {
 
   await exporter.bringToFront();
   await openExport(exporter);
-  await exportDialog(exporter).getByRole('combobox', { name: 'Query' }).fill(SLOW);
+  await exportDialog(exporter).getByRole('textbox', { name: 'Query' }).fill(SLOW);
   const out = testInfo.outputPath('out.jsonl');
   await exportTo(exporter, out);
   const runs = async () => {
@@ -807,7 +807,7 @@ test('what ends an export is said', async ({ page, context, run }, testInfo) => 
   const begin = async () => {
     await exporter.bringToFront();
     await openExport(exporter);
-    await exportDialog(exporter).getByRole('combobox', { name: 'Query' }).fill(SLOW);
+    await exportDialog(exporter).getByRole('textbox', { name: 'Query' }).fill(SLOW);
     await exportTo(exporter, out);
     await expect(exportDialog(exporter)).toContainText(exportTexts.exporting);
     await page.bringToFront();

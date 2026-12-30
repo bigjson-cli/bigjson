@@ -86,7 +86,7 @@ test('Ctrl Enter exports', async ({ page, run }, testInfo) => {
   const files = [generate('events.jsonl', { records: 2_000 })];
   await openPage(page, await run({ files }));
   const box = page.getByRole('dialog', { name: exportTexts.title });
-  const field = box.getByRole('combobox', { name: 'Query' });
+  const field = box.getByRole('textbox', { name: 'Query' });
   const main = box.getByRole('button', { name: exportTexts.doExport, exact: true });
   await page.getByRole('button', { name: layout.exportButton }).click();
   // Nothing while the button is off.

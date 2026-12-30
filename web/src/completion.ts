@@ -84,10 +84,13 @@ export class CompletionList {
     sayAs(this.#list, 'aria-label', layout.completions);
     document.getElementById(id)?.remove();
     host.append(this.#list);
-    input.setAttribute('role', 'combobox');
     input.setAttribute('aria-controls', id);
     input.setAttribute('aria-autocomplete', 'list');
-    input.setAttribute('aria-expanded', 'false');
+    // ARIA has no `combobox` with several lines. A field of that kind says that it has a list, and
+    // the active completion says that the list is open.
+    if (this.#isLong) input.setAttribute('aria-haspopup', 'listbox');
+    else input.setAttribute('role', 'combobox');
+    this.#tellOpen(false);
 
     const listen = (type: string, run: (event: Event) => void) =>
       input.addEventListener(type, run, { signal });
@@ -174,7 +177,7 @@ export class CompletionList {
     // A popover only while it shows: who looks for an open popover does not find it.
     this.#list.classList.add('popover');
     this.#list.hidden = false;
-    input.setAttribute('aria-expanded', 'true');
+    this.#tellOpen(true);
     this.#place(this.#offer);
     this.#mark();
   }
@@ -183,8 +186,13 @@ export class CompletionList {
     this.#offer = null;
     this.#list.hidden = true;
     this.#list.classList.remove('popover');
-    this.#input.setAttribute('aria-expanded', 'false');
+    this.#tellOpen(false);
     this.#input.removeAttribute('aria-activedescendant');
+  }
+
+  /** Only a `combobox` has this attribute. */
+  #tellOpen(isOpen: boolean): void {
+    if (!this.#isLong) this.#input.setAttribute('aria-expanded', String(isOpen));
   }
 
   #isCurrent(): boolean {

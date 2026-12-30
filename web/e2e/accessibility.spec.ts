@@ -89,15 +89,6 @@ function fileOf(info: TestInfo, name: string, text: string): string {
 // ------------------------------------------------------------------------ axe
 
 /**
- * What is left out, and why. The field for a query is a `textarea` with the role of a combobox
- * and `aria-multiline` (UI reference, section 19): it has a list of completions as the filter
- * has, and more than one line. ARIA knows no such field. Without the role a reader is told of
- * no completions; without `aria-multiline` it would say that there is one line.
- */
-const LEFT_OUT = ['aria-allowed-attr', 'aria-allowed-role'];
-const isKnown = ({ rule, where }: Finding) => where === '#export-query' && LEFT_OUT.includes(rule);
-
-/**
  * In a narrow window the open sidebar lies over the bars, until a key or a press closes it. How
  * much of a button looks out from under it is chance, and says nothing about its size, which
  * the state before has shown.
@@ -131,7 +122,7 @@ for (const theme of ['dark', 'light'] as const) {
         expect.soft(moves, `${state}: animations with reduced motion`).toBe(0);
         const found = [];
         for (const one of await findings(page)) {
-          if (!isKnown(one) && !(isCovered && (await isUnderTheSidebar(page, one)))) found.push(one);
+          if (!(isCovered && (await isUnderTheSidebar(page, one)))) found.push(one);
         }
         expect.soft(found, state).toEqual([]);
       });
@@ -268,7 +259,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     await button(page, layout.exportButton).click();
     const box = dialog(page, /^Export/);
-    await box.getByRole('combobox', { name: filterBar.queryLabel }).fill('$.map(r => ({level: r.level}))');
+    await box.getByRole('textbox', { name: filterBar.queryLabel }).fill('$.map(r => ({level: r.level}))');
     await box.getByRole('combobox', { name: exportTexts.formatLabel }).selectOption('csv');
     await expect(box.getByRole('region', { name: exportTexts.preview })).toContainText(/^level\r?\n/);
     await expect(box.locator('.preview-status')).toContainText('output');
@@ -1388,7 +1379,7 @@ const EXPORTS_AND_STAGES: Action[] = [
     async ({ page, info, use, tab, press, type }) => {
       await use(button(page, layout.exportButton));
       const box = dialog(page, exportTexts.title);
-      const field = box.getByRole('combobox', { name: filterBar.queryLabel });
+      const field = box.getByRole('textbox', { name: filterBar.queryLabel });
       await use(box.getByRole('button', { name: queries.startFromFields }));
       await expect(field).toHaveValue(/^\$\.map/);
       await expect(field).toBeFocused();
@@ -1421,7 +1412,7 @@ const EXPORTS_AND_STAGES: Action[] = [
       const recent = box.getByRole('dialog', { name: exportTexts.recentQueries });
       await expect(recent.locator('button.item').first()).toBeFocused();
       await press('Enter');
-      await expect(box.getByRole('combobox', { name: filterBar.queryLabel })).toHaveValue(
+      await expect(box.getByRole('textbox', { name: filterBar.queryLabel })).toHaveValue(
         '$.map(r => r.level)',
       );
       await use(box.getByRole('button', { name: common.cancel, exact: true }));
