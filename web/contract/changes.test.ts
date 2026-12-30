@@ -827,14 +827,22 @@ describe('the demo server and the program', () => {
             await step(side, 'change.revert', { file, seq: seqs[back] as number });
             const { changes } = await side.tab.ask('change.list', { file });
             const [row] = (await side.look(file)) as ViewRecord[];
+            // What rests is left out of the file.
+            await side.tab.ask('save', { file });
+            const [saved] = (await side.look(file)) as ViewRecord[];
             return {
               text: row?.text,
+              saved: saved?.text,
               rests: changes.filter((one) => one.rests).map(({ seq }) => seq === seqs.at(-1)),
             };
           },
           JSON.stringify(steps),
         );
-        expect(said, JSON.stringify(steps)).toEqual({ text: after, rests: rests ? [true] : [] });
+        expect(said, JSON.stringify(steps)).toEqual({
+          text: after,
+          saved: after,
+          rests: rests ? [true] : [],
+        });
       }
     });
   });

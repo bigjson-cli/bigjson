@@ -1446,14 +1446,15 @@ fn an_edit_of_a_value_with_many_texts_does_not_rest_for_a_later_member() {
 
 /// A text has one name for each name of the object that got it. When these are so many that some
 /// are lost, the text is still found by the one that is left, and the edit stays with it. Each bulk
-/// change gives an item twice as many names, and a member one more.
+/// change gives an item twice as many names, and a member one more: with 31 texts it has 32, with 32
+/// it has 33, and with 63 it has 64.
 #[test]
 fn an_edit_stays_in_an_object_with_many_texts() {
     for (text, object, member, before, behind) in [
         ("[0]", "[0]", "[0].n", "[", "]"),
         ("{\"o\":0}", "o", "o.n", "{\"o\":", "}"),
     ] {
-        for case in 0..160 {
+        for case in (0..160).chain(240..264) {
             let (earlier, is_renamed, was_there) = (case / 4, case % 2 == 1, case % 4 > 1);
             let mut open = lines(&format!("{text}\n"));
             let root = open.root();
