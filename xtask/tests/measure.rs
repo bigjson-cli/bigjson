@@ -618,7 +618,10 @@ fn a_command_that_is_killed_leaves_no_program() {
     // Those that run this very program, by their numbers.
     let folder = folder();
     let own = folder.path().join("bigjson");
-    fs::copy(&program, &own).unwrap();
+    // Another process writes it: a file that is open for writing cannot be started, and a
+    // program that another test starts at this moment would get hold of it.
+    let copied = Command::new("cp").arg(&program).arg(&own).status();
+    assert!(copied.unwrap().success());
     let running = || -> Vec<u32> {
         let entries = fs::read_dir("/proc").unwrap().flatten();
         let ids = entries.filter_map(|entry| entry.file_name().to_str()?.parse().ok());
