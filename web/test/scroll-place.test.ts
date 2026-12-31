@@ -3,8 +3,9 @@
 // every other one in bytes. The view has 20 lines, unless a test says otherwise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
+import type { Place } from '../src/files.ts';
 import * as tokens from '../src/jsontext.ts';
-import { until } from './backend.ts';
+import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
@@ -287,6 +288,120 @@ describe('the bar leads into an open record', () => {
     expect(place(shown)).toBe(0);
   });
 
+  it('when its text cannot be read, the reason stays in sight', async () => {
+    const texts = Array.from({ length: 60 }, (_, n) =>
+      n === 20 ? `{"rows":${items(1_000)}}` : `{"n":${n}}`,
+    );
+    const shown = await show({ samples: [fileOf(texts)] });
+    await goTo(shown, { number: 21 });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    shown.session.goTo({ fraction: 0.5 });
+    await settle();
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? failure('read_failed') : undefined);
+    const { windows } = shown.place();
+    const real = windows?.opened.bind(windows) as NonNullable<typeof windows>['opened'];
+    const failed = { state: 'failed' as const, error: { code: 'read_failed', message: 'No.' } as never };
+    vi.spyOn(windows as NonNullable<typeof windows>, 'opened').mockImplementation((id, path) =>
+      real(id, path).state === 'pending' ? failed : real(id, path),
+    );
+    shown.session.emit('profile'); // the rows are looked at again
+    await settled(shown);
+    expect(shown.numbers()[0]).toBe('21');
+    expect(shown.texts()[1]).toContain('No.');
+  });
+
+  it('and not when something was folded since', async () => {
+    const shown = await show({ samples: [LARGE] });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    shown.session.toggleFold(shown.line(1));
+    await settle();
+    shown.session.goTo({ fraction: 0.5 });
+    await settle();
+    shown.view.update(() => {});
+    shown.backend.release();
+    await until(() => shown.rows().length > 20, 'the lines');
+    await settled(shown);
+    expect(place(shown)).toBe(0);
+  });
+
+  it('a record at the top that is gone is looked for by its bytes', async () => {
+    const shown = await show({ samples: [HEAVY] });
+    await expand(shown, 1);
+    await goTo(shown, { fraction: 0.5 });
+    const windows = shown.place().windows as NonNullable<Place['windows']>;
+    const real = windows.record.bind(windows);
+    const { id } = shown.line(0);
+    vi.spyOn(windows, 'record').mockImplementation((one) => (one === id ? null : real(one)));
+    const seek = vi.spyOn(windows, 'seek').mockImplementation(() => {});
+    shown.session.emit('profile');
+    expect(seek).toHaveBeenCalledTimes(1);
+    const from = seek.mock.calls[0]?.[0] as { fraction: number };
+    expect(from.fraction).toBeGreaterThan(0.9);
+  });
+
+  it('where bytes are counted, from each line back to the same one', async () => {
+    const shown = await show({ samples: [events] });
+    await goTo(shown, { number: 700_001 });
+    await expand(shown, 0, 20);
+    const { id } = shown.line(0);
+    const lines = shown.rows().findIndex((_, row) => shown.line(row).id !== id);
+    for (let row = 1; row < lines; row++) {
+      await wheel(shown, 1);
+      expect(shown.anchor()).toMatchObject({ id, line: row });
+      const fraction = place(shown);
+      shown.session.goTo({ fraction });
+      await settle();
+      expect(shown.anchor()).toEqual({ id, line: row, px: 0 });
+    }
+  });
+
+  it('where bytes are counted, when the record or its text is still to come', async () => {
+    const large = `{"rows":${items(1_000)}}`;
+    const texts = Array.from({ length: 1_000 }, (_, n) => (n === 500 ? large : `{"n":${n}}`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    await goTo(shown, { number: 501 });
+    await expand(shown, 0);
+    const { id } = shown.line(0);
+    const { root } = shown.backend.server.file(1);
+    const record = root.record(500);
+    const fraction = (record.at + record.bytes / 2) / root.end;
+    // Far away, where the page has forgotten it.
+    await goTo(shown, { number: 1 });
+    const held: string[] = [];
+    shown.backend.reply = ({ op, ...fields }) => {
+      const isBeside = op === 'view.window' && !(fields as { inclusive?: boolean }).inclusive;
+      if (!isBeside && op !== 'record.get') return undefined;
+      held.push(op);
+      return 'hold';
+    };
+    shown.session.goTo({ fraction });
+    await settle();
+    expect(shown.anchor().id).not.toBe(id);
+    expect(held).toContain('view.window');
+    shown.backend.release();
+    await until(() => shown.anchor().id === id && shown.anchor().line > 100, 'the line');
+    expect(Math.abs(place(shown) - fraction) * root.end).toBeLessThan(record.bytes / 1_000);
+  });
+
+  it('where bytes are counted, from one place to another in the text that comes', async () => {
+    const large = `{"rows":${items(1_000)}}`;
+    const texts = Array.from({ length: 1_000 }, (_, n) => (n === 500 ? large : `{"n":${n}}`));
+    const shown = await show({ samples: [fileOf(texts)] });
+    await goTo(shown, { number: 501 });
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    shown.session.toggleFold(shown.line(0));
+    await settle();
+    const { root } = shown.backend.server.file(1);
+    const record = root.record(500);
+    shown.session.goTo({ fraction: (record.at + record.bytes / 2) / root.end });
+    await settle();
+    shown.backend.release();
+    await until(() => shown.anchor().line > 400, 'the line');
+    expect(shown.anchor().id).toBe(record.id);
+  });
+
   it('where bytes are counted', async () => {
     const shown = await show({ samples: [events] });
     await goTo(shown, { number: 500_000 });
@@ -333,7 +448,15 @@ it('of very much expanded text only a part is read at once, and the rest is esti
   const text = JSON.stringify(Array.from({ length: 200 }, (_, n) => ({ n, text: 'some text' })));
   const shown = await show({ samples: [fileOf(Array(400).fill(text))] });
   await until(() => shown.place().windows?.all !== null, 'all of them');
+  shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+  const parse = vi.spyOn(tokens, 'tokensOf');
   shown.session.foldAll(true, 1);
+  await settle();
+  // Each start has 4 KiB, and 256 KiB are read for a count.
+  expect(parse.mock.calls.length).toBeGreaterThan(20);
+  expect(parse.mock.calls.length).toBeLessThan(200);
+  parse.mockRestore();
+  shown.backend.release();
   await until(() => !shown.host.querySelector('.k-waiting'), 'the text');
   await goTo(shown, { fraction: 0.5 });
   await until(() => !shown.host.querySelector('.k-waiting'), 'the text');

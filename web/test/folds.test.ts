@@ -62,3 +62,24 @@ it('knows whether any record is open', () => {
   folds.setAll(false);
   expect(folds.isAnyOpen).toBe(false);
 });
+
+it('each change that can give a record other lines is told', () => {
+  const folds = new FoldState();
+  const seen = new Set([folds.changeOf('a')]);
+  const changes = [
+    () => folds.setOpen('a', [], true),
+    () => folds.showInFull('a', ['text']),
+    () => folds.openFully('a'),
+    () => folds.setAll(true, 3),
+    () => folds.setAll(true, 3),
+  ];
+  for (const change of changes) {
+    change();
+    expect(seen).not.toContain(folds.changeOf('a'));
+    seen.add(folds.changeOf('a'));
+  }
+  // That of another record says nothing of this one.
+  const before = folds.changeOf('a');
+  folds.setOpen('b', [], true);
+  expect(folds.changeOf('a')).toBe(before);
+});

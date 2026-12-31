@@ -156,6 +156,8 @@ const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
 const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
 
+const hasFailed = ({ kind, reason }: Line) => kind === 'waiting' && reason !== undefined;
+
 // ------------------------------------------------------- what is said of a line
 
 /** A key as it is heard. It can be an empty text. */
@@ -793,19 +795,26 @@ export class Scroller {
   /**
    * Goes to a share of the lines, when these count, and tells so. Else the server has to look the
    * place up: see `jump`.
+   *
+   * @param waited  the record whose text had to come first; `null`: it was not here itself
    */
-  goToShare(fraction: number, isAgain = false): boolean {
+  goToShare(fraction: number, waited?: RecordId | null): boolean {
     const source = this.#source;
     const count = this.#lineCount();
     if (!source || !count) return false;
+    if (waited && source.has(waited) && source.lines(waited).some(hasFailed)) {
+      // Without its text the list has fewer lines, and the place is another one. The reason stays in sight.
+      this.#goInto = null;
+      this.#place(waited, 0, 0);
+      return true;
+    }
     const { id, index, part, share } = count.at(fraction * this.#lastTop(count));
-    const again = () => void this.goToShare(fraction, true);
     if (id === null || !source.has(id)) {
       // It is on its way, as all of a short list is. Until then the nearest place in the bytes is shown.
-      if (!isAgain) {
+      if (waited === undefined) {
         this.#seek({ fraction }, 1, (found) => {
           this.#place(found, 0, 0);
-          this.#goInto = again;
+          this.#goInto = () => void this.goToShare(fraction, null);
         });
       }
       return true;
@@ -828,7 +837,7 @@ export class Scroller {
     const line = isRead ? Math.min(index, lines.length - 1) : Math.floor(share * lines.length);
     this.#place(id, line, 0);
     if (isRead) this.#walk(part * this.#heightOf(lines[line] as Line));
-    else this.#goInto = again;
+    else this.#goInto = () => void this.goToShare(fraction, id);
     this.schedule();
     return true;
   }

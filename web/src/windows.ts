@@ -523,8 +523,6 @@ export class Windows {
    * for a list that is known to be short; `onChange` tells when there are more.
    */
   complete(): void {
-    if (this.#outdated || this.#records.length === 0) return;
-    if (this.#records.length >= UI_WINDOW_CACHE_RECORDS) return;
     for (const dir of [1, -1] as const) if (!this.#edges[dir].ended) this.#fetch(dir, false);
   }
 

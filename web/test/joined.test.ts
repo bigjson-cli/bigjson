@@ -1052,6 +1052,27 @@ describe('a file that can be read only in part', () => {
     expect(source(list, 1).looks.at(-1)).toEqual(['5', '5', 1]);
   });
 
+  it('its row stands where records are missing in a list that counts lines', () => {
+    const list = partly([4, 9, 4], 6, 1);
+    list.find(TOP);
+    list.walk('f0/0', 1);
+    const { rows, isWhole } = list.joined.listed();
+    expect(isWhole).toBe(false);
+    expect(rows.slice(8, 13)).toEqual(['f1/4', 'f1/5', 'f1/below', 'f2/0', 'f2/1']);
+    expect(list.joined.size('f1/below')).toBe(1);
+    // A file of which nothing can be read has one row.
+    const other = listOf([2, 3, 2], ([, file]) => {
+      (file as FakeFile).isUnreadable = true;
+    });
+    other.find(TOP);
+    other.walk('f0/0', 1);
+    expect(other.joined.listed()).toEqual({
+      rows: ['f0/0', 'f0/1', 'f1/unread', 'f2/0', 'f2/1'],
+      isWhole: false,
+    });
+    expect(other.joined.size('f1/unread')).toBe(1);
+  });
+
   it('its row stands for all that is missing, on the scrollbar too', () => {
     const list = partly([4, 9, 4], 6, 1);
     list.find(TOP);
