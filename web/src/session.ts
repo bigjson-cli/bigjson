@@ -9,6 +9,7 @@ import type { Editors } from './editing.ts';
 import {
   type FileTab,
   hasMoved,
+  isObject,
   type LineRef,
   type Opening,
   type Pause,
@@ -546,7 +547,7 @@ export class Session {
   }
   /** The open files, for a click on the list of files. */
   get listed(): readonly Listed[] {
-    return this.#files.map(({ info: { id, holds } }) => ({ id, isList: holds === 'list' }));
+    return this.#files.map(({ info: { id } }) => ({ id }));
   }
   /** Of the active file. */
   get place(): Place | null {
@@ -601,6 +602,15 @@ export class Session {
   /** Several files are in view as one list, and `place` is that of the first row. */
   get isOneOfSeveral(): boolean {
     return this.#place !== null && this.#isPart(this.#place);
+  }
+  /**
+   * Whether all that is in view are keys: one object, or several files that are one each. With a list
+   * among them one speaks of records.
+   */
+  get showsKeys(): boolean {
+    return this.isOneOfSeveral
+      ? this.inView.every(({ info }) => info.holds === 'object')
+      : isObject(this.#place);
   }
   /** What the menu and the bars speak of: the list on the screen, or that of each file in view. */
   get placesInView(): readonly Place[] {
@@ -736,11 +746,14 @@ export class Session {
     return { ...NOTHING, search, searchIn, filter: text };
   }
 
-  /** What narrows the files that are lists, as far as it is known. */
+  /**
+   * What narrows the files, as far as it is known. The program reads the key of an object as a field
+   * where a file is a list.
+   */
   get #narrows(): Wanted {
     // Until the way to the stage of a session is joined with it, the filter is only a part.
     const isPart = this.#roots.some(({ joins }) => joins !== null);
-    return isPart ? NOTHING : narrowsIn('list', this.#shared);
+    return isPart ? NOTHING : this.#shared;
   }
 
   /** Asks how many records of each file match, where that is not known. */
@@ -748,7 +761,7 @@ export class Session {
     if (this.client.state !== 'open') return;
     const wanted = this.#narrows;
     const files = this.#files.map(({ info, pending, readings }) => ({
-      ...{ id: info.id, isList: info.holds === 'list', rev: pending.rev },
+      ...{ id: info.id, rev: pending.rev },
       reading: `${readings} ${info.kind} ${info.size}`,
     }));
     this.tallies.look(specOf(wanted) && keyOfWanted(wanted), files, this.#choice.files);
@@ -995,19 +1008,9 @@ export class Session {
   /** The views of a file are gone. Its places stay, unless it is of another kind now. */
   #reloaded(file: TabFile, info: OpenFile): void {
     for (const place of file.places) this.#letGo(place);
-    const { holds } = file.info;
     file.take(info, this.#depth);
     file.readings += 1;
     file.disk = null;
-    // It can be one object now, which stands beside no other file. The user has asked for it, so it is
-    // shown alone, and a click leads back to the others. The list of the server, which comes next, has
-    // nothing new to say of it.
-    if (info.holds !== holds) {
-      const wasInView = this.#choice.files.includes(info.id);
-      this.#choice = listChanged(this.#choice, this.listed, null);
-      const isOut = wasInView && !this.#choice.files.includes(info.id);
-      if (isOut) this.#choice = viewOnly(this.#choice, info.id);
-    }
     this.#tellPart(file.placeAt([], this.#depth));
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
     this.#common.heard(info.id);
@@ -1015,7 +1018,7 @@ export class Session {
     this.#forgetChange(file);
     this.emit('files');
     this.emit('disk');
-    if (!this.#stayInView() && file === this.#active) this.#show();
+    if (file === this.#active) this.#show();
     this.#findLists(file);
   }
 
@@ -1206,25 +1209,10 @@ export class Session {
         this.#active = null;
         this.emit('place');
         this.#showAny(before.indexOf(active));
-      } else {
-        this.#stayInView();
-        this.#showAny();
-      }
+      } else this.#showAny();
       // Another file of the list can be on the screen already, and nobody is shown anew.
       if (this.#orphan && this.#place) this.#takeOver(this.#place);
     });
-  }
-
-  /**
-   * A file can have become one object, which stands beside no other: when that on the screen is not in
-   * view any more, the first one of those in view takes its place. Says whether it did.
-   */
-  #stayInView(): boolean {
-    const [first = null] = this.#choice.files;
-    const next = this.#fileOf(first);
-    if (!this.#active || !next || this.#choice.files.includes(this.#active.info.id)) return false;
-    this.#activate(next);
-    return true;
   }
 
   /** Shows the file at a position, or the last one, when none is active. */
@@ -1369,8 +1357,8 @@ export class Session {
     const come = [...files].filter(({ info }) => isIn(info.path));
     // Whoever has chosen other files stays with them.
     const isLeft = String(this.#choice.files) !== shown || !isIn(this.#active?.info.path);
-    // A list inside of a file, and a file that is one object, stand beside no other.
-    const isAlone = this.#place?.scope !== this.#scope || this.#active?.info.holds !== 'list';
+    // A list inside of a file stands beside no other.
+    const isAlone = this.#place?.scope !== this.#scope;
     if (come.length === 0 || isLeft || isAlone) return;
     const ids = [...this.#choice.files, ...come.map(({ info }) => info.id)];
     this.#choice = listChanged({ ...this.#choice, files: ids }, this.listed, null);
@@ -2095,7 +2083,10 @@ export class Session {
     this.#act(() => {
       if (!isSeen) follow();
       if (place !== this.#place) {
-        if (this.#isPart(place)) this.#view.part?.(place);
+        if (!this.#isPart(place)) return;
+        this.#view.part?.(place);
+        // How many items a list has that is too long for its row, the profile of its object says.
+        if (info.holds === 'object' && !place.profile) void this.#loadProfile(place);
         return;
       }
       if (isHeld) {
@@ -2958,7 +2949,7 @@ export class Session {
         const isOther = before !== null && !isSameProfile(before, profile);
         if (isOther || this.#common.refused !== null) this.#common.heard(place.file.info.id);
       }
-      if (place === this.#place) this.emit('profile');
+      if (this.isShown(place)) this.emit('profile');
     } catch {
       // The page goes on without a profile. What is wrong with the container, the view tells.
     }

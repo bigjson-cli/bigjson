@@ -3,7 +3,7 @@
 import { RequestError } from './client.ts';
 import { cut, replaceText } from './completion.ts';
 import { $, h, icon, say, sayAs } from './dom.ts';
-import type { Place, Refused } from './files.ts';
+import { isObject, type Place, type Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
 import { shownText } from './format.ts';
@@ -28,12 +28,6 @@ const SHOWN_NAME = 200;
 const SHOWN_MESSAGE = 300;
 /** A question that a newer one has replaced is asked again after this time. In milliseconds. */
 const ASK_AGAIN = 200;
-
-/** Whether the records are the members of one object. Known at once of a whole file, else when the view is open. */
-export function isObject(place: Place | null): boolean {
-  const { holds } = place?.path.length === 0 ? place.file.info : {};
-  return (place?.windows?.view.kind ?? holds) === 'object';
-}
 
 /** Whether the search in the field is not that of the records yet. Blanks alone are none. */
 const isSearchWaiting = ({ search, searchIn, filter }: Place): boolean =>
@@ -188,10 +182,9 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   function showSearch(): void {
     const { place } = session;
-    // An object has a search of its own: see `Scope`.
     const typed = place?.search ?? '';
     input.value = typed;
-    const isMembers = isObject(place);
+    const isMembers = session.showsKeys;
     const name = place?.searchIn ? nameOf(place.searchIn) : null;
     chip.hidden = name === null;
     if (name === null) {
@@ -378,7 +371,8 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
         return index === 0 ? [button] : [h('span', {}, data('›')), button];
       }),
     );
-    placeLine.hidden = !place || (place.path.length === 0 && !isObject(place));
+    // Of several files it would name the one with the first row alone.
+    placeLine.hidden = !place || session.isOneOfSeveral || (place.path.length === 0 && !isObject(place));
     showLists();
     // The buttons are new ones, so none of them has the focus any more.
     if (!hadFocus || document.activeElement === lists) return;

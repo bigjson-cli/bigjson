@@ -1147,13 +1147,6 @@ mark {
   border-radius: 1px;
   background: var(--accent-fg);
 }
-.tickbox[aria-disabled="true"] {
-  cursor: default;
-}
-.tickbox[aria-disabled="true"][aria-checked="false"] .tick {
-  border-color: var(--border-strong);
-  background: none;
-}
 .pick {
   min-width: 0;
   min-height: 42px;

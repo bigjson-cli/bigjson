@@ -10,8 +10,6 @@ export const KEPT_FILTERS = 20;
 /** An open file, as the page knows it now. */
 export interface Countable {
   readonly id: FileId;
-  /** One that is an object has no records to count. */
-  readonly isList: boolean;
   /** Its change state. */
   readonly rev: number;
   /** Another text when the file was read again or has grown. */
@@ -107,9 +105,9 @@ export class Tallies {
 
   /** The files that are to be counted, in their order. */
   #wanted(inView: ReadonlySet<FileId>): FileId[] {
-    const lists = [...this.#files.values()].filter(({ isList }) => isList).map(({ id }) => id);
-    const first = lists.filter((id) => inView.has(id));
-    const others = lists.filter((id) => !inView.has(id));
+    const all = [...this.#files.keys()];
+    const first = all.filter((id) => inView.has(id));
+    const others = all.filter((id) => !inView.has(id));
     return [...first, ...others].slice(0, TALLY_FILES_MAX).filter((id) => !this.#known(id));
   }
 
@@ -220,9 +218,9 @@ export class Tallies {
     return count !== null && (count.done || count.failed === true);
   }
 
-  /** What the row of a file says. `null`: nothing, for nothing narrows the list or it is an object. */
+  /** What the row of a file says. `null`: nothing, for nothing narrows the list. */
   of(id: FileId): Says | null {
-    if (this.#key === null || !this.#files.get(id)?.isList) return null;
+    if (this.#key === null || !this.#files.has(id)) return null;
     const { matched = 0, bytes = 0, failed = false, done = false } = this.#count(id) ?? {};
     const isRefused = this.#running?.state === 'refused';
     if (failed || (isRefused && !done)) return { is: 'failed' };
@@ -230,7 +228,7 @@ export class Tallies {
     return { is: this.#isComing(id) ? 'counting' : 'unknown', matched };
   }
 
-  /** What `All files` says: the sum over the lists that can be counted. */
+  /** What `All files` says: the sum over the files that can be counted. */
   get all(): Says | null {
     const says = [...this.#files.keys()].flatMap((id) => this.of(id) ?? []);
     if (says.length === 0) return null;

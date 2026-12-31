@@ -40,6 +40,9 @@ export const inViewName = (file: string): Text => made(`${file} in view`);
 /** hint: In view */
 export const isInView: Text = /* @__PURE__ */ made(`In view`);
 
+/** status: {file:data} · key number {number:number} */
+export const keyOf = (file: string, number: number): Text => made(`${file} · key number ${formatCount(number)}`);
+
 /** part: {count:number} match */
 export const matched = (count: number): Text => made(`${formatCount(count)} match`);
 
@@ -48,9 +51,6 @@ export const matchesWithSize = (count: number, size: number): Text => made(`${fo
 
 /** part: cannot be counted */
 export const notCounted: Text = /* @__PURE__ */ made(`cannot be counted`);
-
-/** reason: one object, so it is viewed on its own */
-export const oneObject: Text = /* @__PURE__ */ made(`one object, so it is viewed on its own`);
 
 /** status: One file always stays in view */
 export const oneStays: Text = /* @__PURE__ */ made(`One file always stays in view`);

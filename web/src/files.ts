@@ -150,6 +150,12 @@ export interface Place {
   readonly indexed: number | null;
 }
 
+/** Whether the records are the members of one object. Known at once of a whole file, else when the view is open. */
+export function isObject(place: Place | null): boolean {
+  const { holds } = place?.path.length === 0 ? place.file.info : {};
+  return (place?.windows?.view.kind ?? holds) === 'object';
+}
+
 export interface FileTab {
   readonly info: OpenFile;
   /** From 0 to 1, of the file itself. */

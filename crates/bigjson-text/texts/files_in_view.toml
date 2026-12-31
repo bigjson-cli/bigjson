@@ -52,11 +52,6 @@ text = "View all files"
 kind = "status"
 text = "One file always stays in view"
 
-[one_object]
-kind = "reason"
-where = "why a file cannot stand in view with others"
-text = "one object, so it is viewed on its own"
-
 [matched]
 kind = "part"
 where = "behind the name of a file"
@@ -87,6 +82,11 @@ text = "Fields of {files:number} files"
 kind = "status"
 where = "the status bar, with several files in view"
 text = "{file:data} · record {number:number}"
+
+[key_of]
+kind = "status"
+where = "the same, for a file that is one object"
+text = "{file:data} · key number {number:number}"
 
 [file_failed]
 kind = "error"

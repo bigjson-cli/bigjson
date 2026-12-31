@@ -14,10 +14,8 @@ import {
   viewRange,
 } from '../src/chosen.ts';
 
-const lists = (...ids: number[]): Listed[] => ids.map((id) => ({ id, isList: true }));
+const lists = (...ids: number[]): Listed[] => ids.map((id) => ({ id }));
 const FIVE = lists(1, 2, 3, 4, 5);
-/** 3 is one object. */
-const WITH_OBJECT = FIVE.map((file) => ({ ...file, isList: file.id !== 3 }));
 const chosen = (files: number[], before: number[] | null = null, last: number | null = null): Chosen => ({
   files,
   before,
@@ -60,9 +58,9 @@ describe('what a click does', () => {
 
   it('on All files when all came into view one by one: the last clicked one alone', () => {
     expect(viewAll(chosen([1, 2, 3, 4, 5], null, 4), FIVE)).toEqual(chosen([4], null, 4));
-    // Nobody has clicked, or it is no list: the first one.
+    // Nobody has clicked, or that file is closed: the first one.
     expect(viewAll(chosen([1, 2, 3, 4, 5]), FIVE).files).toEqual([1]);
-    expect(viewAll(chosen([1, 2, 4, 5], null, 3), WITH_OBJECT).files).toEqual([1]);
+    expect(viewAll(chosen([1, 2, 3, 4, 5], null, 9), FIVE).files).toEqual([1]);
   });
 
   it('on All files when that is one file, or nothing is in view', () => {
@@ -90,42 +88,11 @@ it('one file always stays', () => {
   expect(viewRange(touched(now, 2), 4, FIVE).files).toEqual([2, 3, 4]);
 });
 
-describe('a file that is one object', () => {
-  it('cannot be added, and is viewed alone', () => {
-    expect(toggle(chosen([1]), 3, WITH_OBJECT)).toBeNull();
-    const alone = viewOnly(chosen([1, 2], null, 1), 3);
-    expect(alone.files).toEqual([3]);
-    expect(viewOnly(alone, 3).files).toEqual([1, 2]);
-  });
-
-  it('is not one of all files', () => {
-    const all = viewAll(chosen([3], null, 3), WITH_OBJECT);
-    expect(all).toEqual(chosen([1, 2, 4, 5], [3], 3));
-    expect(viewAll(all, WITH_OBJECT).files).toEqual([3]);
-  });
-
-  it('is passed over by a range, and leaves when another one comes', () => {
-    expect(viewRange(chosen([2], null, 2), 4, WITH_OBJECT).files).toEqual([2, 4]);
-    expect(viewRange(chosen([3], null, 3), 4, WITH_OBJECT).files).toEqual([4]);
-    expect(toggle(chosen([3], null, 3), 1, WITH_OBJECT)?.files).toEqual([1]);
-    const alone = chosen([3], null, 3);
-    expect(viewRange(alone, 3, WITH_OBJECT)).toBe(alone);
-  });
-
-  it('when every file is one: All files does nothing', () => {
-    const objects = lists(1, 2).map(({ id }) => ({ id, isList: false }));
-    const now = chosen([1]);
-    expect(viewAll(now, objects)).toBe(now);
-    expect(allInView(now, objects)).toBe(false);
-  });
-});
-
 it('the box of All files', () => {
   expect(allInView(chosen([1, 2, 3, 4, 5]), FIVE)).toBe(true);
-  expect(allInView(chosen([1, 2, 4, 5]), WITH_OBJECT)).toBe(true);
+  expect(allInView(chosen([1, 2, 4, 5]), FIVE)).toBe('mixed');
   expect(allInView(chosen([1, 2]), FIVE)).toBe('mixed');
   expect(allInView(chosen([1]), FIVE)).toBe(false);
-  expect(allInView(chosen([3]), WITH_OBJECT)).toBe(false);
   expect(allInView(NONE, [])).toBe(false);
 });
 
@@ -155,13 +122,6 @@ describe('files come and go', () => {
   it('another order of the list is that of the view', () => {
     const now = listChanged(chosen([1, 2, 4], [1, 5]), lists(5, 4, 2, 1), null);
     expect(now).toEqual(chosen([4, 2, 1], [5, 1]));
-  });
-
-  it('a file that has become one object is not joined with others', () => {
-    expect(listChanged(chosen([2, 3, 4], [1, 3]), WITH_OBJECT, null)).toEqual(chosen([2, 4], [1]));
-    expect(listChanged(chosen([3], [1, 2]), WITH_OBJECT, null)).toEqual(chosen([3], [1, 2]));
-    const objects = lists(1, 2).map(({ id }) => ({ id, isList: false }));
-    expect(listChanged(chosen([1, 2]), objects, null).files).toEqual([1]);
   });
 });
 

@@ -31,8 +31,6 @@ export interface ListedFile {
   readonly id: FileId;
   readonly name: string;
   readonly path: string;
-  /** One that is an object is viewed on its own. */
-  readonly isList: boolean;
   /** Its members are counted in place of records. */
   readonly isObject: boolean;
   readonly records: number;
@@ -82,17 +80,19 @@ const recordsAndSize = (count: number, size: number): Text =>
     ? sidebar.billionsAndSize(+(count / 1e9).toFixed(1), size)
     : sidebar.recordsAndSize(count, size);
 
+/** The keys of objects are counted as such only where there is no list beside them. */
+const countedBy = (isObject: boolean) => (isObject ? sidebar.membersAndSize : recordsAndSize);
+
 /** What the box and the name of a row show. */
 interface Shown {
   readonly name: Text;
   readonly path: Text | null;
-  /** Where fewer than two files can be in view together, there is no box. */
+  /** With one open file there is no box. */
   readonly hasBox: boolean;
   readonly isIn: boolean | 'mixed';
   readonly isAlone: boolean;
   /** What a click on the box does, or why it does nothing. */
   readonly boxHint: Text;
-  readonly isOff: boolean;
   readonly nameHint: Text;
   readonly says: Says | null;
   readonly info: Text;
@@ -136,7 +136,7 @@ class Row {
     if (now === this.#now) return;
     this.#now = now;
     const { box, pick, item } = this;
-    const { says, isIn, isAlone, isOff } = shown;
+    const { says, isIn, isAlone } = shown;
     say(this.name, shown.name);
     if (shown.path) sayAs(this.name, 'title', shown.path);
     this.#changed.hidden = !shown.hasChanges;
@@ -146,8 +146,6 @@ class Row {
     box.setAttribute('aria-checked', String(isIn));
     sayAs(box, 'title', shown.boxHint);
     sayAs(box, 'aria-label', shown.path ? texts.inViewName(shown.name) : texts.allInView);
-    if (isOff) box.setAttribute('aria-disabled', 'true');
-    else box.removeAttribute('aria-disabled');
     sayAs(pick, 'title', shown.nameHint);
     if (isAlone) pick.setAttribute('aria-current', 'true');
     else pick.removeAttribute('aria-current');
@@ -234,19 +232,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     if (next !== host.chosen) host.choose(next);
   }
 
-  /**
-   * Where there are no boxes, Space and a click with a key on a name are a plain click that shows
-   * the file, also to who listens above the list. It never leads back.
-   */
-  function showOne(id: FileId): void {
-    const { files } = host.chosen;
-    if (files.length !== 1 || files[0] !== id) rows.get(id)?.row.pick.click();
-  }
-
   function toggleOne(id: FileId): void {
     const { files, chosen } = host;
-    // One object says why in its box.
-    if (!files.find((file) => file.id === id)?.isList) return;
     const next = toggle(chosen, id, files);
     if (!next) host.tell(texts.oneStays);
     choose(next ?? touched(chosen, id));
@@ -256,8 +243,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     // The second click of two would lead back.
     if (event.detail > 1 && !isBox) return;
     const isMore = isBox || event.shiftKey || event.ctrlKey || event.metaKey;
+    if (isMore && !canJoin(host.files)) return;
     if (!isMore) choose(chooseOnly(host.chosen, id));
-    else if (!canJoin(host.files)) showOne(id);
     else if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
     else toggleOne(id);
   }
@@ -299,20 +286,18 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   function showAll(): void {
     const { files, chosen } = host;
-    const lists = files.filter(({ isList }) => isList);
-    const sum = (of: 'records' | 'size') => lists.reduce((all, file) => all + file[of], 0);
+    const sum = (of: 'records' | 'size') => files.reduce((all, file) => all + file[of], 0);
     const isIn = allInView(chosen, files);
     const hint = isIn === true ? texts.back : texts.viewAll;
     all.show({
-      ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false, isOff: false },
+      ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false },
       ...{ boxHint: hint, nameHint: hint, says: host.all, share: 0, hasChanges: false },
-      info: recordsAndSize(sum('records'), sum('size')),
+      info: countedBy(files.every(({ isObject }) => isObject))(sum('records'), sum('size')),
     });
   }
 
   function showFile(file: ListedFile, inView: ReadonlySet<FileId>, hasBox: boolean): void {
-    const { id, isList, isObject, state, share } = file;
-    const counted = isObject ? sidebar.membersAndSize : recordsAndSize;
+    const { id, isObject, state, share } = file;
     const { before } = host.chosen;
     const { row, close } = rows.get(id) as FileRow;
     const isIn = inView.has(id);
@@ -326,13 +311,12 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
         hasBox,
         isIn,
         isAlone,
-        isOff: !isList,
         share,
       },
-      boxHint: isList ? hintOfBox : texts.oneObject,
+      boxHint: hintOfBox,
       nameHint: isAlone ? hintOfOne : texts.viewOnly,
       ...{ says: host.says(id), hasChanges: file.hasChanges },
-      info: state ?? counted(file.records, file.size),
+      info: state ?? countedBy(isObject)(file.records, file.size),
     });
     const label = sidebar.closeNamed(file.name);
     if (close.getAttribute('aria-label') !== label) sayAs(close, 'aria-label', label);
@@ -476,7 +460,6 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       event.preventDefault();
       if (event.repeat) return;
       if (canJoin(host.files)) toggleOne(id);
-      else showOne(id);
     }
   });
   root.addEventListener('keyup', (event) => {

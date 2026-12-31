@@ -1,5 +1,6 @@
 // The status bar, and "Go to".
 import { $, h, say, sayAs } from './dom.ts';
+import { isObject } from './files.ts';
 import { formatBytes, formatPercent } from './format.ts';
 import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
@@ -79,8 +80,6 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   const waiting = h('span.st-group.going', { hidden: true, role: 'status' });
   position.closest('.statusbar')?.querySelector('.grow')?.before(waiting);
 
-  const isObject = () => session.place?.windows?.view.kind === 'object';
-
   /** The number of records in the container on screen, as far as it is known. */
   function total(): number | null {
     const { active, place } = session;
@@ -91,6 +90,9 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     return place.found > 0 ? place.found : null;
   }
 
+  const counted = (count: number): Text =>
+    session.showsKeys ? statusBar.members(count) : statusBar.records(count);
+
   /** Several files in view: their sums. */
   function showSums(): void {
     const { inView } = session;
@@ -98,7 +100,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     say(format, data(kinds.size === 1 ? [...kinds].join('') : ''));
     const bytes = inView.reduce((sum, { info }) => sum + info.size, 0);
     const found = inView.map((file) => file.place.windows?.view.records ?? file.found);
-    say(records, statusBar.records(found.reduce((sum, one) => sum + one, 0)));
+    say(records, counted(found.reduce((sum, one) => sum + one, 0)));
     say(size, data(formatBytes(bytes)));
     const read = inView.reduce((sum, { info, indexed }) => sum + info.size * indexed, 0);
     const isRead = inView.every(({ indexed }) => indexed === 1);
@@ -117,7 +119,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     say(size, info ? data(formatBytes(info.size)) : '');
     const known = total();
     if (known === null) say(records, '');
-    else say(records, isObject() ? statusBar.members(known) : statusBar.records(known));
+    else say(records, counted(known));
     if (!active || !place) say(index, '');
     else if (place.path.length === 0) {
       const percent = Math.floor(active.indexed * 100);
@@ -130,7 +132,7 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   /** Where the mouse is over the records, in the window. */
   let mouse: { x: number; y: number; over: Element } | null = null;
 
-  /** With several files in view: the file and the record under the mouse, else those of the first row. */
+  /** With several files in view: the file and the record, or the key, under the mouse, else those of the first row. */
   function pointedPlace(): Text {
     const { active, view } = session;
     // The rows move under a mouse that stands still.
@@ -141,9 +143,13 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     const record = line ? (place?.windows?.record(line.id) ?? null) : (view.top?.record ?? null);
     const name = file?.info.name ?? '';
     if (!record) return data(name);
-    if (record.number !== null) return files.recordOf(name, record.number);
+    const isKey = isObject(place ?? session.place);
+    if (record.number !== null) return (isKey ? files.keyOf : files.recordOf)(name, record.number);
     if (record.estimate === undefined || !view.top) return data(name);
-    return pending.barOf(name, statusBar.recordAbout(record.estimate, view.top.fraction));
+    return pending.barOf(
+      name,
+      (isKey ? statusBar.memberAbout : statusBar.recordAbout)(record.estimate, view.top.fraction),
+    );
   }
 
   const viewport = $('viewport');
@@ -167,8 +173,9 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     let text: Text | '' = '';
     if (top) {
       const { number, estimate } = top.record;
-      const at = isObject() ? statusBar.memberAt : statusBar.recordAt;
-      const about = isObject() ? statusBar.memberAbout : statusBar.recordAbout;
+      const isKey = isObject(session.place);
+      const at = isKey ? statusBar.memberAt : statusBar.recordAt;
+      const about = isKey ? statusBar.memberAbout : statusBar.recordAbout;
       if (number !== null) text = at(number, top.fraction);
       else if (estimate !== undefined) text = about(estimate, top.fraction);
       else text = data(formatPercent(top.fraction));

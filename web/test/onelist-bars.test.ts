@@ -36,7 +36,7 @@ beforeEach(async () => {
     ...fileOf(Array.from({ length: at + 3 }, (_, n) => `{"f":"${name}","n":${n}}`)),
     name: `${name}.jsonl`,
   }));
-  // One object, which no list of several files has.
+  // One object.
   const [order] = SAMPLE_FILES.filter(({ kind }) => kind === 'json') as [SampleFile];
   samples.push({ ...order, name: 'one.json' });
   backend = new TestBackend(new DemoServer({ samples, sessions: [] }));
@@ -161,9 +161,8 @@ it('without a match it names the files, and offers those that have some', async 
   expect(document.activeElement).toBe($('viewport'));
   await settle();
   expect(document.activeElement).toBe($('viewport'));
-  // The object is not among them.
-  expect(session.files).toHaveLength(4);
-  expect(session.inView.map(({ info }) => info.name)).toEqual(['a.jsonl', 'b.jsonl', 'c.jsonl']);
+  // The object is among them.
+  expect(session.inView.map(({ info }) => info.name)).toEqual(['a.jsonl', 'b.jsonl', 'c.jsonl', 'one.json']);
   expect(nothing()).toBeNull();
   expect(rows()).toHaveLength(1);
   // One file alone offers it, too.
@@ -246,8 +245,8 @@ it('when a file cannot be counted it is the sum of the others, without a share',
   expect(bars()).toEqual(['3 match · 42.9%', '3 matches · 42.86%']);
 });
 
-it('with all lists in view nothing else is offered, also when an object is open', async () => {
-  await show(0, 1, 2);
+it('with all files in view nothing else is offered', async () => {
+  await show(0, 1, 2, 3);
   await session.setFilter('n == 9');
   await until(() => nothing() !== null, 'the message');
   vi.spyOn(session.tallies, 'all', 'get').mockReturnValue({ is: 'known', matched: 7, bytes: 7 });
