@@ -19,7 +19,7 @@ core::save::target::beginning_of 8f8cd12314f2af3e
 core::save::target::clear 870d32ffe6d923ee
 core::source::SourceFile::open c44eabae27659057
 core::source::first_record_offset eedb03bfae768f0c
-files#TabFile.restore 1b8ee1514bb8d69f
+files#TabFile.restore 4645dd9033b504f2
 files::Files::copy_of_copy e707fca9da17a45b
 files::Files::stop f4de635533736acb
 files::Files::take_out_now 36b37252a956a6c8
@@ -120,8 +120,8 @@ saved_sessions::names::new_folder_name 8902b4b1b727cb9a
 saved_sessions::names::same_name c37862e955fe083c
 saved_sessions::project::Place::text_of 24c4414fa4deb9c9
 saved_sessions::session_seal 2d05733c16ca4bb5
-savestate#saved 534de0d44effdfed
-savestate#viewOf c652d9bb56dc16e7
+savestate#saved 6c7c08f06ef05168
+savestate#viewOf eff693e7ca7875e5
 savestate#wantedOf a609432cb80cc8fc
 server::Running::stop_within 928e173629a412d4
 server::StartError::exit_code 955ac2c6acfe8262

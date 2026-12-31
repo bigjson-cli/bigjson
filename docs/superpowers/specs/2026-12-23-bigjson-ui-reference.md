@@ -1605,7 +1605,7 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 
 | Part | What it does |
 |---|---|
-| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. Off in an object: `An object has no records to search` |
+| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. In an object `Search the keys and values`: an object has a search of its own, and what is found is marked in the key too |
 | Count, in the field | `N match · P%`, or `N so far` while bigjson reads. `Clear the search` beside it |
 | `Filter` | Opens the popup. It has the accent while a filter is applied |
 | `More` | The menu below |
@@ -1652,7 +1652,7 @@ At 720px and less the lists of the popup stand below the editor. At 640px and le
 
 | Element | Roles and attributes |
 |---|---|
-| Search | `searchbox`, label `Search the records`; its count has `role="status"`, and `aria-busy` while it climbs |
+| Search | `searchbox`, label `Search the records`, in an object `Search the keys and values`; its count has `role="status"`, and `aria-busy` while it climbs |
 | Popup | `dialog`, label `Filter`, not modal; `Code` and `Tree` are a `tablist`, and so are the three lists; the state has `role="status"` |
 | Text of `Code` | `textarea`, label `Filter as code`, `aria-multiline="true"` |
 | Menu | `menu`, label `More`; its entries `menuitem`, `menuitemradio`, `menuitemcheckbox` |
