@@ -2690,6 +2690,8 @@ for (const theme of ['dark', 'light'] as const) {
     await ofBar(page, pending.changes).focus();
     await press('Enter');
     await expect(drawer(page).getByRole('button', { name: common.close })).toBeFocused();
+    // Its buttons are stops too, and it comes later than the drawer.
+    await expect(drawer(page).locator('.change')).toHaveCount(1);
     const stops = await walk(30);
     const names = [pending.undo, pending.revertChange, '#st-position'];
     const places = names.map((name) => stops.findIndex((stop) => stop.includes(name)));
