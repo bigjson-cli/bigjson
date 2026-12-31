@@ -46,6 +46,20 @@ impl Program {
         Command::new(env!("CARGO_BIN_EXE_bigjson"))
     }
 
+    /// The same for a copy of the program at this path. Another process writes it: a file that
+    /// is open for writing cannot be started, and a program that another test starts at this
+    /// moment would get hold of it.
+    #[cfg(unix)]
+    pub fn copied_to(path: &std::path::Path) -> Command {
+        let program = Self::command();
+        let copied = Command::new("cp")
+            .arg(program.get_program())
+            .arg(path)
+            .status();
+        assert!(copied.expect("cp is there").success());
+        Command::new(path)
+    }
+
     /// `command` is the program, or something that becomes it.
     pub fn spawn(
         place: impl Into<Arc<Place>>,

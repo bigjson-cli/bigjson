@@ -206,7 +206,7 @@ pub fn again(place: Place, hooks: Hooks) -> (Server, Tab, Value) {
 pub fn as_nobody(place: Place, args: &[&str]) -> (super::program::Program, Tab, Value) {
     use std::os::unix::fs::{MetadataExt, chown};
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     use super::program::Program;
 
@@ -215,9 +215,7 @@ pub fn as_nobody(place: Place, args: &[&str]) -> (super::program::Program, Tab, 
     let top = place.data().parent().expect("a folder").to_owned();
     if std::fs::metadata(&top).expect("the folder").uid() == 0 {
         // The other user need not be able to enter the folder of the program.
-        let program = top.join("bigjson");
-        std::fs::copy(command.get_program(), &program).expect("the program");
-        command = Command::new(program);
+        command = Program::copied_to(&top.join("bigjson"));
         let mut waiting = vec![top];
         while let Some(path) = waiting.pop() {
             chown(&path, Some(NOBODY), Some(NOBODY)).expect("another owner");
