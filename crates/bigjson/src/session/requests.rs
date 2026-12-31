@@ -750,6 +750,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use bigjson_core::limits::GIB;
     use clap::Parser;
     use serde_json::{Value, json};
     use tokio::runtime::{Builder, Runtime};
@@ -758,10 +759,11 @@ mod tests {
     use crate::browse::shown_path;
     use crate::cli::Options;
     use crate::files::pending::{hold_steps, note_step, pretend};
+    use crate::files::threads;
     use crate::folders::Folders;
     use crate::protocol::{RecordId, RequestMessage, ViewId};
     use crate::server::Running;
-    use crate::server::testing::{Gate, Hooks, app, start_with};
+    use crate::server::testing::{Gate, Hooks, app, guessed_filter_bytes, start_with};
     use crate::session::saved::Gates;
 
     /// After this time a test ends, whatever it waits for.
@@ -992,7 +994,12 @@ mod tests {
             page.ask("change.add", json!({ "file": file.id(), "change": insert }));
         }
         let one = |n| format!("$raw matches /([ab]a|[ab]b|a[ab]|b[ab]){{{n}}}[ab]{{0,300}}[cd]/");
-        let filter = (300..348).map(one).collect::<Vec<_>>().join(" or ");
+        // With more threads a filter needs more memory, so fewer of them are allowed.
+        let filter = (301..348).fold(one(300), |filter, n| {
+            let longer = format!("{filter} or {}", one(n));
+            let is_allowed = guessed_filter_bytes(&longer, threads()) < 9 * GIB / 10;
+            if is_allowed { longer } else { filter }
+        });
         let spec = json!({ "mode": "filter", "text": filter });
         let open = json!({ "file": file.id(), "container": [], "spec": spec });
         let view = page.ask("view.open", open)["view"]["id"].clone();

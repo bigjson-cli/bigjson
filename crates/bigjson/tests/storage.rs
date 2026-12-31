@@ -229,7 +229,8 @@ fn unused_is_old_or_orphaned() {
 #[test]
 fn a_file_that_is_closed_takes_its_indexes_along() {
     let (hooks, gate) = gated();
-    let (server, mut tab, file) = with_logs(&logs(4), hooks);
+    // One for each thread, and the last one, which is never kept.
+    let (server, mut tab, file) = with_logs(&logs(pass_threads() as u64 + 2), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
     gate.open();
     index(&mut tab, &file, &["level"]);
