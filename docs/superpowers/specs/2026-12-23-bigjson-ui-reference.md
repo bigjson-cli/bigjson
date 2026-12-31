@@ -195,7 +195,7 @@ In schema mode the filter input is hidden. A click on a field still writes the p
 | `Types seen` | each type (`string`, `number`, `integer`, `boolean`, `array`, `object`, `null`) with its share |
 | `In numbers` | `minimum`, `median`, `p95`, `maximum`; and `≈N% look like FORMAT` (`≈N% of the strings look like FORMAT` when not all values are strings) |
 | `Top values` | up to 6 buttons `path == value` with share |
-| `Filters` | up to 4 suggestions for this field (values excluded) with estimates. If there are fewer than 2, two more are added: `exists(path)` (for a field inside an array: `path is not null`) and `missing(path)` |
+| `Filters` | up to 4 suggestions for this field (values excluded) with estimates. If there are fewer than 2, two more are added: `exists(path)` (for a field inside an array: `path is not null`) and `missing(path)`, without one that is a suggestion already |
 
 A click on a card button applies its filter; Shift click adds it with `and`.
 

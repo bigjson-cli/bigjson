@@ -561,12 +561,14 @@ function fieldCard(session: Session) {
 
 /** Up to four suggestions of the field, and whether it is there when there are fewer than two. */
 function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion[]) {
-  const found: (Suggestion | string)[] = suggestions
+  const found = suggestions
     .filter((each) => each.field === path && each.group !== 'values')
     .slice(0, CARD_CONDITIONS);
+  if (found.length >= 2) return found;
   // not a text: these two are filters, in the syntax of the language
-  if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
-  return found;
+  const presence = [inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`];
+  // One of them can be the suggestion that is there.
+  return [...found, ...presence.filter((filter) => !found.some(({ text }) => text === filter))];
 }
 
 /**

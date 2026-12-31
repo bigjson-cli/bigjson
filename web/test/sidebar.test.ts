@@ -851,13 +851,26 @@ it('the card offers conditions', async () => {
   expect(written(sidebarTexts.conditions)).toEqual([
     ['missing(b)', '≈10%'],
     ['exists(b)', ''],
-    ['missing(b)', ''],
   ]);
   await rest(rows()[2]);
   expect(written(sidebarTexts.conditions)).toEqual([
     ['c[] is not null', ''],
     ['missing(c[])', ''],
   ]);
+});
+
+it.each([
+  ['missing(a)', false, ['missing(a)', 'exists(a)']],
+  ['exists(a)', false, ['exists(a)', 'missing(a)']],
+  ['a[] is not null', true, ['a[] is not null', 'missing(a[])']],
+  ['a > 1', false, ['a > 1', 'exists(a)', 'missing(a)']],
+])('the card lists no filter twice: %s', async (text, inArray, listed) => {
+  const path = inArray ? 'a[]' : 'a';
+  const suggestions = [suggestion('missing', text, path, 0.1)];
+  await withProfile({ ...profile([field(path, { inArray })]), suggestions });
+  await until(() => rows().length === 1, 'the fields');
+  await rest(rows()[0]);
+  expect(written(sidebarTexts.conditions).map(([filter]) => filter)).toEqual(listed);
 });
 
 it('a click on a field opens the filter with a row for it', async () => {
