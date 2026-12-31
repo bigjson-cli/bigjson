@@ -399,20 +399,23 @@ fn a_large_record_that_is_handed_on() {
     assert!(matches!(ran, Ok(Ran::Failed)));
 }
 
+/// None of these comes to its end, or to a limit, for many seconds. So the signal is set while
+/// one is at work, also on a computer that is fast or busy.
 #[test]
 fn it_can_be_stopped() {
-    let list = vec!["1"; 3_000].join(",");
+    let list = vec!["1"; 100_000].join(",");
+    // The pattern goes over its text in a moment, so it does that many times.
+    let times = vec!["1"; 300].join(",");
+    let tests = format!("[{times}].map(n => /(a|aa|b){{30,60}}c/.test(x.v)).length");
+    let cases = ".toLowerCase().toUpperCase()".repeat(100);
     for (body, value) in [
+        (tests, format!("\"{}\"", "ab".repeat(30 * MIB_))),
         (
-            "/(a|aa|b){30,60}c/.test(x.v)",
-            format!("\"{}\"", "ab".repeat(30 * MIB_)),
-        ),
-        (
-            "x.v.map(a => x.v.filter(a == . + 1).length)",
+            "x.v.map(a => x.v.filter(a == . + 1).length)".to_owned(),
             format!("[{list}]"),
         ),
         (
-            "x.v.toLowerCase().toUpperCase().toLowerCase().toUpperCase().toLowerCase().length",
+            format!("x.v{cases}.length"),
             format!("\"{}\"", "É".repeat(15 * MIB_)),
         ),
     ] {
@@ -426,21 +429,25 @@ fn it_can_be_stopped() {
             thread::scope(|scope| {
                 let stopper = scope.spawn(move || {
                     start.recv_timeout(PATIENCE).expect("it starts");
-                    // It must not be done by then: the result says so.
+                    // Into the middle of the second item.
                     thread::sleep(Duration::from_millis(10));
                     signal.cancel();
                     Instant::now()
                 });
-                let mut each = |_: &Value<'_>| {
+                // Far beyond, but not without end: a query that hears no signal ends as well.
+                let limits = Limits::new(1_000 * QUERY_MAX_STEPS, 1_000 * IDLE_MAX);
+                let mut each = |_: &Value<'_>, _: &Work<'_>| {
                     let _ = started.send(());
                     Ok(())
                 };
-                let result = read(&query).run(&record(text.as_bytes()), &mut each, &cancel);
+                let record = record(text.as_bytes());
+                let result = read(&query).run_with(&limits, &record, &cancel, &mut each);
                 let now = Instant::now();
                 let stopped = stopper.join().expect("it does not panic");
                 (result, now.saturating_duration_since(stopped))
             })
         });
+        let body = &body[body.len() - 40..];
         assert!(
             matches!(result, Err(Error::Cancelled)),
             "{body}: {result:?}"
