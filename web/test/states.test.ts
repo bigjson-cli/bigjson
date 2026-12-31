@@ -187,11 +187,11 @@ describe('when nothing is there', () => {
   it('all records are shown again after a search and a filter', async () => {
     const { session, said, press } = await show();
     await session.setFilter('n >= 0');
-    await session.setSearch('nowhere', { isNow: true });
+    await session.setSearch('nowhere', { isNow: true, searchIn: { path: 'n' } });
     await until(() => said() === NO_MATCH, 'the message');
     await press(viewBar.showAll);
     await until(() => said() === null, 'all records');
-    expect(session.place).toMatchObject({ filter: null, search: '' });
+    expect(session.place).toMatchObject({ filter: null, search: '', searchIn: null });
   });
 
   it('an empty file is not a filter without a match', async () => {

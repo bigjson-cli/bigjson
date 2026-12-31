@@ -44,6 +44,8 @@ pub(super) enum Tree {
     /// The search of the page, in any letter case: its text, and what finds it in the record
     /// or in the key of a member. No text gives it; only `compile_chain` makes it.
     Seen(String, Box<Pattern>),
+    /// The same in one value.
+    SeenIn(Box<SeenIn>),
     Meta(MetaField),
     Item(ItemField),
     Path(Origin, Vec<FieldStep>),
@@ -53,6 +55,17 @@ pub(super) enum Tree {
     Negative(Box<Tree>),
     /// Parentheses.
     Group(Box<Tree>),
+}
+
+/// The search of the page in what a path leads to.
+#[derive(Clone, Debug)]
+pub(super) struct SeenIn {
+    pub(super) text: String,
+    pub(super) pattern: Pattern,
+    /// Only in the members with this key.
+    pub(super) key: Option<String>,
+    /// A [`Tree::Path`] from the record on.
+    pub(super) value: Tree,
 }
 
 /// Where a path begins.

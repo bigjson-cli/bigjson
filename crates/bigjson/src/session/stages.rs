@@ -345,6 +345,7 @@ fn copy_of(within: Vec<StageFilter>) -> Result<String, Failure> {
         text: &link.text,
         is_rest: link.rest,
         is_search: false,
+        search_in: None,
     });
     let links: Vec<_> = links.collect();
     let text = joined_text(&links)
@@ -524,6 +525,7 @@ mod tests {
         });
         SessionPlace {
             search: None,
+            search_in: None,
             file: shown_path(file.path()),
             container,
             filter: None,

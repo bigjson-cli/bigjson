@@ -19,6 +19,7 @@ import type {
   TextRange,
 } from './protocol/index.ts';
 import { queryField } from './queryfield.ts';
+import { searchSaid } from './searchbar.ts';
 import { type ExportSettings, isQuery, type Session } from './session.ts';
 import { data, joined, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -28,7 +29,6 @@ import * as filterBar from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
 import * as queries from './texts/queries.ts';
 import * as saving from './texts/saving.ts';
-import * as viewBar from './texts/view_bar.ts';
 
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -231,9 +231,9 @@ export function whyClosed(session: Session, place: Place): () => Text | null {
  * or all records.
  */
 export function viewLines(place: Place): (HTMLElement | null)[] {
-  const { text: filter = '', search = '' } = place.filter ?? {};
+  const { text: filter = '', search = '', searchIn } = place.filter ?? {};
   return [
-    search ? h('p.where-line', {}, viewBar.wasSearched(shownText(search, LABEL_SHOWN))) : null,
+    search ? h('p.where-line', {}, searchSaid(search, searchIn, LABEL_SHOWN)) : null,
     filter
       ? h(
           'p.where-line',

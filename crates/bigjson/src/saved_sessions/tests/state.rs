@@ -2295,6 +2295,7 @@ fn an_older_bigjson_keeps_the_check() {
 fn wanted(search: &str, filter: &str) -> Option<Box<SessionWanted>> {
     Some(Box::new(SessionWanted {
         search: search.to_owned(),
+        search_in: None,
         filter: filter.to_owned(),
     }))
 }
@@ -2410,6 +2411,78 @@ fn a_session_keeps_the_new_fields() {
     assert_eq!(view.active.as_ref(), Some(&chosen[0]));
     assert_eq!(view.chosen, chosen);
     assert_eq!(view.wanted, wanted(" é ", "a == 1"));
+}
+
+/// Where a search looks stands beside it.
+#[test]
+fn a_session_keeps_where_a_search_looks() {
+    let place = Place::new();
+    let sessions = place.in_project();
+    let made = make(&sessions, "a", State::default());
+    let locked = open(&sessions, &made);
+    let mut state = State {
+        name: "a".to_owned(),
+        ..with_choice(&place, Path::new("/none"))
+    };
+    state.view.chosen.pop();
+    state.files.pop();
+    state.view.places[0].search_in = Some(SearchIn::Key("a b".to_owned()));
+    let shown = state.view.wanted.as_mut().expect("a search");
+    shown.search_in = Some(SearchIn::Path("items[*].title".to_owned()));
+    locked.change(|now| *now = state.clone());
+    assert_eq!(locked.write(), Ok(()));
+    drop(locked);
+    let text = stored(&sessions, &made);
+    let view = &text["view"];
+    assert_eq!(
+        view["wanted"],
+        json!({"search": " é ", "searchIn": {"path": "items[*].title"}, "filter": "a == 1"})
+    );
+    assert_eq!(view["places"][0]["searchIn"], json!({"key": "a b"}));
+    assert!(view["places"][1].get("searchIn").is_none());
+    assert_eq!(open(&sessions, &made).state(), state);
+
+    // One that cannot be read is left out, and the rest stays.
+    let long = "x".repeat(crate::prefs::FILTER_MAX_BYTES + 1);
+    let mut without = state;
+    without.view.places[0].search_in = None;
+    without.view.wanted = wanted(" é ", "a == 1");
+    for odd in [
+        json!(null),
+        json!(1),
+        json!("a"),
+        json!({}),
+        json!({"path": 1}),
+        json!({"path": "a", "key": "b"}),
+        json!({"later": "a"}),
+        json!({ "path": long }),
+        json!({ "key": long }),
+    ] {
+        let mut text = text.clone();
+        text["view"]["wanted"]["searchIn"] = odd.clone();
+        text["view"]["places"][0]["searchIn"] = odd.clone();
+        write_state(&sessions.folder().join(&made.0), &text);
+        let locked = open(&sessions, &made);
+        let shown = odd.to_string().chars().take(40).collect::<String>();
+        assert_eq!(locked.state().view, without.view, "{shown}");
+        locked.change(|state| state.view.places[1].fraction = 0.125);
+        assert_eq!(locked.write(), Ok(()));
+        drop(locked);
+        let again = stored(&sessions, &made);
+        assert!(!again.to_string().contains("searchIn"), "{shown}");
+        write_state(&sessions.folder().join(&made.0), &text);
+    }
+    // Without a search it says nothing.
+    let mut alone = text;
+    alone["view"]["wanted"]["search"] = json!("");
+    alone["view"]["places"][0]
+        .as_object_mut()
+        .expect("a place")
+        .remove("search");
+    write_state(&sessions.folder().join(&made.0), &alone);
+    let view = open(&sessions, &made).state().view;
+    assert_eq!(view.places[0].search_in, None);
+    assert_eq!(view.wanted, wanted("", "a == 1"));
 }
 
 /// What `chosen`, `wanted` and `search` are for the version before: fields that nobody knows.

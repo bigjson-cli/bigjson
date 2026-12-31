@@ -9,7 +9,7 @@ use super::fan::{Change, Values, as_number, calculated, calculation, walk};
 use super::lexer::{Arithmetic, Comparison, is_space};
 use super::number::Number;
 use super::outside::{Outside, PickedItems};
-use super::program::{Each, Items, Logic, Operand, Program, Scope, Test, TestKind};
+use super::program::{Each, Items, Logic, Operand, Program, Scope, Sought, Test, TestKind};
 use super::search::Search;
 use super::tree::{Function, ItemField, Kind, Literal, TextTest};
 use super::value::{Shared, Val, compact, equal, is_unique, members, order};
@@ -49,6 +49,16 @@ fn test_with<'a, O: Outside>(
     let Content::Text(text) = subject.content else {
         return finish::<O>(program, subject, &[], None, watch);
     };
+    if program
+        .sought
+        .iter()
+        .any(|one| lacks(one, subject.key, text, watch))
+    {
+        return Tested {
+            truth: Truth::False,
+            valid: None,
+        };
+    }
     let paths = program.scope.paths.len();
     if paths == 0 {
         let valid = program.checks.then(|| O::is_json(text, watch));
@@ -64,6 +74,25 @@ fn test_with<'a, O: Outside>(
     };
     let valid = O::pick(&program.scope.picker, text, found, watch);
     finish::<O>(program, subject, found, Some(valid), watch)
+}
+
+/// Whether a record surely has no match of a search in one value, found without reading it as
+/// JSON: it is another member, or its text is nowhere.
+fn lacks(sought: &Sought, key: Option<&str>, text: &[u8], watch: &Watch<'_>) -> bool {
+    if is_other_member(sought.key.as_deref(), key) {
+        return true;
+    }
+    // With an escape, it can be there and look different.
+    memchr::memchr(b'\\', text).is_none()
+        && watch.scans(text)
+        && !sought
+            .search
+            .is_match(&String::from_utf8_lossy(text), watch)
+}
+
+/// Whether a search is for the members with another key than this one.
+fn is_other_member(wanted: Option<&str>, key: Option<&str>) -> bool {
+    wanted.is_some_and(|wanted| key != Some(wanted))
 }
 
 /// Tests a record whose text was read as far as the condition needs it.
@@ -438,6 +467,10 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         {
             // Whatever the value is, and also when it is not there.
             Truth::True
+        } else if let TestKind::SeenIn { key, .. } = &test.kind
+            && is_other_member(key.as_deref(), self.record.subject.key)
+        {
+            Truth::False
         } else if unknown {
             Truth::Unknown
         } else {
@@ -480,6 +513,7 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
             TestKind::Search(needle) => self.finds::<O>(needle),
             TestKind::SearchPattern(search) => self.finds_pattern::<O>(search),
             TestKind::Seen(search) => self.sees(search),
+            TestKind::SeenIn { value, search, .. } => self.sees_in::<O>(value, search),
             TestKind::Bare(value) => self
                 .operand::<O>(value)
                 .some::<O>(self.watch(), Val::is_true),
@@ -558,11 +592,19 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         if !self.record.is_worked_on() {
             return false;
         }
-        let (text, watch) = (self.record.readable(), self.watch());
-        search.is_match(text, watch)
-            || (memchr::memchr(b'\\', text.as_bytes()).is_some()
-                && watch.scans(text.as_bytes())
-                && search.is_match(&with_escapes_read(text), watch))
+        is_seen(search, self.record.readable(), self.watch())
+    }
+
+    /// The search of the page in what a path leads to: in one of the values, by itself.
+    #[inline(never)]
+    fn sees_in<O: Outside>(self, value: &'a Operand<O::Picker>, search: &Search) -> bool {
+        let (values, watch) = (self.operand::<O>(value), self.watch());
+        values.some::<O>(watch, |value| {
+            // What a path leads to is JSON, or nothing.
+            value.json().is_some_and(|(_, json)| {
+                watch.scans(json) && is_seen(search, &String::from_utf8_lossy(json), watch)
+            })
+        })
     }
 
     /// The value of an operand, read from its JSON.
@@ -880,6 +922,14 @@ fn compare<O: Outside>(
         Comparison::Less => order().is_some_and(Ordering::is_lt),
         Comparison::LessOrEqual => order().is_some_and(Ordering::is_le),
     }
+}
+
+/// The search of the page in a text: as it is written, and with its escapes read.
+fn is_seen(search: &Search, text: &str, watch: &Watch<'_>) -> bool {
+    search.is_match(text, watch)
+        || (memchr::memchr(b'\\', text.as_bytes()).is_some()
+            && watch.scans(text.as_bytes())
+            && search.is_match(&with_escapes_read(text), watch))
 }
 
 /// A text with every escape of JSON read, inside of strings or not, because the text need not
@@ -1912,6 +1962,7 @@ mod tests {
             text: "q",
             is_rest: false,
             is_search: true,
+            search_in: None,
         };
         let condition = compile_chain(&[link]).expect("it compiles");
         let asked = |record: &str| {

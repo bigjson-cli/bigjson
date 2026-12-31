@@ -18,10 +18,36 @@ pub struct StageFilter {
     #[ts(as = "Option<bool>", optional)]
     pub rest: bool,
     /// `text` is no condition but the search of the page: it is looked for in the whole record,
-    /// in any letter case. Absent means no.
+    /// in an object also in its key, in any letter case. Absent means no.
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub search: bool,
+    /// Only with `search`: the one value in which it looks. Absent: the whole record, in an
+    /// object also its key.
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search_in: Option<SearchIn>,
+}
+
+/// The one value of each record in which a search looks. The name around it does not count,
+/// names inside of it do.
+///
+/// - `path`: a path of the filter language, such as `stock.berlin`. With `[*]`, any item. In an
+///   object it starts at the value of each member.
+/// - `key`: only in an object: the value of the member with this key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchIn {
+    Path(String),
+    Key(String),
+}
+
+impl SearchIn {
+    /// The path or the key.
+    pub fn text(&self) -> &str {
+        let (Self::Path(text) | Self::Key(text)) = self;
+        text
+    }
 }
 
 /// A stage. In a list of stages a parent stands before its children.

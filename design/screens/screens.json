@@ -19,6 +19,7 @@
     "section": "Find",
     "screens": [
       { "name": "SimpleSearch", "title": "A search, with a filter" },
+      { "name": "FieldSearch", "title": "A search in one field, from the button of a row" },
       { "name": "FilterTree", "title": "The filter as a tree" },
       { "name": "FilterCode", "title": "The filter as code" },
       { "name": "FilterHelp", "title": "Help for the filter, with the usage of an operator" },
