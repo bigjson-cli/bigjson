@@ -77,8 +77,9 @@ interface Several {
 }
 
 /**
- * The files of a request about several, or `null` when it is about one. Throws a `Refusal` unless
- * all of them are lists. Those that are not open are left out.
+ * The files of a request about several, or `null` when it is about one. The records of one that is
+ * an object are the values of its keys. Throws a `Refusal` when a list inside of a file is named.
+ * Those that are not open are left out.
  */
 export function listsOf(
   server: DemoServer,
@@ -89,9 +90,12 @@ export function listsOf(
   if (more.length === 0) return null;
   const ids = [...new Set([file, ...more])];
   const files = ids.flatMap((id) => (server.hasFile(id) ? [server.file(id)] : []));
-  if (path.length > 0 || ids.length > TALLY_FILES || files.some(({ root }) => root.kind !== 'list')) {
+  if (path.length > 0 || ids.length > TALLY_FILES) {
     // not a text: no page of ours asks for it
-    throw new Refusal('bad_request', terminal.messageUnreadable('several files, and one is no list'));
+    throw new Refusal(
+      'bad_request',
+      terminal.messageUnreadable('several files, one of them not whole, or too many'),
+    );
   }
   return ids.length > 1 ? { ids, files } : null;
 }

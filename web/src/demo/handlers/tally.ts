@@ -118,7 +118,7 @@ class Tally {
 
   #begin(id: FileId, file: Counted): void {
     const open = this.#server.has(id) ? this.#server.file(id) : null;
-    if (open?.root.kind !== 'list') {
+    if (!open) {
       file.state = 'done';
       this.#news.set(id, { file: id, rev: 0, matched: 0, bytes: 0, checked: 0, done: true, failed: true });
       return;
