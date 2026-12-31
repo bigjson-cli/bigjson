@@ -425,9 +425,13 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(others).toBeVisible();
     await look('nothing matches in the files in view');
 
+    // The page closes the sidebar of a window that gets narrow, a moment after it did.
+    await page.setViewportSize({ width: 700, height: 720 });
+    const toggle = button(page, layout.toggleSidebar);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
     for (const width of [700, 390]) {
       await page.setViewportSize({ width, height: 720 });
-      if (!(await allFiles(page).isVisible())) await button(page, layout.toggleSidebar).click();
       await expect(allFiles(page)).toBeVisible();
       await look(`the files, ${width}px wide`, true);
     }
