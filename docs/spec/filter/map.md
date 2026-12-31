@@ -364,7 +364,7 @@ api: view.open
 perm: any
 who: the tab that has opened the records
 fn: session::filter::follow_count; session::filter::tell_counts; session::filter::tell_failure; statusbar#describe
-look: the count in the search field and in the status bar, and the marks at the scrollbar
+look: the count in the search field and in the status bar, and, with more than 400 matches, the marks at the scrollbar
 g1 * changed | the file on the disk is still the one that was opened; else the count stops | - | text files.changed page status_bar.stopped_at | fn session::filter::tell_failure
 g2 * read_failed | the file can be read; else the count stops, and the page says why | - | text files.cannot_be_read | fn session::filter::tell_failure; session#Session.#failed
 g3 * internal | the count does not fail by a fault of the program | - | text files.fault | fn session::filter::Filter::failure_of; session#Session.#break

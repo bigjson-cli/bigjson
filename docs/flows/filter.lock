@@ -237,6 +237,7 @@ filter-counting.jpg constant START 7ec1df18fb7fbfe9
 filter-counting.jpg constant TALLY_FILES_MAX d1b57199a006f75d
 filter-counting.jpg constant UI_PREFETCH_SCREENS fb37e8dbe3cd8f84
 filter-counting.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
+filter-counting.jpg constant WAYS 4683da40b9ffc33d
 filter-counting.jpg function session#Session.#break 9c3643d9641744b9
 filter-counting.jpg function session#Session.#failed 8c397aba38e4b8ca
 filter-counting.jpg function session#Session.stopCount 8a53f944567a5331
@@ -459,6 +460,7 @@ filter-filtered.jpg text records.part_gone 74e34a48e93aca41
 filter-filtered.jpg text status_bar.stopped_at a083cf0735edbe5f
 filter-filtered.jpg text view_bar.search_too_long 8a38257964752332
 filter-nothing.png constant CLOSED_TOGETHER b4592657a3065544
+filter-nothing.png constant COUNTED_AT_ONCE 7a2160c4fa130fef
 filter-nothing.png constant COUNTED_TOPICS 8075c047a44fb188
 filter-nothing.png constant EDITS_SEVERAL_FILES 25fd9cba11f3e66b
 filter-nothing.png constant EVENT_PATIENCE 670012e1fdcb5895
@@ -481,7 +483,7 @@ filter-nothing.png constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-nothing.png constant TALLY_FILES_MAX d1b57199a006f75d
 filter-nothing.png function chosen#allInView ee1ea3bb6cc2650e
 filter-nothing.png function chosen#viewAll 3835bb85887a8799
-filter-nothing.png function dataview#mountDataView 64e1abdc6d531759
+filter-nothing.png function dataview#mountDataView 5c0e144060fe6126
 filter-nothing.png function session#Session.choose 4d117235c94dc05e
 filter-nothing.png function session#Session.setFilter 521fa2e033ce3559
 filter-nothing.png function session#Session.setSearch ce0aafcd324bc720
@@ -868,6 +870,7 @@ filter-refused.jpg text view_bar.search_too_long 8a38257964752332
 filter-several.jpg constant ASK_AGAIN 66744cee198a5e9e
 filter-several.jpg constant CLOSED_TOGETHER b4592657a3065544
 filter-several.jpg constant COLOURED_LENGTH 471da090d1c53c0f
+filter-several.jpg constant COUNTED_AT_ONCE 7a2160c4fa130fef
 filter-several.jpg constant COUNTED_TOPICS 8075c047a44fb188
 filter-several.jpg constant EDITS_SEVERAL_FILES 25fd9cba11f3e66b
 filter-several.jpg constant EVENT_PATIENCE 670012e1fdcb5895
@@ -901,7 +904,7 @@ filter-several.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-several.jpg constant TALLY_FILES_MAX d1b57199a006f75d
 filter-several.jpg function chosen#allInView ee1ea3bb6cc2650e
 filter-several.jpg function chosen#viewAll 3835bb85887a8799
-filter-several.jpg function dataview#mountDataView 64e1abdc6d531759
+filter-several.jpg function dataview#mountDataView 5c0e144060fe6126
 filter-several.jpg function session#Session.choose 4d117235c94dc05e
 filter-several.jpg function tallies#Tallies.all 8db7c985843548ce
 filter-several.jpg function tallies#Tallies.look 65031e5d96bfbe0e
@@ -912,6 +915,7 @@ filter-several.jpg text filters.no_room d54556c13c51810f
 filter-stopped.jpg constant ASK_AGAIN 66744cee198a5e9e
 filter-stopped.jpg constant CLOSED_TOGETHER b4592657a3065544
 filter-stopped.jpg constant COLOURED_LENGTH 471da090d1c53c0f
+filter-stopped.jpg constant COUNTED_AT_ONCE 7a2160c4fa130fef
 filter-stopped.jpg constant COUNTED_TOPICS 8075c047a44fb188
 filter-stopped.jpg constant EDITS_SEVERAL_FILES 25fd9cba11f3e66b
 filter-stopped.jpg constant EVENT_PATIENCE 670012e1fdcb5895
@@ -940,7 +944,8 @@ filter-stopped.jpg constant SLOW_COUNT 15b6cfbd62e03cdb
 filter-stopped.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-stopped.jpg constant UI_PREFETCH_SCREENS fb37e8dbe3cd8f84
 filter-stopped.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
-filter-stopped.jpg function dataview#mountDataView 64e1abdc6d531759
+filter-stopped.jpg constant WAYS 4683da40b9ffc33d
+filter-stopped.jpg function dataview#mountDataView 5c0e144060fe6126
 filter-stopped.jpg function session#Session.stopCount 8a53f944567a5331
 filter-stopped.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
 filter-stopped.jpg function windows#Windows.searchOn b34f2a38b083e586

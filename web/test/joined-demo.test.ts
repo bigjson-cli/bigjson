@@ -9,7 +9,7 @@ import { UI_FILES_AHEAD, UI_VIEWS_KEPT } from '../src/limits.ts';
 import { Line } from '../src/lines.ts';
 import type { Direction, Limits, OpenFile, RecordId, WindowFrom } from '../src/protocol/index.ts';
 import { rowKey, splitKey } from '../src/rowkey.ts';
-import { Scroller, type Source } from '../src/scroller.ts';
+import { type Listed, Scroller, type Source } from '../src/scroller.ts';
 import { data, type Text } from '../src/text.ts';
 import { Windows } from '../src/windows.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
@@ -58,6 +58,19 @@ class Rows implements Source {
     const record = this.windows.record(id);
     return record && end ? (record.at - start + share * (record.bytes ?? 0)) / (end - start) : 0;
   }
+  inLines = (): null => null;
+  listed(): Listed {
+    this.windows.complete();
+    return {
+      rows: this.windows.records.map(({ id }) => id),
+      isWhole: this.windows.all !== null,
+      isComing: false,
+    };
+  }
+  size = (id: RecordId) => this.lines(id).length;
+  readonly isAnyOpen = false;
+  readonly hasMore = false;
+  readonly state = '';
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.windows.seek(from, dir, (record) => found(record?.id ?? null));
   }
@@ -114,6 +127,7 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
     readonly info: OpenFile;
     readonly isEmpty = false;
     readonly isCounting = false;
+    readonly records = null;
     readonly reading = '';
     source: Rows | null = null;
     failed: Text | null = null;
@@ -162,7 +176,11 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
   }
 
   const places = new Map(infos.map((info) => [`${info.id}`, new Place(info)]));
-  const joined = new Joined([...places.values()], { changed: (hold) => scroller.changed(hold), draw: rowOf });
+  const joined = new Joined([...places.values()], {
+    changed: (hold) => scroller.changed(hold),
+    length: () => null,
+    draw: rowOf,
+  });
   const host = document.createElement('div');
   document.body.replaceChildren(host);
   /** The ids of the records of a file that is read alone. */

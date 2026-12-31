@@ -4,7 +4,7 @@
 import type { Editor } from './changes.ts';
 import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './dom.ts';
-import { inFile, type LineRef, type Place } from './files.ts';
+import { type AppliedFilter, inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { mountGuides } from './guides.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
@@ -14,7 +14,7 @@ import type { Direction, FileId, IndexProgress, RecordId, ViewRecord, WindowFrom
 import { numberText, renderLine, showFound } from './render.ts';
 import { splitKey } from './rowkey.ts';
 import { reloadFile } from './saveas.ts';
-import { Scroller, type Source } from './scroller.ts';
+import { type Listed, Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -24,10 +24,13 @@ import { fileFailed } from './texts/files_in_view.ts';
 import * as reader from './texts/reader.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
+import { shortLength } from './unit.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
 const NO_RECORD: RecordId = '';
+/** So many characters of expanded records are read for one count of all lines. The rest is estimated. */
+const COUNTED_AT_ONCE = 256 * 1024;
 /** Lines are kept for this many records … */
 const KEPT_RECORDS = 1_000;
 /** … or, when the records are long, for so many that together they have this many lines. */
@@ -53,6 +56,13 @@ interface Entry {
   checked: number;
 }
 
+/** Another text for each filter and search, and for each field that a search looks in. */
+const nameOf = (filter: AppliedFilter | null): string =>
+  filter ? JSON.stringify([filter.text, filter.search, filter.searchIn]) : '';
+
+/** So many records has a short list at most: two windows bring them. */
+const mostInLines = ({ client }: Session): number => 2 * (client.hello?.limits.windowRecords ?? 0);
+
 /** The records of a place, as the scroller reads them. */
 class Rows implements Source {
   readonly #session: Session;
@@ -62,6 +72,18 @@ class Rows implements Source {
   /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
   #lineCount = 0;
+  /** How many lines expanded records take, and from what that was found. */
+  readonly #sizes = new WeakMap<ViewRecord, Size>();
+  /**
+   * The bytes and the lines of the expanded records whose text was read, also of those that the page
+   * has forgotten since. From them comes the estimate for the others: see `#rate`.
+   */
+  readonly #known = new Map<RecordId, { bytes: number; lines: number; change: string }>();
+  /** The lines of a byte in `#known`; before one is known, in the starts that were read for this count. */
+  #rate = { bytes: 0, lines: 0, isKnown: false };
+  /** The characters that may still be read for the count that is being made. */
+  #left = 0;
+  hasMore = false;
   #changes = 0;
   #digits = 3;
   /** The id that its lines have. With several files in view it names the file, too. */
@@ -153,7 +175,7 @@ class Rows implements Source {
     const lines = buildLines({
       ...{ id, name: this.#name(id), record, folds, children },
       isMember: windows.view.kind === 'object',
-      openWhole: this.#session.client.hello?.limits.openWhole ?? 0,
+      openWhole: this.#openWhole,
       opened: (path) => {
         const answer = windows.opened(id, path);
         // A record that was not cut is its own text, and not asked for.
@@ -251,6 +273,162 @@ class Rows implements Source {
     return Math.min(1, Math.max(0, offset / this.length));
   }
 
+  inLines(): Listed | null {
+    const { filter, count } = this.#place;
+    // A filter or a search leaves as many as match, once they are counted.
+    const matched = count?.done && !count.cancelled ? count.matched : null;
+    const total = filter ? matched : this.windows.view.records;
+    const of = nameOf(filter);
+    const length = shortLength(this.#place, of, total, mostInLines(this.#session));
+    return length === null ? null : this.listed(length);
+  }
+
+  listed(total: number): Listed {
+    const { windows } = this;
+    if (windows.isEmpty && this.has(NO_RECORD)) return { rows: [NO_RECORD], isWhole: true, isComing: false };
+    windows.complete();
+    this.#learn();
+    const { records, isComing } = windows;
+    const [first, last] = [records[0], records.at(-1)];
+    if (!first || !last) return { rows: total > 0 ? [total] : [], isWhole: false, isComing };
+    const ids = records.map(({ id }) => id);
+    if (windows.all) return { rows: ids, isWhole: true, isComing: false };
+    // New records are in no number, and none of them is far from here.
+    const missing = Math.max(0, total - records.filter(({ number }) => number !== null).length);
+    const above = Math.min(missing, this.#missingAbove(first, last, missing));
+    const rows = [above, ...ids, missing - above].filter((row) => row !== 0);
+    return { rows, isWhole: false, isComing };
+  }
+
+  /** How many of the records that are not here stand above the first one that is. */
+  #missingAbove(first: ViewRecord, last: ViewRecord, missing: number): number {
+    const { windows } = this;
+    if (windows.hasEnded(-1)) return 0;
+    if (windows.hasEnded(1)) return missing;
+    if (!this.#place.filter && first.number !== null) return first.number - 1;
+    // Under a filter nobody knows it. They are as dense above as below.
+    const [above, below] = [this.fraction(first.id, 0), 1 - this.fraction(last.id, 1)];
+    return above + below > 0 ? Math.round((missing * above) / (above + below)) : 0;
+  }
+
+  size(id: RecordId): number {
+    const editor = this.#editorAt(id);
+    const beside = (editor ? 1 : 0) + (this.#errorAfter(id) ? 1 : 0);
+    if (id === NO_RECORD || editor === 'instead') return Math.max(1, beside);
+    const record = this.windows.record(id);
+    if (!record || !this.#place.folds.isOpen(id, [])) return 1 + beside;
+    return (this.#sizeRead(id, record, beside) ?? this.#sizeAbout(id, record)) + beside;
+  }
+
+  #changeOf(id: RecordId): string {
+    const { folds } = this.#place;
+    return `${folds.changeOf(id)} ${folds.depth}`;
+  }
+
+  /** The lines of an expanded record whose text is here. `null`: it is not, or the next count has to read it. */
+  #sizeRead(id: RecordId, record: ViewRecord, beside: number): number | null {
+    const opened = this.windows.openedNow(id);
+    if (opened === null || opened.state === 'pending') return null;
+    const entry = this.#entries.get(id);
+    const change = this.#changeOf(id);
+    let lines = entry?.checked === this.#changes ? entry.lines.length - beside : null;
+    // The text of a record that was not cut is its own.
+    const from = record.cut ? opened : null;
+    lines ??= this.#sizeKept(id, record, from, change);
+    if (lines === null) {
+      if (this.#left <= 0) {
+        this.hasMore = true;
+        return null;
+      }
+      this.#left -= opened.state === 'text' ? opened.text.length : record.text.length;
+      lines = this.#sizeOf(id, record, opened, from, change);
+    }
+    // One of which only a part is shown says nothing of the others.
+    if (opened.state === 'text' && !opened.cut) this.#known.set(id, { bytes: opened.bytes, lines, change });
+    return lines;
+  }
+
+  /** An estimate for an expanded record that was not read. */
+  #sizeAbout(id: RecordId, record: ViewRecord): number {
+    const bytes = record.bytes ?? record.text.length;
+    const { isKnown } = this.#rate;
+    const isWhole = record.bytes === null || record.bytes <= this.#openWhole;
+    const byRate = () => Math.max(2, Math.round((bytes * this.#rate.lines) / Math.max(1, this.#rate.bytes)));
+    if (isKnown && isWhole) return byRate();
+    const change = this.#changeOf(id);
+    const start = { state: 'text' as const, ...startOf(record), cut: true };
+    let lines = this.#sizeKept(id, record, 'start', change);
+    if (lines === null) {
+      if (this.#left <= 0 && this.#rate.bytes > 0) return byRate();
+      this.#left -= record.text.length;
+      lines = this.#sizeOf(id, record, start, 'start', change);
+    }
+    const size = Math.max(2, Math.round(lines * partsOf(record, this.#openWhole)));
+    if (!isKnown && isWhole) {
+      this.#rate.bytes += bytes;
+      this.#rate.lines += size;
+    }
+    return size;
+  }
+
+  #sizeKept(id: RecordId, record: ViewRecord, from: Size['from'], change: string): number | null {
+    const kept = this.#sizes.get(record);
+    if (kept?.from !== from || kept.change !== change) return null;
+    return kept.inside.every(({ path, opened }) => this.windows.openedNow(id, path) === opened)
+      ? kept.lines
+      : null;
+  }
+
+  #sizeOf(id: RecordId, record: ViewRecord, root: Opened, from: Size['from'], change: string): number {
+    const inside: { path: LineRef['path']; opened: Opened | null }[] = [];
+    const { length } = buildLines({
+      ...{ id, record, folds: this.#place.folds, children: null },
+      isMember: this.windows.view.kind === 'object',
+      openWhole: this.#openWhole,
+      opened: (path) => {
+        if (path.length === 0) return root;
+        const opened = this.windows.openedNow(id, path);
+        inside.push({ path, opened });
+        return opened ?? { state: 'pending' };
+      },
+    });
+    this.#sizes.set(record, { from, change, inside, lines: length });
+    return length;
+  }
+
+  /** Reads what is new for the count, and finds the rate for the rest. */
+  #learn(): void {
+    this.#left = COUNTED_AT_ONCE;
+    this.hasMore = false;
+    const { folds } = this.#place;
+    for (const record of this.windows.records) if (folds.isOpen(record.id, [])) this.size(record.id);
+    const rate = { bytes: 0, lines: 0, isKnown: false };
+    for (const [id, { bytes, lines, change }] of this.#known) {
+      if (change !== this.#changeOf(id) || !folds.isOpen(id, [])) {
+        this.#known.delete(id);
+        continue;
+      }
+      rate.bytes += bytes;
+      rate.lines += lines;
+      rate.isKnown = true;
+    }
+    this.#rate = rate;
+  }
+
+  get state(): string {
+    const { folds } = this.#place;
+    const { rev, isOutdated } = this.windows;
+    return `${folds.changes} ${folds.depth} ${rev} ${isOutdated}`;
+  }
+
+  get #openWhole(): number {
+    return this.#session.client.hello?.limits.openWhole ?? 0;
+  }
+
+  get isAnyOpen(): boolean {
+    return this.#place.folds.isAnyOpen;
+  }
+
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     const none = () => (this.has(NO_RECORD) ? NO_RECORD : null);
     if (this.hasNoMatch) {
@@ -332,6 +510,27 @@ class Rows implements Source {
   }
 }
 
+/** What was found to be the size of an expanded record. */
+interface Size {
+  readonly lines: number;
+  /** The text that was asked for; `null`: the record has all of its own; `start`: only of its start. */
+  readonly from: Opened | null | 'start';
+  /** The folds then. */
+  readonly change: string;
+  /** What was opened in it. */
+  readonly inside: readonly { path: LineRef['path']; opened: Opened | null }[];
+}
+
+const startOf = ({ text, bytes }: ViewRecord) => ({ text, bytes: bytes ?? text.length });
+
+/**
+ * How often the start of a record, of which the lines are known, goes into all of it. Of one that is
+ * not sent whole only the first items will be shown.
+ */
+function partsOf({ text, bytes }: ViewRecord, openWhole: number): number {
+  return bytes === null || bytes > openWhole ? 1 : Math.max(1, bytes / Math.max(1, text.length));
+}
+
 function isRight(
   entry: Entry,
   now: Pick<Entry, 'record' | 'error' | 'children' | 'editor'>,
@@ -360,6 +559,10 @@ function editorRow(element: HTMLElement | null): HTMLElement {
   if (element) editorRows.set(element, row);
   return row;
 }
+
+/** A share, and neither the start nor the end as such: these lead to a record. */
+const isInside = (target: GoTarget): boolean =>
+  typeof target === 'object' && 'fraction' in target && target.fraction < 1;
 
 /** A place in a file of the list. Without an anchor it is the first record. */
 type Start = Pick<Place, 'anchor' | 'fraction' | 'current'> & { file: FileId };
@@ -665,12 +868,19 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     rows?.stop();
     const shown = windows && new Rows(session, next, windows);
     rows = shown;
-    stopListening =
-      windows?.onChange(() => {
+    const listening = windows && [
+      windows.onChange(() => {
         shown?.changed();
         scroller.changed();
         reveal();
-      }) ?? (() => {});
+      }),
+      // What the thumb waits for does not come any more.
+      windows.onFailure(() => scroller.recount(true)),
+    ];
+    stopListening = () =>
+      listening?.forEach((stop) => {
+        stop();
+      });
     applyLook();
     scroller.show(rows, next, isSame);
     if (!windows && next.failed) scroller.fail();
@@ -693,12 +903,17 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function showList(next: Place, was: Place | null): void {
     const before = list;
     if (!before) rows?.stop();
-    const made = new OneList<Rows>(
+    const made: OneList<Rows> = new OneList<Rows>(
       session,
       (place, windows, name) => new Rows(session, place, windows, name),
       {
         changed: (hold) => changedList(made, hold),
         failed: (why) => session.tell(why),
+        length(total) {
+          const files = made.parts.map(({ key }) => key).join(' ');
+          const of = `${files} ${nameOf(session.place?.filter ?? null)}`;
+          return shortLength(session, of, total, mostInLines(session));
+        },
         draw: (line) => renderLine(line, null, session.look.wrap, null),
       },
       before,
@@ -762,6 +977,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   session.on('count place', () => {
     if (list) return;
     scroller.setTicks(session.place?.count?.ticks ?? null);
+    scroller.recount(); // how many match can be known now
     if (!rows || place !== session.place || place?.windows !== rows.windows) return;
     if (rows.hasNoMatch) {
       if (scroller.nothing === null) scroller.none();
@@ -884,6 +1100,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
+    if (isInside(target) && scroller.goToShare(fraction)) return;
     const { bytes, records } = reachedOf(place);
     if (rows.isPartly && fraction > 0 && fraction * rows.length >= bytes) {
       if (drag?.to === records) return;
@@ -908,6 +1125,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
+    if (isInside(target) && scroller.goToShare(fraction)) return;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
     else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }

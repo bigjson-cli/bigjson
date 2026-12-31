@@ -194,7 +194,7 @@ describe('a value becomes a field', () => {
     await page.key('ArrowDown');
     await page.key('.');
     page.backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
-    page.session.goTo({ fraction: 0.9 });
+    page.session.goTo('last');
     await until(() => page.session.view.waiting, 'the rows to be out of date');
     await page.key('Enter');
     await page.edit(['n']);

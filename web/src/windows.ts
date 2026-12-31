@@ -108,6 +108,7 @@ interface Reader {
 }
 
 const nothing = () => {};
+const WAYS: readonly Direction[] = [1, -1];
 /** The longest line end. It is no part of a record. */
 const LINE_END = 2;
 const opposite = (dir: Direction): Direction => (dir === 1 ? -1 : 1);
@@ -503,6 +504,34 @@ export class Windows {
     this.#changed();
   }
 
+  /** The records that are here, in their order. */
+  get records(): readonly ViewRecord[] {
+    return this.#records;
+  }
+
+  /** All records of the list, when each of them is here. `null`: some are not, or nobody knows. */
+  get all(): readonly ViewRecord[] | null {
+    return this.hasEnded(1) && this.hasEnded(-1) ? this.#records : null;
+  }
+
+  /** Nothing is listed beyond the records that are here, as far as is known. */
+  hasEnded(dir: Direction): boolean {
+    return this.#edges[dir].ended;
+  }
+
+  /**
+   * Asks for the records on both sides that are not here yet, in lines and not in whole texts. Only
+   * for a list that is known to be short; `onChange` tells when there are more.
+   */
+  complete(): void {
+    for (const dir of WAYS) if (!this.#edges[dir].ended) this.#fetch(dir, false);
+  }
+
+  /** Records are on their way, or are looked for. */
+  get isComing(): boolean {
+    return this.#search !== null || WAYS.some((dir) => this.#edges[dir].fetch !== null);
+  }
+
   /** Whether a search runs. */
   get seeking(): boolean {
     return this.#search !== null;
@@ -735,6 +764,13 @@ export class Windows {
     return opening.opened;
   }
 
+  /** As `opened`, but nothing is asked for. `null`: it was not opened. */
+  openedNow(id: RecordId, path: ValuePath = []): Opened | null {
+    const record = this.record(id);
+    if (record && !record.cut && path.length === 0) return this.opened(id);
+    return this.#openings.get(id)?.get(keyOf(path))?.opened ?? null;
+  }
+
   #openAgain(id: RecordId, path: ValuePath, opening: Opening): void {
     opening.stop.abort();
     opening.stop = new AbortController();
@@ -912,7 +948,7 @@ export class Windows {
   }
 
   /** Asks for the records beyond an edge, unless that is under way or of no use. */
-  #fetch(dir: Direction): void {
+  #fetch(dir: Direction, isWhole = this.#whole): void {
     const edge = this.#edges[dir];
     const from = dir === 1 ? this.#records.at(-1) : this.#records[0];
     if (this.#outdated) {
@@ -921,11 +957,12 @@ export class Windows {
     }
     if (this.#isOver || !from || edge.fetch || edge.blocked || this.#stopped !== null) return;
     if (edge.ended && !edge.isUnsure) return;
-    const fetch = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, {
+    const on: Reader = {
       part: (part) => this.#extend(dir, fetch, part),
       stale: () => this.#fetchAgain(dir, fetch),
       failed: (error) => this.#fetchFailed(dir, fetch, error),
-    });
+    };
+    const fetch: Running = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, on, isWhole);
     edge.fetch = fetch;
   }
 
@@ -1167,7 +1204,14 @@ export class Windows {
 
   // ------------------------------------------------------ requests and listeners
 
-  #ask(from: WindowFrom, dir: Direction, count: number, inclusive: boolean, on: Reader): Running {
+  #ask(
+    from: WindowFrom,
+    dir: Direction,
+    count: number,
+    inclusive: boolean,
+    on: Reader,
+    whole = this.#whole,
+  ): Running {
     const running: Running = {
       stop: nothing,
       checked: 0,
@@ -1177,7 +1221,7 @@ export class Windows {
       end: this.#endOfFile,
     };
     if (this.#isOver) return running;
-    const fields = { view: this.view.id, from, dir, count, inclusive, ...(this.#whole && { whole: true }) };
+    const fields = { view: this.view.id, from, dir, count, inclusive, ...(whole && { whole }) };
     const cancel = this.#client.window(fields, {
       part: (part) => {
         if (part.end !== 'pending') this.#running.delete(running);

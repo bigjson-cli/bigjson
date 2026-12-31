@@ -1603,3 +1603,45 @@ describe('why records beside are missing', () => {
     expect(windows.failure(-1)?.code).toBe('internal');
   });
 });
+
+describe('the list as a whole', () => {
+  const numbers = (count: number) =>
+    sampleOf(Array.from({ length: count }, (_, n) => ({ text: `{"n":${10_000 + n}}`, valid: true })));
+  const count = (backend: TestBackend) => backend.count('view.window');
+
+  it('asks for what is missing on both sides only when it is told to', async () => {
+    const { windows, find, backend } = await open({ samples: [numbers(700)] });
+    await find({ number: 300 });
+    const before = count(backend);
+    expect(windows.all).toBeNull();
+    await settle();
+    expect(count(backend)).toBe(before);
+    windows.onChange(() => windows.complete());
+    windows.complete();
+    await until(() => windows.all !== null, 'all of them');
+    expect(windows.all?.map(({ number }) => number)).toEqual(Array.from({ length: 700 }, (_, n) => n + 1));
+    const after = count(backend);
+    windows.complete();
+    await settle();
+    expect(count(backend)).toBe(after);
+  });
+
+  it('asks for lines, also when whole texts are wanted', async () => {
+    const { windows, find, backend } = await open({ samples: [numbers(300)] });
+    windows.setWhole(true);
+    await find({ fraction: 0 });
+    windows.complete();
+    await settle();
+    expect(backend.requests('view.window').map(({ whole }) => whole ?? false)).toEqual([true, false, false]);
+  });
+
+  it('tells what is opened, and asks for nothing', async () => {
+    const long = `{"a":"${'x'.repeat(10_000)}"}`;
+    const { windows, find, backend } = await open({ samples: [sampleOf([{ text: long, valid: true }])] });
+    const { id } = await find({ fraction: 0 });
+    expect(windows.openedNow(id)).toBeNull();
+    expect(backend.count('record.get')).toBe(0);
+    windows.opened(id);
+    await until(() => windows.openedNow(id)?.state === 'text', 'the text');
+  });
+});
