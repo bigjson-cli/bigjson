@@ -11,5 +11,7 @@ freed.
 called `release` for it already, and to free it again crashes the program. Where macOS has not
 called it, a few bytes are lost.
 
+`crates/bigjson/tests/mac_watch.rs` runs into this case on purpose, on macOS only.
+
 When a later `notify` has this right, delete this folder, and in the `Cargo.toml` of the
 repository `[patch.crates-io]` and `exclude`.
