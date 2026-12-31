@@ -875,7 +875,8 @@ mod tests {
         let source = Arc::new(SourceFile::open(&path).expect("it opens"));
         let same = Disk::seen_of(&source);
         let (size, time) = same.expect("a size and a time");
-        let other_time = Some((size, time + Duration::from_nanos(1)));
+        // Windows counts in steps of 100 nanoseconds.
+        let other_time = Some((size, time + Duration::from_nanos(100)));
         let mut disk = Disk::new(source);
         for (now, is_news) in [
             (same, false),
