@@ -5,6 +5,26 @@ kind = "action"
 where = "menu `More` of a record"
 text = "Expand fully"
 
+[collapse]
+kind = "action"
+where = "the tooltip of the arrow on the vertical line of an expanded list or object: its key, or its position, such as `[0]`"
+text = "Collapse {name:text}"
+
+[collapse_record]
+kind = "action"
+where = "the same, on the line of a record"
+text = "Collapse record {number:number}"
+
+[collapse_record_without_number]
+kind = "action"
+where = "the same, while the number of the record is not known, or is an estimate"
+text = "Collapse record"
+
+[collapse_new_record]
+kind = "action"
+where = "the same, for a record that is not in the file yet"
+text = "Collapse new record"
+
 [not_open]
 kind = "error"
 code = "not_open"
