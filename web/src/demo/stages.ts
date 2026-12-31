@@ -350,7 +350,10 @@ function finderOf(text: string): (whole: string) => boolean {
   };
 }
 
-/** The search of the page: in the text as it is written, and with its escapes read, in any letter case. */
+/**
+ * The search of the page, in any letter case: in the text as it is written, and with its escapes
+ * read; and by itself in the key of a member, as `$key` has it.
+ */
 function searchFor(text: string, link: number | undefined): Condition {
   // The program looks for it with a regular expression, in which each of these has a `\`. It
   // refuses fewer letters than this, for what they take in both cases; the demo takes them.
@@ -361,7 +364,9 @@ function searchFor(text: string, link: number | undefined): Condition {
   const isIn = finderOf(text);
   return {
     highlights: [{ kind: 'text', text, ignoreCase: true }],
-    test: ({ state, raw }) => {
+    test: ({ state, raw, key }) => {
+      // The key is known also when the value is too large.
+      if (key !== undefined && isIn(key)) return true;
       if (state === 'large') return null;
       return isIn(raw) || (raw.includes('\\') && isIn(withEscapesRead(raw)));
     },
