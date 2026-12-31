@@ -109,14 +109,14 @@ scroller#Scroller.#bendAt 9cbbf9763cc02757
 scroller#Scroller.#enter 15d7018e77d2f85a
 scroller#Scroller.#lineCount 9871a6b52251fa85
 scroller#Scroller.#shown 5ae5b6c4e5314537
-scroller#Scroller.#updateBar 41ce4f5169921774
+scroller#Scroller.#updateBar d9e09c585cc120e1
 scroller#Scroller.#wait 32100787c38a9cfa
 scroller#Scroller.#wheeled dc30fd05575256ba
 scroller#Scroller.constructor 3fcc8463a864237b
-scroller#Scroller.goToShare 73165805fe78d3b5
+scroller#Scroller.goToShare c111fa64895d79d6
 scroller#Scroller.hold f41a5c401f1b779c
 scroller#Scroller.jump 0c9eacb6dedd5bb1
-scroller#Scroller.moveBy 070905bedd1f77a1
+scroller#Scroller.moveBy 8440e5e94c05df1d
 scroller#Scroller.page 9f0e7ea1d30bdece
 scroller#Scroller.sayCurrent 1948f5ae363daf6f
 scroller#Scroller.selectNeighbour ca97d943bfe5d225
