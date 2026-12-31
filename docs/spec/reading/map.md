@@ -276,7 +276,7 @@ g2 * page | the browser lets the page write to the clipboard | - | text records.
 actor: person
 perm: any
 who: the tab
-screen: the name of a file in the list of files
+screen: the name of a file in the list of files; with fewer than two open files that are lists, also Shift, Ctrl or Cmd with a click on it and the key Space on it, which do nothing when the file is alone in view
 fn: filelist#mountFileList; chosen#viewOnly; session#Session.choose
 look: the records of this file; its name in the top bar
 
@@ -287,7 +287,7 @@ who: the tab
 screen: the empty box of a file; Ctrl or Cmd with a click on its name; the key Space on its name
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is ticked, and the top bar has the number of files
-g1 * page | two open files or more are lists | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
+g1 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
 g2 * page | the file is a list | OpenFile.holds | text files_in_view.one_object | fn filelist#mountFileList
 
 ### A-18 none "Remove from the view"
@@ -298,7 +298,7 @@ screen: the ticked box of a file; Ctrl or Cmd with a click on its name; the key 
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is empty
 g1 * page | another file stays in view | - | text files_in_view.one_stays | fn filelist#mountFileList; chosen#toggle
-g2 * page | two open files or more are lists | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
+g2 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
 
 ### A-19 none "View all files"
 actor: person
@@ -316,7 +316,7 @@ who: the tab
 screen: a click with Shift on the box or the name of a file
 fn: filelist#mountFileList; chosen#viewRange; session#Session.choose
 look: all files from the one clicked last to this one are ticked
-g1 * page | two open files or more are lists | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
+g1 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
 g2 * page | one of these files is a list | OpenFile.holds | text - | fn chosen#viewRange
 
 ### A-21 none "Try again"
@@ -438,9 +438,9 @@ R-62 | the box of `All files` has a tick when all lists are in view and a dash w
 R-63 | a click with Shift adds files and takes none out; the start of the range stays the same for the next one | fn chosen#viewRange | at A-20
 R-64 | a file that is one object is never in view with others: its box, where the list has boxes, is off with the hint "one object, so it is viewed on its own", and `All files` and a range leave it out; a click on its name shows it alone, and a list whose box is ticked then takes its place | fn chosen#toggle; chosen#viewAll; chosen#viewRange; filelist#mountFileList | at A-16; A-17; A-19; A-20
 R-65 | one file always stays in view: the box of the last one keeps its tick, and the page says "One file always stays in view" | fn chosen#toggle; filelist#mountFileList | at A-18
-R-66 | with fewer than two open files that are lists there is no `All files` and no box, a click with Shift or Ctrl or Cmd, the key Space and Ctrl or Cmd with A choose nothing, and the heading is `File` with one open file, else `Files`; it follows at once when a file is opened, closed or read again | fn filelist#mountFileList; chosen#canJoin | at A-16; A-17; A-18; A-19; A-20
+R-66 | with fewer than two open files that are lists there is no `All files` and no box, a click with Shift or Ctrl or Cmd on a name and the key Space on it do what a plain click does that shows the file, and nothing when it is alone in view, so they never lead back; Ctrl or Cmd with A does nothing; a double click and a held Space show nothing more; and the heading is `File` with one open file, else `Files`; it follows at once when a file is opened, closed or read again; with several open files a line stands below the heading `Files` as below `All files` | fn filelist#mountFileList; chosen#canJoin | at A-16; A-17; A-18; A-19; A-20
 R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", for a file that is one object "{count:key} · {size:bytes}", or how far its index is; the row `All files` has the sums of the files that are lists | fn filelist#mountFileList; filelist#recordsAndSize; sidebar#mountFiles
-R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; Space ticks or unticks the file of a name; Ctrl or Cmd with A puts all in view; the last two where `All files` stands | fn filelist#mountFileList | at A-17; A-18; A-19
+R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; where `All files` stands, Space ticks or unticks the file of a name and Ctrl or Cmd with A puts all in view; without it, Space shows the file of a name (R-66) | fn filelist#mountFileList | at A-17; A-18; A-19
 R-69 | `Find a file` looks in the names, without regard to case, also of files that are missing in the session; `Close {count:file}` below the list closes those that are found (opening A-12) | fn filelist#mountFileList | at A-22
 R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one; after several were closed at once here, the first one of the list | fn chosen#listChanged; session#Session.closeAll; session#Session.#takeFiles; session#Session.#showAny
 R-71 | the records of several files stand below each other, file after file in the order of the list of files; each file begins with number 1 again | fn onelist#OneList.constructor; joined#Joined.next | at A-1; A-2; A-17; A-19; A-20

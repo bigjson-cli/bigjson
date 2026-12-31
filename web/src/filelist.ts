@@ -234,10 +234,19 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     if (next !== host.chosen) host.choose(next);
   }
 
+  /**
+   * Where there are no boxes, Space and a click with a key on a name are a plain click that shows
+   * the file, also to who listens above the list. It never leads back.
+   */
+  function showOne(id: FileId): void {
+    const { files } = host.chosen;
+    if (files.length !== 1 || files[0] !== id) rows.get(id)?.row.pick.click();
+  }
+
   function toggleOne(id: FileId): void {
     const { files, chosen } = host;
     // One object says why in its box.
-    if (!canJoin(files) || !files.find((file) => file.id === id)?.isList) return;
+    if (!files.find((file) => file.id === id)?.isList) return;
     const next = toggle(chosen, id, files);
     if (!next) host.tell(texts.oneStays);
     choose(next ?? touched(chosen, id));
@@ -246,10 +255,11 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   function clicked(id: FileId, event: MouseEvent, isBox: boolean): void {
     // The second click of two would lead back.
     if (event.detail > 1 && !isBox) return;
-    if (event.shiftKey) {
-      if (canJoin(host.files)) choose(viewRange(host.chosen, id, host.files));
-    } else if (isBox || event.ctrlKey || event.metaKey) toggleOne(id);
-    else choose(chooseOnly(host.chosen, id));
+    const isMore = isBox || event.shiftKey || event.ctrlKey || event.metaKey;
+    if (!isMore) choose(chooseOnly(host.chosen, id));
+    else if (!canJoin(host.files)) showOne(id);
+    else if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
+    else toggleOne(id);
   }
 
   const clickedAll = (event: MouseEvent, isBox: boolean) => {
@@ -363,6 +373,9 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     if (heading.textContent !== title) say(heading, title);
     if (root.classList.contains('one') === hasChoice) root.classList.toggle('one', !hasChoice);
 
+    const isMany = files.length > 1;
+    if (root.classList.contains('several') !== isMany) root.classList.toggle('several', isMany);
+
     if (hasChoice) showAll();
     const inView = new Set(chosen.files);
     // A row is changed, never made again, so that the focus and a double click survive.
@@ -461,7 +474,9 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       const id = fileOf(button);
       if (id === null) return;
       event.preventDefault();
-      if (!event.repeat) toggleOne(id);
+      if (event.repeat) return;
+      if (canJoin(host.files)) toggleOne(id);
+      else showOne(id);
     }
   });
   root.addEventListener('keyup', (event) => {

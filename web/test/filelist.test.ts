@@ -343,16 +343,54 @@ describe('the heading', () => {
     expect(root.classList.contains('one')).toBe(false);
   });
 
-  it('a name shows its file, and no click and no key chooses more than one', () => {
-    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 1 } });
-    click(name(0), { ctrlKey: true });
-    click(name(0), { shiftKey: true });
-    press(name(0), ' ');
-    expect(press(name(0), 'a', { ctrlKey: true })).toBe(true);
-    expect([host.chosen.files, host.told]).toEqual([[2], []]);
-    click(name(0));
-    expect(host.chosen.files).toEqual([1]);
-    click(name(1));
+  // Under the head of several files a line is drawn, as under All files.
+  it.each([
+    ['one file', [object(1)], false],
+    ['one file and one that is missing', [file(1)], false],
+    ['two objects', [object(1), object(2)], true],
+  ])('with %s the list says whether it has several files', (_, files, isSo) => {
+    mount({ files, missing: [{ path: '/data/gone.json', name: 'gone.json', reason: data('gone') }] });
+    expect(root.classList.contains('several')).toBe(isSo);
+  });
+
+  /** What shows a file where there are boxes: here there are none. */
+  const WAYS = [
+    ['Ctrl click', (on: HTMLElement) => click(on, { ctrlKey: true })],
+    ['Cmd click', (on: HTMLElement) => click(on, { metaKey: true })],
+    ['Shift click', (on: HTMLElement) => click(on, { shiftKey: true })],
+    ['Space', (on: HTMLElement) => press(on, ' ')],
+  ] as const;
+
+  it.each(WAYS)('%s on a name shows the file, a list or an object, and never leads back', (_, on) => {
+    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
+    /** The plain clicks, as who listens above the list gets them: a narrow window closes it then. */
+    let plain = 0;
+    root.addEventListener('click', (event) => {
+      if (!event.shiftKey && !event.ctrlKey && !event.metaKey) plain += 1;
+    });
+    for (const [at, id] of [
+      [0, 1],
+      [1, 2],
+    ] as const) {
+      on(name(at));
+      expect(host.chosen.files).toEqual([id]);
+      on(name(at));
+      expect(host.chosen.files).toEqual([id]);
+    }
+    expect([plain, host.told]).toEqual([2, []]);
+  });
+
+  it('the second click of two and a held Space show nothing', () => {
+    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
+    click(name(0), { ctrlKey: true, detail: 2 });
+    click(name(0), { shiftKey: true, detail: 2 });
+    press(name(0), ' ', { repeat: true });
+    expect(host.chosen.files).toEqual([2]);
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])('A with %o does nothing', (keys) => {
+    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
+    expect(press(name(0), 'a', keys)).toBe(true);
     expect(host.chosen.files).toEqual([2]);
   });
 
