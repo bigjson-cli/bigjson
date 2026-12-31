@@ -151,11 +151,11 @@ class FailedRow implements Source {
   retry(): void {}
   fraction = (_id: RecordId, share: number): number => share;
   inLines = (): Listed => this.listed();
-  listed = (): Listed => ({ rows: [''], isWhole: true });
+  listed = (): Listed => ({ rows: [''], isWhole: true, isComing: false });
   size = (): number => this.#lines.length;
   readonly isAnyOpen = false;
   readonly hasMore = false;
-  readonly foldings = 0;
+  readonly state = '';
   seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
   stopSeek(): void {}
   moved(): void {}
@@ -687,13 +687,15 @@ export class Joined implements Source {
   listed(): Listed {
     const rows: (RowKey | number)[] = [];
     let isWhole = true;
+    let isComing = false;
     for (const [at, part] of this.#parts.entries()) {
       if (part.isEmpty || this.#isPassed(part)) continue;
       const own = this.#listedOf(at, part);
       rows.push(...own.rows);
       isWhole &&= own.isWhole;
+      isComing ||= own.isComing;
     }
-    return { rows, isWhole };
+    return { rows, isWhole, isComing };
   }
   #listedOf(at: number, part: Part): Listed {
     const total = part.records ?? 0;
@@ -701,9 +703,10 @@ export class Joined implements Source {
     const first = this.#edges[1].get(at) ?? this.#edges[-1].get(at);
     // Nobody has come to it yet. All of a short list is read at once.
     if (!source || !first) this.#edge(at, 1);
-    if (this.#unreadAt(at)?.why) return { rows: [rowKey(part, UNREAD)], isWhole: false };
-    if (!source) return { rows: total > 0 ? [total] : [], isWhole: false };
-    const { rows, isWhole } = source.listed(total);
+    if (this.#unreadAt(at)?.why) return { rows: [rowKey(part, UNREAD)], isWhole: false, isComing: false };
+    // Its view is being opened, unless the user has stopped all.
+    if (!source) return { rows: total > 0 ? [total] : [], isWhole: false, isComing: !this.stopped };
+    const { rows, isWhole, isComing } = source.listed(total);
     const keys = rows.map((row) => (typeof row === 'number' ? row : rowKey(part, row)));
     // The row of a gap stands beside the last record before it.
     for (const way of WAYS) {
@@ -711,7 +714,7 @@ export class Joined implements Source {
       const place = gap ? keys.indexOf(rowKey(part, gap.id)) : -1;
       if (place >= 0) keys.splice(way === 1 ? place + 1 : place, 0, rowKey(part, GAPS[way]));
     }
-    return { rows: keys, isWhole };
+    return { rows: keys, isWhole, isComing };
   }
   size(key: RowKey): number {
     const { source, id } = this.#of(key);
@@ -720,8 +723,8 @@ export class Joined implements Source {
   get hasMore(): boolean {
     return this.#open.some(({ hasMore }) => hasMore);
   }
-  get foldings(): number {
-    return this.#open.reduce((sum, { foldings }) => sum + foldings, 0);
+  get state(): string {
+    return this.#open.map(({ state }) => state).join();
   }
   get isAnyOpen(): boolean {
     return this.#open.some(({ isAnyOpen }) => isAnyOpen);

@@ -44,15 +44,24 @@ export class LineCount {
       above.push(sum);
     });
     this.stretches = stretches;
-    this.missing = stretches.reduce((all, { id, lines }) => all + (id === null ? lines : 0), 0);
     this.records = stretches.reduce((all, { id, lines }) => all + (id === null ? lines : 1), 0);
     this.#above = above;
   }
 
   /** How many records it has. Those that are not here have a line each. */
   readonly records: number;
-  /** How many of them are not here. */
-  readonly missing: number;
+
+  /** The same records in the same order, however many lines they have. */
+  hasSameRows({ stretches }: LineCount): boolean {
+    const own = this.stretches;
+    return (
+      own.length === stretches.length &&
+      own.every(({ id, lines }, at) => {
+        const other = stretches[at] as Stretch;
+        return id === other.id && (id !== null || lines === other.lines);
+      })
+    );
+  }
 
   has(id: RecordId): boolean {
     return this.#places.has(id);

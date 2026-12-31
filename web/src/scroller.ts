@@ -49,6 +49,8 @@ export interface Listed {
   readonly rows: readonly (RecordId | number)[];
   /** Each of them is here. */
   readonly isWhole: boolean;
+  /** Some are not, and they are on their way. */
+  readonly isComing: boolean;
 }
 
 /** What the scroller reads: the records of one container. */
@@ -85,8 +87,8 @@ export interface Source {
   size(id: RecordId): number;
   /** The sizes of some records are only about right, and the next count knows more of them. */
   readonly hasMore: boolean;
-  /** Another number after each change of the folds. */
-  readonly foldings: number;
+  /** Another text whenever the lines of its records can be other ones: after a fold, or an edit. */
+  readonly state: string;
   /** Whether some record is expanded, also one that is not here. */
   readonly isAnyOpen: boolean;
   /** `found` gets `null` when there are no records. It is not called when the search fails or is replaced. */
@@ -125,6 +127,15 @@ export interface ScrollerEvents {
   isOff(): boolean;
   /** What a reader hears of a line, when it is not only the line. */
   told?(line: Line, said: Text): Text;
+}
+
+/** What a frame has shown of a short list: the row at its top, and of what its place was counted. */
+interface Drawn {
+  readonly count: LineCount;
+  readonly state: string;
+  readonly id: RecordId;
+  readonly index: number;
+  readonly part: number;
 }
 
 interface Row {
@@ -306,8 +317,14 @@ export class Scroller {
   #count: LineCount | null | undefined;
   /** The last one for which each record was here. It holds while some are read again. */
   #whole: LineCount | null = null;
-  /** That of the last frame, and the row that was at the top then. */
-  #drawn: { count: LineCount; id: RecordId; index: number; part: number } | null = null;
+  /** Records are on their way, so `#count` is no place. */
+  #isComing = false;
+  /** The last frame that showed the true place, or one that follows from it, and the row at its top. */
+  #drawn: Drawn | null = null;
+  /** The user has not scrolled since a jump, a fold or something else that sets the true place. */
+  #isSettling = true;
+  /** The part of the list that was on the screen last. `null`: nothing was drawn of it. */
+  #share: number | null = null;
   /** Where the thumb stood when a count changed under it: see `#shown`. `null`: it is at the true place. */
   #bend: { place: number; thumb: number } | null = null;
   /** The records of the last count. When they are more or fewer, the thumb goes to the true place. */
@@ -458,7 +475,11 @@ export class Scroller {
     this.#current = null;
     this.#currentRef = place.current;
     this.#currentLines = null;
-    this.#fraction = place.fraction;
+    // The thumb stays where it is until the records are here, when they are of the same list.
+    if (!keepRows) {
+      this.#fraction = place.fraction;
+      this.#share = null;
+    }
     this.#inBytes = place.fraction;
     this.#straighten();
     this.#count = undefined;
@@ -526,10 +547,8 @@ export class Scroller {
   update(change: () => void, pin?: LineRef, lower = 0): void {
     const top = this.#lineAtAnchor();
     const pinned = pin && this.#rowOf(pin);
-    const { foldings } = this.#source ?? {};
     change();
     this.#count = undefined;
-    if (this.#source?.foldings !== foldings) this.#straighten();
     this.#goInto = null;
     const { anchor } = this;
     const source = this.#source;
@@ -599,10 +618,10 @@ export class Scroller {
   }
 
   /** What is known of the length of the list is new. */
-  recount(hasMore = false): void {
+  recount(isCertain = false): void {
     if (!this.#source) return;
     this.#count = undefined;
-    if (hasMore) {
+    if (isCertain) {
       this.schedule();
       return;
     }
@@ -692,6 +711,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#goInto = null;
     this.#toEnd = false;
+    this.#isSettling = false;
     this.#wheel += pixels;
     this.#dir = pixels > 0 ? 1 : -1;
     this.schedule();
@@ -822,6 +842,7 @@ export class Scroller {
     if (id === null || !source.has(id)) {
       // It is on its way, as all of a short list is. Until then the nearest place in the bytes is shown.
       if (waited === undefined) {
+        this.#fraction = fraction;
         this.#seek({ fraction }, 1, (found) => {
           this.#place(found, 0, 0);
           this.#goInto = () => void this.goToShare(fraction, null);
@@ -842,6 +863,7 @@ export class Scroller {
     this.#dir = 1;
     const lines = source.lines(id);
     this.#straighten();
+    this.#fraction = fraction;
     const isRead = !lines.some(isWaiting);
     // The text can be on its way: then there are fewer lines than were counted.
     const line = isRead ? Math.min(index, lines.length - 1) : Math.floor(share * lines.length);
@@ -849,8 +871,10 @@ export class Scroller {
     if (isRead) {
       this.#walk(part * this.#heightOf(lines[line] as Line));
       // Texts of others can come before the next frame: the thumb is where one has gone all the same.
-      this.#drawn = { count, id, index: line, part };
-      this.#fraction = fraction;
+      this.#drawn = { count, state: this.#stateOf(count), id, index: line, part };
+      this.#isSettling = false;
+      // Records are on their way, and the place is another one when they are here.
+      if (this.#isComing) this.#goInto = () => void this.goToShare(fraction, null);
     } else this.#goInto = () => void this.goToShare(fraction, id);
     this.schedule();
     return true;
@@ -1216,6 +1240,7 @@ export class Scroller {
   #countLines(): LineCount | null {
     const source = this.#source;
     const listed = source?.inLines();
+    this.#isComing = listed?.isComing ?? false;
     if (!source || !listed || listed.rows.length === 0) {
       this.#whole = null;
       return null;
@@ -1229,6 +1254,7 @@ export class Scroller {
     // Some are read again: they are as they were.
     const before = this.#whole;
     if (before && this.#anchor && before.has(this.#anchor.id)) {
+      this.#isComing = false;
       const now = ({ id, lines }: Stretch) => ({ id, lines: id && source.has(id) ? source.size(id) : lines });
       return new LineCount(before.stretches.map(now));
     }
@@ -1281,21 +1307,25 @@ export class Scroller {
     if (isAll) this.#inBytes = source.isFirstRecord(first.id) ? 0 : top;
     else this.#inBytes = isAtEnd ? 1 : top;
     const count = this.#lineCount();
-    const records = count?.records ?? null;
-    if (records !== this.#records) this.#straighten();
-    this.#records = records;
+    this.#records = count?.records ?? null;
     let share: number;
-    if (count) {
+    if (count && this.#isComing) {
+      // A count of which records are missing is no place. The thumb stays, and goes to the true place
+      // when they are here.
+      this.#straighten();
+      share = this.#share ?? Math.min(1, this.#height / LINE / count.all);
+    } else if (count) {
       const lastTop = Math.max(1e-9, this.#lastTop(count));
+      const state = this.#stateOf(count);
       const drawn = this.#drawn;
-      if (drawn && drawn.count !== count) {
-        // While records of a new list arrive, how many stand above is a guess. The true place counts.
-        if (drawn.count.missing > count.missing) this.#straighten();
-        else this.#bendAt(drawn, count, lastTop);
+      if (drawn && (drawn.count !== count || drawn.state !== state)) {
+        const isSame = drawn.state === state && count.hasSameRows(drawn.count);
+        if (isSame && !this.#isSettling) this.#bendAt(drawn, count, lastTop);
+        else this.#straighten();
       }
       const hidden = -first.y / first.height;
       const place = count.above(first.id, first.index, hidden);
-      this.#drawn = { count, id: first.id, index: first.index, part: hidden };
+      this.#drawn = { count, state, id: first.id, index: first.index, part: hidden };
       const part = Math.min(1, (this.#height - last.y) / last.height);
       const below = count.above(last.id, last.index, part);
       share =
@@ -1312,6 +1342,7 @@ export class Scroller {
     }
     // The marks are places in the bytes: beside a place in the lines they would be wrong.
     this.#bar.setTicks(count ? null : this.#ticks);
+    this.#share = share;
     this.#bar.update(this.#fraction, share, isAll);
     if (count && source.hasMore) this.recount(true);
   }
@@ -1320,11 +1351,20 @@ export class Scroller {
   #straighten(): void {
     this.#bend = null;
     this.#drawn = null;
+    this.#isSettling = true;
+  }
+
+  /** Another text when the place of a row can be another one, and not only an estimate is better. */
+  #stateOf({ tall }: LineCount): string {
+    const width = this.#wrap ? this.#host.clientWidth : 0;
+    const editor = tall ? `${tall.id} ${tall.size}` : '';
+    return `${this.#source?.state} ${this.#height} ${width} ${editor}`;
   }
 
   /**
-   * The sizes of some records are known better now. The thumb does not move for that: it stays where
-   * it was for the row that was at the top, and the error melts away on the rest of the way.
+   * For one case only: the same records, nothing folded or edited, and the sizes of some are known
+   * better now, while the user scrolls. The thumb does not move for that: it stays where it was for
+   * the row that was at the top, and the error melts away on the rest of the way.
    */
   #bendAt(
     { id, index, part }: { id: RecordId; index: number; part: number },

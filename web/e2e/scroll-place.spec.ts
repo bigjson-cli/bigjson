@@ -6,7 +6,18 @@ import type { Page } from '@playwright/test';
 import * as editing from '../src/texts/editing.ts';
 import * as pending from '../src/texts/pending.ts';
 import { clickOfLine, pendingIs } from './edits.ts';
-import { expect, openPage, record, rows, screen, test, wheel } from './page.ts';
+import {
+  applyFilter,
+  expect,
+  matches,
+  openPage,
+  record,
+  rows,
+  screen,
+  test,
+  toggleLook,
+  wheel,
+} from './page.ts';
 
 const items = (count: number) => Array.from({ length: count }, (_, n) => ({ n, name: `item ${n}` }));
 /** 8 MB for the first key, 300 items for the second. */
@@ -31,7 +42,7 @@ const thumb = (page: Page) =>
   });
 async function expectPlace(page: Page, wanted: number): Promise<void> {
   await expect.poll(async () => Math.abs((await percent(page)) - wanted)).toBeLessThan(0.3);
-  expect(Math.abs((await thumb(page)) - wanted)).toBeLessThan(0.6);
+  await expect.poll(async () => Math.abs((await thumb(page)) - wanted)).toBeLessThan(0.6);
 }
 const goTo = async (page: Page, text: string) => {
   await page.keyboard.press('g');
@@ -255,20 +266,58 @@ test('added lines do not throw the thumb, not for one frame', async ({ page, run
   expect(Math.max(...places) - Math.min(...places), places.join(' ')).toBeLessThan(3);
 });
 
+/** 300 equal records of 18 KB. Of an expanded one most lines stand behind what the page has at first. */
+function notesFile(path: string, count = 300): void {
+  const notes = Array.from({ length: 60 }, (_, n) => `${n} `.padEnd(170, 'x'));
+  const values = Array.from({ length: 1_500 }, (_, n) => 100_000 + n);
+  const line = (n: number) => `${JSON.stringify({ n: 1_000 + n, notes, values })}\n`;
+  writeFileSync(path, Array.from({ length: count }, (_, n) => line(n)).join(''));
+}
+async function expandAll(page: Page): Promise<void> {
+  await page.locator('#view-menu').click();
+  await page.getByRole('menuitemradio', { name: 'All' }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => rows(page).count()).toBeGreaterThan(20);
+}
+
+test('a filter, its end, Wrap and Reload set the thumb to the true place', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('notes.jsonl');
+  notesFile(path);
+  await openPage(page, await run({ files: [path] }));
+  await expandAll(page);
+  await goTo(page, '150');
+  await expectPlace(page, 49.7);
+  await applyFilter(page, 'n < 1200');
+  expect(await matches(page)).toBe(200);
+  await expectPlace(page, 74.5);
+  await wheel(page, 22, 4);
+  await expectPlace(page, 74.5);
+  await applyFilter(page, 'n >= 0');
+  expect(await matches(page)).toBe(300);
+  await expectPlace(page, 49.7);
+  await toggleLook(page);
+  await goTo(page, '150');
+  await expectPlace(page, 49.7);
+  await toggleLook(page);
+  await applyFilter(page, '');
+  await expectPlace(page, 49.7);
+  notesFile(path, 290);
+  await page.locator('.banner.disk').getByRole('button', { name: 'Reload' }).click();
+  await expect(page.locator('#st-records')).toHaveText('290 records');
+  await expectPlace(page, 51.4);
+});
+
 test('all records expanded: each turn of the wheel moves the thumb its way, without a leap', async ({
   page,
   run,
 }, testInfo) => {
   const path = testInfo.outputPath('notes.jsonl');
-  const notes = Array.from({ length: 60 }, (_, n) => `${n} `.padEnd(170, 'x'));
-  const values = Array.from({ length: 1_500 }, (_, n) => 100_000 + n);
-  const record = `${JSON.stringify({ n: 1, notes, values })}\n`;
-  writeFileSync(path, record.repeat(300));
+  notesFile(path);
   await openPage(page, await run({ files: [path] }));
-  await page.locator('#view-menu').click();
-  await page.getByRole('menuitemradio', { name: 'All' }).click();
-  await page.keyboard.press('Escape');
-  await expect.poll(() => rows(page).count()).toBeGreaterThan(20);
+  await expandAll(page);
   const number = async () =>
     Number(/[\d,]+/.exec((await position(page).textContent()) ?? '')?.[0].replace(',', ''));
   for (const pixels of [230 * 22, 545 * 22]) {

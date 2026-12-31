@@ -1069,6 +1069,7 @@ describe('a file that can be read only in part', () => {
     expect(other.joined.listed()).toEqual({
       rows: ['f0/0', 'f0/1', 'f1/unread', 'f2/0', 'f2/1'],
       isWhole: false,
+      isComing: false,
     });
     expect(other.joined.size('f1/unread')).toBe(1);
   });

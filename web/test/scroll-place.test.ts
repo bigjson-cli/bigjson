@@ -593,9 +593,11 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     const files = shown.session.files.map(({ info }) => info.id);
     shown.session.choose({ files, before: null, last: null });
     await settled(shown);
+    const before = place(shown);
     await wheel(shown, 70);
-    expect(place(shown)).toBeCloseTo(at(70, 300), 6);
+    expect(place(shown)).toBe(before); // nobody knows it yet
     shown.backend.release();
+    await until(() => place(shown) !== before, 'the last file');
     await settled(shown);
     expect(place(shown)).toBeCloseTo(at(70, 300), 6);
     await goDown(shown, 9);
@@ -632,7 +634,7 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     expect(place(shown)).toBeCloseTo(before, 6);
   });
 
-  it('a short list counts lines while its other records are on their way', async () => {
+  it('while records of a short list are on their way the thumb stays, and then goes to the true place', async () => {
     const shown = await showView({ samples: [uneven(300, 900)] }, {}, (backend) => {
       backend.reply = (message) =>
         message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
@@ -640,14 +642,83 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     open.push(shown);
     await drawn(shown);
     await wheel(shown, 20);
+    expect(place(shown)).toBe(0);
+    shown.backend.release();
+    await until(() => shown.place().windows?.all !== null, 'the others');
+    await settled(shown);
     expect(place(shown)).toBeCloseTo(at(20, 300), 6);
-    // A place that is not here is gone to when it is.
+  });
+
+  it('a share that is typed before all records are here is gone to when they are', async () => {
+    const shown = await showView({ samples: [uneven(300, 900)] }, {}, (backend) => {
+      backend.reply = (message) =>
+        message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    });
+    open.push(shown);
+    await drawn(shown);
     shown.session.goTo({ fraction: 0.9 });
     await settle();
     shown.backend.release();
     await until(() => shown.place().windows?.all !== null, 'the others');
     await settled(shown);
     expect(place(shown)).toBeCloseTo(0.9, 6);
+  });
+
+  it('also when the place of the share is among the records that are here', async () => {
+    const shown = await showView({ samples: [small(300)] }, {}, (backend) => {
+      backend.reply = (message) =>
+        message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    });
+    open.push(shown);
+    await drawn(shown);
+    shown.session.foldAll(true, 2);
+    await settle();
+    shown.session.goTo({ fraction: 0.3 });
+    await settle();
+    shown.backend.release();
+    await until(() => shown.place().windows?.all !== null, 'the others');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(0.3, 6);
+    expect(shown.view.top?.record.number).toBe(Math.floor((0.3 * (300 * 5 - VIEW)) / 5) + 1);
+  });
+
+  it('the thumb does not wait for records whose request has failed', async () => {
+    const shown = await showView({ samples: [small(300)] }, {}, (backend) => {
+      backend.reply = (message) =>
+        message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    });
+    open.push(shown);
+    await drawn(shown);
+    await wheel(shown, 28);
+    expect(place(shown)).toBe(0);
+    const { backend } = shown;
+    const held = backend.sent.filter(
+      (message) => message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive,
+    );
+    expect(held).toHaveLength(2); // above and below
+    for (const { id } of held) backend.push({ ...failure('read_failed'), re: id });
+    await until(() => place(shown) > 0, 'a place');
+    expect(place(shown)).toBeCloseTo(at(28, 300), 6);
+  });
+
+  it('when they cannot be read, what is here has to do', async () => {
+    let isBroken = true;
+    const shown = await showView({ samples: [small(300)] }, {}, (backend) => {
+      backend.reply = (message) => {
+        const isBeside = message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive;
+        return isBroken && isBeside ? failure('read_failed') : undefined;
+      };
+    });
+    open.push(shown);
+    await drawn(shown);
+    await wheel(shown, 28);
+    await until(() => place(shown) > 0, 'a place');
+    expect(place(shown)).toBeCloseTo(at(28, 300), 6);
+    isBroken = false;
+    await wheel(shown, 140); // near the end of what is here, and it is asked for again
+    await until(() => shown.place().windows?.all !== null, 'the others');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(at(168, 300), 6);
   });
 });
 
@@ -794,6 +865,21 @@ describe('the thumb goes with the user, however wrong an estimate was', () => {
     },
     60_000,
   );
+
+  it('after a jump the texts that come set the true place, until the user scrolls', async () => {
+    const shown = await expanded([...Array(10).fill(THIN), ...Array(30).fill(DENSE)]);
+    shown.place().windows?.setWhole(false); // so that the texts come after the jump
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await goTo(shown, { number: 25 });
+    const before = place(shown);
+    shown.backend.release();
+    await until(() => !shown.host.querySelector('.k-waiting'), 'the text');
+    await settled(shown);
+    const now = place(shown);
+    expect(Math.abs(now - before)).toBeGreaterThan(0.01);
+    await goTo(shown, { number: 25 });
+    expect(place(shown)).toBeCloseTo(now, 6);
+  }, 30_000);
 
   it('texts that are here are all counted, over some frames', async () => {
     // Below 4 KiB a record has its whole text at once. Together they are far more than one count reads.

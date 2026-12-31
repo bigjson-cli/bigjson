@@ -133,11 +133,12 @@ export class FakeSource implements Source {
   listed = (): Listed => ({
     rows: this.ids.slice(...this.here),
     isWhole: this.ended[1] && this.ended[-1],
+    isComing: false,
   });
   size = (): number => 1;
   readonly isAnyOpen = false;
   readonly hasMore = false;
-  readonly foldings = 0;
+  readonly state = '';
 
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.seeks += 1;

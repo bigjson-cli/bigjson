@@ -61,12 +61,16 @@ class Rows implements Source {
   inLines = (): null => null;
   listed(): Listed {
     this.windows.complete();
-    return { rows: this.windows.records.map(({ id }) => id), isWhole: this.windows.all !== null };
+    return {
+      rows: this.windows.records.map(({ id }) => id),
+      isWhole: this.windows.all !== null,
+      isComing: false,
+    };
   }
   size = (id: RecordId) => this.lines(id).length;
   readonly isAnyOpen = false;
   readonly hasMore = false;
-  readonly foldings = 0;
+  readonly state = '';
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.windows.seek(from, dir, (record) => found(record?.id ?? null));
   }

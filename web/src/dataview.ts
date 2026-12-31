@@ -284,18 +284,19 @@ class Rows implements Source {
 
   listed(total: number): Listed {
     const { windows } = this;
-    if (windows.isEmpty && this.has(NO_RECORD)) return { rows: [NO_RECORD], isWhole: true };
+    if (windows.isEmpty && this.has(NO_RECORD)) return { rows: [NO_RECORD], isWhole: true, isComing: false };
     windows.complete();
     this.#learn();
-    const { records } = windows;
+    const { records, isComing } = windows;
     const [first, last] = [records[0], records.at(-1)];
-    if (!first || !last) return { rows: total > 0 ? [total] : [], isWhole: false };
+    if (!first || !last) return { rows: total > 0 ? [total] : [], isWhole: false, isComing };
     const ids = records.map(({ id }) => id);
-    if (windows.all) return { rows: ids, isWhole: true };
+    if (windows.all) return { rows: ids, isWhole: true, isComing: false };
     // New records are in no number, and none of them is far from here.
     const missing = Math.max(0, total - records.filter(({ number }) => number !== null).length);
     const above = Math.min(missing, this.#missingAbove(first, last, missing));
-    return { rows: [above, ...ids, missing - above].filter((row) => row !== 0), isWhole: false };
+    const rows = [above, ...ids, missing - above].filter((row) => row !== 0);
+    return { rows, isWhole: false, isComing };
   }
 
   /** How many of the records that are not here stand above the first one that is. */
@@ -413,8 +414,10 @@ class Rows implements Source {
     this.#rate = rate;
   }
 
-  get foldings(): number {
-    return this.#place.folds.changes;
+  get state(): string {
+    const { folds } = this.#place;
+    const { rev, isOutdated } = this.windows;
+    return `${folds.changes} ${folds.depth} ${rev} ${isOutdated}`;
   }
 
   get #openWhole(): number {
@@ -856,12 +859,19 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     rows?.stop();
     const shown = windows && new Rows(session, next, windows);
     rows = shown;
-    stopListening =
-      windows?.onChange(() => {
+    const listening = windows && [
+      windows.onChange(() => {
         shown?.changed();
         scroller.changed();
         reveal();
-      }) ?? (() => {});
+      }),
+      // What the thumb waits for does not come any more.
+      windows.onFailure(() => scroller.recount(true)),
+    ];
+    stopListening = () =>
+      listening?.forEach((stop) => {
+        stop();
+      });
     applyLook();
     scroller.show(rows, next, isSame);
     if (!windows && next.failed) scroller.fail();

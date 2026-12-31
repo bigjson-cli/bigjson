@@ -108,6 +108,7 @@ interface Reader {
 }
 
 const nothing = () => {};
+const WAYS: readonly Direction[] = [1, -1];
 /** The longest line end. It is no part of a record. */
 const LINE_END = 2;
 const opposite = (dir: Direction): Direction => (dir === 1 ? -1 : 1);
@@ -523,7 +524,12 @@ export class Windows {
    * for a list that is known to be short; `onChange` tells when there are more.
    */
   complete(): void {
-    for (const dir of [1, -1] as const) if (!this.#edges[dir].ended) this.#fetch(dir, false);
+    for (const dir of WAYS) if (!this.#edges[dir].ended) this.#fetch(dir, false);
+  }
+
+  /** Records are on their way, or are looked for. */
+  get isComing(): boolean {
+    return this.#search !== null || WAYS.some((dir) => this.#edges[dir].fetch !== null);
   }
 
   /** Whether a search runs. */
