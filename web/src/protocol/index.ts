@@ -707,7 +707,7 @@ bytes: number,
  */
 checked: number, done: boolean, 
 /**
- * It cannot be counted: it is one object, or it cannot be read. Absent means no.
+ * It cannot be counted: it cannot be read, or it is not open. Absent means no.
  */
 failed?: boolean, };
 
@@ -1344,8 +1344,9 @@ export type PreviewEnd = "all" | "limit" | "time";
  */
 export type ProfileGet = { file: FileId, container: ContainerPath, 
 /**
- * Other files, whose records are sampled together with those of `file`. All of them are
- * lists, and `container` is empty.
+ * Other files, whose records are sampled together with those of `file`. `container` is
+ * empty then. The records of a file that is one object are the values of its keys, and the
+ * answer has no `members`.
  */
 more?: Array<FileId>, };
 
@@ -2070,8 +2071,8 @@ schema?: string, };
 export type TallyId = number;
 
 /**
- * `tally.open`: counts the records of whole files that a spec lists. A tab has one tally: a
- * new one ends the one before.
+ * `tally.open`: counts the records of whole files that a spec lists, of a file that is one object
+ * its keys. A tab has one tally: a new one ends the one before.
  */
 export type TallyOpen = { 
 /**

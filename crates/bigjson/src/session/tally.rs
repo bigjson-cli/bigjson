@@ -1,7 +1,7 @@
 //! `tally.*`: counts the matches of many files, some at a time (design of the simple view, 7).
 //!
-//! A file is counted as for a view, by a filter of its own that ends with its count. So a tally
-//! that is done holds no pass. It goes on to listen: when the tab is told of a step, a longer
+//! A file is counted as for a view, by a filter of its own that ends with its count: one that is
+//! an object by its keys. So a tally that is done holds no pass. It goes on to listen: when the tab is told of a step, a longer
 //! file or another one, the files that have changed are counted anew.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -12,7 +12,6 @@ use std::time::Duration;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
-use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{TALLY_FILES_AT_ONCE, TALLY_FILES_MAX, TALLY_INTERVAL};
 use futures_util::FutureExt;
 use tokio::sync::{mpsc, watch};
@@ -354,9 +353,6 @@ impl One {
         before: Option<Known>,
         tell: &mpsc::UnboundedSender<FileCount>,
     ) -> Result<Known, Failure> {
-        if track.kind() != ContainerKind::List {
-            return Err(Error::ContainerGone.into());
-        }
         let filter = self.open(file, track, before).await?;
         // After the pass was opened: an index that fails ends it.
         self.files.start_track(track);

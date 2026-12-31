@@ -77,8 +77,9 @@ describe('many files', () => {
   on('tally')('a tally is equal', async () => {
     for (const text of ['level == "error"', '$line > 1990', 'exists(user) or exists(email)', 'n == 1']) {
       const counts = await same(async (tab) => talliedOf(tab, await openAll(tab), filter(text)));
-      expect(counts.map(({ checked }) => checked)).toEqual([RECORDS, 0, RECORDS]);
-      expect(counts.map(({ failed }) => failed)).toEqual([false, true, false]);
+      // The orders are one object with three keys.
+      expect(counts.map(({ checked }) => checked)).toEqual([RECORDS, 3, RECORDS]);
+      expect(counts.map(({ failed }) => failed)).toEqual([false, false, false]);
     }
   });
 

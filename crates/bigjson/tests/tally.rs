@@ -661,26 +661,39 @@ fn a_file_that_cannot_be_counted() {
         &[lines.as_bytes(), large.as_bytes(), lines.as_bytes()],
         hooks,
     );
-    let path = page.server.write("one.json", "{\"n\":2,\"m\":3}");
+    let path = page.server.write("one.json", "{\"a\":{\"n\":2},\"m\":3}");
     let object = page.tab.open(&path);
+    let path = page.server.write(
+        "cut.json",
+        format!("{{\"a\":[{large}]}}", large = "1,".repeat(999) + "1"),
+    );
+    let broken = page.tab.open(&path);
     let path = page.server.write("list.json", "[{\"n\":2},{\"n\":1}]");
     let list = page.tab.open(&path);
-    page.files.extend([object.clone(), list.clone()]);
-    let cut = OpenOptions::new()
-        .write(true)
-        .open(page.server.path("001.jsonl"))
-        .expect("the file is there");
-    cut.set_len(10).expect("it is cut");
+    page.files.extend([object.clone(), list.clone(), broken]);
+    for name in ["001.jsonl", "cut.json"] {
+        let cut = OpenOptions::new()
+            .write(true)
+            .open(page.server.path(name))
+            .expect("the file is there");
+        cut.set_len(10).expect("it is cut");
+    }
     page.of_file("file.close", 2);
     let one = page.open("n > 1");
     let told = page.told(one);
     let failed = |at: usize| told.counts[&id(&page.files[at])]["failed"] == true;
     assert_eq!(
-        [0, 1, 2, 3, 4].map(failed),
-        [false, true, true, true, false]
+        [0, 1, 2, 3, 4, 5].map(failed),
+        [false, true, true, false, false, true]
     );
     assert_eq!(told.counts[&id(&page.files[0])]["matched"], 2);
     assert_eq!(told.counts[&id(&list)]["matched"], 1);
+    // The keys of an object are its records.
+    let of_object = &told.counts[&id(&object)];
+    assert_eq!(
+        (&of_object["matched"], &of_object["checked"]),
+        (&json!(1), &json!(2))
+    );
     // The page hears what is wrong with the one that was cut, and it can be read again.
     assert_eq!(page.tab.event("file.changed")["what"], "changed");
     page.of_file("file.reload", 1);
@@ -850,4 +863,222 @@ fn heavy(name: &str) -> String {
     }
     assert!(guessed_filter_bytes(&text, pass_threads()) > GIB / 2);
     text
+}
+
+// ------------------------------------------------------- a file that is one object
+
+/// Opens documents behind the files of the page, each with a name of its own.
+fn with_documents(page: &mut Page, contents: &[&str]) {
+    for (at, content) in contents.iter().enumerate() {
+        let path = page.server.write(&format!("document{at}.json"), content);
+        let file = page.tab.open(&path);
+        page.tab.indexed(&file);
+        page.files.push(file);
+    }
+}
+
+/// What a tally and a view of the same file say, which has to be the same.
+fn like_its_view(page: &mut Page, file: usize, text: &str, of_tally: &Value) {
+    let fields = json!({ "file": page.files[file]["id"], "container": [], "spec": spec(text) });
+    let view = page.tab.ask("view.open", fields)["view"].take();
+    let of_view = page.tab.counted(&view);
+    for field in ["matched", "checked"] {
+        assert_eq!(of_tally[field], of_view[field], "{field} of {text}");
+    }
+    assert_eq!(of_tally.get("failed"), None, "{text}");
+    page.tab.ask("view.close", json!({ "view": view["id"] }));
+}
+
+/// Changes the key at a place of an object. A page changes only what it shows.
+fn change_key(page: &mut Page, file: usize, at: usize, mut change: Value) {
+    let shown = page.files[file].clone();
+    let view = page.tab.view(&shown);
+    let answer = page.tab.window(&view, json!({ "fraction": 0 }), 1, 10);
+    change["container"] = json!([]);
+    change["id"] = answer["records"][at]["id"].clone();
+    let fields = json!({ "file": shown["id"], "change": change });
+    page.tab.ask("change.add", fields);
+    page.tab.ask("view.close", json!({ "view": view["id"] }));
+}
+
+#[test]
+fn an_object_counts_by_its_keys() {
+    let members = |count: u64| {
+        let member = |n: u64| format!("\"key{n}\":{{\"n\":{n},\"even\":{}}}", n % 2 == 0);
+        let members: Vec<String> = (0..count).map(member).collect();
+        format!("{{{}}}", members.join(","))
+    };
+    let lines = numbered_lines(5);
+    let mut page = Page::new(&[lines.as_bytes()]);
+    let counts = [1, 1_000, 1_001];
+    let documents = counts.map(members);
+    let documents: Vec<&str> = documents.iter().map(|text| &**text).chain(["{}"]).collect();
+    with_documents(&mut page, &documents);
+    for text in [
+        "n >= 0",
+        "n > 2 and even == true",
+        "missing(n)",
+        "$key == \"key0\"",
+        "?KEY99?",
+        "?key?n < 7",
+        "?true?",
+    ] {
+        let one = page.open(text);
+        let told = page.told(one);
+        assert_eq!(told.counts.len(), 5, "{text}");
+        for file in 0..5 {
+            let count = told.counts[&id(&page.files[file])].clone();
+            like_its_view(&mut page, file, text, &count);
+            assert_eq!(count["bytes"] == 0, count["matched"] == 0, "{text}");
+        }
+        let checked = [1, 2, 3, 4].map(|at| told.counts[&id(&page.files[at])]["checked"].clone());
+        assert_eq!(
+            checked,
+            [1, 1_000, 1_001, 0].map(|count| json!(count)),
+            "{text}"
+        );
+        let matched = |at: usize| told.counts[&id(&page.files[at])]["matched"].clone();
+        match text {
+            "$key == \"key0\"" => {
+                assert_eq!([0, 1, 3].map(matched), [json!(0), json!(1), json!(1)])
+            }
+            // By the name alone: 99, and 990 to 999.
+            "?KEY99?" => assert_eq!([0, 2, 3].map(matched), [json!(0), json!(11), json!(11)]),
+            _ => {}
+        }
+    }
+}
+
+/// From the name of a key to the name of the next one, and of the last one to its end.
+#[test]
+fn the_bytes_of_keys() {
+    let mut page = Page::new(&[]);
+    with_documents(
+        &mut page,
+        &["{\"a\":{\"n\":1}, \"b\":{\"n\":2}, \"c\":{\"n\":3}}"],
+    );
+    for (text, bytes) in [("n == 1", 13), ("n == 3", 11), ("n > 0", 37), ("n > 3", 0)] {
+        let one = page.open(text);
+        assert_eq!(page.only(one, 0)["bytes"], bytes, "{text}");
+    }
+}
+
+#[test]
+fn a_tally_follows_an_object() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes()]);
+    with_documents(
+        &mut page,
+        &["{\"a\":{\"n\":1},\"b\":{\"n\":2},\"c\":\"b\"}"],
+    );
+    let numbers = |count: &Value| ["matched", "checked", "rev"].map(|field| count[field].clone());
+    let text = "?b?";
+    let one = page.open(text);
+    let told = page.told(one);
+    let before = told.counts[&id(&page.files[1])].clone();
+    // One by its name, and one by its value.
+    assert_eq!(numbers(&before), [json!(2), json!(3), json!(0)]);
+
+    let rename = json!({ "kind": "rename", "path": [], "to": "x" });
+    change_key(&mut page, 1, 1, rename);
+    let count = page.only(one, 1);
+    assert_eq!(numbers(&count), [json!(1), json!(3), json!(1)]);
+    like_its_view(&mut page, 1, text, &count);
+    page.of_file("change.undo", 1);
+    let count = page.only(one, 1);
+    assert_eq!(numbers(&count), [json!(2), json!(3), json!(2)]);
+    assert_eq!(count["bytes"], before["bytes"]);
+
+    change_key(&mut page, 1, 0, json!({ "kind": "delete" }));
+    assert_eq!(numbers(&page.only(one, 1)), [json!(2), json!(2), json!(3)]);
+    let set = json!({ "kind": "set", "path": [], "text": "1" });
+    change_key(&mut page, 1, 2, set);
+    let count = page.only(one, 1);
+    assert_eq!(numbers(&count), [json!(1), json!(2), json!(4)]);
+    like_its_view(&mut page, 1, text, &count);
+    page.of_file("save", 1);
+    let count = page.only(one, 1);
+    assert_eq!(numbers(&count)[..2], [json!(1), json!(2)]);
+    like_its_view(&mut page, 1, text, &count);
+
+    page.server
+        .write("document0.json", "{\"b\":1,\"bb\":2,\"cb\":3,\"d\":4}");
+    page.of_file("file.reload", 1);
+    let count = page.only(one, 1);
+    assert_eq!(numbers(&count)[..2], [json!(3), json!(4)]);
+    like_its_view(&mut page, 1, text, &count);
+    assert_eq!(page.passes(), 0);
+}
+
+/// It is read again as another kind in the middle of a count, and back.
+#[test]
+fn a_list_becomes_an_object_while_it_is_counted() {
+    let hooks = Hooks {
+        no_watcher: true,
+        ..Hooks::default()
+    };
+    let gate = PassGate::new();
+    let hooks = Hooks {
+        pass_gate: Some(gate.clone()),
+        ..hooks
+    };
+    let lines = numbered_lines(3);
+    let mut page = Page::with(&[lines.as_bytes()], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    with_documents(&mut page, &["[{\"n\":2},{\"n\":3},{\"n\":4}]"]);
+    let one = page.open("n > 1");
+    wait_until("both files", || gate.waiting() == 2.min(pass_threads()));
+    page.server
+        .write("document0.json", "{\"a\":{\"n\":2},\"b\":{\"n\":0}}");
+    let answer = page.of_file("file.reload", 1);
+    assert_eq!(answer["file"]["holds"], "object", "{answer}");
+    gate.open();
+    let told = page.told(one);
+    let count = &told.counts[&id(&page.files[1])];
+    assert_eq!(
+        (&count["matched"], &count["checked"]),
+        (&json!(1), &json!(2))
+    );
+    assert_eq!(count.get("failed"), None);
+    assert_eq!(told.counts[&id(&page.files[0])]["matched"], 2);
+
+    page.server.write("document0.json", "[{\"n\":2},{\"n\":3}]");
+    page.of_file("file.reload", 1);
+    let count = page.only(one, 1);
+    assert_eq!(
+        (&count["matched"], &count["checked"]),
+        (&json!(2), &json!(2))
+    );
+}
+
+/// A step and a view test only what differs in an object, too.
+#[test]
+fn an_object_is_read_once() {
+    let long = "x".repeat(8 * 1_024 * 1_024);
+    let document =
+        format!("{{\"small\":{{\"n\":2}},\"long\":{{\"n\":3,\"t\":\"{long}\"}},\"end\":0}}");
+    let (hooks, gate) = gated();
+    let mut page = Page::with(&[], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    with_documents(&mut page, &[&document]);
+    let one = page.open("n > 1");
+    let count = page.only(one, 0);
+    assert_eq!(
+        (&count["matched"], &count["checked"]),
+        (&json!(2), &json!(3))
+    );
+    assert!(count["bytes"].as_u64() > Some(long.len() as u64));
+    let read = gate.read();
+    assert!(read > 0);
+    // The view takes what the tally has counted, and the next tally what the view has.
+    like_its_view(&mut page, 0, "n > 1", &count);
+    let one = page.open("n > 1");
+    assert_eq!(page.only(one, 0), count);
+    let set = json!({ "kind": "set", "path": ["n"], "text": "0" });
+    change_key(&mut page, 0, 0, set);
+    assert_eq!(page.only(one, 0)["matched"], 1);
+    page.of_file("change.undo", 0);
+    assert_eq!(page.only(one, 0)["matched"], 2);
+    assert_eq!(gate.read(), read);
 }

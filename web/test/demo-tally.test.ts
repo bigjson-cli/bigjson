@@ -165,6 +165,9 @@ it('an object is counted by its keys, as its view counts it', async () => {
     return [matched, checked, lastOf(tab, 2)?.matched];
   };
   expect(await counted('n >= 2')).toEqual([2, 4, 8]);
+  // The last key takes its name, too: `"third": {"n":3}`.
+  expect(await counted('n == 3')).toEqual([1, 4, 1]);
+  expect(lastOf(tab, 1)?.bytes).toBe(16);
   expect(await counted('$key == "first"')).toEqual([1, 4, 0]);
   // One by its name only, and one by its value.
   expect(await counted('', 'total')).toEqual([2, 4, 0]);
