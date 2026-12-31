@@ -101,6 +101,15 @@ build() {
   say "Done: ./dist/$(here)/bigjson <file.json>"
 }
 
+# At the end, because the names stand far above the last line of Cargo.
+failed_tests() {
+  say 'These Rust tests failed (all of it: dist/rust-tests.log)'
+  grep -E '^(test .* FAILED|error.*)$' dist/rust-tests.log || true
+  printf '\n'
+  grep -A 3 "^thread '.*panicked at" dist/rust-tests.log || true
+  exit 1
+}
+
 run_tests() {
   build
   # Some tests open 500 files at once. macOS allows 256 at first.
@@ -108,8 +117,9 @@ run_tests() {
   say 'Rust: form, warnings, tests'
   cargo fmt --all --check
   cargo clippy --workspace --all-targets --release -- -D warnings
+  mkdir -p dist
   BIGJSON_REQUIRE_PAGE=1 BIGJSON_REQUIRE_NODE=1 BIGJSON_REQUIRE_PROGRAM=1 \
-    cargo test --workspace --release --no-fail-fast
+    cargo test --workspace --release --no-fail-fast 2>&1 | tee dist/rust-tests.log || failed_tests
   say 'The page: form, types, tests'
   (cd web && npm run check && npm run typecheck && npm test)
   say 'npm and the feature documentation'
