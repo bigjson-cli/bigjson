@@ -15,7 +15,7 @@ use bigjson_core::error::Error;
 use bigjson_core::pass::{Candidate, Count, Filtered, Passes, RecordTest, Verdict};
 
 /// How long a test waits for the threads before it fails.
-pub const PATIENCE: Duration = Duration::from_secs(20);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// A condition asks a pass about each record.
 pub struct ByCondition(pub Condition);

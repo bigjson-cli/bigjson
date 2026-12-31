@@ -20,7 +20,7 @@ use bigjson_core::source::Identity;
 use tempfile::TempDir;
 
 /// How long a test waits for another thread before it fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 fn hex(bytes: [u8; 32]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

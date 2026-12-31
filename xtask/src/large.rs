@@ -83,6 +83,10 @@ pub struct Args {
     /// For the tests of this command: makes what is expected a wrong one
     #[arg(long, value_enum, hide = true)]
     spoil: Option<Spoil>,
+    /// For the tests of this command, which run beside others: each limit of time is so many
+    /// times as long
+    #[arg(long, value_name = "TIMES", hide = true, default_value_t = 1)]
+    time: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -130,7 +134,8 @@ fn large(args: &Args) -> Result<bool, Failed> {
             _ => MEMORY_MAX_BYTES,
         },
         one_too_many: u64::from(args.spoil == Some(Spoil::Count)),
-        looks: Looks::new(args.spoil == Some(Spoil::Looks)),
+        looks: Looks::new(args.spoil == Some(Spoil::Looks)).with_time(args.time),
+        cancel_time_max: CANCEL_TIME_MAX * args.time,
         events: Tally::default(),
         errors: None,
         saved_in: None,
@@ -215,6 +220,7 @@ struct Job {
     one_too_many: u64,
     /// What was wrong in this step.
     looks: Looks,
+    cancel_time_max: Duration,
     events: Tally,
     /// The matches of `ERRORS`, counted before they are exported.
     errors: Option<u64>,
@@ -473,15 +479,19 @@ impl Job {
                 // In the middle of its work. In a small file it is over by then, so half of
                 // the rounds do without.
                 let id = counting.view["id"].clone();
-                page.driven
-                    .after(mark, "a count that has begun", CANCEL_TIME_MAX, |message| {
+                page.driven.after(
+                    mark,
+                    "a count that has begun",
+                    self.cancel_time_max,
+                    |message| {
                         message["ev"] == "view.count"
                             && message["view"] == id
                             && message["checked"] != 0
-                    })?;
+                    },
+                )?;
             }
             page.ask("cancel", json!({ "target": counting.request }))?;
-            let last = page.last_count(&counting, CANCEL_TIME_MAX)?;
+            let last = page.last_count(&counting, self.cancel_time_max)?;
             if last["cancelled"] != true {
                 page.close(&counting.view)?;
                 continue; // it was over before
@@ -973,7 +983,25 @@ fn text(head: &str, args: &Args, lines: &[Line], took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser as _;
+
     use super::*;
+
+    /// The job that a person or a workflow starts has the limits that stand above.
+    #[test]
+    fn only_a_test_has_more_time() {
+        #[derive(clap::Parser)]
+        struct Large {
+            #[command(flatten)]
+            args: Args,
+        }
+        let time = |given: &[&str]| {
+            let given = [&["large"], given].concat();
+            Large::try_parse_from(given).unwrap().args.time
+        };
+        assert_eq!(time(&["--size", "2GB"]), 1);
+        assert_eq!(time(&["--time", "20"]), 20);
+    }
 
     #[test]
     fn a_disk_without_room_is_told_before_the_work() {

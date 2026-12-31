@@ -32,7 +32,7 @@ const TASK: &str = "BIGJSON_TEST_SAVE_AS_CHILD";
 /// The file that the child saves.
 const FILE: &str = "BIGJSON_TEST_SAVE_FILE";
 /// How long a child may take for anything.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 struct One(Option<Edit>);
 
@@ -427,6 +427,9 @@ fn a_second_name_of_a_crash_goes() {
     change(&path, &Unwatched).expect("it is saved");
     assert_eq!(names(&folder).len(), 2);
     assert!(fs::read(&ours).expect("a file") == old_content());
+    // Not only closed: a child that another test starts has a copy of the file for an instant,
+    // and with it the lock.
+    holder.unlock().expect("no lock");
     drop(holder);
     change(&path, &Unwatched).expect("it is saved");
     assert_eq!(names(&folder), ["a.jsonl"]);

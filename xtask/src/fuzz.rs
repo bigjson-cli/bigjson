@@ -281,7 +281,11 @@ impl Room {
         } else {
             std::env::temp_dir()
         };
-        let room = around.join(format!("bigjson-fuzz-{target}-{}", std::process::id()));
+        // The tests run a target more than once at the same time.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let number = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("bigjson-fuzz-{target}-{}-{number}", std::process::id());
+        let room = around.join(name);
         // Without it the target says that it cannot write.
         let _ = fs::create_dir_all(&room);
         Self(room)
@@ -785,10 +789,16 @@ stat::peak_rss_mb:              33
 
     #[cfg(unix)]
     fn script(text: &str) -> (Option<bool>, String) {
+        // Reached only when something is wrong.
+        script_within(text, Duration::from_secs(60))
+    }
+
+    #[cfg(unix)]
+    fn script_within(text: &str, limit: Duration) -> (Option<bool>, String) {
         let folder = tempfile::tempdir().expect("a folder");
         let mut command = guarded(Path::new("sh"));
         command.arg("-c").arg(text);
-        let ran = run_one(command, &folder.path().join("log"), Duration::from_secs(3));
+        let ran = run_one(command, &folder.path().join("log"), limit);
         ran.expect("it starts")
     }
 
@@ -844,10 +854,10 @@ stat::peak_rss_mb:              33
         );
     }
 
-    /// Whether the process of this number ends within some seconds.
+    /// Whether the process of this number ends within a minute.
     #[cfg(unix)]
     fn ends(process: &str) -> bool {
-        (0..100).any(|_| {
+        (0..1_200).any(|_| {
             let there = output(Command::new("sh").args(["-c", &format!("kill -0 {process}")]));
             thread::sleep(Duration::from_millis(50));
             there.is_none()
@@ -857,7 +867,7 @@ stat::peak_rss_mb:              33
     #[cfg(unix)]
     #[test]
     fn a_fuzzer_that_hangs_is_ended() {
-        let (succeeded, log) = script("echo $$ >&2; exec sleep 60");
+        let (succeeded, log) = script_within("echo $$ >&2; exec sleep 600", Duration::from_secs(3));
         assert_eq!(succeeded, None);
         assert_eq!(judge(succeeded, &log), Outcome::Hung);
         assert!(ends(log.lines().next().expect("its number")), "{log}");
@@ -869,7 +879,7 @@ stat::peak_rss_mb:              33
     fn a_fuzzer_does_not_go_on_without_its_command() {
         use std::io::{BufRead as _, BufReader};
         let mut command = guarded(Path::new("sh"));
-        command.args(["-c", "echo $$; exec sleep 60"]);
+        command.args(["-c", "echo $$; exec sleep 600"]);
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut shell = command.spawn().expect("it starts");
         let mut number = String::new();

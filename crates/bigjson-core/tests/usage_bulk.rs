@@ -2457,7 +2457,7 @@ fn threads() -> usize {
 /// system takes it out only after it has told the one who waits.
 #[cfg(target_os = "linux")]
 fn no_threads_are_left() {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while threads() > 0 {
         assert!(std::time::Instant::now() < until, "{} are left", threads());
         std::thread::yield_now();
@@ -2637,7 +2637,7 @@ fn a_writer_that_waits_can_be_stopped() {
             self.bytes.read_at(offset, buffer)
         }
     }
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
     let bytes = Arc::new(Gate {
         bytes: "{\"a\":1}\n".repeat(2 * MILLION).into_bytes(),
         is_closed: Mutex::new(true),
