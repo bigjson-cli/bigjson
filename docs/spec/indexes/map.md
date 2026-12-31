@@ -77,6 +77,7 @@ not_open | "This file is not open" | text files.file_not_open
 not_found | "No file at {path}" | text files.not_found
 no_permission | "You are not allowed to read {path}" | text files.no_permission
 read_failed | "The file cannot be read: {reason:system}" | text files.cannot_be_read
+read_failed | "The system lets bigjson open no more files" | text files.no_handles
 container_gone | "This list is no longer there" | text files.list_gone
 changed | "The file changed since it was opened" | text files.changed
 busy | "{file} has {count:change}, which would be lost" | text editing.would_be_lost
@@ -209,7 +210,7 @@ g6 * index_refused | with a session open, the file is in it | - | text indexes.f
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
 g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
 g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g10 * read_failed | the file can be read, and the system gives a file handle | - | text files.cannot_be_read; files.no_handles | fn files::Files::read; files::failure_of_file
 g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
 g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
 g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now
@@ -350,7 +351,7 @@ g6 * index_refused | with a session open, the file is in it | - | text indexes.f
 g7 * write_failed | files of bigjson can be deleted and made in the folder of the indexes | indexes | text indexes.not_built_again | fn files::restore::can_be_rebuilt; files::restore::not_cleared
 g8 * not_found | the file is still at its path | - | text files.not_found | fn browse::access::Access::resolve; files::Files::read
 g9 * no_permission | the file may be read | - | text files.no_permission | fn files::Files::read
-g10 * read_failed | the file can be read | - | text files.cannot_be_read | fn files::Files::read
+g10 * read_failed | the file can be read, and the system gives a file handle | - | text files.cannot_be_read; files.no_handles | fn files::Files::read; files::failure_of_file
 g11 * write_failed | the old indexes were deleted when the file was read | indexes | text indexes.not_built_again | fn files::Files::read_again_with; files::restore::not_cleared
 g12 * not_open | the file was not closed while it was read | - | text files.file_not_open | fn files::Files::put_back
 g13 * saving | no save was begun while it was read | - | text editing.wait_for_save | fn files::pending::File::last_step_now

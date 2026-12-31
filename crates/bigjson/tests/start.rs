@@ -103,7 +103,7 @@ fn a_bad_file_is_named_in_the_terminal() {
     place.write("a.json", "[1]");
     let mut program = Program::start(place, &["--port", "0", "a.json", "none\u{1b}[2J.json"]);
     program.line();
-    program.child.kill().expect("it runs");
+    program.child.get_mut().kill().expect("it runs");
     let (_, _, errors) = program.end();
     assert!(
         errors.contains("No file at") && errors.contains("none"),
@@ -174,7 +174,7 @@ fn an_open_host_prints_a_warning() {
     }
     assert_eq!(status("localhost:9999"), 200);
     assert_eq!(status("example.com"), 403);
-    program.child.kill().expect("it runs");
+    program.child.get_mut().kill().expect("it runs");
     let (_, out, errors) = program.end();
     assert_eq!(out, "", "there is one link for each address");
     assert!(
@@ -236,7 +236,7 @@ fn verbose_never_logs_a_record() {
     tab.refused("secret-value", json!({ "secret-value": "secret-value" }));
     drop(tab);
     std::thread::sleep(Duration::from_millis(100));
-    program.child.kill().expect("it runs");
+    program.child.get_mut().kill().expect("it runs");
     let (_, _, log) = program.end();
     assert!(log.contains("Opened") && log.contains("GET"), "{log}");
     assert!(!log.contains("secret-value"), "{log}");

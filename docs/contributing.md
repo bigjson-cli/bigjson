@@ -11,6 +11,7 @@
 | `web/` | The UI, in TypeScript |
 | `npm/` | Launcher, package names and the smoke test of the npm packages |
 | `xtask/` | Developer commands |
+| `vendor/` | Code of others with a change of ours: [`vendor/README.md`](../vendor/README.md) says which and why |
 | `design/` | The design system and every screen; how they stay up to date: [`design/README.md`](../design/README.md) |
 | `design/mockup/` | The first approved preview of the UI |
 | `docs/` | The user guide, the design spec, the feature documentation, the measurements |

@@ -389,7 +389,7 @@ g6 * write_failed | the same copy can be written | session_copies | text copies.
 g7 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
 g8 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
 g9 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g10 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g10 * read_failed | it can be read, and the system gives a file handle | the file | text files.cannot_be_read; files.no_handles | fn core::source::SourceFile::open; files::failure_of_file
 g11 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 g12 * cancelled | the tab is still there; nobody sees the message | - | text files.stopped | fn files::Files::file_of
 w: settings=<the file, first in the list of recent files, unless it is a copy of a session>; lock_file=<without a session, for a copy of a dropped file: made beside it, and locked until the file is closed>
@@ -458,7 +458,7 @@ g5 * not_found | the file is still there | OpenFile.path | text files.not_found 
 g6 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
 g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
 g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g9 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g9 * read_failed | it can be read, and the system gives a file handle | the file | text files.cannot_be_read; files.no_handles | fn core::source::SourceFile::open; files::failure_of_file
 g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
@@ -480,7 +480,7 @@ g5 * not_found | the file is still there | OpenFile.path | text files.not_found 
 g6 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
 g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
 g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g9 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g9 * read_failed | it can be read, and the system gives a file handle | the file | text files.cannot_be_read; files.no_handles | fn core::source::SourceFile::open; files::failure_of_file
 g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
@@ -499,7 +499,7 @@ R-10 | The sources of the command line are opened in the order in which they wer
 R-11 | A file that is named twice is opened and counted once | fn sources::Names::is_new | at A-1; A-2; A-3; A-4
 R-12 | A list of paths has one on each line, without the blank lines; with `=paths0` a zero byte ends each | fn sources::read_list | at A-4
 R-13 | --from-dir takes the files of a folder, also hidden ones, in the order of the dialog; with --recursive it leaves out linked folders, folders that begin with a dot, and node_modules | fn browse::folder::Browser::json_files; browse::folder::is_followed | at A-3
-R-14 | When the system gives no further file handle, the rest of the files are left out; 64 handles are held back for this | fn server::SpareHandles::take; server::open_all | at A-1
+R-14 | When the system gives no handle for a file, that file and the rest are left out, also when a handle is free again at once; 64 handles are held back for this, and no open file is looked at for changes and no folder begins to be watched meanwhile | fn server::SpareHandles::take; server::open_all; server::prepare; files::failure_of_file; files::watch::Files::pause_watching | at A-1
 R-15 | The first page that connects is told of the first 3 problems of the start, and how many more there are; the terminal names all; with a session, a file that cannot be opened is told in the list of files and in the terminal only | fn server::in_short; server::prepare | at A-1
 R-16 | Piped data is known to be lines after its first 4 bytes when the first byte that is not white space is not `{` or `[`, or its first line cannot start a value; with a whole value as first line when something follows it | fn pipe::Beginning::look_at; pipe::Beginning::step; pipe::seen_in | at T-1
 R-17 | Else the kind is told at the end: a document; or lines when the input has nothing but white space, is shorter than 4 bytes and begins with neither `{` nor `[`, or is one line that is not JSON | fn pipe::Beginning::at_end | at T-2

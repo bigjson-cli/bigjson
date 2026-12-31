@@ -408,6 +408,7 @@ fn prepare(
     let is_given = options.session_dir.is_some();
     let sessions = Sessions::new(sessions, is_given, pipe.notices.clone(), &hooks);
     let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
+    let paused = files.pause_watching();
     let mut said = Vec::new();
     let current = session.map(|(locked, notes)| {
         said = notes;
@@ -422,6 +423,8 @@ fn prepare(
         is_any_open,
         said_on_the_page,
     } = open_all(steps, options.kind, &files, &browser, &store, &pipe, &hooks);
+    // The spare handles are back.
+    drop(paused);
     said.extend(said_on_the_page);
     let has_named = !options.sources.list.is_empty();
     if current.is_none() && has_named && !is_any_open && open_dialog.is_none() {
@@ -661,7 +664,9 @@ fn open_all(
                     last = Some(file.path().to_owned());
                     recent.push(file);
                 }
-                Err(_) if spare.are_needed() => {
+                // The handle that was missing can be free again: a thread that stores an index
+                // has one for a moment.
+                Err(failure) if failure == no_handles() || spare.are_needed() => {
                     left_out = 1;
                     spare = SpareHandles::default();
                     if current.is_some() {

@@ -356,7 +356,7 @@ fn a_full_disk_keeps_what_is_there() {
     limited.args(["-c", "trap '' XFSZ && ulimit -f 1000 && exec \"$0\" \"$@\""]);
     limited.arg(env!("CARGO_BIN_EXE_bigjson"));
     let mut program = Program::spawn(Place::new(), &PIPE, &mut limited, Stdio::piped());
-    let mut input = program.child.stdin.take().expect("it is piped");
+    let mut input = program.child.get_mut().stdin.take().expect("it is piped");
     write(&mut input, numbered_lines(9));
     let (mut tab, hello) = program.greeted_tab();
     let file = opened(&mut tab, &hello);
@@ -506,8 +506,8 @@ fn a_copy_in_use_is_deleted_by_nobody_else() {
 
     // After a crash the lock is gone, and the copy is like any other.
     let mut program = program;
-    program.child.kill().expect("it runs");
-    program.child.wait().expect("it ends");
+    program.child.get_mut().kill().expect("it runs");
+    program.child.get_mut().wait().expect("it ends");
     assert_eq!(copies(&place).len(), 3);
     assert_eq!(folders.remove_old_copies(std::time::SystemTime::now()), 1);
     assert_eq!(copies(&place), [] as [PathBuf; 0]);

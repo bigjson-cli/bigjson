@@ -5,16 +5,17 @@
 //! with its identity. The system may tell too much or nothing at all: only the
 //! comparison counts, and the page asks for it too when it gets the focus.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use bigjson_core::container::Container;
 use bigjson_core::source::{DiskState, ReadAt, SourceFile, compare};
 use notify::event::EventKindMask;
-use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{Config, Event as Notice, RecommendedWatcher, RecursiveMode};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 
@@ -30,6 +31,10 @@ use crate::session::tab::Event;
 /// writing is followed all the same: a file is looked at at most once in this
 /// time.
 pub const COLLECT_TIME: Duration = Duration::from_millis(200);
+
+/// How long the watcher waits before it tries again to watch a folder. The system refuses it as
+/// long as no file handle is free.
+const RETRY_TIME: Duration = Duration::from_secs(5);
 
 /// What is known about a file on the disk.
 pub(super) struct Disk {
@@ -91,9 +96,25 @@ impl Drop for LookAlone<'_> {
     }
 }
 
+/// Marked files are not looked at as long as this is there, and no folder begins to be watched.
+pub(crate) struct WatchPaused<'a> {
+    watcher: &'a Watcher,
+    /// The thread of the watcher waits until this is gone.
+    _until: mpsc::Sender<()>,
+}
+
+impl Drop for WatchPaused<'_> {
+    fn drop(&mut self) {
+        self.watcher.is_paused.store(false, Ordering::Release);
+        self.watcher.marked.notify_one();
+    }
+}
+
 enum Command {
     Watch(PathBuf),
     Unwatch(PathBuf),
+    /// Until the other end is gone.
+    Wait(mpsc::Receiver<()>),
     Stop,
 }
 
@@ -102,6 +123,8 @@ pub(super) struct Watcher {
     /// `None` in a test that turned it off.
     commands: Option<Mutex<mpsc::Sender<Command>>>,
     marked: Arc<Notify>,
+    /// See [`Files::pause_watching`].
+    is_paused: AtomicBool,
 }
 
 /// Dropped with the open files. The task that looks at them then ends.
@@ -118,6 +141,7 @@ impl Watcher {
             return Self {
                 commands: None,
                 marked,
+                is_paused: AtomicBool::new(false),
             };
         }
         runtime.spawn(look_at_marked(files.clone(), Arc::clone(&marked)));
@@ -132,6 +156,7 @@ impl Watcher {
         Self {
             commands: Some(Mutex::new(sender)),
             marked,
+            is_paused: AtomicBool::new(false),
         }
     }
 
@@ -176,47 +201,125 @@ fn watch_folders(files: &Weak<Shared>, marked: &Arc<Notify>, commands: &mpsc::Re
     // Without opening and closing: bigjson itself does both when it looks at a
     // file, and that would never end.
     let config = Config::default().with_event_kinds(EventKindMask::CORE);
-    let mut watcher = match RecommendedWatcher::new(handler, config) {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            tracing::warn!("Files are not watched: {error}");
+    match <RecommendedWatcher as notify::Watcher>::new(handler, config) {
+        Ok(watcher) => follow(Watched::new(watcher), files, marked, commands, RETRY_TIME),
+        Err(error) => tracing::warn!("Files are not watched: {error}"),
+    }
+}
+
+/// Does what the commands say, until the last one.
+fn follow(
+    mut folders: Watched<impl notify::Watcher>,
+    files: &Weak<Shared>,
+    marked: &Notify,
+    commands: &mpsc::Receiver<Command>,
+    retry: Duration,
+) {
+    loop {
+        let command = if folders.failed.is_empty() {
+            commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            commands.recv_timeout(retry)
+        };
+        // A file can have changed before it was watched.
+        let mark_those = |is_meant: &dyn Fn(&File) -> bool| {
+            if let Some(shared) = files.upgrade() {
+                let files = shared.hub_files();
+                for file in files.iter().filter(|file| is_meant(file)) {
+                    lock(&file.disk).is_marked = true;
+                }
+                marked.notify_one();
+            }
+        };
+        match command {
+            Ok(Command::Watch(folder)) => {
+                folders.watch(&folder);
+                mark_those(&|file| is_in(file, &folder));
+            }
+            Ok(Command::Unwatch(folder)) => folders.unwatch(&folder),
+            Ok(Command::Wait(until)) => {
+                // It always ends with an error: nothing is ever sent.
+                let _ = until.recv();
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if folders.try_again() {
+                    mark_those(&|_| true);
+                }
+            }
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// The folders that are watched. On macOS all share one stream, which is made anew for each
+/// change: when that fails, no folder is watched any more, until a later call makes it.
+struct Watched<W> {
+    watcher: W,
+    /// How many open files each one holds.
+    counts: HashMap<PathBuf, usize>,
+    /// Those to be tried again.
+    failed: HashSet<PathBuf>,
+    /// The log has it once.
+    has_warned: bool,
+}
+
+impl<W: notify::Watcher> Watched<W> {
+    fn new(watcher: W) -> Self {
+        Self {
+            watcher,
+            counts: HashMap::new(),
+            failed: HashSet::new(),
+            has_warned: false,
+        }
+    }
+
+    fn watch(&mut self, folder: &Path) {
+        let count = self.counts.entry(folder.to_owned()).or_default();
+        *count += 1;
+        if *count == 1 {
+            self.begin(folder);
+        }
+    }
+
+    /// Whether the folder is watched now.
+    fn begin(&mut self, folder: &Path) -> bool {
+        let begun = self.watcher.watch(folder, RecursiveMode::NonRecursive);
+        let Err(error) = begun else {
+            self.failed.remove(folder);
+            return true;
+        };
+        self.failed.insert(folder.to_owned());
+        if !std::mem::replace(&mut self.has_warned, true) {
+            // The look at the focus remains.
+            tracing::warn!("{folder:?} is not watched: {error}");
+        }
+        false
+    }
+
+    fn unwatch(&mut self, folder: &Path) {
+        let Some(count) = self.counts.get_mut(folder) else {
+            return;
+        };
+        *count -= 1;
+        if *count > 0 {
             return;
         }
-    };
-    let mut folders: HashMap<PathBuf, usize> = HashMap::new();
-    while let Ok(command) = commands.recv() {
-        match command {
-            Command::Watch(folder) => {
-                let count = folders.entry(folder.clone()).or_default();
-                *count += 1;
-                if *count == 1
-                    && let Err(error) = watcher.watch(&folder, RecursiveMode::NonRecursive)
-                {
-                    // The look at the focus remains.
-                    tracing::warn!("{folder:?} is not watched: {error}");
-                }
-                // A file can have changed before it was watched.
-                if let Some(shared) = files.upgrade() {
-                    let files = shared.hub_files();
-                    for file in files.iter().filter(|file| is_in(file, &folder)) {
-                        lock(&file.disk).is_marked = true;
-                    }
-                    marked.notify_one();
-                }
-            }
-            Command::Unwatch(folder) => {
-                let Some(count) = folders.get_mut(&folder) else {
-                    continue;
-                };
-                *count -= 1;
-                if *count == 0 {
-                    folders.remove(&folder);
-                    // It fails when the folder is gone.
-                    let _ = watcher.unwatch(&folder);
-                }
-            }
-            Command::Stop => return,
+        self.counts.remove(folder);
+        self.failed.remove(folder);
+        // It fails when the folder is gone. It can also have ended the stream of the others:
+        // to watch one of them again makes a new one for all.
+        if self.watcher.unwatch(folder).is_err()
+            && let Some(other) = self.counts.keys().next()
+        {
+            self.failed.insert(other.clone());
         }
+    }
+
+    /// Whether any folder is watched now that was not.
+    fn try_again(&mut self) -> bool {
+        let failed: Vec<PathBuf> = self.failed.iter().cloned().collect();
+        let begun = failed.iter().filter(|folder| self.begin(folder)).count();
+        begun > 0
     }
 }
 
@@ -254,6 +357,10 @@ async fn look_at_marked(files: Weak<Shared>, marked: Arc<Notify>) {
         let Some(shared) = files.upgrade() else {
             return;
         };
+        if shared.watcher.is_paused.load(Ordering::Acquire) {
+            // The files stay marked, and the end of the pause tells of them.
+            continue;
+        }
         let files = Files { shared };
         for file in files.shared.hub_files() {
             if std::mem::take(&mut lock(&file.disk).is_marked) {
@@ -307,6 +414,20 @@ impl File {
 }
 
 impl Files {
+    /// For the time in which the files of the start are opened. Each look has a second handle
+    /// of its file for a moment, and those would be missing there. And macOS watches no folder
+    /// when no handle is free.
+    pub(crate) fn pause_watching(&self) -> WatchPaused<'_> {
+        let watcher = &self.shared.watcher;
+        watcher.is_paused.store(true, Ordering::Release);
+        let (until, end) = mpsc::channel();
+        watcher.send(Some(Command::Wait(end)));
+        WatchPaused {
+            watcher,
+            _until: until,
+        }
+    }
+
     /// Compares an open file with the disk, on another thread, and tells the
     /// pages what happened to it.
     pub(crate) fn check(&self, file: &Arc<File>) {
@@ -503,8 +624,10 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs::OpenOptions;
     use std::io::Write;
+    use std::sync::atomic::AtomicUsize;
     use std::time::{Instant, SystemTime};
 
     use bigjson_core::cancel::Cancel;
@@ -517,6 +640,168 @@ mod tests {
     use crate::server::work::Work;
 
     const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A call of [`OneStream`], and the folders of which notices come after it.
+    type Call = (&'static str, PathBuf, Vec<PathBuf>);
+
+    /// What `notify` does on macOS: one stream for all folders, made anew for each change. When
+    /// that fails there is none, and the next call that makes one has all folders again.
+    struct OneStream {
+        fails: Arc<AtomicUsize>,
+        folders: BTreeSet<PathBuf>,
+        is_running: bool,
+        calls: mpsc::Sender<Call>,
+    }
+
+    impl OneStream {
+        fn restart(&mut self, name: &'static str, folder: &Path) -> notify::Result<()> {
+            let fails = |left: usize| left.checked_sub(1);
+            let failed = self
+                .fails
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, fails);
+            self.is_running = failed.is_err();
+            let told = self.folders.iter().filter(|_| self.is_running);
+            let call = (name, folder.to_owned(), told.cloned().collect());
+            self.calls.send(call).expect("a test");
+            if self.is_running {
+                Ok(())
+            } else {
+                Err(notify::Error::generic("no handle"))
+            }
+        }
+    }
+
+    impl notify::Watcher for OneStream {
+        fn new<F: notify::EventHandler>(_handler: F, _config: Config) -> notify::Result<Self> {
+            Err(notify::Error::generic("only a test makes one"))
+        }
+
+        fn watch(&mut self, folder: &Path, _mode: RecursiveMode) -> notify::Result<()> {
+            let is_new = self.folders.insert(folder.to_owned());
+            if is_new || !self.is_running {
+                self.restart("watch", folder)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn unwatch(&mut self, folder: &Path) -> notify::Result<()> {
+            self.folders.remove(folder);
+            self.restart("unwatch", folder)
+        }
+
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    /// The commands of a watcher of which so many calls fail at first, and its calls.
+    type Followed = (
+        mpsc::Sender<Command>,
+        mpsc::Receiver<Call>,
+        Arc<AtomicUsize>,
+    );
+
+    fn followed(fails: usize) -> Followed {
+        let fails = Arc::new(AtomicUsize::new(fails));
+        let (commands, given) = mpsc::channel();
+        let (calls, called) = mpsc::channel();
+        let watcher = OneStream {
+            fails: Arc::clone(&fails),
+            folders: BTreeSet::new(),
+            is_running: false,
+            calls,
+        };
+        std::thread::spawn(move || {
+            let retry = Duration::from_millis(10);
+            follow(
+                Watched::new(watcher),
+                &Weak::new(),
+                &Notify::new(),
+                &given,
+                retry,
+            );
+        });
+        (commands, called, fails)
+    }
+
+    /// The next calls are these.
+    fn assert_calls(called: &mpsc::Receiver<Call>, wanted: &[(&'static str, &str, &[&str])]) {
+        for (name, folder, told) in wanted {
+            let call = called.recv_timeout(PATIENCE).expect("it is called");
+            let told = told.iter().map(PathBuf::from).collect();
+            assert_eq!(call, (*name, folder.into(), told));
+        }
+    }
+
+    #[test]
+    fn all_folders_come_back_after_one_is_refused() {
+        let (commands, called, fails) = followed(0);
+        for folder in ["a", "b"] {
+            let watch = Command::Watch(folder.into());
+            commands.send(watch).expect("it runs");
+        }
+        assert_calls(
+            &called,
+            &[("watch", "a", &["a"]), ("watch", "b", &["a", "b"])],
+        );
+        fails.store(2, Ordering::SeqCst);
+        commands.send(Command::Watch("c".into())).expect("it runs");
+        let refused = ("watch", "c", &[][..]);
+        assert_calls(
+            &called,
+            &[refused, refused, ("watch", "c", &["a", "b", "c"])],
+        );
+        // All are watched, so nobody tries it once more.
+        let more = called.recv_timeout(Duration::from_millis(200));
+        assert_eq!(more, Err(RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_let_go_does_not_end_the_others() {
+        let (commands, called, fails) = followed(0);
+        for folder in ["a", "b", "c"] {
+            let watch = Command::Watch(folder.into());
+            commands.send(watch).expect("it runs");
+            called.recv_timeout(PATIENCE).expect("it is watched");
+        }
+        fails.store(1, Ordering::SeqCst);
+        let unwatch = Command::Unwatch("a".into());
+        commands.send(unwatch).expect("it runs");
+        assert_calls(&called, &[("unwatch", "a", &[])]);
+        let (_, _, told) = called.recv_timeout(PATIENCE).expect("one is tried again");
+        assert_eq!(told, [PathBuf::from("b"), "c".into()]);
+    }
+
+    #[test]
+    fn the_watcher_ends_while_a_folder_is_refused() {
+        let (commands, called, _) = followed(usize::MAX);
+        let watch = Command::Watch("a".into());
+        commands.send(watch).expect("it runs");
+        assert_calls(&called, &[("watch", "a", &[]), ("watch", "a", &[])]);
+        commands.send(Command::Stop).expect("it runs");
+        let until = Instant::now() + PATIENCE;
+        // The other end goes with the thread.
+        let end = loop {
+            match called.recv_timeout(PATIENCE) {
+                Ok(_) => assert!(Instant::now() < until, "it goes on"),
+                Err(end) => break end,
+            }
+        };
+        assert_eq!(end, RecvTimeoutError::Disconnected);
+    }
+
+    #[test]
+    fn no_folder_is_watched_during_a_pause() {
+        let (commands, called, _) = followed(0);
+        let (until, end) = mpsc::channel();
+        commands.send(Command::Wait(end)).expect("it runs");
+        commands.send(Command::Watch("a".into())).expect("it runs");
+        let early = called.recv_timeout(Duration::from_millis(200));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout));
+        drop(until);
+        assert!(called.recv_timeout(PATIENCE).is_ok());
+    }
 
     /// The system changes the time of a file first and its size after that. A look
     /// between the two would tell the pages that the file is another one.
@@ -557,6 +842,32 @@ mod tests {
         wait_until("the look", PATIENCE, &|| !is_looked_at());
         assert_eq!(lock(&file.disk).told, None);
         assert_eq!(lock(&file.disk).source.identity().size, 4);
+        files.stop();
+    }
+
+    #[test]
+    fn a_change_during_a_pause_is_found_after_it() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&folders);
+        let files = Files::new(folders, access, false, Work::new(), Hooks::default());
+        let size = |file: &File| lock(&file.disk).source.identity().size;
+        let paused = files.pause_watching();
+        let file = files.open(&path, None).expect("it opens");
+        std::fs::write(&path, "1\n2\n").expect("it is written");
+        files.shared.watcher.mark(&file);
+        std::thread::sleep(4 * COLLECT_TIME);
+        assert_eq!(size(&file), 2, "it was looked at");
+        drop(paused);
+        let until = Instant::now() + PATIENCE;
+        while size(&file) == 2 {
+            assert!(Instant::now() < until, "nobody looks at it");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         files.stop();
     }
 
