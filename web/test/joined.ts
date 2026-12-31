@@ -129,6 +129,12 @@ export class FakeSource implements Source {
     return (this.ids.indexOf(id) + share) / this.ids.length;
   }
 
+  all(): readonly RecordId[] | null {
+    return this.ended[1] && this.ended[-1] ? this.ids.slice(...this.here) : null;
+  }
+  size = (): number => 1;
+  readonly isAnyOpen = false;
+
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.seeks += 1;
     this.file.seeks += 1;

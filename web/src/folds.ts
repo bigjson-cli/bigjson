@@ -21,6 +21,21 @@ export class FoldState {
   expanded = false;
   readonly #touched = new Map<RecordId, Touched>();
   readonly #full = new Set<string>();
+  #changes = 0;
+  /** The last change of all records … */
+  #ofAll = 0;
+  /** … and of single ones since. */
+  readonly #ofOne = new Map<RecordId, number>();
+
+  /** Another number after each change that can give the record other lines. */
+  changeOf(id: RecordId): number {
+    return this.#ofOne.get(id) ?? this.#ofAll;
+  }
+
+  #note(id: RecordId): void {
+    this.#changes += 1;
+    this.#ofOne.set(id, this.#changes);
+  }
 
   /** Whether a record is open, as far as the folds know: `false` when all stand on one line. */
   get isAnyOpen(): boolean {
@@ -43,11 +58,13 @@ export class FoldState {
       this.#touched.set(id, own);
     }
     own.nodes.set(keyOf(path), open);
+    this.#note(id);
   }
 
   /** Opens every level of a record. */
   openFully(id: RecordId): void {
     this.#touched.set(id, { all: true, nodes: new Map([[keyOf([]), true]]) });
+    this.#note(id);
   }
 
   /** Sets the base, and forgets what was toggled by hand. */
@@ -55,11 +72,15 @@ export class FoldState {
     this.expanded = expanded;
     this.depth = depth;
     this.#touched.clear();
+    this.#ofOne.clear();
+    this.#changes += 1;
+    this.#ofAll = this.#changes;
   }
 
   /** Shows a long text without cutting it, from now on. */
   showInFull(id: RecordId, path: ValuePath): void {
     this.#full.add(`${id} ${keyOf(path)}`);
+    this.#note(id);
   }
 
   isFull(id: RecordId, path: ValuePath): boolean {

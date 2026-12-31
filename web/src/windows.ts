@@ -40,6 +40,9 @@ export type Opened =
 /** The place is told to the server when it has not changed for this many milliseconds. */
 const HINT_PAUSE = 200;
 
+/** So many bytes beyond the records that are here are read at once, to have a short list as a whole. */
+const READ_AT_ONCE = 16 * 1024 * 1024;
+
 /** What is needed to ask by fraction before anything was on screen. */
 export interface LastPlace {
   /** Where the place was, from 0 to 1. */
@@ -503,6 +506,34 @@ export class Windows {
     this.#changed();
   }
 
+  /**
+   * All records of the list, when each of them is here. `null`: some are not. When only a few are
+   * missing they are asked for, and `onChange` tells when they are there.
+   */
+  get all(): readonly ViewRecord[] | null {
+    if (this.#edges[1].ended && this.#edges[-1].ended) return this.#records;
+    if (this.#records.length > 0) for (const dir of [1, -1] as const) this.#completeShort(dir);
+    return null;
+  }
+
+  #completeShort(dir: Direction): void {
+    if (this.#edges[dir].ended || this.#outdated) return;
+    const { records, start } = this.view;
+    const { windowRecords } = this.#limits;
+    const here = this.#records.length;
+    if (this.#isFiltered) {
+      // Nobody knows how many there are: only the other end tells that the list is short.
+      if (!this.#edges[opposite(dir)].ended || here > windowRecords) return;
+    } else if (dir === -1 && this.#edges[1].ended && this.#records[0]?.number === 1) {
+      // Only new records can stand above it.
+    } else if (records === null || records > 2 * windowRecords) return;
+    // One line of each record is small. Whole texts, and what a filter reads, are not.
+    const outer = this.#records.at(dir === 1 ? -1 : 0) as ViewRecord;
+    const beyond = dir === 1 ? this.#endOfFile - outer.at : outer.at - start;
+    if ((this.#isFiltered || this.#whole) && beyond > READ_AT_ONCE) return;
+    this.#fetch(dir);
+  }
+
   /** Whether a search runs. */
   get seeking(): boolean {
     return this.#search !== null;
@@ -733,6 +764,13 @@ export class Windows {
     ofRecord.set(keyOf(path), opening);
     this.#open(id, path, opening);
     return opening.opened;
+  }
+
+  /** As `opened`, but nothing is asked for. `null`: it was not opened. */
+  openedNow(id: RecordId, path: ValuePath = []): Opened | null {
+    const record = this.record(id);
+    if (record && !record.cut && path.length === 0) return this.opened(id);
+    return this.#openings.get(id)?.get(keyOf(path))?.opened ?? null;
   }
 
   #openAgain(id: RecordId, path: ValuePath, opening: Opening): void {

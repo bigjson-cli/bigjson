@@ -700,7 +700,7 @@ it('nothing is picked in rows that are out of date, and nothing is said', async 
   await key('.');
   await until(() => status() === 'a: 1', 'the value');
   backend.reply = ({ op }) => (op === 'view.window' ? 'hold' : undefined);
-  session.goTo({ fraction: 0.9 });
+  session.goTo('last');
   await until(() => session.view.waiting, 'the rows to be out of date');
   await key('.');
   expect(picked()).toEqual([['["a"]', '1']]);

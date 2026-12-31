@@ -146,6 +146,9 @@ class FailedRow implements Source {
   failure = (): null => null;
   retry(): void {}
   fraction = (_id: RecordId, share: number): number => share;
+  all = (): readonly RecordId[] => [''];
+  size = (): number => this.#lines.length;
+  readonly isAnyOpen = false;
   seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
   stopSeek(): void {}
   moved(): void {}
@@ -664,6 +667,26 @@ export class Joined implements Source {
     const from = way === 1 ? source.fraction(gap.id, 1) : 0;
     const to = way === 1 ? 1 : source.fraction(gap.id, 0);
     return from + share * (to - from);
+  }
+
+  /** Of all files, or of none: a file that is not open, or has a gap, is counted in its bytes. */
+  all(): readonly RowKey[] | null {
+    const keys: RowKey[] = [];
+    for (const [at, part] of this.#parts.entries()) {
+      if (part.isEmpty || this.#isPassed(part)) continue;
+      const hasRow = this.#unreadAt(at) !== null || WAYS.some((way) => this.#gap(at, way) !== null);
+      const ids = hasRow ? null : this.#source(part)?.all();
+      if (!ids?.length) return null;
+      for (const id of ids) keys.push(rowKey(part, id));
+    }
+    return keys.length > 0 ? keys : null;
+  }
+  size(key: RowKey): number {
+    const { source, id } = this.#of(key);
+    return source?.size(id) ?? 1;
+  }
+  get isAnyOpen(): boolean {
+    return this.#open.some(({ isAnyOpen }) => isAnyOpen);
   }
 
   /** The file of an id has to be in the list: see `placeBehind`. */

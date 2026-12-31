@@ -58,6 +58,9 @@ class Rows implements Source {
     const record = this.windows.record(id);
     return record && end ? (record.at - start + share * (record.bytes ?? 0)) / (end - start) : 0;
   }
+  all = () => this.windows.all?.map(({ id }) => id) ?? null;
+  size = (id: RecordId) => this.lines(id).length;
+  readonly isAnyOpen = false;
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.windows.seek(from, dir, (record) => found(record?.id ?? null));
   }

@@ -46,7 +46,6 @@ import {
   count,
   dialog,
   expect,
-  hasMarks,
   matches,
   menuEntry,
   numbers,
@@ -271,7 +270,6 @@ for (const theme of ['dark', 'light'] as const) {
     await code(page).press('ControlOrMeta+Enter');
     await matches(page);
     await expect(rows(page).locator('mark').first()).toBeVisible();
-    await expect.poll(() => hasMarks(page)).toBe(true);
     await look('a filter that is applied, with marks');
     await page.locator('#filter-button').click();
     await listTab(page, filterPopup.recent).click();

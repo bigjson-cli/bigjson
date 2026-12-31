@@ -952,7 +952,7 @@ describe('when a view cannot be opened, nothing is applied any more', () => {
   });
 });
 
-it('when all matches fit on the screen, the position is that of the top record', async () => {
+it('when all matches fit on the screen, the position is at their start', async () => {
   const shown = await show();
   const { session, numbers } = shown;
   expect(await session.setFilter('n >= 620 and n < 623')).toBe(true);
@@ -960,8 +960,7 @@ it('when all matches fit on the screen, the position is that of the top record',
   await settle();
   expect(shown.thumb().isHidden).toBe(true);
   expect(session.view.top?.record.number).toBe(621);
-  expect(session.view.top?.fraction).toBeGreaterThan(0.5);
-  expect(session.view.top?.fraction).toBeLessThan(0.7);
+  expect(session.view.top?.fraction).toBe(0);
 });
 
 describe('a stopped search', () => {

@@ -101,7 +101,17 @@ test('filters by typing', async ({ page, run }) => {
   const shown = await rows(page).allTextContents();
   expect(shown.length).toBeGreaterThan(0);
   for (const row of shown) expect(row).toContain('"error"');
+});
+
+test('marks beside the thumb show where the matches of a long list lie', async ({ page, run }) => {
+  await openPage(page, await run({ files: [hundredThousand()] }));
+  await applyFilter(page, 'level == "error"');
+  expect(await matches(page)).toBeGreaterThan(1_000);
   await expect.poll(() => hasMarks(page)).toBe(true);
+  // A few matches are all in the page. Their place is counted in lines, and the marks are places in bytes.
+  await applyFilter(page, '$line <= 60');
+  expect(await matches(page)).toBe(60);
+  await expect.poll(() => hasMarks(page)).toBe(false);
 });
 
 test('a typed filter is applied by Ctrl Enter, and the focus goes to the button', async ({ page, run }) => {

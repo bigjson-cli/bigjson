@@ -27,6 +27,8 @@ import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
 const NO_RECORD: RecordId = '';
+/** So many characters of expanded records are read for one count of all lines. The rest is estimated. */
+const COUNTED_AT_ONCE = 256 * 1024;
 /** Lines are kept for this many records … */
 const KEPT_RECORDS = 1_000;
 /** … or, when the records are long, for so many that together they have this many lines. */
@@ -61,6 +63,12 @@ class Rows implements Source {
   /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
   #lineCount = 0;
+  /** How many lines expanded records take that are not in `#entries`. */
+  readonly #sizes = new WeakMap<ViewRecord, { from: Opened | null; change: string; size: number }>();
+  /** The characters that may still be read for the count that is being made. */
+  #left = 0;
+  /** What was read for it: how many lines so many bytes have. */
+  #read = { bytes: 0, lines: 0 };
   #changes = 0;
   #digits = 3;
   /** The id that its lines have. With several files in view it names the file, too. */
@@ -152,7 +160,7 @@ class Rows implements Source {
     const lines = buildLines({
       ...{ id, name: this.#name(id), record, folds, children },
       isMember: windows.view.kind === 'object',
-      openWhole: this.#session.client.hello?.limits.openWhole ?? 0,
+      openWhole: this.#openWhole,
       opened: (path) => {
         const answer = windows.opened(id, path);
         // A record that was not cut is its own text, and not asked for.
@@ -250,6 +258,59 @@ class Rows implements Source {
     return Math.min(1, Math.max(0, offset / this.length));
   }
 
+  all(): readonly RecordId[] | null {
+    const { all, isEmpty } = this.windows;
+    this.#left = COUNTED_AT_ONCE;
+    this.#read = { bytes: 0, lines: 0 };
+    if (isEmpty) return this.has(NO_RECORD) ? [NO_RECORD] : null;
+    return all && all.length > 0 ? all.map(({ id }) => id) : null;
+  }
+
+  size(id: RecordId): number {
+    const editor = this.#editorAt(id);
+    const beside = (editor ? 1 : 0) + (this.#errorAfter(id) ? 1 : 0);
+    if (id === NO_RECORD || editor === 'instead') return Math.max(1, beside);
+    const record = this.windows.record(id);
+    const { folds } = this.#place;
+    if (!record || !folds.isOpen(id, [])) return 1 + beside;
+    const opened = this.windows.openedNow(id);
+    const isRead = opened !== null && opened.state !== 'pending';
+    const entry = this.#entries.get(id);
+    if (isRead && entry?.checked === this.#changes) return entry.lines.length;
+    const known = this.#sizes.get(record);
+    const change = `${folds.changeOf(id)} ${folds.depth}`;
+    // The text of a record that was not cut is its own.
+    const from = record.cut ? opened : null;
+    if (known?.from === from && known.change === change) return known.size + beside;
+    const bytes = record.bytes ?? record.text.length;
+    const read = this.#read;
+    if (this.#left <= 0) return Math.max(2, Math.round((bytes * read.lines) / read.bytes)) + beside;
+    this.#left -= isRead && opened.state === 'text' ? opened.text.length : record.text.length;
+    let isSure = true;
+    const lines = buildLines({
+      ...{ id, record, folds, children: null, isMember: this.windows.view.kind === 'object' },
+      openWhole: this.#openWhole,
+      opened: (path) => {
+        if (path.length === 0) return isRead ? opened : { state: 'text', ...startOf(record), cut: true };
+        isSure = false;
+        return this.windows.openedNow(id, path) ?? { state: 'pending' };
+      },
+    }).length;
+    const size = isRead ? lines : Math.round(lines * partsOf(record, this.#openWhole));
+    if (isSure) this.#sizes.set(record, { from, change, size });
+    read.bytes += Math.max(1, bytes);
+    read.lines += size;
+    return size + beside;
+  }
+
+  get #openWhole(): number {
+    return this.#session.client.hello?.limits.openWhole ?? 0;
+  }
+
+  get isAnyOpen(): boolean {
+    return this.#place.folds.isAnyOpen;
+  }
+
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     const none = () => (this.has(NO_RECORD) ? NO_RECORD : null);
     if (this.hasNoMatch) {
@@ -331,6 +392,16 @@ class Rows implements Source {
   }
 }
 
+const startOf = ({ text, bytes }: ViewRecord) => ({ text, bytes: bytes ?? text.length });
+
+/**
+ * How often the start of a record, of which the lines are known, goes into all of it. Of one that is
+ * not sent whole only the first items will be shown.
+ */
+function partsOf({ text, bytes }: ViewRecord, openWhole: number): number {
+  return bytes === null || bytes > openWhole ? 1 : Math.max(1, bytes / Math.max(1, text.length));
+}
+
 function isRight(
   entry: Entry,
   now: Pick<Entry, 'record' | 'error' | 'children' | 'editor'>,
@@ -359,6 +430,10 @@ function editorRow(element: HTMLElement | null): HTMLElement {
   if (element) editorRows.set(element, row);
   return row;
 }
+
+/** A share, and neither the start nor the end as such: these lead to a record. */
+const isInside = (target: GoTarget): boolean =>
+  typeof target === 'object' && 'fraction' in target && target.fraction < 1;
 
 /** A place in a file of the list. Without an anchor it is the first record. */
 type Start = Pick<Place, 'anchor' | 'fraction' | 'current'> & { file: FileId };
@@ -875,6 +950,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
+    if (isInside(target) && scroller.goToShare(fraction)) return;
     const { bytes, records } = reachedOf(place);
     if (rows.isPartly && fraction > 0 && fraction * rows.length >= bytes) {
       if (drag?.to === records) return;
@@ -899,6 +975,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return;
     }
     const fraction = target === 'first' ? 0 : target === 'last' ? 1 : target.fraction;
+    if (isInside(target) && scroller.goToShare(fraction)) return;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
     else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }

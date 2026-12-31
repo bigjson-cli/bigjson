@@ -1603,3 +1603,47 @@ describe('why records beside are missing', () => {
     expect(windows.failure(-1)?.code).toBe('internal');
   });
 });
+
+describe('the list as a whole', () => {
+  const numbers = (count: number) =>
+    sampleOf(Array.from({ length: count }, (_, n) => ({ text: `{"n":${10_000 + n}}`, valid: true })));
+  const count = (backend: TestBackend) => backend.count('view.window');
+
+  it('asks for the few records that are missing, on both sides', async () => {
+    const { windows, find } = await open({ samples: [numbers(350)] });
+    await find({ number: 100 });
+    expect(windows.all).toBeNull();
+    await until(() => windows.all !== null, 'all of them');
+    expect(windows.all?.map(({ number }) => number)).toEqual(Array.from({ length: 350 }, (_, n) => n + 1));
+  });
+
+  it('asks for nothing in a long list, at neither end', async () => {
+    const { windows, find, backend } = await open({ samples: [numbers(5_000)] });
+    for (const from of [{ fraction: 0 }, { fraction: 0.5 }, { fraction: 1 }]) {
+      const { id } = await find(from);
+      const before = count(backend);
+      for (let i = 0; i < 3; i++) expect(windows.all).toBeNull();
+      await settle();
+      expect(count(backend)).toBe(before);
+      expect(windows.record(id)).not.toBeNull();
+    }
+  });
+
+  it('is there as soon as both ends were seen, also when it is longer', async () => {
+    const { windows, find, next } = await open({ samples: [numbers(900)] });
+    let { id } = await find({ fraction: 0 });
+    for (let at = await next(id, 1); at !== 'end'; at = await next(id, 1)) id = at.id;
+    await until(() => windows.all !== null, 'all of them');
+    expect(windows.all).toHaveLength(900);
+  });
+
+  it('tells what is opened, and asks for nothing', async () => {
+    const long = `{"a":"${'x'.repeat(10_000)}"}`;
+    const { windows, find, backend } = await open({ samples: [sampleOf([{ text: long, valid: true }])] });
+    const { id } = await find({ fraction: 0 });
+    expect(windows.openedNow(id)).toBeNull();
+    expect(backend.count('record.get')).toBe(0);
+    windows.opened(id);
+    await until(() => windows.openedNow(id)?.state === 'text', 'the text');
+  });
+});
