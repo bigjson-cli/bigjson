@@ -624,6 +624,7 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs::OpenOptions;
     use std::io::Write;
     use std::sync::atomic::AtomicUsize;
@@ -640,24 +641,29 @@ mod tests {
 
     const PATIENCE: Duration = Duration::from_secs(20);
 
-    /// A system like macOS: a call that fails ends all watching, one that does not begins it
-    /// again. It tells of each call whether it has worked.
+    /// A call of [`OneStream`], and the folders of which notices come after it.
+    type Call = (&'static str, PathBuf, Vec<PathBuf>);
+
+    /// What `notify` does on macOS: one stream for all folders, made anew for each change. When
+    /// that fails there is none, and the next call that makes one has all folders again.
     struct OneStream {
         fails: Arc<AtomicUsize>,
-        calls: mpsc::Sender<(&'static str, PathBuf, bool)>,
+        folders: BTreeSet<PathBuf>,
+        is_running: bool,
+        calls: mpsc::Sender<Call>,
     }
 
     impl OneStream {
-        fn call(&self, name: &'static str, folder: &Path) -> notify::Result<()> {
+        fn restart(&mut self, name: &'static str, folder: &Path) -> notify::Result<()> {
             let fails = |left: usize| left.checked_sub(1);
             let failed = self
                 .fails
                 .fetch_update(Ordering::SeqCst, Ordering::SeqCst, fails);
-            let works = failed.is_err();
-            self.calls
-                .send((name, folder.to_owned(), works))
-                .expect("a test");
-            if works {
+            self.is_running = failed.is_err();
+            let told = self.folders.iter().filter(|_| self.is_running);
+            let call = (name, folder.to_owned(), told.cloned().collect());
+            self.calls.send(call).expect("a test");
+            if self.is_running {
                 Ok(())
             } else {
                 Err(notify::Error::generic("no handle"))
@@ -671,11 +677,17 @@ mod tests {
         }
 
         fn watch(&mut self, folder: &Path, _mode: RecursiveMode) -> notify::Result<()> {
-            self.call("watch", folder)
+            let is_new = self.folders.insert(folder.to_owned());
+            if is_new || !self.is_running {
+                self.restart("watch", folder)
+            } else {
+                Ok(())
+            }
         }
 
         fn unwatch(&mut self, folder: &Path) -> notify::Result<()> {
-            self.call("unwatch", folder)
+            self.folders.remove(folder);
+            self.restart("unwatch", folder)
         }
 
         fn kind() -> notify::WatcherKind {
@@ -686,7 +698,7 @@ mod tests {
     /// The commands of a watcher of which so many calls fail at first, and its calls.
     type Followed = (
         mpsc::Sender<Command>,
-        mpsc::Receiver<(&'static str, PathBuf, bool)>,
+        mpsc::Receiver<Call>,
         Arc<AtomicUsize>,
     );
 
@@ -696,6 +708,8 @@ mod tests {
         let (calls, called) = mpsc::channel();
         let watcher = OneStream {
             fails: Arc::clone(&fails),
+            folders: BTreeSet::new(),
+            is_running: false,
             calls,
         };
         std::thread::spawn(move || {
@@ -711,16 +725,34 @@ mod tests {
         (commands, called, fails)
     }
 
-    #[test]
-    fn a_folder_that_is_refused_is_tried_again() {
-        let (commands, called, _) = followed(2);
-        let watch = Command::Watch("a".into());
-        commands.send(watch).expect("it runs");
-        for works in [false, false, true] {
-            let call = called.recv_timeout(PATIENCE).expect("it is tried");
-            assert_eq!(call, ("watch", "a".into(), works));
+    /// The next calls are these.
+    fn assert_calls(called: &mpsc::Receiver<Call>, wanted: &[(&'static str, &str, &[&str])]) {
+        for (name, folder, told) in wanted {
+            let call = called.recv_timeout(PATIENCE).expect("it is called");
+            let told = told.iter().map(PathBuf::from).collect();
+            assert_eq!(call, (*name, folder.into(), told));
         }
-        // It works now, so nobody tries it once more.
+    }
+
+    #[test]
+    fn all_folders_come_back_after_one_is_refused() {
+        let (commands, called, fails) = followed(0);
+        for folder in ["a", "b"] {
+            let watch = Command::Watch(folder.into());
+            commands.send(watch).expect("it runs");
+        }
+        assert_calls(
+            &called,
+            &[("watch", "a", &["a"]), ("watch", "b", &["a", "b"])],
+        );
+        fails.store(2, Ordering::SeqCst);
+        commands.send(Command::Watch("c".into())).expect("it runs");
+        let refused = ("watch", "c", &[][..]);
+        assert_calls(
+            &called,
+            &[refused, refused, ("watch", "c", &["a", "b", "c"])],
+        );
+        // All are watched, so nobody tries it once more.
         let more = called.recv_timeout(Duration::from_millis(200));
         assert_eq!(more, Err(RecvTimeoutError::Timeout));
     }
@@ -728,19 +760,35 @@ mod tests {
     #[test]
     fn a_folder_that_cannot_be_let_go_does_not_end_the_others() {
         let (commands, called, fails) = followed(0);
-        for folder in ["a", "b"] {
+        for folder in ["a", "b", "c"] {
             let watch = Command::Watch(folder.into());
             commands.send(watch).expect("it runs");
             called.recv_timeout(PATIENCE).expect("it is watched");
         }
         fails.store(1, Ordering::SeqCst);
-        commands
-            .send(Command::Unwatch("a".into()))
-            .expect("it runs");
-        for (name, folder, works) in [("unwatch", "a", false), ("watch", "b", true)] {
-            let call = called.recv_timeout(PATIENCE).expect("it is called");
-            assert_eq!(call, (name, folder.into(), works));
-        }
+        let unwatch = Command::Unwatch("a".into());
+        commands.send(unwatch).expect("it runs");
+        assert_calls(&called, &[("unwatch", "a", &[])]);
+        let (_, _, told) = called.recv_timeout(PATIENCE).expect("one is tried again");
+        assert_eq!(told, [PathBuf::from("b"), "c".into()]);
+    }
+
+    #[test]
+    fn the_watcher_ends_while_a_folder_is_refused() {
+        let (commands, called, _) = followed(usize::MAX);
+        let watch = Command::Watch("a".into());
+        commands.send(watch).expect("it runs");
+        assert_calls(&called, &[("watch", "a", &[]), ("watch", "a", &[])]);
+        commands.send(Command::Stop).expect("it runs");
+        let until = Instant::now() + PATIENCE;
+        // The other end goes with the thread.
+        let end = loop {
+            match called.recv_timeout(PATIENCE) {
+                Ok(_) => assert!(Instant::now() < until, "it goes on"),
+                Err(end) => break end,
+            }
+        };
+        assert_eq!(end, RecvTimeoutError::Disconnected);
     }
 
     #[test]
