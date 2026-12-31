@@ -176,9 +176,12 @@ fn matching(rows: Vec<Value>) -> Vec<Value> {
 
 fn names(tab: &Tab) -> Vec<String> {
     let of_views = ["changes.updated", "view.count", "files.updated"];
-    let mut names = tab.names();
-    names.retain(|name| of_views.contains(&name.as_str()));
+    // The tab gives them in quotes.
+    let names = tab.names().into_iter();
+    let names = names.map(|name| name.trim_matches('"').to_owned());
     names
+        .filter(|name| of_views.contains(&name.as_str()))
+        .collect()
 }
 
 // --------------------------------------------------------------------- windows, counts
