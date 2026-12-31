@@ -69,7 +69,7 @@ files::save_as::Files::no_place_to_save 9a129d9150733e97
 files::switch::Files::switch_to 6745baf4d33f4324
 files::switch::Making::copy fe46e221a32baf84
 files::switch::Making::plan 2337e85f29b85499
-files::watch::Files::pause_looks 2f73ab56da9af13a
+files::watch::Files::pause_watching 1d52e33eeaf2f436
 folders::Folders::clear_cache 28e4646ac01e467b
 folders::Folders::hold_copy 2c19781c45eb6b44
 folders::Folders::left_alone 0f889b6bb78d20e7
@@ -108,9 +108,9 @@ server::Running::stop_within 928e173629a412d4
 server::SpareHandles::take 1377cce7301aa971
 server::http::route f485d9b90e69e717
 server::in_short 2cada5744337dc7f
-server::open_all e1d221578234d276
+server::open_all 1314cdae8772851e
 server::open_input 31db12ea8bc0f7bd
-server::prepare 4313f8cc3be895c8
+server::prepare 4d268d75a2e13580
 server::program::run d7d30f5bba07f8ea
 server::upload::copy a23921512fd241bb
 server::upload::upload dbbee0d321c6b2f2

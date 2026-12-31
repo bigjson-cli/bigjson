@@ -1,5 +1,6 @@
 //! The program itself, started as a user starts it.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -15,7 +16,7 @@ use super::tab::Tab;
 
 /// The program, with a folder of its own. It is ended when it is dropped.
 pub struct Program {
-    pub child: Child,
+    pub child: RefCell<Child>,
     out: Option<Receiver<String>>,
     errors: Option<Receiver<String>>,
     pub place: Arc<Place>,
@@ -30,7 +31,7 @@ impl Program {
     /// With a pipe as standard input. It ends when it is dropped.
     pub fn piped(place: impl Into<Arc<Place>>, args: &[&str]) -> (Self, ChildStdin) {
         let mut program = Self::spawn(place, args, &mut Self::command(), Stdio::piped());
-        let input = program.child.stdin.take().expect("it is piped");
+        let input = program.child.get_mut().stdin.take().expect("it is piped");
         (program, input)
     }
 
@@ -81,7 +82,7 @@ impl Program {
         Self {
             out: child.stdout.take().map(lines_of),
             errors: child.stderr.take().map(lines_of),
-            child,
+            child: RefCell::new(child),
             place,
         }
     }
@@ -89,13 +90,30 @@ impl Program {
     /// The next line that it prints.
     pub fn line(&self) -> String {
         let out = self.out.as_ref().expect("it was not read to its end");
-        out.recv_timeout(PATIENCE).expect("a line in time")
+        out.recv_timeout(PATIENCE)
+            .unwrap_or_else(|error| panic!("no line: {error}. {}", self.last_words()))
+    }
+
+    /// How it has ended, if it has, and what it has said about problems, for a test that fails.
+    fn last_words(&self) -> String {
+        // It can have closed its output a moment before it ends.
+        std::thread::sleep(Duration::from_millis(100));
+        let status = match self.child.borrow_mut().try_wait() {
+            Ok(Some(status)) => format!("It has ended: {status}"),
+            Ok(None) => "It runs".to_owned(),
+            Err(error) => format!("Nobody knows whether it runs: {error}"),
+        };
+        let errors = self.errors.iter().flat_map(Receiver::try_iter);
+        let errors: Vec<String> = errors.collect();
+        format!("{status}. On stderr: {errors:?}")
     }
 
     /// The next line about a problem.
     pub fn problem(&self) -> String {
         let errors = self.errors.as_ref().expect("it was not read to its end");
-        errors.recv_timeout(PATIENCE).expect("a problem in time")
+        errors
+            .recv_timeout(PATIENCE)
+            .unwrap_or_else(|error| panic!("no problem: {error}. {}", self.last_words()))
     }
 
     /// Reads the link that it prints, and opens it in a new tab. Gives also the
@@ -110,7 +128,7 @@ impl Program {
     pub fn end(mut self) -> (Option<i32>, String, String) {
         let until = Instant::now() + PATIENCE;
         let code = loop {
-            if let Some(status) = self.child.try_wait().expect("it can be asked") {
+            if let Some(status) = self.child.get_mut().try_wait().expect("it can be asked") {
                 break status.code();
             }
             assert!(Instant::now() < until, "the program does not end");
@@ -139,7 +157,7 @@ impl Program {
     /// Sends a signal, such as `INT`.
     #[cfg(unix)]
     pub fn signal(&self, name: &str) {
-        let id = self.child.id().to_string();
+        let id = self.child.borrow().id().to_string();
         let sent = Command::new("kill").args(["-s", name, &id]).status();
         // It fails when the program has ended.
         sent.expect("kill is there");
@@ -149,8 +167,8 @@ impl Program {
 impl Drop for Program {
     fn drop(&mut self) {
         // It fails when the program has ended.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.child.get_mut().kill();
+        let _ = self.child.get_mut().wait();
     }
 }
 

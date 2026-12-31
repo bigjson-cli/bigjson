@@ -2159,7 +2159,7 @@ fn a_million_records_are_saved() {
         was_told: false,
     };
     let most = |what: &str| {
-        let facts = fs::read_to_string(format!("/proc/{}/status", program.child.id()));
+        let facts = fs::read_to_string(format!("/proc/{}/status", program.child.borrow().id()));
         let facts = facts.expect("it runs");
         let line = facts.lines().find_map(|line| line.strip_prefix("VmHWM:"));
         let number = line

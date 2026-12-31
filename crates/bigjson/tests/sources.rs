@@ -505,6 +505,16 @@ fn a_handle_that_is_back_at_once_changes_nothing() {
     assert_eq!(said, [files::left_out(4).as_str()]);
 }
 
+/// The text of a failed test tells how the program has ended.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "It has ended: signal: 11")]
+fn a_crash_is_named() {
+    let mut crash = std::process::Command::new("sh");
+    crash.args(["-c", "kill -SEGV $$"]);
+    Program::spawn(Place::new(), &[], &mut crash, std::process::Stdio::null()).line();
+}
+
 /// The server keeps enough handles for itself, so that it still answers.
 #[cfg(unix)]
 #[test]

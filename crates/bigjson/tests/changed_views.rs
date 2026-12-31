@@ -1649,7 +1649,7 @@ fn a_bulk_change_says_where() {
 /// A number from what the system knows of a program.
 #[cfg(target_os = "linux")]
 fn system_number(program: &Program, file: &str, name: &str) -> u64 {
-    let path = format!("/proc/{}/{file}", program.child.id());
+    let path = format!("/proc/{}/{file}", program.child.borrow().id());
     let facts = std::fs::read_to_string(path).expect("it runs");
     let line = facts.lines().find_map(|line| line.strip_prefix(name));
     let number = line.expect("the fact").split_whitespace().next();

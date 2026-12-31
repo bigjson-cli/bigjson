@@ -408,6 +408,7 @@ fn prepare(
     let is_given = options.session_dir.is_some();
     let sessions = Sessions::new(sessions, is_given, pipe.notices.clone(), &hooks);
     let files = Files::new(folders, access, !options.no_cache, work, hooks.clone());
+    let paused = files.pause_watching();
     let mut said = Vec::new();
     let current = session.map(|(locked, notes)| {
         said = notes;
@@ -422,6 +423,8 @@ fn prepare(
         is_any_open,
         said_on_the_page,
     } = open_all(steps, options.kind, &files, &browser, &store, &pipe, &hooks);
+    // The spare handles are back.
+    drop(paused);
     said.extend(said_on_the_page);
     let has_named = !options.sources.list.is_empty();
     if current.is_none() && has_named && !is_any_open && open_dialog.is_none() {
@@ -632,7 +635,6 @@ fn open_all(
     let mut failures = Vec::new();
     let mut is_any_open = false;
     let mut recent = Vec::new();
-    let _paused = files.pause_looks();
     let mut spare = SpareHandles::take(hooks);
     let mut left_out = 0_usize;
     for step in steps {
