@@ -1627,7 +1627,7 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 - Only the value of the field is searched and marked: not its own name, but the keys inside its value. Of a name that stands twice in an object the last value counts. A broken record has no fields.
 - The empty search says `Search in colour`. A name takes at most 45 % of the search, is cut with `…`, and its tooltip has all of it. At 480px and less the count is not shown beside a field; a screen reader still has it.
 - `Search everywhere`, the `×` of the field, looks for the text everywhere again. So do `Backspace` and `Esc` in the empty search; a `Backspace` that is held down stops at the field. `Clear the search` empties the text and keeps the field.
-- The field belongs to the search: the lists in view share it, and an object has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
+- The field belongs to the search: all open files share it, and an object or a list inside of a file has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
 - The dialogs of an export and of a bulk change, and the list of changes, say `Search in colour: red`.
 
 A search and a filter narrow the list together. The applied filter stands on a second line, `Filter`, with `Remove the filter`; a click on it opens the popup. `Changes not applied` says that the draft of the popup differs.

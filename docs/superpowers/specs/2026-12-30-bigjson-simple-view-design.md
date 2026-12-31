@@ -116,7 +116,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **The suggested filters** are in the filter popup.
 - **A click on a field** in the sidebar opens the popup with a new row for that field, and the focus in its value. **[filled in]** In an object it goes to that member, as today.
 - **The breadcrumb** comes back only inside a list of a record, as a line above the records. `Backspace` goes back, as today.
-- **In an object container** the search works as in a list (the owner), over the keys and the values. An object has a search and a filter of its own: those of the lists do not come into it, and stand in their places again when a list is shown. `Filter` has what it can do there: `$key startswith "user_"`. **[filled in]** `Schema` is off there from Release 3 on, with its reason. The line of the breadcrumb has a menu of the lists to zoom into.
+- **In an object container** the search works as in a list (the owner), over the keys and the values. A file that is one object has the search and the filter of all files; only an object or a list inside of a file has its own. `Filter` has what it can do there: `$key startswith "user_"`. **[filled in]** `Schema` is off there from Release 3 on, with its reason. The line of the breadcrumb has a menu of the lists to zoom into.
 - The top bar, the sidebar, the status bar and the bar of the pending changes stay as they are.
 
 ## 9. Keyboard
