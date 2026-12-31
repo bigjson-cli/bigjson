@@ -15,7 +15,7 @@ use super::part::{Step, lock};
 use super::test_support::*;
 use super::{Room, indexed_field};
 use crate::cancel::Cancel;
-use crate::cond::compile;
+use crate::cond::{Link, compile, compile_chain};
 use crate::container::{Chunk, Container};
 use crate::error::Error;
 use crate::jsonl::Lines;
@@ -2109,6 +2109,45 @@ fn a_document_and_an_object() {
         for condition in ["a == 1", "missing(a)", "not (a == 1)"] {
             same_as_the_pass(&workers, &root, condition, &indexes);
         }
+    }
+}
+
+/// No index has the keys, so a member that only its key can match is tested by itself.
+#[test]
+fn a_search_finds_keys_beside_an_index() {
+    let members: Vec<String> = (0..200)
+        .map(|n| format!("\"Order{n}\":{{\"id\":{}}}", n % 5))
+        .collect();
+    let text = format!("{{{}}}", members.join(","));
+    let workers = workers(2);
+    let (_containers, root) = document(text.as_bytes(), 500);
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    workers.build(&indexes, &root, &["id"]).expect("it builds");
+    let filter = |text| Link {
+        text,
+        is_rest: false,
+        is_search: false,
+    };
+    let search = |text| Link {
+        is_search: true,
+        ..filter(text)
+    };
+    for (links, matched, least_share) in [
+        (&[search("ORDER"), filter("id == 3")][..], 40, 0.9),
+        (&[filter("id == 3"), search("order13")], 3, 0.9),
+        (&[search("order13"), filter("id == 4")], 2, 0.9),
+        (&[search("order7")], 11, 0.0),
+    ] {
+        let filter = |indexes| {
+            let condition = compile_chain(links).expect("it compiles");
+            workers.filter_by(&root, condition, indexes)
+        };
+        let ((expected, _), (found, share)) = (filter(None), filter(Some(&indexes)));
+        assert_eq!(expected.matched, matched, "{links:?}");
+        assert_eq!(found, expected, "{links:?}");
+        assert!(share >= least_share, "{links:?}: {share}");
     }
 }
 

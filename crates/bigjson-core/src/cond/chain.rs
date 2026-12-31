@@ -30,7 +30,9 @@ pub struct Link<'a> {
     pub is_rest: bool,
     /// The text is no condition: it is looked for in the record, in any letter case, as
     /// `/…/i` looks. It is found in the record as it is written, or in the same text with
-    /// every escape of JSON read. `is_rest` is not looked at then.
+    /// every escape of JSON read. A member of an object is found by its key as well, as `$key`
+    /// has it, also when its value is too large to be read. No match runs from the key into
+    /// the value. `is_rest` is not looked at then.
     ///
     /// Every blank counts. An empty text is in every record: the caller treats it as "no
     /// search" and makes no link of it.

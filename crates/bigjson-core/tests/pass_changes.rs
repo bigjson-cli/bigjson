@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, thread};
 
 use bigjson_core::cancel::Cancel;
+use bigjson_core::cond::{Link, compile_chain};
 use bigjson_core::container::{Chunk, Container, Direction, End, Place, Record, Walk};
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
@@ -580,6 +581,68 @@ fn a_renamed_member_has_its_new_name() {
     wait_until_done(&second);
     let expected = [(3, true), (7, false), (20, false)];
     assert_eq!(listed(&second, &world), expected);
+}
+
+/// The search of the page as a test of a pass.
+fn search_for(text: &str) -> Arc<ByCondition> {
+    let link = Link {
+        text,
+        is_rest: false,
+        is_search: true,
+    };
+    Arc::new(ByCondition(compile_chain(&[link]).expect("it compiles")))
+}
+
+/// `{"meta": {…}, "records": [ … ]}` with a large list is a usual file. A pending name counts
+/// as that in the file does, also for a value that nobody reads.
+#[test]
+fn a_search_finds_a_member_by_its_key() {
+    let large = "7".repeat((TESTED_RECORD_MAX_BYTES + 1) as usize);
+    let text = format!(
+        r#"{{"meta": {{"by": "records"}}, "r\u0065cords": {large}, "": "x", "Others": {large}, "last": 1}}"#
+    );
+    let mut world = World::new(&document(text));
+    // What matches, how many of them are too large to read, and how many nobody can tell.
+    let check = |world: &World, of_name: &str, expected: &[(&str, &[usize], u64, u64)]| {
+        for &(text, matches, large, too_large) in expected {
+            let name = format!("{text} {of_name}");
+            let passes = Passes::new();
+            let _workers = workers(&passes, 2);
+            let view = open_over(&passes, world, &search_for(text));
+            let count = wait_until_done(&view);
+            assert_eq!(
+                (count.matched, count.large, count.too_large),
+                (matches.len() as u64, large, too_large),
+                "{name}"
+            );
+            let found: Vec<usize> = listed(&view, world).iter().map(|one| one.0).collect();
+            assert_eq!(found, matches, "{name}");
+        }
+    };
+    check(
+        &world,
+        "in the file",
+        &[
+            ("RECORDS", &[0, 1], 1, 1),
+            ("others", &[3], 1, 1),
+            ("LAST", &[4], 0, 2),
+            ("x", &[2], 0, 2),
+            ("nowhere", &[], 0, 2),
+        ],
+    );
+    world.act([
+        Act::Rename(1, "Lines".to_owned()),
+        Act::Rename(4, "lines too".to_owned()),
+    ]);
+    check(
+        &world,
+        "with new names",
+        &[
+            ("RECORDS", &[0], 0, 2),
+            ("LINES", &[1, 4], 1, 1),
+            ("last", &[], 0, 2),
+        ],
+    );
 }
 
 /// More than 64 records of one chunk are read in one walk.

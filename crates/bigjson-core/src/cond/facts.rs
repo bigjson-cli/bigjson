@@ -151,6 +151,7 @@ impl<'t> Facts<'t> {
             }
             Tree::Seen(text, _) => {
                 self.search(place);
+                self.meta(MetaField::Key);
                 self.mark(text, true);
             }
             other => self.value(other, place),
