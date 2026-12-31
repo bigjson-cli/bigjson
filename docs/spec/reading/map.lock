@@ -1,6 +1,7 @@
 banner#reasonText 5ec3d16fc9e05e28
 changes#Changes.find 224167e225208635
 chosen#allInView 7dbdbca0daef2b30
+chosen#canJoin 9ceb0c6c0715b534
 chosen#listChanged ba89cc9a6cda2f10
 chosen#toggle fbe5eccde014eda2
 chosen#viewAll 404236de7d485777
@@ -30,7 +31,7 @@ dataview#Rows.note 8b6f31f760abc56c
 dataview#Rows.size e6b5e58c9f78ae80
 dataview#mountDataView ea139e72d9cb8de9
 drawers#makeDrawers df05d352488b755f
-filelist#mountFileList 5d552bf08e99b90b
+filelist#mountFileList 5d504e3519d39b5f
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
 files#TabFile.placeAt 01532a4b8c49ecac
