@@ -121,7 +121,7 @@ fn six_packages_are_written() {
         assert_eq!(manifest["license"], "MIT");
         assert_eq!(
             manifest["repository"],
-            json!({"type": "git", "url": "git+https://github.com/nullseal/bigjson.git"})
+            json!({"type": "git", "url": "git+https://github.com/bigjson-cli/bigjson.git"})
         );
     }
 }

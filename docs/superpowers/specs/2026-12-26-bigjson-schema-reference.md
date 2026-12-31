@@ -1,6 +1,6 @@
 # Schema check: reference
 
-Date: 2026-12-26. Test cases: [2026-12-26-bigjson-schema-cases.json](2026-12-26-bigjson-schema-cases.json), described in section 14. Everything that is not the check itself (the views, the counts, the drawer, the protocol, sessions) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 9, and in the [plan of phase 4](../plans/2026-12-26-bigjson-phase-4-schema.md). The filter language is in [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here.
+Date: 2026-12-26. Test cases: [2026-12-26-bigjson-schema-cases.json](2026-12-26-bigjson-schema-cases.json), described in section 14. Everything that is not the check itself (the views, the counts, the drawer, the protocol, sessions) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 9, and in the plan of phase 4 (in the workspace repository). The filter language is in [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here.
 
 How to read this document:
 

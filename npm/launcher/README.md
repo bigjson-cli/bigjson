@@ -17,4 +17,4 @@ bigjson big.jsonl
 It needs Node 18 or later and runs on macOS (Apple and Intel), Linux (x64 and
 arm64) and Windows (x64). Nothing leaves your computer.
 
-[Source and issues](https://github.com/nullseal/bigjson)
+[Source and issues](https://github.com/bigjson-cli/bigjson)
