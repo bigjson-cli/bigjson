@@ -2,9 +2,9 @@
 
 - Day: 2026-12-31
 - Commit: a18cd9a67750
-- Commit of the tables: 86dd1ffe5bf7. Between the two one line of a test changed, and no code of the program. Since then one place of the program has changed, which is not on a measured way (`Job::start_index`, for a file that grows), and tests, so the row `documents` of `node npm/check.mjs` can call the tables old
+- Commit of the tables: 86dd1ffe5bf7. Between the two one line of a test changed, and no code of the program. Since then two places of the program have changed, which are not on a measured way (`Job::start_index`, for a file that grows, and how folders are watched, `files/watch.rs`), and tests, so the row `documents` of `node npm/check.mjs` can call the tables old
 - Machine: 4 cores, 15.7 GiB of memory, linux 6.18.44 x86_64
-- State: **final.** The tests have run on this commit, and `targets.md` and `large-file.md` were taken on the program of the release but for that one place. The runs of `fuzzing.md` are of earlier commits
+- State: **final.** The tests have run on this commit, and `targets.md` and `large-file.md` were taken on the program of the release but for those two places. The runs of `fuzzing.md` are of earlier commits
 
 This page is written by hand. A test stands here only when it was found in its file and seen to pass on the commit above. One of them, `axe finds nothing with several files in view, dark`, failed in one of three runs, see "The checks". All of it is Linux and Chromium. The names of files are short: `core/` is `crates/bigjson-core/`, `bigjson/` is `crates/bigjson/`, `text/` and `text-tools/` are `crates/bigjson-text/` and `crates/bigjson-text-tools/`.
 
