@@ -1,7 +1,7 @@
 // The same requests about stages to the demo server and to the real program (design spec,
 // section 8b). What is each server's own is left out: ids of records and paths of files.
 import { readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -782,7 +782,8 @@ describe('stages in a named session', () => {
   });
 
   it('a project that moves to a longer path keeps its stages', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'bigjson-moved-'));
+    // The program says where a link leads to, and the temporary folder of a Mac lies behind one.
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'bigjson-moved-')));
     const start = (project: string, files: string[] = []) =>
       startProgram({
         data: join(folder, 'run'),

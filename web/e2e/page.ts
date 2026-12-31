@@ -5,6 +5,7 @@
 // it needs rows that have stopped moving, for two equal readings, each taken
 // after the next frames were drawn.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
@@ -191,6 +192,14 @@ export async function openExport(page: Page): Promise<void> {
 
 /** The count of the filtered view in the status bar. */
 export const count = (page: Page): Locator => page.locator('#st-count');
+
+/**
+ * A condition that no generated event meets, and that takes long, so that a count goes on until a
+ * test has acted. All cores share the work, so the pattern is tried on the more events the more cores
+ * there are. More patterns would not do: each core needs memory for each, and the program has a limit.
+ */
+export const slowCondition = (digits: number): string =>
+  `bytes % 20 < ${availableParallelism()} and $raw matches /[aeiou].{40}\\d{${digits}}/`;
 
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {

@@ -1,7 +1,7 @@
 // One tab of each server: the demo server, and the real program on the files of
 // `cargo xtask gen`.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -367,7 +367,8 @@ export async function program(events?: string): Promise<Server> {
     users: generate('users.jsonl', { dataset: 'users', records: RECORDS }),
     orders: generate('orders.json', { dataset: 'orders', records: RECORDS }),
   };
-  const data = await mkdtemp(join(tmpdir(), 'bigjson-contract-'));
+  // The program says where a link leads to, and the temporary folder of a Mac lies behind one.
+  const data = await realpath(await mkdtemp(join(tmpdir(), 'bigjson-contract-')));
   const running = [await startProgram({ data, files: Object.values(paths) })];
   const url = running[0]?.url ?? '';
   const remove = async () => {
