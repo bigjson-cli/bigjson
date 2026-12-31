@@ -1327,14 +1327,13 @@ export class Session {
     const isThere = wanted !== undefined || this.#files.some(({ info }) => info.path === active);
     const shown = (isThere ? active : null) ?? first?.info.path ?? null;
     const narrowed = saved ? wantedOf(saved.view, shown, isObject).wanted : {};
-    // The stage of a file waits as long as the files have the filter that it is about. An older
-    // bigjson names one for each file: there only the file on the screen goes on in it, and for the
-    // others their stages are in the tree.
+    // Only the file on the screen goes on in its stage, while the files have the filter that it is
+    // about: a click on another file changes no filter. The stages of the others are in the tree.
     const filter = (isAll ? narrowed.filter : this.#scope.filter?.text) ?? '';
     for (const file of fresh) {
       const root = file.knownPlace([]);
       const isNamed = wanted ? root?.joinsWith === filter : isAll && file.info.path === shown;
-      if (root && !isNamed) root.joins = null;
+      if (root && !(isNamed && file === first)) root.joins = null;
     }
     if (saved && (fresh.size > 0 || isAll)) {
       const { others } = wantedOf(saved.view, shown, isObject);
@@ -1760,10 +1759,12 @@ export class Session {
     const place = this.#place;
     if (!place) return;
     this.#recent = [...this.#recent.filter((other) => other !== place), place];
-    // What a stage of another file adds to the filter is not for this one. It is asked for again
-    // when that file is shown.
+    // What a stage of another file adds to the filter is not for this one, nor for that file when it
+    // is shown again.
     for (const other of this.#roots) {
-      if (other.joins !== null && other.file !== place.file) other.opening = null;
+      if (other.joins === null || other.file === place.file) continue;
+      other.opening = null;
+      other.joins = null;
     }
     // A place that waits for a view stays: the filter of the user may be on its way there. So
     // does one with an editor: only a view is told where its record is after a save.

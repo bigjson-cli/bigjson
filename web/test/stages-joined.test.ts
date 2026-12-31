@@ -469,7 +469,7 @@ describe('the user goes elsewhere while the way is asked for', () => {
   const other = (session: Session) =>
     session.files.find(({ info }) => info.path === '/other.jsonl') as FileTab;
 
-  it('to another file: that one stays as it is, and the stage waits for its own', async () => {
+  it('to another file: that one stays as it is, and the way back changes no filter', async () => {
     const { session, backend, tab, saved } = await show(placeOf({ filter: 'n > 1' }), held);
     session.activate(other(session));
     await settle();
@@ -477,14 +477,14 @@ describe('the user goes elsewhere while the way is asked for', () => {
     await settle();
     expect(session.place?.filter?.text).toBe('n > 1');
     expect(session.place?.count).toMatchObject({ matched: 1 });
-    expect([session.notice, tab.joins, tab.windows]).toEqual([null, 3, null]);
+    expect([session.notice, tab.joins, tab.windows]).toEqual([null, null, null]);
     await save(() => session.setSearch('n', { isNow: true }));
-    expect(saved()?.stage).toBe(3);
-    // Back at the file its stage counts, and that is said.
+    // The stage is on no screen any more. The tree stays, and the popup offers it.
+    expect(saved()).not.toHaveProperty('stage');
+    expect(saved()?.stages).toEqual(STAGES);
     session.activate(tab.file);
     await settle();
-    expect(tab.filter?.text).toBe(joinedText([...WAY, { text: 'n > 1' }]));
-    expect(session.notice).toBe(viewBar.stagesJoined);
+    expect([tab.filter?.text, session.notice]).toEqual(['n > 1', null]);
   });
 
   it('to another file, with the view on its way', async () => {
@@ -499,7 +499,7 @@ describe('the user goes elsewhere while the way is asked for', () => {
     backend.release();
     await settle();
     expect(session.place?.filter?.text).toBe('n > 1');
-    expect([session.notice, tab.joins]).toEqual([null, 3]);
+    expect([session.notice, tab.joins]).toEqual([null, null]);
   });
 
   it('to another file, and applies a filter there: that one counts for both', async () => {
@@ -541,24 +541,23 @@ describe('the user goes elsewhere while the way is asked for', () => {
   };
 
   for (const filter of ['', 'n > 1']) {
-    it(`and loads the page again, ${filter ? 'with' : 'without'} a filter: the stage still waits`, async () => {
+    it(`and loads the page again, ${filter ? 'with' : 'without'} a filter: no click brings the stage back`, async () => {
       const { backend } = await leave(placeOf(), filter);
       const next = await again(backend);
       expect(next.session.place?.file.info.path).toBe('/other.jsonl');
-      expect([next.tab.joins, next.session.notice]).toEqual([3, null]);
+      expect([next.tab.joins, next.session.notice]).toEqual([null, null]);
       next.session.activate(next.tab.file);
       await settle();
-      const own = filter ? [{ text: filter }] : [];
-      expect(next.tab.filter).toMatchObject({ text: joinedText([...WAY, ...own]), search: 'n' });
-      expect(next.session.notice).toBe(viewBar.stagesJoined);
+      expect(next.tab.filter).toMatchObject({ text: filter, search: 'n' });
+      expect(next.session.notice).toBeNull();
     });
   }
 
   for (const back of ['n == 2', 'n > 1']) {
     it(`and applies a filter elsewhere: no page joins the stage later, not with ${back} either`, async () => {
-      // Nothing but the stage speaks for the place.
+      // Nothing but the stage spoke for the place.
       const { session, backend, saved } = await leave(placeOf({ fraction: 0 }));
-      expect(saved()?.stage).toBe(3);
+      expect(saved()).toBeDefined();
       await session.setFilter('n == 2');
       await save(() => session.setFilter(back));
       expect(saved()).not.toHaveProperty('stage');
@@ -623,21 +622,28 @@ describe('the user goes elsewhere while the way is asked for', () => {
       await until(() => session.files.length === 2, 'the file');
       await settle();
       const back = session.files.find(({ info }) => info.path === FILE) as FileTab;
-      expect((back.place as TabPlace).joins).toBe(now === 'n > 1' ? 3 : null);
+      expect((back.place as TabPlace).joins).toBeNull();
+      session.activate(back);
+      await settle();
+      expect([session.place?.filter?.text, session.notice]).toEqual([now, null]);
     });
   }
 
-  it('the files are counted without the filter of the bar, which is only a part', async () => {
+  it('while the stage waits nothing is counted: the filter of the bar is only a part', async () => {
     const { session, backend, tab } = await show(placeOf({ filter: 'n > 1' }), held);
-    session.activate(other(session));
-    await settle();
-    expect(session.place?.filter?.text).toBe('n > 1');
-    expect(tab.joins).toBe(3);
+    expect([session.place, tab.joins]).toEqual([tab, 3]);
     expect(backend.requests('tally.open')).toEqual([]);
     backend.release();
-    session.activate(tab.file);
     await settle();
     const [asked] = backend.requests('tally.open');
     expect(asked?.spec).toMatchObject({ text: joinedText([...WAY, { text: 'n > 1' }]) });
+  });
+
+  it('to another file: the files are counted with the filter that they have', async () => {
+    const { session, backend } = await show(placeOf({ filter: 'n > 1' }), held);
+    session.activate(other(session));
+    await settle();
+    expect(session.place?.filter?.text).toBe('n > 1');
+    expect(backend.requests('tally.open').map(({ spec }) => spec)).toMatchObject([{ text: 'n > 1' }]);
   });
 });

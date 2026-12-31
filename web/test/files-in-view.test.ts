@@ -903,13 +903,15 @@ describe('a file that is one object', () => {
         files: session.files.map(({ info }) => (info.id === 1 ? { ...info, holds } : info)),
       });
     await session.setFilter('n >= 5');
-    become('object');
-    await settle();
-    expect([asked().at(-1), session.place?.filter?.text]).toEqual([[1, 'n >= 5'], 'n >= 5']);
-    expect(file(0).place.windows).not.toBeNull();
-    become('list');
-    await settle();
-    expect(session.place?.filter?.text).toBe('n >= 5');
+    for (const holds of ['object', 'list'] as const) {
+      // What was a member is a record now, and the other way round: it is another view.
+      const [old, before] = [file(0).place.windows?.view.id, asked().length];
+      become(holds);
+      await settle();
+      expect(asked().slice(before)).toEqual([[1, 'n >= 5']]);
+      expect(file(0).place.windows?.view.id).toBeGreaterThan(old as number);
+      expect(session.place?.filter?.text).toBe('n >= 5');
+    }
     backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
     void session.setFilter('n >= 7');
     await settle();
@@ -1311,6 +1313,57 @@ describe('a place in a session', () => {
     expect(session.place?.filter?.text).toBe('$key startswith "x"');
   });
 
+  it.each([
+    ['an object', 'one.json', 2, '$key startswith "x"', ''],
+    ['an object, with a filter below it', 'one.json', 2, '$key startswith "x"', 'n >= 5'],
+    ['a list', 'b.jsonl', 1, 'n > 1', ''],
+    ['a list, with a filter below it', 'b.jsonl', 1, 'n > 1', 'n >= 5'],
+  ])(
+    'a click never brings the stage of a file that was not on the screen: %s',
+    async (_, name, at, text, filter) => {
+      const own = filter ? { filter } : {};
+      const places = [
+        place('a.jsonl', own),
+        place(name, { stages: [{ id: 1, text, fraction: 0 }], stage: 1, ...own }),
+      ];
+      const { session, go, history } = await open({
+        ...{ active: '/a.jsonl', chosen: ['/a.jsonl'], wanted: own, places },
+      });
+      // Nobody waits for the stage, so the matches are counted.
+      await session.setSearch('jsonl', { isNow: true });
+      await until(() => session.tallies.all?.is === 'known', 'the counts');
+      for (const index of [at, 0]) {
+        await go(index);
+        expect(session.place).toMatchObject({ draft: filter, filter: { text: filter, search: 'jsonl' } });
+      }
+      expect(await history()).toEqual([]);
+      // The stage is still offered, among those of before.
+      const container: string[] = [];
+      const known = await session.client.request('stages.get', { file: at + 1, container });
+      expect(known.stages).toMatchObject([{ text }]);
+    },
+  );
+
+  it('nor that of the file on the screen, when another one is clicked before it is there', async () => {
+    const stages = [{ id: 1, text: 'n > 1', fraction: 0 }];
+    const view = {
+      active: '/a.jsonl',
+      chosen: ['/a.jsonl'],
+      wanted: {},
+      places: [] as SessionView['places'],
+    };
+    // A list inside of the file is shown, so its own stage waits.
+    view.places = [place('a.jsonl', { container: ['0', 'list'] }), place('a.jsonl', { stages, stage: 1 })];
+    const { session, go, file } = await open(view);
+    expect((file(0) as TabFile).knownPlace([])?.joins).toBe(1);
+    await go(1);
+    await session.setSearch('jsonl', { isNow: true });
+    await until(() => session.tallies.all?.is === 'known', 'the counts');
+    session.choose(viewAll(session.chosen, session.listed));
+    await go(0);
+    expect(session.place).toMatchObject({ path: [], draft: '', filter: { text: '', search: 'jsonl' } });
+  });
+
   it('a list inside of the object on the screen keeps its filter', async () => {
     const wanted = { filter: 'n >= 5' };
     const places = [place('one.json', { container: [X1], filter: 'n == 6' }), place('one.json', wanted)];
@@ -1329,7 +1382,7 @@ describe('a place in a session', () => {
     expect(session.place?.filter?.text).toMatch(/n > 1.*n > 3/);
   });
 
-  it('nor does it let go of a view when a stage waits in another file', async () => {
+  it('nor does it let go of a view when another file has a stage', async () => {
     const wanted = { filter: 'n >= 5' };
     const at = (name: string, more: object = {}) => place(name, { ...wanted, ...more });
     const later = [...SAMPLES, ...['d', 'e', 'f'].map((name) => lines(`${name}.jsonl`, 30))];
@@ -1362,7 +1415,7 @@ describe('a place in a session', () => {
     backend.letIn();
     await settle();
     expect(other.active?.info.name).toBe('f.jsonl');
-    expect(other.files.map(({ place }) => (place as TabFile['place']).joins)).toEqual([null, 1, null]);
+    expect(other.files.map(({ place }) => (place as TabFile['place']).joins)).toEqual([null, null, null]);
     expect(other.files[0]?.place.windows).not.toBeNull();
   });
 
