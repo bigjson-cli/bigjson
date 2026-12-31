@@ -904,7 +904,7 @@ fn change_key(page: &mut Page, file: usize, at: usize, mut change: Value) {
 #[test]
 fn an_object_counts_by_its_keys() {
     let members = |count: u64| {
-        let member = |n: u64| format!("\"key{n}\":{{\"n\":{n},\"even\":{}}}", n % 2 == 0);
+        let member = |n: u64| format!("\"key{n}\":{{\"n\":{n},\"even\":{}}}", n.is_multiple_of(2));
         let members: Vec<String> = (0..count).map(member).collect();
         format!("{{{}}}", members.join(","))
     };
