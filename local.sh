@@ -2,7 +2,13 @@
 # Builds and tests bigjson on this computer. macOS runs at home, the other
 # systems in Docker. It publishes nothing. `./local.sh help` lists the commands.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# `clean` deletes below this folder. Through a link this would be the folder of the link.
+if [ ! -f Dockerfile.linux ] || [ ! -f crates/bigjson/Cargo.toml ]; then
+  echo "local.sh: $PWD is not the folder of bigjson. Start the script there, not through a link." >&2
+  exit 1
+fi
 
 usage() {
   cat <<'TEXT'
@@ -94,10 +100,11 @@ run_tests() {
   say 'npm and the feature documentation'
   node --test npm/test/*.test.mjs
   node docs/spec/tools/check.mjs
-  node --test docs/spec/tools/*.test.mjs
   say 'The page and the program together, in Chromium'
   # BIGJSON_CHROMIUM names a browser that is there already.
   [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium)
+  # One of these wants the browser too, and is left out without it.
+  node --test docs/spec/tools/*.test.mjs
   (cd web && npm run contract && npm run e2e -- --project=chromium --trace off)
   say 'Every test passed.'
 }
