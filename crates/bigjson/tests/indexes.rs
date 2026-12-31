@@ -136,9 +136,11 @@ fn an_index_is_there_after_a_new_start() {
 
 #[test]
 fn half_an_index_goes_on() {
-    const CHUNKS: usize = 10;
+    // More than the threads take before the gate. One that is free counts the last chunk,
+    // which is not read, at once.
+    let chunks = pass_threads() + 8;
     let (hooks, gate) = gated();
-    let (server, mut tab, file) = with_logs(&logs(CHUNKS as u64), hooks);
+    let (server, mut tab, file) = with_logs(&logs(chunks as u64), hooks);
     let opened = OpenPassesAtEnd(gate.clone());
     tab.ask("index.create", fields(&file, &root(), &["level"]));
     gate.let_through(4);
@@ -154,10 +156,11 @@ fn half_an_index_goes_on() {
     let _opened = OpenPassesAtEnd(gate.clone());
     let list = listed(&mut tab, &file, &root());
     assert_eq!(states(&list), pairs(&[("level", "building")]));
-    assert_eq!(list["fields"][0]["share"], 0.4);
+    let share = list["fields"][0]["share"].as_f64().expect("a share");
+    assert!((share - 4.0 / chunks as f64).abs() < 0.001, "{share}");
     gate.open();
     ready(&mut tab, &file, &root());
-    assert_eq!(gate.read(), CHUNKS - 1 - 4);
+    assert_eq!(gate.read(), chunks - 1 - 4);
 }
 
 /// As after a crash between the building and the writing of the state.
