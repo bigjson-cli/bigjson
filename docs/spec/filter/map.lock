@@ -1,5 +1,5 @@
-chosen#allInView 7dbdbca0daef2b30
-chosen#viewAll 404236de7d485777
+chosen#allInView 44000dad79f36b6a
+chosen#viewAll cd5c12a6f47c797f
 cli::explained b53358321af8d405
 codefield#codeField e87420544bc5afa2
 commonfields#CommonFields.look ddb6608f52572208
@@ -22,7 +22,7 @@ core::cond::pattern::Pattern::new 91786b55bb6d9e06
 core::profile::suggest::Suggestions::field b1600831fd272de5
 core::profile::suggest::Suggestions::finish 50d700ee87e9e417
 core::profile::suggest::Suggestions::values e7e0600afd1b44b6
-dataview#mountDataView 3ff9889a01295cca
+dataview#mountDataView b698ecbc1f3b779d
 export::command::export 6618b21f6d52131b
 export::command::names_of 0343e1780f010190
 export::command::placed 935d48a11ea0406b
@@ -30,6 +30,7 @@ export::command::settings_of 8208be54fd7f0425
 filelist#wordsOf f596df7b2df8d41e
 files#TabFile.putBack b1b5e16daba2f2ed
 files#TabPlace.constructor 01a80022bbc93b6c
+files#isObject 6ba3bc208fdfaa3a
 files::conditions::Limits::check 3de81fe831b151fa
 files::conditions::Room::place 890e0635dddcd954
 files::guess::filter_bytes 762a1d0d71df6306
@@ -83,8 +84,7 @@ scope#InScope.isShownElsewhere 2ff25a007fa634d3
 scope#InScope.nextSearch 65f60067bf1c3233
 searchbar#countOf 8bbd1b61a0f19ef3
 searchbar#focusSearch 6456c52fafb1e078
-searchbar#isObject 6ba3bc208fdfaa3a
-searchbar#mountSearchBar c1d7d9a59e7545aa
+searchbar#mountSearchBar 7bc70250f2deeba9
 searchfield#Field.has 8e5955c39cc8fbbf
 searchfield#Field.partsOf 0d03f92018510e77
 searchfield#fieldIn ad68ecff314dff1f
@@ -100,7 +100,7 @@ session#Session.#found 123494a13315b787
 session#Session.#gone ea54fabfd34273a1
 session#Session.#isShown 099fa60b4891e4a6
 session#Session.#leaveOld 23044cc7e8d559d8
-session#Session.#loadProfile ddf8c2617f9393d7
+session#Session.#loadProfile 6ee17ead6dce9adb
 session#Session.#open 81534ddfe2bace07
 session#Session.#openFailed 724672ba65e0c569
 session#Session.#pause 982a85489b9c7c44
@@ -119,6 +119,7 @@ session#Session.ofList a4259f2c9721b315
 session#Session.setFilter 31cd0643db5d66a4
 session#Session.setSearch 424597aafa6bdb2c
 session#Session.showInContext 07d320c48f5e7916
+session#Session.showsKeys 23865b513fa0934d
 session#Session.stopCount 5d6b416e6947d81f
 session#Session.tryAgain 70430792d6c2b689
 session#Session.useCondition 1ce1471cf3f78a6f
@@ -151,10 +152,10 @@ sidebar#fieldCard 72ee463c4a64c82e
 sidebar#indexLine 2a10713512ff9703
 sidebar#mountFields 62c5257ee944d12f
 statusbar#describe 3c7291794d134883
-statusbar#mountStatusBar c2532e8e80488d6f
+statusbar#mountStatusBar 7b6b340f2a934441
 tallies#Tallies.all 99badba7d8be41cd
 tallies#Tallies.look 23fea6145b8b68cd
-tallies#Tallies.of 4c1407102671fbfa
+tallies#Tallies.of 1b950d87f289be4f
 tallies#Tallies.sum 59c6b70a83d138e3
 viewmenu#buildMenu 726a3dc3dcaadc8d
 wanted#specOf d6429ccbfa37d208

@@ -380,7 +380,7 @@ function mountNothing(session: Session): void {
     const text = place && reason ? reasonText(session, reason) : '';
     say(said, text);
     // Without a record there is no line whose menu could offer it.
-    insert.hidden = reason !== 'empty' || place?.windows?.view.kind === 'object';
+    insert.hidden = reason !== 'empty' || session.showsKeys;
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);
@@ -396,6 +396,6 @@ function reasonText(session: Session, reason: 'empty' | 'failed'): Text | '' {
     // A fault of the page is not told to the user.
     return place.failed && place.failed.code !== 'bad_request' ? place.failed.message : '';
   }
-  if (place.windows?.view.kind === 'object') return banners.objectEmpty;
+  if (session.showsKeys) return banners.objectEmpty;
   return place.path.length === 0 ? banners.fileEmpty : banners.listEmpty;
 }

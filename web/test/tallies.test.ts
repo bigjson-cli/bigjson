@@ -5,7 +5,7 @@ import type { FileCount, FileId } from '../src/protocol/index.ts';
 import { type Countable, KEPT_FILTERS, Tallies, type TallyHost } from '../src/tallies.ts';
 
 const file = (id: FileId, more: Partial<Countable> = {}): Countable => ({
-  ...{ id, isList: true, rev: 0, reading: '' },
+  ...{ id, rev: 0, reading: '' },
   ...more,
 });
 const count = (id: FileId, matched: number, more: Partial<FileCount> = {}): FileCount => ({
@@ -71,12 +71,6 @@ describe('what a file says', () => {
     expect(host.changes).toBeGreaterThan(1);
   });
 
-  it('nothing for one object, which is not asked for', async () => {
-    await begin('a', [file(1), file(2, { isList: false })], [1]);
-    expect(host.asked).toEqual([[1]]);
-    expect(tallies.of(2)).toBeNull();
-  });
-
   it('that it cannot be counted', async () => {
     await begin('a', [file(1, { rev: 5 })], [1]);
     // The program says 0 for the change state then.
@@ -94,17 +88,17 @@ describe('all files has the sums', () => {
     expect(tallies.all).toEqual({ is: 'known', matched: 11, bytes: 110 });
   });
 
-  it('of the lists that can be counted', async () => {
-    await begin('a', [...THREE, file(4, { isList: false })], [1]);
+  it('of the files that can be counted', async () => {
+    await begin('a', THREE, [1]);
     tell(1, count(1, 5), count(2, 0, { failed: true }), count(3, 1));
     expect(tallies.all).toEqual({ is: 'known', matched: 6, bytes: 60 });
   });
 
-  it('when none can be counted, and when there is no list', async () => {
+  it('when none can be counted, and when there is no file', async () => {
     await begin('a', [file(1), file(2)], [1]);
     tell(1, count(1, 0, { failed: true }), count(2, 0, { failed: true }));
     expect(tallies.all).toEqual({ is: 'failed' });
-    tallies.look('a', [file(4, { isList: false })], [4]);
+    tallies.look('a', [], []);
     expect(tallies.all).toBeNull();
   });
 });

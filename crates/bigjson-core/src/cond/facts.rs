@@ -341,7 +341,7 @@ mod tests {
             ("any(5, $record)", vec!["."]),
             ("$record.a", vec!["a"]),
             ("sum(a, b * $index)", vec!["a", "a[].b"]),
-            (".[0].a", vec!["[0].a"]),
+            (".[0].a", vec![".[0].a"]),
             // What stands in the text is no field.
             ("json(p).a == 1 and json(p.q)[0]", vec!["p", "p.q"]),
             ("any(json(p).items, qty > $record.min)", vec!["p", "min"]),

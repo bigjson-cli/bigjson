@@ -99,7 +99,7 @@ bigjson --from-dir logs --yes
 
 ## One, some or all files at once
 
-When at least two of the open files are lists, the sidebar lists the files under **All files**, each with a box. With fewer, it lists them under **Files** (**File** for one), without boxes. There a click on a name shows that file, and on the file that is in view alone it leads back to the files before, as below. A click with Shift or Ctrl (⌘ on a Mac) and the key Space show the file too, but do nothing on the file that is in view alone. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The status bar names the file and the record under the mouse, else that of the first line.
+When two or more files are open, the sidebar lists them under **All files**, each with a box. One open file stands under **File**, without a box. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The records of a file that is one object are its keys, with their own numbers. The status bar names the file and the record under the mouse, such as `events.jsonl · record 5` or `orders.json · key number 2`, else that of the first line.
 
 | Click on | What happens |
 |---|---|
@@ -109,9 +109,9 @@ When at least two of the open files are lists, the sidebar lists the files under
 | A file with Shift | Every file from the last one that you clicked to this one is added |
 | A file with Ctrl (⌘ on a Mac) | The same as its box |
 
-The title says `2 files`, or `All 5 files`. A file that is one object has no records, so it is viewed on its own, its box is off, and the title does not count it. The search and the filter stay when you go to it and back. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back.
+The title says `2 files`, or `All 5 files`. The search and the filter stay with every choice. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back. A file that becomes one object, or a list again, when it is read again stays in view with the others.
 
-Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. When a part of the list cannot be read, **Try again** stands there.
+Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums: in records when one of the files is a list, and in keys when all are objects. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. Of an object these are the fields of the values of its keys. When a part of the list cannot be read, **Try again** stands there.
 
 Everything else about a record works as with one file: expanding, copying, zooming in and **Go to**. **Expand levels** and **Collapse all** act on all files in view. While several files are in view you cannot edit or export: **Edit**, **Bulk edit** and **Export…** are off, and say to show one file first.
 

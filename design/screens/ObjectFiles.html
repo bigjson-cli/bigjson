@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>An object and a list in view as one list</title>
+<link rel="stylesheet" href="screens.css">
+<script src="../theme.js"></script>
+</head>
+<body>
+<div class="bj" style="width: 1280px; height: 800px">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M6 3v10"></path></symbol>
+  <symbol id="i-help" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><path d="M6.2 6.3a1.8 1.8 0 1 1 2.6 1.6c-.5.3-.8.6-.8 1.2M8 11.3v.01"></path></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"></circle><path d="M8 1.75v1M8 13.25v1M1.75 8h1M13.25 8h1M3.6 3.6l.7.7M11.7 11.7l.7.7M3.6 12.4l.7-.7M11.7 4.3l.7-.7"></path></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"></path></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"></path></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"></path></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"></circle><path d="M8 4.8V8l2.2 1.4"></path></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 2.5l1.7 3.4 3.8.6-2.7 2.7.6 3.8L8 11.2 4.6 13l.6-3.8L2.500 6.500l3.8-.6z"></path></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M6 3.500L10.500 8 6 12.500"></path></symbol>
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"></path></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4"></path></symbol>
+  <symbol id="i-collapse" viewBox="0 0 16 16"><path d="M5 2.500l3 3 3-3M5 13.500l3-3 3 3M3 8h10"></path></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><path d="M5 5l3-3 3 3M5 11l3 3 3-3M3 8h10"></path></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.500 4h11M4.500 8h7M6.500 12h3"></path></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.250"></circle><path d="M10.200 10.200l3.300 3.300"></path></symbol>
+  <symbol id="i-dots" viewBox="0 0 16 16"><path d="M8 3.500v.01M8 8v.01M8 12.500v.01" stroke-width="2"></path></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"></rect><path d="M10.500 5.500V4A1.500 1.500 0 0 0 9 2.500H4A1.500 1.500 0 0 0 2.500 4v5A1.500 1.500 0 0 0 4 10.500h1.500"></path></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="M3 13l.6-2.900 7-7 2.300 2.300-7 7zM9.300 4.400l2.300 2.300"></path></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><path d="M3.500 8v.01M8 8v.01M12.500 8v.01" stroke-width="2"></path></symbol>
+  <symbol id="i-revert" viewBox="0 0 16 16"><path d="M5.500 3L2.500 6l3 3M2.500 6H10a3.500 3.500 0 0 1 0 7H6"></path></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.500A1 1 0 0 1 3 3.500h3l1.500 1.500H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2.500h5L12.500 6v7.500H4zM9 2.500V6h3.500"></path></symbol>
+  <symbol id="i-layers" viewBox="0 0 16 16"><path d="M8 2.500l5.500 3L8 8.500l-5.500-3zM2.500 8.250L8 11.250l5.500-3M2.500 11L8 14l5.500-3"></path></symbol>
+</svg>
+
+<header class="topbar">
+  <button class="icon-btn" id="toggle-side" aria-label="Toggle sidebar" title="Toggle sidebar" aria-expanded="true">
+<svg class="i"><use href="#i-sidebar"></use></svg></button>
+  <h1 class="said">bigjson</h1>
+  <span class="wordmark" aria-hidden="true"><b>b</b>igjson</span>
+  <button class="btn" id="session-button" type="button" aria-haspopup="menu" aria-expanded="false" title="No session" aria-label="No session">
+<svg class="i"><use href="#i-layers"></use></svg>
+<span class="session-name muted">No session</span>
+<svg class="i"><use href="#i-down"></use></svg></button>
+  <i class="vr"></i>
+  <span class="top-file">
+    <span class="top-path" title="orders.json
+users.jsonl">
+<span class="dir" id="file-dir"></span>
+<strong id="file-name">2 files</strong></span>
+    <span class="badge" id="file-format" hidden></span>
+  </span>
+  <span class="grow"></span>
+  <button class="btn" id="open-files">Open… <kbd id="open-key">Ctrl O</kbd></button>
+  <button class="icon-btn" id="show-help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
+<svg class="i"><use href="#i-help"></use></svg></button>
+  <button class="icon-btn" id="toggle-theme" aria-label="Switch theme" title="Switch theme">
+<svg class="i for-dark"><use href="#i-sun"></use></svg>
+<svg class="i for-light"><use href="#i-moon"></use></svg></button>
+</header>
+
+<div class="main" id="main" data-hover="1">
+  <aside class="sidebar" aria-label="Files and fields">
+    <div id="files" class="file-list several">
+<div class="file-head">
+<div class="head-row">
+<div>
+<h2 hidden></h2>
+<div class="listed all-files">
+<button class="tickbox" type="button" role="checkbox" aria-checked="mixed" title="View all files" aria-label="All files in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View all files">
+<span class="name">
+<span class="of-file">All files</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">1.2 billion records · 413 GB</small></button>
+<i class="progress" style="width: 0px;"></i></div></div>
+<button class="icon-btn" id="add-file" type="button" aria-label="Open files" title="Open files">
+<svg class="i"><use href="#i-plus"></use></svg></button></div>
+<input class="field-search" id="file-search" type="search" placeholder="Find a file" aria-label="Find a file" autocomplete="off" spellcheck="false" hidden value=""></div>
+<ul aria-label="Files">
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="events-2026-12.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
+<span class="name">
+<span class="of-file" id="listed-name-1" title="/var/log/shop/events-2026-12.jsonl">events-2026-12.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">1,000,000 records · 560 MB</small></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-1" aria-labelledby="listed-more-1 listed-name-1">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close events-2026-12.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="listed file on">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="Remove from the view" aria-label="orders.json in view">
+<i class="tick">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
+<span class="name">
+<span class="of-file" id="listed-name-2" title="/data/exports/orders.json">orders.json</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">3 keys · 312 MB</small></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-2" aria-labelledby="listed-more-2 listed-name-2">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close orders.json">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="listed file on">
+<button class="tickbox" type="button" role="checkbox" aria-checked="true" title="Remove from the view" aria-label="users.jsonl in view" data-focus="plain">
+<i class="tick">
+<svg class="i"><use href="#i-check"></use></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
+<span class="name">
+<span class="of-file" id="listed-name-3" title="/data/exports/users.jsonl">users.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">48,210 records · 19 MB</small></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-3" aria-labelledby="listed-more-3 listed-name-3">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close users.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="listed file">
+<button class="tickbox" type="button" role="checkbox" aria-checked="false" title="Add to the view" aria-label="clickstream-2026.jsonl in view">
+<i class="tick">
+<svg class="i"></svg></i></button>
+<button class="pick open" type="button" title="View only this file">
+<span class="name">
+<span class="of-file" id="listed-name-4" title="/mnt/archive/clickstream-2026.jsonl">clickstream-2026.jsonl</span>
+<i class="changed" role="img" aria-label="Has pending changes" title="Has pending changes" hidden></i></span>
+<small class="info">1.2 billion records · 412 GB</small></button>
+<i class="progress" style="width: 0px;"></i>
+<button class="icon-btn row-button more" type="button" aria-label="More" title="More" aria-haspopup="menu" id="listed-more-4" aria-labelledby="listed-more-4 listed-name-4">
+<svg class="i"><use href="#i-more"></use></svg></button>
+<button class="icon-btn row-button close" type="button" title="Close" aria-label="Close clickstream-2026.jsonl">
+<svg class="i"><use href="#i-close"></use></svg></button></li>
+<li class="side-note" hidden></li></ul>
+<button class="btn close-listed" id="close-listed" type="button" hidden></button></div>
+    <div class="drop-hint">Drop files anywhere to open</div>
+    <div class="side-head fields-head">
+<h2>Fields of 2 files</h2>
+<span class="count" id="field-count">15</span></div>
+    <input class="field-search" id="field-search" type="search" placeholder="Find a field" aria-label="Find a field" autocomplete="off" spellcheck="false" value="">
+    <ul class="fields" id="fields">
+<li>
+<button class="field" type="button">
+<span class="path">source</span>
+<span class="type">str</span>
+<span class="share">≈1%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">currency</span>
+<span class="type">str</span>
+<span class="share">≈1%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">count</span>
+<span class="type">int</span>
+<span class="share">≈1%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">schema_version</span>
+<span class="type">int</span>
+<span class="share">≈1%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">id</span>
+<span class="type">int</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">name</span>
+<span class="type">str</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">email</span>
+<span class="type">str</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">country</span>
+<span class="type">str</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">created_at</span>
+<span class="type">str</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">last_seen</span>
+<span class="type">str</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">logins</span>
+<span class="type">int</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">flags</span>
+<span class="type">obj</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">flags.beta</span>
+<span class="type">bool</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">flags.newsletter</span>
+<span class="type">bool</span>
+<span class="share">≈98%</span></button></li>
+<li>
+<button class="field" type="button">
+<span class="path">referrer</span>
+<span class="type">str</span>
+<span class="share">≈33.3%</span></button></li></ul>
+  </aside>
+
+  <main class="content" id="content" data-hover="1">
+    <div class="search-bar" id="search-bar" role="search">
+<div class="search-field">
+<svg class="i"><use href="#i-search"></use></svg>
+<span class="search-in" id="search-in" hidden></span>
+<input class="search-input" id="search" type="search" placeholder="Search the records" aria-label="Search the records" autocomplete="off" autocapitalize="off" autocorrect="on" spellcheck="false" value="">
+<span class="search-count" id="search-count" role="status" aria-busy="false"></span>
+<button class="icon-btn" id="search-clear" type="button" aria-label="Clear the search" title="Clear the search" hidden></button></div>
+<button class="btn" id="filter-button" type="button" aria-haspopup="dialog" aria-expanded="false" title="Filter (F)">
+<svg class="i"><use href="#i-filter"></use></svg>
+<span>Filter</span></button>
+<i class="count-progress" id="count-progress" hidden style="width: 0px;"></i>
+<button class="icon-btn" id="view-menu" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">
+<svg class="i"><use href="#i-dots"></use></svg></button></div>
+    <div class="lines" id="lines">
+<div class="place-line" id="place-line" hidden></div>
+<div class="filter-line" id="filter-line" hidden></div></div>
+    <div class="banner disk" role="alert" hidden></div><div class="banner late" role="alert" hidden></div><div class="banner since" role="status" hidden></div><div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Records" style="--digits: 6;" data-hover="1">
+<div class="flow" style="transform: translateY(0px);" data-hover="1">
+<div class="rows" role="list" data-hover="1">
+<div role="listitem" class="row k-value">
+<div class="gut">
+<span class="num">1</span>
+<i class="fold none"></i></div>
+<div class="code" style="--d: 0;"><span class="k">"generated_at"</span><span class="p">: </span><span class="s">"2026-12-20T02:15:00Z"</span></div></div>
+<div role="listitem" class="row k-compact" data-hover="1">
+<div class="gut">
+<span class="num">2</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;" data-hover="1"><span class="k">"meta"</span><span class="p">: </span><span class="p">{</span><span class="k">"source"</span><span class="p gap">:</span><span class="s">"shop-db"</span><span class="p gap">,</span><span class="k">"currency"</span><span class="p gap">:</span><span class="s">"USD"</span><span class="p gap">,</span><span class="k">"count"</span><span class="p gap">:</span><span class="n" data-hover="1">250000</span><span class="p gap">,</span><span class="k">"schema_version"</span><span class="p gap">:</span><span class="n">3</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-lazy">
+<div class="gut">
+<span class="num">3</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="k">"orders"</span><span class="p">: </span><span class="p stub">[…]</span><span class="note">250,000 items</span></div></div>
+<div role="listitem" class="row k-compact file-start">
+<div class="gut">
+<span class="num">1</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Lucía Fernández"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"lucia.fernandez0@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"VN"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T00:32:03.873Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-09-08T06:26:08.614Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">23</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"instagram"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">2</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">2</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Kenji Watanabe"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"kenji.watanabe1@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T01:32:45.716Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-08-23T20:02:44.430Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">162</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">3</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">3</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Elena Popescu"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"elena.popescu2@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"CA"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T02:23:36.850Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-10-30T03:45:03.522Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">0</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">4</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">4</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Aisha Bello"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"aisha.bello3@shop.example"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T02:50:15.579Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-05-02T01:19:59.547Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">71</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">5</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">5</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Priya Nair"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"priya.nair4@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T04:22:14.983Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2024-07-29T23:38:56.473Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">269</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">6</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">6</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Lucía Fernández"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"lucia.fernandez5@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T04:48:15.256Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2026-03-05T08:26:24.720Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">16</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">7</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">7</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Lucía Fernández"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"lucia.fernandez6@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"DE"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T05:24:18.544Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-11-09T00:45:06.292Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">16</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">8</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">8</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Chloé Martin"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"chloe.martin7@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"IN"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T06:40:48.582Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2025-08-24T09:47:05.099Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">36</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"partner"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">9</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">9</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Fatima Zahra"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"fatima.zahra8@shop.example"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T07:30:36.400Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-10-19T22:27:15.525Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">35</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">10</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">10</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Priya Nair"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"priya.nair9@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"PL"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T08:25:12.506Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-06-16T06:14:44.552Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">24</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">11</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">11</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Zofia Nowak"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"zofia.nowak10@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"GB"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T09:08:34.138Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2024-02-10T10:30:43.804Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">9</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">12</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">12</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Zofia Nowak"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"zofia.nowak11@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"IN"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T10:09:47.558Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2025-05-04T16:54:51.023Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">4</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"partner"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">13</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">13</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Chloé Martin"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"chloe.martin12@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"CA"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T10:54:02.720Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2026-01-19T21:41:22.626Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">22</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"google"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">14</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">14</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Yusuf Demir"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"yusuf.demir13@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T11:56:47.756Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2025-10-03T13:15:29.768Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">11</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"partner"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">15</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">15</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Hannah Cohen"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"hannah.cohen14@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"PL"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T13:11:03.237Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="z">null</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">88</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">16</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">16</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Chloé Martin"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"chloe.martin15@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T13:33:26.521Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-06-01T11:58:28.903Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">8</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">17</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">17</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Ravi Patel"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"ravi.patel16@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NO"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T15:00:51.332Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2026-03-30T11:19:15.940Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">21</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"friend"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">18</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">18</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Søren Holm"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"soren.holm17@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T15:44:25.381Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-01-18T21:47:44.989Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">52</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">19</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">19</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Matteo Ricci"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"matteo.ricci18@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"PL"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T16:36:07.242Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-01-30T20:28:04.814Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">113</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">20</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">20</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Oleksandr Kovalenko"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"o.kovalenko19@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T17:15:04.181Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-02-04T12:47:23.869Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">1</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"friend"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">21</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">21</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Kenji Watanabe"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"kenji.watanabe20@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NO"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T18:19:12.215Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2025-11-05T22:00:09.977Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">57</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">22</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">22</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Matteo Ricci"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"matteo.ricci21@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"JP"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T19:26:20.012Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2026-09-20T17:26:50.324Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">2</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"google"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">23</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">23</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Matteo Ricci"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"matteo.ricci22@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NO"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T20:17:01.081Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2024-03-06T23:50:28.573Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">62</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"newsletter"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">24</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">24</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Kenji Watanabe"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"kenji.watanabe23@example.com"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"JP"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T20:43:29.826Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2023-03-03T03:26:10.416Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">37</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">25</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">25</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Wei Zhang"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"wei.zhang24@mail.example.net"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"FR"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T21:47:25.598Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2026-09-26T23:28:07.464Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">63</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">26</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">26</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Jonas Weber"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"jonas.weber25@shop.example"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NO"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T22:51:48.131Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-07-18T00:19:03.993Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">23</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">27</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">27</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Wei Zhang"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"wei.zhang26@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-01T23:55:02.143Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-05-21T02:23:36.283Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">17</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">false</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"instagram"</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">28</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">28</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Zofia Nowak"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"zofia.nowak27@example.org"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"NG"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-02T00:01:23.257Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2024-05-20T12:48:11.438Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">3</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p">}</span></div></div>
+<div role="listitem" class="row k-compact">
+<div class="gut">
+<span class="num">29</span>
+<i class="fold">
+<svg class="i"><use href="#i-chevron"></use></svg></i></div>
+<div class="code" style="--d: 0;"><span class="p">{</span><span class="k">"id"</span><span class="p gap">:</span><span class="n">29</span><span class="p gap">,</span><span class="k">"name"</span><span class="p gap">:</span><span class="s">"Fatima Zahra"</span><span class="p gap">,</span><span class="k">"email"</span><span class="p gap">:</span><span class="s">"fatima.zahra28@shop.example"</span><span class="p gap">,</span><span class="k">"country"</span><span class="p gap">:</span><span class="s">"IN"</span><span class="p gap">,</span><span class="k">"created_at"</span><span class="p gap">:</span><span class="s">"2022-01-02T01:37:33.489Z"</span><span class="p gap">,</span><span class="k">"last_seen"</span><span class="p gap">:</span><span class="s">"2022-06-01T20:28:55.648Z"</span><span class="p gap">,</span><span class="k">"logins"</span><span class="p gap">:</span><span class="n">88</span><span class="p gap">,</span><span class="k">"flags"</span><span class="p gap">:</span><span class="p">{</span><span class="k">"beta"</span><span class="p gap">:</span><span class="b">false</span><span class="p gap">,</span><span class="k">"newsletter"</span><span class="p gap">:</span><span class="b">true</span><span class="p">}</span><span class="p gap">,</span><span class="k">"referrer"</span><span class="p gap">:</span><span class="s">"partner"</span><span class="p">}</span></div></div></div>
+<div class="edge-note" hidden></div></div>
+<div class="edge-note head" hidden></div>
+<div class="rows measure" aria-hidden="true"></div>
+<div class="track" aria-hidden="true">
+<div class="thumb" style="height: 649.484px; transform: translateY(4.77541e-07px);"></div>
+<div class="thumb-tip" hidden></div></div>
+<div class="said" role="status"></div>
+<div class="row-actions" role="group" aria-label="Actions for this line" style="right: 18px; top: 20px;">
+<button class="icon-btn" type="button" aria-label="Search in meta" title="Search in meta">
+<svg class="i"><use href="#i-search"></use></svg></button>
+<button class="icon-btn" type="button" aria-label="Copy value" title="Copy value">
+<svg class="i"><use href="#i-copy"></use></svg></button>
+<button class="icon-btn" type="button" aria-label="Filter by this" title="Filter by this" aria-haspopup="menu">
+<svg class="i"><use href="#i-filter"></use></svg></button>
+<button class="btn restore" type="button" hidden aria-disabled="true" title="Show one file to edit its records"></button>
+<button class="icon-btn" type="button" aria-label="More" title="More" aria-haspopup="menu">
+<svg class="i"><use href="#i-more"></use></svg></button></div></div>
+    <div class="pending" id="pending" role="group" aria-label="Pending changes" hidden></div><div class="said" role="status"></div>
+  </main>
+  <main class="empty" id="empty" aria-label="No open files" hidden></main>
+  <aside class="drawer" id="drawer" hidden></aside>
+<div class="opening-session" role="status" hidden></div></div>
+
+<footer class="statusbar">
+  <span class="st-group">
+<span id="st-format"></span>
+<i class="vr"></i>
+<span id="st-records">48,213 records</span>
+<i class="vr"></i>
+<span id="st-size">331 MB</span>
+<i class="vr"></i>
+<span id="st-index">indexed</span></span>
+  <span class="st-group st-filter" id="st-filter" hidden></span>
+  <span class="st-group going" hidden role="status"></span><span class="grow"></span>
+  <span class="st-group">
+<button id="st-position" title="Go to a record">orders.json · key number 2</button></span>
+</footer>
+
+<div class="drop-overlay" id="drop-overlay" hidden></div>
+<div class="banner connection" role="alert" hidden></div>
+</div>
+</body>
+</html>

@@ -571,12 +571,12 @@ describe('an object and a list have one search and one filter', () => {
     ['a box', (now: Chosen, listed: readonly Listed[]) => toggle(now, 2, listed)],
     ['`All files`', viewAll],
     ['a range', (now: Chosen, listed: readonly Listed[]) => viewRange(now, 3, listed)],
-  ])('by %s from the object too, and by a click back', async (_, choose) => {
+  ])('by %s from the object too, which stays in view, and by a click back', async (_, choose) => {
     const { session, look } = await open([USERS, PLANS, SAMPLES[0] as SampleFile]);
     await session.setSearch('gold', { isNow: true });
     session.choose(choose(session.chosen, session.listed) as Chosen);
     await settle();
-    expect(session.active?.info.name).toBe('plans.jsonl');
+    expect(ids(session).slice(0, 2)).toEqual([1, 2]);
     expect(session.place).toMatchObject({ search: 'gold', filter: { search: 'gold' } });
     await until(() => session.tallies.of(2)?.is === 'known', 'the count');
     expect(session.tallies.of(2)).toMatchObject({ matched: 14 });
@@ -648,12 +648,12 @@ describe('an object and a list have one search and one filter', () => {
     expect(await look(1)).toMatchObject({ searchIn, matched: 14 });
   });
 
-  it('the matches of the lists are counted while the object is on the screen, and are offered', async () => {
+  it('the matches of all files are counted while the object is on the screen, and are offered', async () => {
     const { session, host, counted } = await open([USERS, PLANS, SAMPLES[0] as SampleFile]);
     await session.setFilter('n >= 28');
     await counted();
     await until(() => session.tallies.all?.is === 'known', 'the counts');
-    expect(session.tallies.of(1)).toBeNull();
+    expect(session.tallies.of(1)).toMatchObject({ is: 'known', matched: 0 });
     expect(session.tallies.all).toMatchObject({ matched: 14 });
     const button = () =>
       [...host.querySelectorAll('button')].find((it) => it.textContent === viewBar.lookInAll(14));
@@ -661,7 +661,7 @@ describe('an object and a list have one search and one filter', () => {
     expect(host.textContent).toContain(viewBar.noMatchIn('users.json'));
     button()?.click();
     await settle();
-    expect(ids(session)).toEqual([2, 3]);
+    expect(ids(session)).toEqual([1, 2, 3]);
     expect(session.place?.filter?.text).toBe('n >= 28');
   });
 });
@@ -1252,7 +1252,7 @@ describe('a place in a session', () => {
       expect([session.saved?.name, inView()]).toEqual(['made', ['b.jsonl']]);
     });
 
-    it('an object comes beside no other file', async () => {
+    it('an object comes beside the others, too', async () => {
       const names = ['/a.jsonl', '/one.json', '/b.jsonl'];
       const { session } = await show({
         samples: [...SAMPLES, ONE],
@@ -1271,7 +1271,7 @@ describe('a place in a session', () => {
       await session.mendFiles(['/one.json'], 'open');
       await settle();
       const inView = () => session.inView.map(({ info }) => info.name);
-      expect(inView()).toEqual(['a.jsonl']);
+      expect(inView()).toEqual(['a.jsonl', 'one.json']);
     });
   });
 
@@ -1281,7 +1281,7 @@ describe('a place in a session', () => {
     expect(await shown.history()).toContain('n > 2');
   });
 
-  it('files that come later stand beside no object that is on the screen', async () => {
+  it('files that come later stand beside an object that is on the screen, with its filter', async () => {
     const names = ['/one.json', '/a.jsonl', '/b.jsonl'];
     const { session } = await show({
       samples: [...SAMPLES, ONE],
@@ -1297,8 +1297,9 @@ describe('a place in a session', () => {
     });
     await session.mendFiles(names.slice(1), 'open');
     await settle();
-    expect(session.inView.map(({ info }) => info.name)).toEqual(['one.json']);
-    expect(session.place).toMatchObject({ file: { info: { name: 'one.json' } }, filter: { text: 'n >= 5' } });
+    expect(session.inView.map(({ info }) => info.name)).toEqual(['one.json', 'a.jsonl', 'b.jsonl']);
+    // Nothing in the object matches, so the first row is one of the next file.
+    expect(session.place).toMatchObject({ file: { info: { name: 'a.jsonl' } }, filter: { text: 'n >= 5' } });
   });
 
   it('the stage of an object is as that of a list: the one on the screen goes on in it', async () => {
@@ -1471,19 +1472,19 @@ describe('what happens in between', () => {
     ...{ ev: 'files.updated', files: session.files.flatMap(({ info }) => change(info)) },
   });
 
-  it('a file in view that becomes one object leaves the others', async () => {
+  it('a file in view that becomes one object stays with the others', async () => {
     const { session, backend } = await show();
     session.choose({ files: [1, 2], before: null, last: 1 });
     await settle();
     backend.push(told(session, (info) => [info.id === 1 ? { ...info, holds: 'object' } : info]));
     await settle();
-    expect([ids(session), session.active?.info.id]).toEqual([[2], 2]);
+    expect([ids(session), session.active?.info.id]).toEqual([[1, 2], 1]);
   });
 
   it.each([
-    ['the one on the screen', 1, [2, 3]],
-    ['one beside it', 2, [1, 3]],
-  ] as const)('a file that this tab reads again as an object is shown alone: %s', async (_, id, others) => {
+    ['the one on the screen', 1],
+    ['one beside it', 2],
+  ] as const)('a file that this tab reads again as an object stays with the others: %s', async (_, id) => {
     const { session, backend, file, counted } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });
     await session.setFilter('n >= 5');
@@ -1492,34 +1493,32 @@ describe('what happens in between', () => {
     const heard: string[] = [];
     session.on('files', () => heard.push(ids(session).join()));
     const reopen = async (holds: 'object' | 'list') => {
+      const shown = session.active?.info.id;
       const kind = holds === 'list' ? 'jsonl' : 'json';
       const info = { ...file(id - 1).info, holds, kind } as const;
       backend.reply = ({ op }) => (op === 'file.reload' ? { file: info } : undefined);
       await session.reload(file(id - 1), kind);
       backend.reply = () => undefined;
       // Before the list of the files comes, which has nothing new to say then.
-      expect([ids(session), session.active?.info.id, heard.at(-1)]).toEqual([[id], id, `${id}`]);
+      expect([ids(session), session.active?.info.id, heard.at(-1)]).toEqual([[1, 2, 3], shown, '1,2,3']);
       backend.push(told(session, (known) => [known.id === id ? info : known]));
       await settle();
-      expect([ids(session), session.active?.info.id]).toEqual([[id], id]);
+      expect([ids(session), session.active?.info.id]).toEqual([[1, 2, 3], shown]);
+      // It has a view again, with what narrows the files.
+      const { place } = file(id - 1);
+      expect([place.windows === null, place.filter]).toMatchObject([
+        false,
+        { text: 'n >= 5', search: 'jsonl' },
+      ]);
     };
-    const sent = backend.sent.length;
     await reopen('object');
-    // What narrows the files narrows it too, and nobody asks for the fields of all of them.
-    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
-    const asked = backend.sent.slice(sent).filter(({ op }) => op === 'profile.get');
-    expect(asked.some((message) => 'more' in message)).toBe(false);
-    // The others are one click away, as they were.
+    // One click shows it alone, and one more leads back.
     session.choose(viewOnly(session.chosen, id));
     await counted();
-    expect(ids(session)).toEqual(others);
-    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
-    session.activate(file(id - 1));
-    await reopen('list');
-    session.choose(viewAll(session.chosen, session.listed));
+    expect(ids(session)).toEqual([id]);
+    session.choose(viewOnly(session.chosen, id));
     await settle();
-    expect(ids(session)).toEqual([1, 2, 3]);
-    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+    await reopen('list');
   });
 
   describe.each([
@@ -1604,7 +1603,7 @@ describe('what happens in between', () => {
     expect([ids(session), session.active?.info.id]).toEqual([[1, 2, 3], 1]);
   });
 
-  it('another tab reads one again as an object: here the others stay, with what narrows them', async () => {
+  it('another tab reads one again as an object: here all stay, with what narrows them', async () => {
     const { session, backend, counted } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });
     await session.setFilter('n >= 5');
@@ -1614,12 +1613,10 @@ describe('what happens in between', () => {
       ]);
     backend.push(as('object'));
     await counted();
-    expect([ids(session), session.active?.info.id]).toEqual([[2, 3], 2]);
+    expect([ids(session), session.active?.info.id]).toEqual([[1, 2, 3], 1]);
     expect(session.place?.filter?.text).toBe('n >= 5');
     backend.push(as('list'));
     await settle();
-    expect(ids(session)).toEqual([2, 3]);
-    session.choose(viewAll(session.chosen, session.listed));
     expect(ids(session)).toEqual([1, 2, 3]);
   });
 

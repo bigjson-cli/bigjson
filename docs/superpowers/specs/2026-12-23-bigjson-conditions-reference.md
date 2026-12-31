@@ -707,7 +707,7 @@ Texts in `detail`:
 
 ### 13.5 Limits of the preview (observed)
 
-- The profile writes `items[].price`. While `items[*].pr` is being typed no field fits; `items[].pr` works. After the finished path both work.
+- The profile writes `items[].price`, and `.[].price` for the items of a record that is a list. While `items[*].pr` is being typed no field fits; `items[].pr` works. After the finished path both work.
 - In a nested call the scope is only that of the inner one: in `any(items, any(tags, ` the fields of `tags[]` are offered, not those of `items[].tags[]`.
 - After a comparison, field names are not offered: `level == lev` gives nothing. **[product]** They are, see 13.3.
 

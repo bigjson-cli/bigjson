@@ -704,13 +704,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
 
   const said = h('span');
   const remedy = h('button.btn', { type: 'button' });
-  const listed = () => session.files.map(({ info: { id, holds } }) => ({ id, isList: holds === 'list' }));
   /** Other files have matches. It is in the message only then. */
   const elsewhere = h('button.btn', {
     type: 'button',
     onclick: () => {
-      // As `All files` at the side: one that is an object is in no list.
-      session.choose(viewAll(session.chosen, listed()));
+      session.choose(viewAll(session.chosen, session.listed)); // as `All files` at the side
       host.focus(); // the button goes
     },
   });
@@ -810,7 +808,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const text = list ? viewBar.noMatchInFiles(inView.length) : viewBar.noMatchIn(place.file.info.name);
       // Those of a list inside of a file are not in the count of the files.
       const all = place.path.length === 0 ? session.tallies.all : null;
-      const isAll = allInView(session.chosen, listed()) === true;
+      const isAll = allInView(session.chosen, session.listed) === true;
       const hasOthers = all !== null && all.is !== 'failed' && !isAll;
       const showAll = () => {
         void session.setSearch('', { isNow: true, searchIn: null });
@@ -1010,7 +1008,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.show(null, { anchor: null, fraction: 0, current: null }, false);
   });
   session.on('profile', () => {
-    rows?.changed();
+    if (list) for (const part of list.parts) part.rows?.changed();
+    else rows?.changed();
     scroller.changed();
   });
 

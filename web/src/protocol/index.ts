@@ -1204,8 +1204,8 @@ path: string,
  */
 name: string, kind: FileKind, 
 /**
- * Whether the file is a list of records. `object`: it is looked at on its own, and no other
- * file can be in view beside it.
+ * What the records of the file are: the lines or the items of a `list`, or the keys of an
+ * `object`.
  */
 holds: ViewKind, 
 /**

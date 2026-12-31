@@ -354,6 +354,9 @@ kbd {
 .statusbar .vr {
   height: 12px;
 }
+.st-group > span:empty + .vr {
+  display: none;
+}
 .statusbar button {
   padding: 1px 4px;
   border-radius: var(--radius-small);
@@ -1043,13 +1046,6 @@ mark {
   height: 2px;
   border-radius: 1px;
   background: var(--accent-fg);
-}
-.tickbox[aria-disabled="true"] {
-  cursor: default;
-}
-.tickbox[aria-disabled="true"][aria-checked="false"] .tick {
-  border-color: var(--border-strong);
-  background: none;
 }
 .pick {
   min-width: 0;

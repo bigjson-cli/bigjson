@@ -15,7 +15,7 @@ import * as pending from '../src/texts/pending.ts';
 import * as texts from '../src/texts/sidebar.ts';
 
 const file = (id: FileId, more: Partial<ListedFile> = {}): ListedFile => ({
-  ...{ id, name: `file-${id}.json`, path: `/data/file-${id}.json`, isList: true, isObject: false },
+  ...{ id, name: `file-${id}.json`, path: `/data/file-${id}.json`, isObject: false },
   ...{ records: 1000 * id, size: 5000 * id, state: null, share: 0, hasChanges: false },
   ...more,
 });
@@ -252,33 +252,46 @@ describe('what a row shows', () => {
 });
 
 describe('a file that is one object', () => {
-  const files = [file(1), file(2, { isList: false, isObject: true, records: 5 }), file(3)];
+  const files = [file(1), file(2, { isObject: true, records: 5 }), file(3)];
 
-  it('its box is off with the reason, and stays in reach of the keys', () => {
+  it('has a box as every other', () => {
     mount({ files });
-    expect([box(2).title, box(2).getAttribute('aria-disabled')]).toEqual([view.oneObject, 'true']);
-    expect(box(1).hasAttribute('aria-disabled')).toBe(false);
-    expect((box(2) as HTMLButtonElement).disabled).toBe(false);
+    expect([box(2).title, box(2).hasAttribute('aria-disabled')]).toEqual([view.addToView, false]);
     click(box(2));
+    expect(host.chosen.files).toEqual([1, 2]);
+    expect(box(2).getAttribute('aria-checked')).toBe('true');
     click(name(2), { ctrlKey: true });
-    expect([host.chosen.files, host.told]).toEqual([[1], []]);
+    expect(host.chosen.files).toEqual([1]);
+    press(name(2), ' ');
+    expect(host.chosen.files).toEqual([1, 2]);
+    click(box(1));
+    click(box(2));
+    expect([host.chosen.files, host.told]).toEqual([[2], [view.oneStays]]);
   });
 
-  it('is viewed alone, and is not one of all files', () => {
+  it('is one of all files, and in a range', () => {
     mount({ files });
+    click(name(3), { shiftKey: true });
+    expect(host.chosen.files).toEqual([1, 2, 3]);
     click(name(2));
     expect(host.chosen.files).toEqual([2]);
-    expect(box(2).getAttribute('aria-checked')).toBe('true');
     click(name(0));
-    expect(host.chosen.files).toEqual([1, 3]);
-    expect(lines(0)).toEqual([texts.recordsAndSize(4000, 20_000)]);
+    expect(host.chosen.files).toEqual([1, 2, 3]);
+    click(name(0));
+    expect(host.chosen.files).toEqual([2]);
   });
 
-  it('counts its keys, and one that is neither a list nor an object its records', () => {
-    mount({ files: [...files, file(4, { isList: false, records: 1 })] });
+  it('counts its keys, and `All files` counts records as soon as one is a list', () => {
+    mount({ files });
     expect(lines(2)).toEqual([texts.membersAndSize(5, 10_000)]);
     expect(lines(2)[0]).toBe('5 keys · 10 KB');
-    expect(lines(4)).toEqual([texts.recordsAndSize(1, 20_000)]);
+    expect(lines(0)).toEqual([texts.recordsAndSize(4005, 30_000)]);
+  });
+
+  it('beside other objects `All files` counts keys', () => {
+    mount({ files: [1, 2].map((id) => file(id, { isObject: true, records: 5 })) });
+    expect(lines(0)).toEqual([texts.membersAndSize(10, 15_000)]);
+    expect(lines(0)[0]).toBe('10 keys · 15 KB');
   });
 });
 
@@ -322,23 +335,23 @@ describe('the heading', () => {
     expect([heading(), boxes().length]).toEqual([[], 3]);
   });
 
-  const object = (id: FileId) => file(id, { isList: false, isObject: true, records: 5 });
+  const object = (id: FileId) => file(id, { isObject: true, records: 5 });
 
-  it.each([
-    ['one object', [object(1)], view.fileHeading],
-    ['two objects', [object(1), object(2)], texts.files],
-    ['one list and one object', [file(1), object(2)], texts.files],
-  ])('with %s it stands there, without All files and without a box', (_, files, title) => {
-    mount({ files });
-    expect([heading(), boxes().length]).toEqual([[title], 0]);
-    expect(names()).toHaveLength(files.length);
+  it('with one object it stands there, without All files and without a box', () => {
+    mount({ files: [object(1)] });
+    expect([heading(), boxes().length]).toEqual([[view.fileHeading], 0]);
+    expect(names()).toHaveLength(1);
     expect(shown('.all-files')).toEqual([]);
     expect(root.classList.contains('one')).toBe(true);
   });
 
-  it('with two lists and one object there is All files, and each row has a box', () => {
-    mount({ files: [file(1), file(2), object(3)] });
-    expect([heading(), boxes().length]).toEqual([[], 4]);
+  it.each([
+    ['two objects', [object(1), object(2)]],
+    ['one list and one object', [file(1), object(2)]],
+    ['two lists and one object', [file(1), file(2), object(3)]],
+  ])('with %s there is All files, and each row has a box', (_, files) => {
+    mount({ files });
+    expect([heading(), boxes().length]).toEqual([[], files.length + 1]);
     expect(name(0).textContent).toContain(view.allFiles);
     expect(root.classList.contains('one')).toBe(false);
   });
@@ -353,70 +366,44 @@ describe('the heading', () => {
     expect(root.classList.contains('several')).toBe(isSo);
   });
 
-  /** What shows a file where there are boxes: here there are none. */
+  /** What is the box of a file where there are boxes: here there is none. */
   const WAYS = [
     ['Ctrl click', (on: HTMLElement) => click(on, { ctrlKey: true })],
     ['Cmd click', (on: HTMLElement) => click(on, { metaKey: true })],
     ['Shift click', (on: HTMLElement) => click(on, { shiftKey: true })],
     ['Space', (on: HTMLElement) => press(on, ' ')],
+    ['Ctrl A', (on: HTMLElement) => press(on, 'a', { ctrlKey: true })],
+    ['Cmd A', (on: HTMLElement) => press(on, 'a', { metaKey: true })],
   ] as const;
 
-  it.each(WAYS)('%s on a name shows the file, a list or an object, and never leads back', (_, on) => {
-    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
-    /** The plain clicks, as who listens above the list gets them: a narrow window closes it then. */
-    let plain = 0;
-    root.addEventListener('click', (event) => {
-      if (!event.shiftKey && !event.ctrlKey && !event.metaKey) plain += 1;
-    });
-    for (const [at, id] of [
-      [0, 1],
-      [1, 2],
-    ] as const) {
-      on(name(at));
-      expect(host.chosen.files).toEqual([id]);
-      on(name(at));
-      expect(host.chosen.files).toEqual([id]);
-    }
-    expect([plain, host.told]).toEqual([2, []]);
+  it.each(WAYS)('%s on the name of the only file changes nothing', (_, on) => {
+    mount({ files: [object(1)] });
+    const { chosen } = host;
+    on(name(0));
+    expect([host.chosen, host.told]).toEqual([chosen, []]);
+    expect(host.chosen).toBe(chosen);
   });
 
-  it('the second click of two and a held Space show nothing', () => {
-    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
-    click(name(0), { ctrlKey: true, detail: 2 });
-    click(name(0), { shiftKey: true, detail: 2 });
-    press(name(0), ' ', { repeat: true });
-    expect(host.chosen.files).toEqual([2]);
-  });
-
-  it.each([{ ctrlKey: true }, { metaKey: true }])('A with %o does nothing', (keys) => {
-    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 2 } });
-    expect(press(name(0), 'a', keys)).toBe(true);
-    expect(host.chosen.files).toEqual([2]);
-  });
-
-  it('comes when a list is closed until one is left, and the focus of All files goes on', () => {
-    mount({ files: [file(1), file(2), object(3)] });
+  it('comes when files are closed until one is left, and the focus of All files goes on', () => {
+    mount({ files: [file(1), object(2)] });
     name(0).focus();
-    host.files = [file(1), object(3)];
+    host.files = [file(1)];
     host.show();
-    expect([heading(), boxes().length]).toEqual([[texts.files], 0]);
+    expect([heading(), boxes().length]).toEqual([[view.fileHeading], 0]);
     expect(document.activeElement).toBe(name(0));
     expect(name(0).textContent).toContain('file-1.json');
-    host.files = [file(1), file(2), object(3)];
+    host.files = [file(1), object(2)];
     host.show();
-    expect([heading(), boxes().length]).toEqual([[], 4]);
+    expect([heading(), boxes().length]).toEqual([[], 3]);
   });
 
-  it('comes when a file is read again as an object, and the focus of its box goes to its name', () => {
+  it('a file that is read again as an object keeps its box and the focus of it', () => {
     mount({ files: [file(1), file(2)] });
     box(2).focus();
     host.files = [file(1), object(2)];
     host.show();
-    expect([heading(), boxes().length]).toEqual([[texts.files], 0]);
-    expect(document.activeElement).toBe(name(1));
-    host.files = [file(1), file(2)];
-    host.show();
     expect([heading(), boxes().length]).toEqual([[], 3]);
+    expect(document.activeElement).toBe(box(2));
   });
 });
 

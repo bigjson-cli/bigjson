@@ -44,6 +44,9 @@ pub fn in_view_name(file: impl Display) -> Text { Text::made(format!("{file} in 
 /// hint: In view
 pub static IS_IN_VIEW: Text = Text::fixed("In view");
 
+/// status: {file:data} · key number {number:number}
+pub fn key_of(file: impl Display, number: u64) -> Text { let number = format::number(number); Text::made(format!("{file} · key number {number}")) }
+
 /// part: {count:number} match
 pub fn matched(count: u64) -> Text { let count = format::number(count); Text::made(format!("{count} match")) }
 
@@ -52,9 +55,6 @@ pub fn matches_with_size(count: u64, size: u64) -> Text { let count = format::nu
 
 /// part: cannot be counted
 pub static NOT_COUNTED: Text = Text::fixed("cannot be counted");
-
-/// reason: one object, so it is viewed on its own
-pub static ONE_OBJECT: Text = Text::fixed("one object, so it is viewed on its own");
 
 /// status: One file always stays in view
 pub static ONE_STAYS: Text = Text::fixed("One file always stays in view");

@@ -399,7 +399,7 @@ describe('the editor', () => {
     };
     const unknown = queries.fieldsUnknown;
     expect(refusal([])).toBe(unknown);
-    expect(refusal([field('[].id', ['string'])])).toBe(unknown);
+    expect(refusal([field('.[].id', ['string'])])).toBe(unknown);
     expect(refusal(texts(1_001))).toBe(queries.tooManyFields);
     const long = Array.from({ length: 1_000 }, (_, at) => field(`${'n'.repeat(200)}${at}`, ['string']));
     expect(refusal(long)).toBe(queries.fieldNamesTooLong);
@@ -970,7 +970,7 @@ describe('the offers of a filter, as in the program', () => {
   });
 
   it('the items of the item begin with a dot, and no position is offered', () => {
-    const lists = [field('[].id', ['integer']), field('[]."a b"', ['integer'])];
+    const lists = [field('.[].id', ['integer']), field('.[]."a b"', ['integer'])];
     const labels = (text: string) =>
       complete(text, text.length, { fields: lists, whole: true, kind: 'list' })
         .filter(({ kind }) => kind === 'field')
@@ -1247,7 +1247,7 @@ describe('the offers inside of a condition', () => {
   });
 
   it('the fields behind a name stand in the order of the profile', () => {
-    const profile = profileOf(...['b', '[].id', 'a'].map((path) => field(path, ['string'])));
+    const profile = profileOf(...['b', '.[].id', 'a'].map((path) => field(path, ['string'])));
     const found = (text: string) => offersOf(text, profile).map(({ label }) => label);
     expect(found('$.map(r => r.l.some(r.')).toEqual(['r.b', 'r[].id', 'r.a']);
     // Of a value inside of it the members come first, as in the program.
@@ -1260,7 +1260,7 @@ describe('the offers inside of a condition', () => {
   it('fields behind a name whose path begins with a dot or a bracket', () => {
     const top = [{ value: '"x"', share: 1 }];
     const profile = profileOf(
-      ...['[].id', '."user-agent"', '.and'].map((path) => field(path, ['string'], { top })),
+      ...['.[].id', '."user-agent"', '.and'].map((path) => field(path, ['string'], { top })),
     );
     const start = '$.map(r => r.l.some(';
     const found = (text: string, kind: Completion['kind']) =>

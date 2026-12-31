@@ -219,6 +219,9 @@ describe.each([
     const { panel, backend } = await page();
     panel.open();
     expect(isShown(note())).toBe(false);
+    // The items of the record itself are in no field.
+    typeField('.[].price');
+    expect(note().hidden).toBe(true);
     typeField('items[].price');
     expect(note().textContent).toBe(texts.listIsIndexed('items[].price', 'items'));
     expect(isShown(note())).toBe(true);
@@ -841,7 +844,7 @@ describe.each([
     expect(card(session, 'user.id')?.textContent).toBe(texts.indexed);
     expect(card(session, 'items')?.textContent).toBe(texts.indexed);
     expect(card(session, 'itemsx')?.textContent).toBe(texts.indexThisField);
-    expect(card(session, '.')).toBeNull();
+    for (const none of ['.', '.[].id', '.[][]']) expect(card(session, none)).toBeNull();
   });
 
   it('the file row says what is being built', async () => {

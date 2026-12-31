@@ -761,7 +761,7 @@ mod tests {
             // Outside of the calls `$record` is the same as `.`.
             ("$record.a", "a"),
             ("$record", "."),
-            ("$RECORD[0]", "[0]"),
+            ("$RECORD[0]", ".[0]"),
             ("any($record.a, .b)", "any(a, b)"),
             ("any(a, $record.b)", "any(a, $record b)"),
             ("any(a, any($record.b, c))", "any(a, any($record b, c))"),
@@ -769,12 +769,12 @@ mod tests {
             ("sum(a, $record.b)", "sum(a, $record b)"),
             ("any(a, len($record))", "any(a, len($record .))"),
             ("json(a).b[0]", "json(a) b[0]"),
-            ("json(a)[*]", "json(a) []"),
+            ("json(a)[*]", "json(a) .[]"),
             ("json(json(a).b).c", "json(json(a) b) c"),
             ("json(a)", "json(a)"),
-            (".[0].a", "[0].a"),
-            (".[ -1 ]", "[-1]"),
-            (".[]", "[]"),
+            (".[0].a", ".[0].a"),
+            (".[ -1 ]", ".[-1]"),
+            (".[]", ".[]"),
         ] {
             assert_eq!(shown(&tree(text)), expected, "{text}");
         }
@@ -796,7 +796,7 @@ mod tests {
             // The inner one of two.
             ("x.a", "name 0 a"),
             ("r", "name 1 ."),
-            ("r[*].a", "name 1 [].a"),
+            ("r[*].a", "name 1 .[].a"),
             (".r", "r"),
             (".\"r\"", "r"),
             ("a.r", "a.r"),

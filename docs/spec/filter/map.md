@@ -332,9 +332,9 @@ who: any tab
 screen: the button beside `Show all records`
 fn: dataview#mountDataView; chosen#viewAll; session#Session.choose; tallies#Tallies.all
 look: the message in the place of the records
-g1 * page | what is in view is no list inside of a file, and an open file that is a list is not in view | - | text - | fn dataview#mountDataView; chosen#allInView
+g1 * page | what is in view is no list inside of a file, and an open file is not in view | - | text - | fn dataview#mountDataView; chosen#allInView
 g2 * page | records that match were counted in the other files | FileCount.matched | text - | fn tallies#Tallies.all
-fx: all open files that are lists are in view, with the same search and filter, and the focus goes to the records; a file that is one object stays out (files)
+fx: all open files are in view, with the same search and filter, and the focus goes to the records (files)
 
 ### A-19 none "Show in context"
 actor: person
@@ -372,7 +372,7 @@ ev: view.count; error
 
 ### A-22 none
 actor: system
-when: a search or a filter is applied to the files that are lists, another file is opened, or a file grows or changes
+when: a search or a filter is applied to the files, another file is opened, or a file grows or changes
 api: tally.open; tally.close
 perm: any
 who: the tab that has the search and the filter
@@ -444,7 +444,7 @@ R-7 | the regular expressions of a filter are not marked in a text of more than 
 R-8 | a closed record that is cut before the first place of the search shows that place at the right of its row: the path and the value around it; a name that was found shows its path alone, and a broken record the text around the place; the key of a member comes before its value, and shows itself when it is cut | fn render#renderLine; render#showFound; render#foundNote; render#keyNote; found#foundAt | at A-1
 R-9 | the place at the right has at most 9 letters before the mark, or `…` and 8, and `…` at its end where something was left out; an open record has none, nor has a wrapped one that shows the mark | fn found#around; render#closedOf; render#renderLine | at A-1
 R-10 | one search and one filter hold for all open files, lists and objects, also for those that are not in view and those that are opened later; each list inside of a file has its own | fn files#TabPlace.constructor; session#Session.#leaveOld; session#Session.#takeOver | at A-1; A-5; A-6; A-22
-R-11 | over the members of an object the field of the search says "Search the keys and values", in its place and for a screen reader; the search and the filter there test each member; the search finds it by its value or by its key, in which the quotes are not looked at and what was found is marked too | fn core::cond::eval::Place::sees_key; marks#Search.placesInKey; searchbar#mountSearchBar; searchbar#isObject; files#TabPlace.constructor; render#renderLine | at A-1; A-5
+R-11 | over the members of an object the field of the search says "Search the keys and values", in its place and for a screen reader, with several files in view only when each of them is one object; the search and the filter there test each member; the search finds it by its value or by its key, in which the quotes are not looked at and what was found is marked too | fn core::cond::eval::Place::sees_key; marks#Search.placesInKey; searchbar#mountSearchBar; session#Session.showsKeys; files#isObject; files#TabPlace.constructor; render#renderLine | at A-1; A-5
 R-12 | the draft of the popup begins with the applied filter and stays when the popup is closed, one for the files and one for each list inside of a file | fn session#Session.draftOf; files#TabPlace.constructor | at A-3; A-4
 R-13 | when another filter is applied elsewhere, a draft that was the applied filter becomes the new one; any other draft stays, and the line below the bar says "Changes not applied" while the popup is closed | fn session#Session.#followFilter; searchbar#mountSearchBar | at A-3; A-12; A-14
 R-14 | the popup is closed by its button, the cross, Esc, or a press outside of it, but not by one on the list of files; a filter that is on its way is called back then, and the one of before stays | fn filterpopup#openFrame; session#Session.callBackFilter; searchbar#mountSearchBar | at A-3; A-5
@@ -472,9 +472,9 @@ R-35 | a filter that is added to a draft with `or` or `not` at its top stands be
 R-36 | `Filter by this` offers tests for the value that was clicked last in the record: equal, not equal, larger and smaller for a number, `contains` for a text, of a text of more than 60 characters only whether it starts with the first 60; the number of items for a list, for an item whether the list contains it, and whether the field is there; for a whole record the first 8 short fields; for a broken record `$valid == false` | fn conditions#conditionsFor | at A-12
 R-37 | the status bar says "Counting… {percent:plain}%", "Counting stopped at {share:percent0}", or the matches with their share and "counted in {elapsed:seconds}", and "{count:record} untested" for records of more than 64 MiB | fn statusbar#describe | at A-15; A-21
 R-38 | with several files in view, search field and status bar have the sum of these files, without the time; the share is left out when a file cannot be counted, and the others count | fn tallies#Tallies.sum; statusbar#mountStatusBar; searchbar#countOf | at A-21; A-22
-R-39 | the row of a file says "{count:number} match · {size:bytes}", "0 match", "…" while it is counted, or "cannot be counted"; `All files` has the sum of those that can be counted; a file that is one object says nothing | fn filelist#wordsOf; tallies#Tallies.of; tallies#Tallies.all | at A-22
-R-40 | the files in view are counted first, 8 at a time, and of all lists the first 500; a file that cannot be read does not stop the others; the counts of the last 20 searches and filters are kept as long as the files are the same | fn tallies#Tallies.look; session::tally::run | at A-22
-R-41 | the fields of the sidebar are of the list on the screen; with several files in view "Fields of {files:number} files", of one sample over the first 500 of them; after another choice the fields of the one before stay until the answer; the card has no line about an index then | fn session#Session.fields; commonfields#CommonFields.look; sidebar#mountFields; sidebar#indexLine | at A-13; A-14; A-23
+R-39 | the row of a file says "{count:number} match · {size:bytes}", "0 match", "…" while it is counted, or "cannot be counted"; `All files` has the sum of those that can be counted; of a file that is one object the keys are counted | fn filelist#wordsOf; tallies#Tallies.of; tallies#Tallies.all | at A-22
+R-40 | the files in view are counted first, 8 at a time, and of all files the first 500; a file that cannot be read does not stop the others; the counts of the last 20 searches and filters are kept as long as the files are the same | fn tallies#Tallies.look; session::tally::run | at A-22
+R-41 | the fields of the sidebar are of the list on the screen; with several files in view "Fields of {files:number} files", of one sample over the first 500 of them, in which the records of an object are the values of its keys; after another choice the fields of the one before stay until the answer; the card has no line about an index then | fn session#Session.fields; commonfields#CommonFields.look; sidebar#mountFields; sidebar#indexLine | at A-13; A-14; A-23
 R-42 | a row of a field has its path, its type or "mix", and the share of the records that have it when that is not all; "Only a part of the fields is listed" when there are more; the box "Find a field" keeps those with this text in their path, or says "No matching field" | fn sidebar#mountFields | at A-13; A-23
 R-43 | the card of a field opens when the pointer or the focus has rested on it for 350 milliseconds: the types, minimum, median, p95 and maximum of numbers, the format of texts, up to 6 values and up to 4 filters | fn sidebar#fieldCard; sidebar#content; sidebar#conditionsOf | at A-14
 R-44 | of an object with at most 1,000 keys the sidebar lists the keys, without a card, and a click goes to the key (reading) | fn sidebar#mountFields | at A-13

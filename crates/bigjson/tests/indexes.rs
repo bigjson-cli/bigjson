@@ -342,7 +342,9 @@ fn what_is_refused() {
     );
     assert_eq!(listed(&mut tab, &file, &items)["refused"], "inside");
     let no_field = filters::EXPECTED_FIELD_PATH.as_str();
-    for text in ["[].a", "[0]", ".", "level ==", "", "$line", "a == 1"] {
+    for text in [
+        "[].a", ".[].a", "[0]", ".[0]", ".", "level ==", "", "$line", "a == 1",
+    ] {
         assert_eq!(
             create(&mut tab, root(), &["level", text]),
             refused("index_refused", no_field),

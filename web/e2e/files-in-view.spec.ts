@@ -53,14 +53,13 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(matches('a.jsonl')).toHaveText(/^100 match · /);
   await expect(matches('b.jsonl')).toHaveText(/^200 match · /);
   await expect(matches('c.jsonl')).toHaveText('0 match');
-  await expect(matches('one.json')).toHaveCount(0);
+  await expect(matches('one.json')).toHaveText('0 match');
   await expect(all.locator('.matches')).toHaveText(/^300 match · /);
 
   await box('b.jsonl').click();
   await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
-  await expect(box('one.json')).toHaveAttribute('aria-disabled', 'true');
   await all.locator('.open').click();
-  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(4));
   await page.keyboard.press('Enter');
   await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
   // By keys: Space is the box, and all of them are chosen at once.
@@ -70,8 +69,9 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(box('a.jsonl')).not.toBeChecked();
   await expect(record(page, '1')).toContainText('"n":900');
   await page.keyboard.press('ControlOrMeta+a');
-  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(4));
   await box('c.jsonl').click();
+  await box('one.json').click();
   await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
 
   // The page tells the session some seconds later.
@@ -112,7 +112,7 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(rows(page).first()).toBeVisible();
   await row('one.json').locator('.open').click();
   await page.getByRole('button', { name: viewBar.lookInAll(300) }).click();
-  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(4));
   await expect(applied(page)).toHaveText('n >= 900');
 });
 
@@ -234,18 +234,19 @@ test('a list that another program makes one object keeps the search, and so does
 
   writeFileSync(path, '{"x":"red","b":"blue","c":3}');
   await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
-  await expect(field).toHaveAttribute('placeholder', viewBar.searchInObject);
-  await expect(field).toHaveValue('red');
-  await expect(rows(page)).toHaveCount(1);
-  await expect(page.locator('#viewport')).toContainText('"x"');
-  writeFileSync(path, '[{"t":"red"},{"t":"blue"},{"t":"red"}]');
-  await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
+  // Both files stay in view, and one of them is a list.
+  await expect(rows(page).locator('.code')).toHaveText(['"x": "red"']);
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
   await expect(field).toHaveAttribute('placeholder', viewBar.search);
   await expect(field).toHaveValue('red');
+  writeFileSync(path, '[{"t":"red"},{"t":"blue"},{"t":"red"}]');
+  await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
   await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
+  await expect(field).toHaveValue('red');
 });
 
-test('a file that is read as one object leaves the list of records, and comes back', async ({
+test('a file that is read as one object stays with the others, here and in another tab', async ({
   page,
   run,
   context,
@@ -273,41 +274,25 @@ test('a file that is read as one object leaves the list of records, and comes ba
   // A page behind another one draws slowly.
   await page.bringToFront();
   await reopen(sidebar.reopenJson);
-  // Where it was asked for, it is shown alone; the other tab goes on with those that are left.
-  await expect(title(page)).toHaveText('one.jsonl');
-  await expect(rows(page)).toHaveCount(1);
-  await expect(page.locator('#viewport')).toContainText('"x"');
-  await expect(title(other)).toHaveText(inView.allTitle(2));
-  await expect(rows(other)).toHaveCount(6);
-  await expect(other.locator('#viewport')).not.toContainText(records.searching);
-  await expect(box('one.jsonl')).toHaveAttribute('aria-disabled', 'true');
-  // A click on its name leads back to the others.
-  await row('one.jsonl').locator('.open').click();
-  await expect(title(page)).toHaveText(inView.allTitle(2));
-  await expect(page).toHaveTitle(new RegExp(inView.allTitle(2)));
-  await expect(rows(page)).toHaveCount(6);
+  for (const tab of [page, other]) {
+    // The row is that of a key now: its name stands before the value.
+    await expect(rows(tab).last().locator('.code')).toHaveText('"x": 1');
+    await expect(rows(tab)).toHaveCount(7);
+    await expect(title(tab)).toHaveText(inView.allTitle(3));
+    await expect(tab.locator('#viewport')).not.toContainText(records.searching);
+  }
+  await expect(box('one.jsonl')).toBeChecked();
+  await expect(row('one.jsonl').locator('.info')).toContainText('1 key');
 
   await reopen(sidebar.reopenJsonl);
-  await box('one.jsonl').click();
-  await expect(title(page)).toHaveText(inView.allTitle(3));
-  await expect(rows(page)).toHaveCount(7);
-
-  await test.step('only one other file is in view', async () => {
-    await box('a.jsonl').click();
-    await expect(title(page)).toHaveText(inView.filesTitle(2));
-    await reopen(sidebar.reopenJson);
-    await expect(title(page)).toHaveText('one.jsonl');
-    await row('one.jsonl').locator('.open').click();
-    await expect(title(page)).toHaveText('b.jsonl');
-    await expect(rows(page)).toHaveCount(3);
-    await reopen(sidebar.reopenJsonl);
-    await page.locator('.all-files .open').click();
-    await expect(title(page)).toHaveText(inView.allTitle(3));
-    await expect(rows(page)).toHaveCount(7);
-  });
+  for (const tab of [page, other]) {
+    await expect(rows(tab).last().locator('.code')).toHaveText('{"x":1}');
+    await expect(rows(tab)).toHaveCount(7);
+    await expect(title(tab)).toHaveText(inView.allTitle(3));
+  }
 });
 
-test('has no All files for two files that are one object', async ({ page, run }, testInfo) => {
+test('two files that are one object each have All files and a box each', async ({ page, run }, testInfo) => {
   const object = (name: string, key: string) => {
     const path = join(testInfo.outputPath('.'), name);
     writeFileSync(path, `{"${key}": 1}`);
@@ -317,9 +302,7 @@ test('has no All files for two files that are one object', async ({ page, run },
   await page.goto(program.url);
   const names = page.locator('#files .file .open');
   await expect(names).toHaveCount(2);
-  await expect(page.locator('#files h2')).toHaveText(sidebar.files);
-  await expect(page.locator('.all-files')).toBeHidden();
-  await expect(page.locator('#files').getByRole('checkbox')).toHaveCount(0);
+  await expect(page.locator('#files').getByRole('checkbox')).toHaveCount(3);
   // The rows that scroll below the head do not touch it.
   await expect(page.locator('#files .file-head')).toHaveCSS('border-bottom-width', '1px');
 
@@ -329,30 +312,35 @@ test('has no All files for two files that are one object', async ({ page, run },
   ] as const) {
     await names.filter({ hasText: name }).click();
     await expect(page.locator('#file-name')).toHaveText(name);
+    await expect(page.locator('#place-line')).toContainText(name);
     await expect(page.locator('#viewport')).toContainText(key);
   }
+
+  await page.locator('.all-files .open').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
+  await expect(rows(page).locator('.code')).toHaveText(['"west": 1', '"east": 1']);
+  // Nothing in view is a list, so all of it is keys.
+  await expect(page.locator('.all-files .info')).toContainText('2 keys');
+  await expect(page.locator('#st-records')).toHaveText('2 keys');
+  await expect(page.locator('#search')).toHaveAttribute('placeholder', viewBar.searchInObject);
+  await expect(page.locator('#place-line')).toBeHidden();
 });
 
-test('shows a file by Space where one list and one object leave no choice', async ({
-  page,
-  run,
-}, testInfo) => {
+test('Space on the name of an object is its box', async ({ page, run }, testInfo) => {
   const folder = testInfo.outputPath('.');
   const object = join(folder, 'single.json');
   writeFileSync(object, '{"west": 1}');
   const program = await run({ files: [object, write(folder, 'many.jsonl', 0, 3)] });
   await page.goto(program.url);
   const names = page.locator('#files .file .open');
-  await expect(names).toHaveCount(2);
-  await expect(page.locator('.all-files')).toBeHidden();
-
-  for (const name of ['many.jsonl', 'single.json']) {
-    await names.filter({ hasText: name }).focus();
-    await page.keyboard.press('Space');
-    await expect(page.locator('#file-name')).toHaveText(name);
-    // Once more: it stays, and nothing leads back.
-    await page.keyboard.press('Space');
-    await expect(names.filter({ hasText: name })).toHaveAttribute('aria-current', 'true');
-    await expect(page.locator('#file-name')).toHaveText(name);
-  }
+  const box = (name: string) => page.getByRole('checkbox', { name: inView.inViewName(name) });
+  await names.filter({ hasText: 'many.jsonl' }).click();
+  await names.filter({ hasText: 'single.json' }).focus();
+  await page.keyboard.press('Space');
+  await expect(box('single.json')).toBeChecked();
+  await expect(box('many.jsonl')).toBeChecked();
+  await expect(rows(page)).toHaveCount(4);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await expect(page.locator('#file-name')).toHaveText('single.json');
 });

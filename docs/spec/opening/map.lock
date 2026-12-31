@@ -23,8 +23,8 @@ browse::upload::Upload::look_at_session 33fe649f8863101a
 browse::upload::Upload::write 6b86908961fcb362
 browse::upload::copy_into 3372e63b6ed2ecd7
 browse::upload::last_part 63b5e5e021788ed8
-chosen#listChanged ba89cc9a6cda2f10
-chosen#toggle fbe5eccde014eda2
+chosen#listChanged 8f7e6e414fbe97e7
+chosen#toggle 10204fdd2c0fc4a2
 chosen#viewOnly a38fd1752d08303d
 cli::Sources::from_arg_matches bc52df659fb26664
 cli::Sources::input 0bdd5f44f219a171
@@ -40,7 +40,7 @@ drop#hashes b11a59583cea7efe
 drop#mountDrop 349b7603ea36d748
 drop#showDropped 4564c9dc4c1f776d
 export::command::open 9c07e5b9dbca8120
-filelist#mountFileList 5d504e3519d39b5f
+filelist#mountFileList b4718e106cbfc0a1
 files#TabPlace.constructor 01a80022bbc93b6c
 files::File::info a1fbd531fc4bc298
 files::Files::add 73b0d67c8d10cc63
@@ -123,10 +123,9 @@ server::upload::upload dbbee0d321c6b2f2
 server::upload::write e94ee697b58120bb
 server::work::Work::run_in_time 13b36406df013a50
 server::work::in_time aad2fc7b146c54c2
-session#Session.#reloaded 1019a90c4e294a12
+session#Session.#reloaded de2ec811784a5707
 session#Session.#showAny aa9f7f3dda11ed2a
-session#Session.#stayInView 66ed13e79fc12608
-session#Session.#takeFiles deb5bf6b203371a3
+session#Session.#takeFiles dbf2f8cc21815154
 session#Session.activate 8dfa6cc03409ab4f
 session#Session.closeAll cb982004be45abcf
 session#Session.openFiles 2af2f2caab60d78c
@@ -146,7 +145,7 @@ session::storage::Copies::look abeabb124cebbf77
 session::tab::Tab::new 3afe9d64b2d9b7f3
 sessionspanel#isCopy 8cdf77ad3e308506
 sidebar#closeFiles 087f2785f66f3ef3
-sidebar#mountFiles 7bfb9421c775fe84
+sidebar#mountFiles 5106e549ba1008f2
 sidebar#questionOf ea2ad34602e03005
 sources::Names::is_new 6ee5475ed70c389d
 sources::Steps::add ec16be1bbeaa6cea

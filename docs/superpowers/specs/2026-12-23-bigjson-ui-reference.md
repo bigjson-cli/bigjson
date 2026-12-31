@@ -914,7 +914,7 @@ This section says what the product does, for the whole page. The schema check is
 | Buttons with a sign alone | `aria-label`, and the same words as `title` |
 | Sidebar | `aside`, label `Files and fields`; its button `Toggle sidebar` has `aria-expanded` |
 | List of files | `ul`, label `Files`; the name of a file is a button, with `aria-current` when that file is in view alone |
-| Box of a file | `role="checkbox"`, `aria-checked`, label `NAME in view`; that of `All files` says `All files in view` and can be `mixed`. A file that is one object: `aria-disabled`, and the reason as `title` |
+| Box of a file | `role="checkbox"`, `aria-checked`, label `NAME in view`; that of `All files` says `All files in view` and can be `mixed` |
 | `More` of a file | `aria-haspopup="menu"`, named by itself and the file: `More NAME`. `×` is `Close NAME`. Unsaved changes are an image with a name |
 | Main part | `main`; without a file its label is `No open files` |
 | Bar above the records | `role="search"`; `Filter` has `aria-haspopup="dialog"`, `More` `aria-haspopup="menu"`, both with `aria-expanded` |
@@ -1616,7 +1616,7 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 
 | Part | What it does |
 |---|---|
-| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. In an object `Search the keys and values`: an object has a search of its own, and what is found is marked in the key too. Looks in one field after the button of a row, below |
+| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. `Search the keys and values` when only objects are in view; in an object what is found is marked in the key too. Looks in one field after the button of a row, below |
 | Count, in the field | `N match · P%`, or `N so far` while bigjson reads. `Clear the search` beside it |
 | `Filter` | Opens the popup. It has the accent while a filter is applied |
 | `More` | The menu below |
@@ -1627,7 +1627,7 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 - Only the value of the field is searched and marked: not its own name, but the keys inside its value. Of a name that stands twice in an object the last value counts. A broken record has no fields.
 - The empty search says `Search in colour`. A name takes at most 45 % of the search, is cut with `…`, and its tooltip has all of it. At 480px and less the count is not shown beside a field; a screen reader still has it.
 - `Search everywhere`, the `×` of the field, looks for the text everywhere again. So do `Backspace` and `Esc` in the empty search; a `Backspace` that is held down stops at the field. `Clear the search` empties the text and keeps the field.
-- The field belongs to the search: the lists in view share it, and an object has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
+- The field belongs to the search: all open files share it, and an object or a list inside of a file has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
 - The dialogs of an export and of a bulk change, and the list of changes, say `Search in colour: red`.
 
 A search and a filter narrow the list together. The applied filter stands on a second line, `Filter`, with `Remove the filter`; a click on it opens the popup. `Changes not applied` says that the draft of the popup differs.
@@ -1648,9 +1648,9 @@ A search and a filter narrow the list together. The applied filter stands on a s
 
 ### The files in view
 
-When at least two open files are lists, the sidebar list begins with `All files`, and each file has a box. A click on a name views only that file; on the file that is in view alone it goes back to the files before. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`). `All files` views all, and once more goes back. `Shift click` adds every file from the last clicked one; `Ctrl click` / `⌘ click` is the box. A file that is one object is viewed on its own and its box is off. A zoom into a list leaves only that file. With fewer, the head `File` (one open file) or `Files` stands there instead, there are no boxes, and `Shift click`, `Ctrl click` / `⌘ click` and `Space` on a name show that file as a click does; on the file that is in view alone they do nothing. `Ctrl A` / `⌘A` does nothing there.
+When two or more files are open, the sidebar list begins with `All files`, and each file has a box, a list or one object. A click on a name views only that file; on the file that is in view alone it goes back to the files before. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`). `All files` views all, and once more goes back. `Shift click` adds every file from the last clicked one; `Ctrl click` / `⌘ click` is the box. A zoom into a list leaves only that file. A file that becomes one object, or a list again, when it is read again stays in view. With one open file the head `File` stands there instead, there is no box, and `Shift click`, `Ctrl click` / `⌘ click`, `Space` and `Ctrl A` / `⌘A` do nothing.
 
-The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. The title says `2 files` or `All 5 files`; the status bar names file and record; the fields are headed `Fields of 2 files`. One search and one filter count for all open files, also for one that is one object; a list inside of a file has its own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
+The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. Those of a file that is one object are its keys, with their own numbers. The title says `2 files` or `All 5 files`; the status bar names file and record (`exports.json · record 5`, `redirects.json · key number 2`); the sums are records when one of the files is a list, else keys; the fields are headed `Fields of 2 files`. One search and one filter count for all open files, also for one that is one object; a list inside of a file has its own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
 
 While several files are in view, nothing is edited and nothing is exported: `Edit` is off (`Show one file to edit its records`), and so are `Bulk edit` and `Export…` (`show one file first`). Everything else about a record works: expanding, copying, zooming in, `Go to record`. `Expand levels` and `Collapse all` act on all files in view.
 
@@ -1674,7 +1674,7 @@ At 720px and less the lists of the popup stand below the editor. At 640px and le
 
 | Element | Roles and attributes |
 |---|---|
-| Search | `searchbox`, label `Search the records`, in an object `Search the keys and values`; its count has `role="status"`, and `aria-busy` while it climbs. With a field, the description `Search in colour`, and before it the button `Search everywhere` |
+| Search | `searchbox`, label `Search the records`, or `Search the keys and values` when only objects are in view; its count has `role="status"`, and `aria-busy` while it climbs. With a field, the description `Search in colour`, and before it the button `Search everywhere` |
 | Popup | `dialog`, label `Filter`, not modal; `Code` and `Tree` are a `tablist`, and so are the three lists; the state has `role="status"` |
 | Text of `Code` | `textarea`, label `Filter as code`, `aria-multiline="true"` |
 | Menu | `menu`, label `More`; its entries `menuitem`, `menuitemradio`, `menuitemcheckbox` |

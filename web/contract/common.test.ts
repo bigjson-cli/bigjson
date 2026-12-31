@@ -39,6 +39,7 @@ const keys = (count: number, make: (at: number) => unknown) =>
 const OBJECTS: Record<string, Record<string, unknown>> = {
   d: { total: 3, first: { n: 1, level: 'error' }, 'é "total"': [{ n: 2 }], last: 'a total' },
   one: { only: { n: 7 } },
+  lists: { pairs: [[1, 2], [3]], empty: [] },
   many: keys(1_000, (n) => ({ level: 'info', n })),
   more: keys(1_001, (n) => ({ size: n % 2, user: { id: 1 } })),
 };
@@ -181,9 +182,9 @@ it('the values of the keys of an object are its records', async () => {
   };
   const beside = await sameOf(['c', 'd'], ofAll);
   expect(beside).toMatchObject({ sampled: 7, whole: true });
-  expect(pathsOf(beside)).toEqual(['size', 'tags', 'tags[]', 'n', 'level', '[].n']);
+  expect(pathsOf(beside)).toEqual(['size', 'tags', 'tags[]', 'n', 'level', '.[].n']);
   const before = await sameOf(['d', 'c'], ofAll);
-  expect(pathsOf(before)).toEqual(['n', 'level', '[].n', 'size', 'tags', 'tags[]']);
+  expect(pathsOf(before)).toEqual(['n', 'level', '.[].n', 'size', 'tags', 'tags[]']);
   expect(await sameOf(['a', 'one'], ofAll)).toMatchObject({ sampled: 65 });
   expect(await sameOf(['a', 'many'], ofAll)).toMatchObject({ sampled: 1_064, whole: true });
   expect(await sameOf(['more', 'a'], ofAll)).toMatchObject({ sampled: 1_065, whole: true });
@@ -202,6 +203,35 @@ it('the names of an object are offered beside a list', async () => {
     });
     expect(labels).toEqual(['$key', 'size', 'level']);
   }
+});
+
+it('every field that is listed is read in a filter, also one of the items of a record that is a list', async () => {
+  const read = await sameOf(['c', 'd', 'lists'], async (tab, [file = 0, ...more]) => {
+    const { fields } = await tab.ask('profile.get', { file, container: [], more });
+    const errors: unknown[] = [];
+    for (const { path } of fields) {
+      for (const text of [`${path} == 2`, `missing(${path})`]) {
+        const { error } = await tab.ask('analyze', { file, container: [], more, text, cursor: 0 });
+        if (error) errors.push([text, error]);
+      }
+    }
+    return [fields.map(({ path }) => path).toSorted(), errors];
+  });
+  const paths = ['.[].n', '.[][]', 'level', 'n', 'size', 'tags'];
+  expect(read).toEqual([expect.arrayContaining(paths), []]);
+  // Behind the dot of the record the completion goes on as before.
+  const offered = await sameOf(['c', 'd', 'lists'], async (tab, [file = 0, ...more]) => {
+    const labels: string[][] = [];
+    for (const text of ['.[', '.[].', 'n']) {
+      const cursor = text.length;
+      const { completions } = await tab.ask('analyze', { file, container: [], more, text, cursor });
+      labels.push(completions.filter(({ kind }) => kind === 'field').map(({ label }) => label));
+    }
+    return labels;
+  });
+  expect(offered[1]).toContain('.[].n');
+  // What is typed to its end is not offered again.
+  expect(offered[2]?.[0]).toBe('.[].n');
 });
 
 it('the keys of an object are counted with the records of a list', async () => {
