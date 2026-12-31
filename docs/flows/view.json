@@ -72,7 +72,7 @@
     {"from": "part", "to": "border", "label": "Scroll on"},
     {"from": "again", "to": "part", "label": "No"},
     {"from": "again", "to": "border", "label": "Yes"},
-    {"from": "object", "to": "reached", "label": "@view_bar.zoom_into"},
+    {"from": "object", "to": "reached", "label": "@view_bar.zoom"},
     {"from": "object", "to": "alone", "label": "The name or the box of another file"},
     {"from": "object", "to": "only", "label": "A name, with fewer than two lists"},
     {"from": "object", "to": "records", "label": "Read it"},

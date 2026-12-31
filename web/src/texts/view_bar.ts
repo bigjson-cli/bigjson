@@ -106,5 +106,8 @@ export const wasSearched = (typed: string): Text => made(`Search: ${`\u2068${typ
 /** action: Wrap long lines */
 export const wrapLines: Text = /* @__PURE__ */ made(`Wrap long lines`);
 
+/** action: Zoom */
+export const zoom: Text = /* @__PURE__ */ made(`Zoom`);
+
 /** action: Zoom into a list */
 export const zoomInto: Text = /* @__PURE__ */ made(`Zoom into a list`);

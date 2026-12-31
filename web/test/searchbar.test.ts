@@ -7,7 +7,7 @@ import type { LineRef, Place } from '../src/files.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
-import * as suggestions from '../src/texts/suggestions.ts';
+import * as records from '../src/texts/records.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { failure, until } from './backend.ts';
 import { closeBars, filterBy, openBar, viewOf } from './bar-page.ts';
@@ -464,6 +464,8 @@ it('an object container has no search, but a filter and the menu of its lists', 
   expect(isShown('place-line')).toBe(true);
   expect(text('crumbs')).toBe('orders.json');
   await until(() => isShown('zoom-into'), 'the lists');
+  // The button says one word, and its tooltip what it does.
+  expect([$('zoom-into').textContent, $('zoom-into').title]).toEqual([viewBar.zoom, viewBar.zoomInto]);
   $('zoom-into').click();
   expect($('zoom-into').getAttribute('aria-expanded')).toBe('true');
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
@@ -474,7 +476,11 @@ it('an object container has no search, but a filter and the menu of its lists', 
   expect(items.map((item) => item.querySelector('.text')?.textContent)).toEqual(inside.map(({ key }) => key));
   const list = inside.findIndex(({ key }) => key === 'orders');
   const { id, children } = inside[list] as (typeof inside)[number];
-  expect(items[list]?.querySelector('.hint')?.textContent).toBe(suggestions.itemsZoomIn(children as number));
+  expect(items[list]?.querySelector('.hint')?.textContent).toBe(records.itemCount(children as number));
+  // An object has keys, not items.
+  const object = inside.findIndex(({ type }) => type === 'object');
+  const keys = inside[object]?.children as number;
+  expect(items[object]?.querySelector('.hint')?.textContent).toBe(records.keyCount(keys));
   const zoomTo = vi.spyOn(session, 'zoomTo');
   items[list]?.click();
   expect(zoomTo).toHaveBeenCalledExactlyOnceWith([id], 'orders');

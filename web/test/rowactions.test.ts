@@ -331,9 +331,22 @@ it('the actions stand as in the preview', async () => {
   hover();
   const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
   const names = shown.map((action) => action.getAttribute('aria-label'));
-  expect(names).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+  expect(names).toEqual([records.copyValue, records.filterByThis, common.more]);
   // A button with only an icon has the same words as its tooltip.
   expect(shown.map((action) => action.getAttribute('title'))).toEqual(names);
+});
+
+it('`Edit` is the first of what changes a record, and does what `Enter` does', async () => {
+  const { session, pick, hover, menu, entry, id } = await withRow();
+  const edit = vi.spyOn(session.editors?.editing as Editors['editing'], 'edit').mockImplementation(() => {});
+  hover();
+  const words = menu().map((item) => item.querySelector('.text')?.textContent);
+  expect(words.indexOf(editing.edit)).toBe(words.indexOf(editing.editRecord) - 1);
+  expect(entry(editing.edit).querySelector('.hint')?.textContent).toBe('Enter');
+  button(common.more).click(); // closes it
+  pick(['n']);
+  entry(editing.edit).click();
+  expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), ['n'], true);
 });
 
 it('filter by a broken line', async () => {
@@ -862,11 +875,14 @@ it('. and , leave other keys, fields and lines alone', async () => {
 
 // -------------------------------------------------------- what changes a record
 
+const wordOf = (item: Element): string => item.querySelector('.text')?.textContent ?? '';
+
 /** The entries of the menu `More` that change something, and whether each is on. */
 async function withMenu(file: SampleFile, options: DemoOptions = {}) {
   const shown = await withRecords(file, options);
   const { session, pick, rows, items, backend } = shown;
   const changing = new Set<string>([
+    editing.edit,
     ...[editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
     ...[editing.duplicateRecord, editing.deleteRecord, editing.restoreRecord],
   ]);
@@ -876,14 +892,14 @@ async function withMenu(file: SampleFile, options: DemoOptions = {}) {
   };
   const offers = async (row: number, path?: ValuePath) => {
     await openMenu(row, path);
-    const all = items().filter(({ textContent }) => changing.has(textContent ?? ''));
+    const all = items().filter((item) => changing.has(wordOf(item)));
     button(common.more, $('viewport')).click(); // closes it
-    return Object.fromEntries(all.map(({ textContent, disabled }) => [textContent, !disabled]));
+    return Object.fromEntries(all.map((item) => [wordOf(item), !item.disabled]));
   };
   const choose = async (row: number, label: string, path?: ValuePath) => {
     await openMenu(row, path);
     items()
-      .find(({ textContent }) => textContent === label)
+      .find((item) => wordOf(item) === label)
       ?.click();
     await settle();
   };
@@ -984,12 +1000,13 @@ describe('a menu that was open while another tab', () => {
     [editing.insertAbove, 0],
     [editing.insertBelow, 1],
     [editing.editRecord, 1],
+    [editing.edit, 1],
   ] as const;
   const pageAfter = async (row: number, label: string, op: 'file.reload' | 'change.add') => {
     const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
     const { session, items, backend } = page;
     await page.openMenu(row);
-    const entry = items().find(({ textContent }) => textContent === label);
+    const entry = items().find((item) => wordOf(item) === label);
     const { windows } = session.place ?? {};
     const other = connect(backend.server);
     if (op === 'file.reload') {
@@ -1007,6 +1024,23 @@ describe('a menu that was open while another tab', () => {
   it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'file.reload');
     expect([session.place?.editor, notices]).toEqual([null, [editing.menuOutdated]]);
+  });
+  it('has deleted a record above and saved: a value opens no field for another record', async () => {
+    const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+    const { session, items, backend } = page;
+    await page.openMenu(1, ['n']);
+    const entry = items().find((item) => wordOf(item) === editing.edit);
+    const { windows } = session.place ?? {};
+    const other = connect(backend.server);
+    await other.ask('change.add', { file: 1, change: { kind: 'delete', container: [], id: page.id(0) } });
+    await other.ask('save', { file: 1 });
+    await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+    await settle();
+    entry?.click();
+    await settle();
+    other.transport.close();
+    expect(document.querySelector('.value-input')).toBeNull();
+    expect(page.notices).toEqual([editing.menuOutdated]);
   });
   it('had the file read again opens no field for a new name', async () => {
     const page = await withMenu(fileOf(['{"n":1}', '{"n":2}']));
@@ -1139,6 +1173,7 @@ it.each([
 
 describe('the menu knows what is possible', () => {
   const ON = {
+    [editing.edit]: true,
     [editing.editRecord]: true,
     [editing.renameKey]: false,
     [editing.insertBelow]: true,
@@ -1153,7 +1188,7 @@ describe('the menu knows what is possible', () => {
     expect(await page.offers(1)).toEqual(ON);
     expect(await page.offers(1, ['n'])).toEqual({ ...ON, [editing.renameKey]: true });
     expect(Object.keys(await page.offers(0))).toEqual([
-      ...[editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
+      ...[editing.edit, editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
       ...[editing.duplicateRecord, editing.deleteRecord],
     ]);
     await page.openMenu(1);
@@ -1199,7 +1234,7 @@ describe('the menu knows what is possible', () => {
     expect(page.session.place?.current?.kind).toBe('compact');
     expect(await page.offers(1)).toEqual({ ...inObject, [editing.editRecord]: false });
     expect(page.session.place?.current?.kind).toBe('lazy');
-    button(editing.edit).click();
+    await page.choose(1, editing.edit);
     expect(page.notices).toEqual([editing.zoomToEdit]);
   });
 
@@ -1209,7 +1244,7 @@ describe('the menu knows what is possible', () => {
 
     const page = await withMenu(numbered(50));
     await page.change({ kind: 'delete', container: [], id: page.id(1) });
-    const { [editing.deleteRecord]: _, ...others } = ON;
+    const { [editing.deleteRecord]: _, [editing.edit]: __, ...others } = ON;
     expect(await page.offers(1)).toEqual({
       ...others,
       ...{ [editing.editRecord]: false, [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
@@ -1217,7 +1252,7 @@ describe('the menu knows what is possible', () => {
     expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
     expect(page.buttons()).toEqual([records.copyValue, editing.restore, common.more]);
     await page.pick(2);
-    expect(page.buttons()).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+    expect(page.buttons()).toEqual([records.copyValue, records.filterByThis, common.more]);
 
     await page.change({ kind: 'duplicate', container: [], id: page.id(2) });
     expect(await page.offers(3)).toEqual(ON);
@@ -1231,6 +1266,10 @@ describe('the menu knows what is possible', () => {
     await until(() => page.session.active?.pending.saving !== null, 'the save');
     const off = Object.keys(FIRST).map((label) => [label, false]);
     expect(await page.offers(0)).toEqual(Object.fromEntries(off));
+    await page.openMenu(0);
+    const edit = page.items().find((item) => wordOf(item) === editing.edit);
+    expect(edit?.querySelector('.hint')?.textContent).toBe(editing.saveFirst);
+    button(common.more, $('viewport')).click();
     expect((await page.offers(1))[editing.restoreRecord]).toBe(false);
     // Nor by any other way.
     const line = page.session.view.lineAt(page.rows()[0] as Element) as LineRef;
