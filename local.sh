@@ -124,9 +124,21 @@ web() {
   (cd web && npm run check && npm run typecheck && npm test)
 }
 
+# BIGJSON_CHROMIUM names a browser that is there already.
+chromium() {
+  [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium)
+}
+
 docs() {
   say 'npm and the feature documentation'
-  node --test npm/test/*.test.mjs && node docs/spec/tools/check.mjs
+  # One of the last ones wants the browser too, and is left out without it.
+  node --test npm/test/*.test.mjs && node docs/spec/tools/check.mjs \
+    && chromium && node --test docs/spec/tools/*.test.mjs
+}
+
+contract() {
+  say 'The page and the program together'
+  (cd web && npm run contract)
 }
 
 browser() { # [again]
@@ -138,11 +150,7 @@ browser() { # [again]
     only=--last-failed
   fi
   say 'The page and the program together, in Chromium'
-  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
-  # BIGJSON_CHROMIUM names a browser that is there already.
-  { [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium); } \
-    && node --test docs/spec/tools/*.test.mjs \
-    && (cd web && npm run contract && npm run e2e -- --project=chromium --trace off $only)
+  chromium && (cd web && npm run e2e -- --project=chromium --trace off $only)
 }
 
 # Goes on after a part that fails, so that one run finds all of it.
@@ -152,6 +160,7 @@ part() { # <part> [what of it]
 
 begin_tests() {
   build
+  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
   # Some tests open 500 files at once. macOS allows 256 at first.
   ulimit -n 10240 2>/dev/null || true
   mkdir -p dist
@@ -188,6 +197,7 @@ run_tests() {
   fi
   part web
   part docs
+  part contract
   part browser
   end_tests 'Every test passed.'
 }
