@@ -87,7 +87,10 @@ test('an object with two keys and a list have a box each, and are searched as on
     // What is found stands behind the end of the row that is cut, at its right.
     await expect(rows(page).first().locator('.found-at')).toContainText('[12].to');
     await expect(rows(page).nth(1).locator('mark')).toHaveText(['/new/12']);
+    // The first row stays the first one, so the rows above it are a key away.
     await search(page, '');
+    await expect(rows(page).filter({ hasText: '{"n":0,' })).toBeVisible();
+    await page.keyboard.press('Home');
     await expect(rows(page).first().locator('.code')).toHaveText('"version": 2');
   });
 

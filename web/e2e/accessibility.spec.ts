@@ -1674,7 +1674,7 @@ const FILES_IN_VIEW: Action[] = [
       await press('ArrowDown');
       await expect(said).toHaveText(/^b\.jsonl, Record 1/);
       await expect(current(page)).toContainText('"of":"b"');
-      await press('End');
+      await press('ArrowDown', 10);
       await expect(said).toHaveText(/^one\.json, /);
       await expect(current(page)).toContainText('"whole": true');
     },
