@@ -1,33 +1,37 @@
 # The acceptance of Release 1
 
-- Day: 2026-12-30
-- Commit of the tests: c34e77dcf145, which is claude/simple 85f85c22 with the last language package. The tests for several files in view ran again as they stand on the commit of this page
+- Day: 2026-12-31
+- Commit: a18cd9a67750
+- Commit of the tables: 86dd1ffe5bf7. Between the two one line of a test changed, and no code of the program. Since then only tests have changed below `crates/`, so the row `documents` of `node npm/check.mjs` can call the tables old
 - Machine: 4 cores, 15.7 GiB of memory, linux 6.18.44 x86_64
-- State: **first look.** The tests have run on this commit. The tables of `targets.md`, `large-file.md` and `fuzzing.md` are of earlier commits, and are taken again on the final one
+- State: **final.** The tests have run on this commit, and `targets.md` and `large-file.md` were taken on the program of the release. The runs of `fuzzing.md` are of earlier commits
 
-This page is written by hand. A test stands here only when it was found in its file and seen to pass on the commit above, with one exception: `a_million_records_change_at_once`, see "The checks". All of it is Linux and Chromium. The names of files are short: `core/` is `crates/bigjson-core/`, `bigjson/` is `crates/bigjson/`, `text/` and `text-tools/` are `crates/bigjson-text/` and `crates/bigjson-text-tools/`.
+This page is written by hand. A test stands here only when it was found in its file and seen to pass on the commit above. One of them, `axe finds nothing with several files in view, dark`, failed in one of three runs, see "The checks". All of it is Linux and Chromium. The names of files are short: `core/` is `crates/bigjson-core/`, `bigjson/` is `crates/bigjson/`, `text/` and `text-tools/` are `crates/bigjson-text/` and `crates/bigjson-text-tools/`.
 
 ## The checks
 
 | Check | Result |
 |---|---|
 | Page: build, lint, type check | passed |
-| Page: tests | 4,943 of 4,944. Red: `at the end of the list, a tap is a tap, and the movement ends` in `web/test/touch.test.ts`, which took a last redraw of the page for a movement. The test is mended |
+| Page: tests | 4,944 passed |
 | Rust: format, clippy | passed |
-| Rust: tests | 3,489 passed, 3 ignored, one red: `a_million_records_change_at_once` in `bigjson/tests/changed_views.rs`, a test build, in which the count is silent for up to 15 s while the test waits for 20. No event is lost: in the release build it passed 10 of 10 times, in another session. Its wait is mended on a branch that is not in this commit yet |
-| Text tools; tests of the npm packages | passed |
+| Rust: tests | 3,513 passed, 3 ignored |
+| Rust: tests with the shipped program, the static one | 3,518 passed, 3 ignored |
+| Text tools | 37 passed, 1 ignored |
+| Tests of the npm packages | 50 passed |
 | Contract | 78 passed, 1 skipped: the export of several files, for Release 2 |
-| End to end in Chromium, once | 213 of 216. The three red ones were new tests for several files in view that pressed the wrong button; mended, they passed twice each |
+| End to end in Chromium, three times | 215 passed and 1 failed, then 216 passed, then 216 passed. The one that failed is `axe finds nothing with several files in view, dark`. It asked whether the sidebar was open before the page had closed it for the narrow window, so it did not open it again. It is mended in the test |
 | Designed screens | 62 passed |
-| Feature maps, `check.mjs` | 159 errors: the maps on this commit were older than the code. `main` has the new ones |
+| Feature maps, `check.mjs`, and the tests of its tools | no error; 136 passed |
+| The guide, `cargo xtask guide` | passed |
 
 ## Phase 5, hardening
 
 | Point (design spec, section 19) | Proved by | Result |
 |---|---|---|
-| **1.** Each target of section 18 is measured, and the result is written down, met or not | `cargo xtask measure`: [targets.md](targets.md), commit 5bb31b6cdbd2, two groups of rows later (the page names them) | Every target that has a row is met with 10 GB. **Open: memory with a file of 100 GB.** 69 MB were seen before the phase plan was written, on an older program, and never since |
-| **2.** The large-file job passes on a 10 GB file | `cargo xtask large`: [large-file.md](large-file.md), commit be6dddb713a2 | Passed, all steps, with editing and saving; the highest peak is 184 MB of 300 |
-| **3.** Fuzzing runs for 1 hour per target without a crash | `cargo xtask fuzz --minutes 60`: [fuzzing.md](fuzzing.md) | All nine targets for an hour on c34702877f10, no find; `changes` and `save` once more for an hour on 38dfa83cda12. **The program has changed since**, so the hour is run again |
+| **1.** Each target of section 18 is measured, and the result is written down, met or not | `cargo xtask measure`, and 100 GB by hand: [targets.md](targets.md), commit 86dd1ffe5bf7, two rows in a second run (the page names them) | Every target that has a row is met with 10 GB. With a file of 100 GB the highest peak while filtering is 67.9 MB of 300 |
+| **2.** The large-file job passes on a 10 GB file | `cargo xtask large`: [large-file.md](large-file.md), commit 86dd1ffe5bf7 | Passed, all steps, with editing and saving; the highest peak is 184 MB of 300 |
+| **3.** Fuzzing runs for 1 hour per target without a crash | `cargo xtask fuzz --minutes 60`: [fuzzing.md](fuzzing.md) | Seven targets for an hour on 85f85c2219ef, no find. `changes` and `save` for an hour on 38dfa83cda12, no find; after that `changes` had one find, which is mended in 81f5b97c054e, and both ran for half an hour on that commit, no find. **These hours were not on the final commit** |
 | **4.** Every action can be done by keyboard … | `everything has a key: the viewer and the filter`, `… files`, `… the files in view`, `… sessions and storage`, `… indexes`, `… exports`, `… editing`, each of which also fails when a step leaves the focus nowhere; `the focus can be seen`, `the focus can be seen while editing`, in `web/e2e/accessibility.spec.ts`; `every shortcut`, `every shortcut of the group Edit` in `web/e2e/keys.spec.ts` | Met in Chromium. Firefox, Safari and a screen reader: the owner, below |
 | … and contrast meets WCAG AA in both themes | `web/test/contrast.test.ts`; `axe finds nothing`, `… with several files in view`, `… while editing`, `… while saving`, `contrast, names and focus of the bar and the popup`, each in both themes, in `web/e2e/accessibility.spec.ts` | Met |
 
@@ -76,7 +80,7 @@ This page is written by hand. A test stands here only when it was found in its f
 |---|---|---|
 | 1. Every case passes, in the program and in the demo | `every_case_gives_its_result` in `core/tests/queries.rs`; `every_error_case_has_its_message_and_its_place`, `the_columns_of_the_cases` in `core/tests/queries_errors.rs`; `every other case gives its result`, `two cases differ from the program by difference 17`, `every error case has its message and its place` in `web/test/demo-queries.test.ts` | The demo gives another text in two cases, on purpose |
 | 2. Outputs equal those of a JavaScript engine | `every case for JavaScript gives its result there` in `web/test/query-files.test.ts`; `the generated outputs are those of the engine` in `web/test/query-generated.test.ts`; `the_generated_outputs_are_given` in `core/tests/queries.rs`; `the generated outputs are given` in `web/test/demo-queries.test.ts`; `the program writes what JavaScript makes`, `new random queries agree` in `web/contract/queries.test.ts` |  |
-| 3. With three fields at most one and a half times as long, and no more memory | `memory_stays_bounded` in `core/tests/usage_ordered.rs` | **The time has no test and no row in `targets.md`**: a finding |
+| 3. With three fields at most one and a half times as long, and no more memory | `memory_stays_bounded` in `core/tests/usage_ordered.rs` | The time has no test: `targets.md`, "The export with three fields, by hand". The share is 0.889 at worst |
 | 4. The page and the command line write the same bytes | `the_page_and_the_command_write_the_same` in `bigjson/tests/export_command.rs` |  |
 | 5. An independent reader reads CSV and TSV back | `a_table_comes_back`, `the_guard` in `core/tests/usage_table.rs`; `tables are read back` in `web/contract/queries.test.ts` |  |
 | 6. `$.map(r => r)` gives as many lines as the count, less the broken records | `every_record_gives_a_line` in `bigjson/tests/export.rs` |  |
@@ -102,7 +106,7 @@ This page is written by hand. A test stands here only when it was found in its f
 |---|---|---|
 | 1. Every other byte stays | `every_other_byte_stays` in `core/tests/edits_property.rs`; `one_value_changes_and_every_other_byte_stays` in `core/tests/usage_replace.rs`; `a_saved_value_is_in_the_file`, `the_real_edits_are_written` in `bigjson/tests/saving.rs`; `one value, one difference`, `every kind of file is saved` in `web/e2e/saving.spec.ts` |  |
 | 2. The four rules hold, also in a second tab | `one_edit_never_restarts_a_count`, `two_tabs_see_the_same_records` in `bigjson/tests/changed_views.rs`; `what_was_listed_stays`, `kept_ends`, `a_deleted_match_is_listed_and_not_counted`, `one_edit_reads_one_record`, `one_edit_after_a_large_one`, `a_bulk_change_reads_its_set` in `core/tests/pass_changes.rs`; `restore takes back its own delete` in `web/test/changes.test.ts`; `the four rules hold in a second tab` in `web/e2e/editing.spec.ts`; `an edit while another tab counts` in `web/e2e/bulk.spec.ts` |  |
-| 3. A bulk change on 1,000,000 records is added, undone and saved | `a_million_records_change_at_once` in `bigjson/tests/changed_views.rs`; `a_million_records_are_saved` in `bigjson/tests/saving.rs`; `a million records` in `web/e2e/bulk.spec.ts` | The first was red in this run, in the test build: see "The checks" |
+| 3. A bulk change on 1,000,000 records is added, undone and saved | `a_million_records_change_at_once` in `bigjson/tests/changed_views.rs`; `a_million_records_are_saved` in `bigjson/tests/saving.rs`; `a million records` in `web/e2e/bulk.spec.ts` |  |
 | 4. A failure before the rename changes nothing | `a_fault_at_any_step_changes_nothing`, `a_change_in_place_is_found`, `a_change_while_the_last_moment_waits` in `core/tests/usage_replace.rs`; `a_kill_at_any_step_leaves_the_old_or_the_new_file` in `core/tests/replace_kill.rs`; `every_fault_keeps_the_changes`, `a_change_while_a_step_is_prepared` in `bigjson/tests/saving.rs`; `a kill while saving` in `web/e2e/saving.spec.ts` | On Windows Save in place is off |
 
 ### Language
@@ -152,8 +156,8 @@ This page is written by hand. A test stands here only when it was found in its f
 | Point | What is there |
 |---|---|
 | Phase 2x, 3: an indexed filter on 10 GB in less than a second | Two measured tables. A speed is never a test here |
-| Phase 2y, 3: an export with three fields takes at most one and a half times as long | Nothing of today. It is measured by hand on the final commit |
-| Memory with a file of 100 GB | Nothing of today. The way to do it stands in [README.md](README.md) |
+| Phase 2y, 3: an export with three fields takes at most one and a half times as long | Measured by hand, three pairs: `targets.md`, "The export with three fields, by hand". 0.889 of the time at worst |
+| Memory with a file of 100 GB | Measured by hand, one run: `targets.md`, "A file of 100 GB, by hand". 67.9 MB at most. The way to do it stands in [README.md](README.md) |
 
 ## For the owner: what only a person on a real computer can see
 
