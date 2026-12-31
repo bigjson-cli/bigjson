@@ -252,6 +252,24 @@ it('the search marks the key of a member', () => {
   expect(row?.querySelector('img')).toBeNull();
 });
 
+it('in a key only what the program finds there is marked', () => {
+  // It reads the escapes of a key once, and the quotes are no part of it.
+  for (const [key, search, marked] of [
+    ['a', '"', []],
+    ['a', '"a"', []],
+    ['say "hi"', '"', ['\\"', '\\"']],
+    ['a\nb', 'A\nB', ['a\\nb']],
+    ['a\nb', '\\n', []],
+    ['a\\nb', '\\n', ['\\\\n']],
+    ['a\\nb', '\n', []],
+    ['café', 'É', ['é']],
+    ['x'.repeat(5_000), '…', []],
+  ] as const) {
+    const [row] = searchedRows(recordOf('1', { key }), false, search);
+    expect([key, search, marksOf([row as HTMLElement])]).toEqual([key, search, marked]);
+  }
+});
+
 it('blanks between the parts of a closed row move no mark', () => {
   const text = ' { "a" :\t"b, a" , "c" : [ 1 , "a" ] }';
   expect(marksOf(searchedRows(recordOf(text), false, 'a'))).toEqual(['a', 'a', 'a']);

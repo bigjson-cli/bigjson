@@ -495,13 +495,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(row.locator('.found-at')).toHaveCount(0);
     };
     await isMarked();
-    await page.keyboard.press('ArrowRight');
+    await row.locator('.gut .fold').click();
     await expect(rows(page)).toHaveCount(4);
     await isMarked();
     await toggleLook(page);
     await expect(page.locator('#viewport')).toHaveClass(/wrap/);
     await isMarked();
-    await page.keyboard.press('ArrowLeft');
+    await row.locator('.gut .fold').click();
     await expect(rows(page)).toHaveCount(1);
     await isMarked();
   });
@@ -539,16 +539,21 @@ test('a bulk change of what a search found in an object changes these members al
   await openPage(page, await run({ files: [path] }));
   await expect(await menuEntry(page, viewBar.bulkEdit)).toContainText(viewBar.narrowFirst);
   await page.keyboard.press('Escape');
-  await search(page, 'gold');
-  expect(await matches(page)).toBe(30);
-  await openBulkChange(page, bulkEdit.setField);
-  const box = dialog(page, bulkEdit.setTitle);
-  await expect(box.locator('.where-line')).toHaveText([viewBar.wasSearched('gold')]);
-  await expect(box).toContainText(bulkEdit.affected(30));
-  await box.getByLabel(bulkEdit.field).fill('seen');
-  await box.getByLabel(bulkEdit.valueAsJson).fill('true');
-  await box.getByRole('button', { name: bulkEdit.add }).click();
-  await expect(box).toHaveCount(0);
+  // 100 of them by the key: 1000 to 1099. The gold ones by the value.
+  const set = async (text: string, found: number, name: string) => {
+    await search(page, text);
+    expect(await matches(page)).toBe(found);
+    await openBulkChange(page, bulkEdit.setField);
+    const box = dialog(page, bulkEdit.setTitle);
+    await expect(box.locator('.where-line')).toHaveText([viewBar.wasSearched(text)]);
+    await expect(box).toContainText(bulkEdit.affected(found));
+    await box.getByLabel(bulkEdit.field).fill(name);
+    await box.getByLabel(bulkEdit.valueAsJson).fill('true');
+    await box.getByRole('button', { name: bulkEdit.add }).click();
+    await expect(box).toHaveCount(0);
+  };
+  await set('USER_10', 100, 'late');
+  await set('gold', 30, 'seen');
   await openExport(page);
   await expect(page.locator('.where-line')).toHaveText([viewBar.wasSearched('gold')]);
   await page.keyboard.press('Escape');
@@ -557,7 +562,11 @@ test('a bulk change of what a search found in an object changes these members al
   const wanted = Object.fromEntries(
     Object.entries(before as Users).map(([key, user]) => [
       key,
-      user.plan === 'gold' ? { ...user, seen: true } : user,
+      {
+        ...user,
+        ...(key.startsWith('user_10') && { late: true }),
+        ...(user.plan === 'gold' && { seen: true }),
+      },
     ]),
   );
   await expect.poll(() => JSON.parse(readFileSync(path, 'utf8'))).toEqual(wanted);

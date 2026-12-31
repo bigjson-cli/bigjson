@@ -282,10 +282,26 @@ export class Search {
 
   /** Where it is found in a text as it is written in the file, in order. */
   placesIn(text: string): Range[] {
-    const search = new PlainSearch(text, this.#needles);
-    while (!search.isDone) search.step(TURN_STEPS);
-    return search.places();
+    return placesOf(text, this.#needles);
   }
+
+  /**
+   * Where it is found in the key of a member, which stands here as JSON, cut or whole. The program
+   * looks in the key itself: its escapes are read, and the quotes around it are no part of it.
+   */
+  placesInKey(name: string): Range[] {
+    const key = name.slice(1, -1); // without its last quote, or the sign for the rest
+    const [asWritten, withEscapes] = this.#needles;
+    const needle = key.includes('\\') ? withEscapes : asWritten;
+    const found = needle ? placesOf(key, [needle]) : [];
+    return found.map(({ start, end }) => ({ start: start + 1, end: end + 1 }));
+  }
+}
+
+function placesOf(text: string, needles: readonly Seeker[]): Range[] {
+  const search = new PlainSearch(text, needles);
+  while (!search.isDone) search.step(TURN_STEPS);
+  return search.places();
 }
 
 /** Each only once. */
@@ -381,9 +397,7 @@ function inText(places: Range[], text: string, lower: string): Range[] {
  * Patterns are left out: they are never run on the page's own thread.
  */
 export function marksIn(text: string, highlights: readonly Highlight[]): Range[] {
-  const search = new PlainSearch(text, needlesOf(highlights));
-  while (!search.isDone) search.step(TURN_STEPS);
-  return search.places();
+  return placesOf(text, needlesOf(highlights));
 }
 
 /** The parts of the places that lie in a part of the text, counted from its start. Those before `first` do not. */
