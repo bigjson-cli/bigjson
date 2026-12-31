@@ -17,7 +17,7 @@ use super::guess::{filter_bytes, search_bytes};
 use super::lock;
 use super::passes::threads;
 use crate::failure::Failure;
-use crate::protocol::{ContainerPath, ErrorCode, FileId};
+use crate::protocol::{ContainerPath, ErrorCode, FileId, SearchIn};
 use crate::session::chain::Chain;
 
 /// The most memory that the conditions of all tabs may take, by the guess of
@@ -188,7 +188,12 @@ impl Conditions {
         }
         // Without the lock: the text can be long.
         let bytes = chain.links().map(|link| match link.search {
-            true => search_bytes(&link.text, threads()),
+            true => {
+                // Its path is read as a filter is.
+                let place = link.search_in.as_ref().map(SearchIn::text);
+                let place = place.map_or(0, |place| filter_bytes(place, threads()));
+                search_bytes(&link.text, threads()).saturating_add(place)
+            }
             false => filter_bytes(&link.text, threads()),
         });
         self.room_for(name, bytes.fold(0, u64::saturating_add), list)

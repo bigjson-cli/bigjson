@@ -375,6 +375,119 @@ fn a_search_narrows_a_view() {
     drop(server);
 }
 
+/// The fields of a `view.open` with a search in one value.
+fn searched_in(file: &Value, container: &Value, place: &Value, text: &str) -> Value {
+    let within = json!([{ "text": text, "search": true, "in": place }]);
+    json!({
+        "file": file["id"],
+        "container": container,
+        "spec": { "mode": "filter", "text": "", "within": within },
+    })
+}
+
+#[test]
+fn a_search_in_one_value_narrows_a_view() {
+    let content = [
+        r#"{"colour":"Red","title":"cup","stock":{"berlin":12}}"#,
+        r#"{"colour":"blue","title":"red","stock":{"berlin":3}}"#,
+        r#"{"colour":"r\u0065d","items":[{"title":"a"},{"title":"red cup"}]}"#,
+        r#"{"colour":"red", broken"#,
+        r#"{"title":null,"stock":["red"]}"#,
+        "",
+    ]
+    .join("\n");
+    let (_server, mut tab, file) = opened(&content);
+    let records: Vec<&str> = content.lines().collect();
+    let all = json!([]);
+    for (path, text, expected) in [
+        ("colour", "RED", &[0, 2][..]),
+        ("title", "red", &[1]),
+        ("title", "nul", &[4]),
+        ("stock.berlin", "3", &[1]),
+        ("stock", "berlin", &[0, 1]),
+        ("items[*].title", "red", &[2]),
+        ("nowhere", "red", &[]),
+    ] {
+        let place = json!({ "path": path });
+        let view = view(&mut tab, searched_in(&file, &all, &place, text));
+        let expected: Vec<&str> = expected.iter().map(|at| records[*at]).collect();
+        assert_eq!(texts(&mut tab, &view), expected, "{text:?} in {path}");
+        assert_eq!(tab.counted(&view)["matched"], expected.len());
+        assert_eq!(
+            view["highlights"],
+            json!([{ "kind": "text", "text": text, "ignoreCase": true }])
+        );
+    }
+    // A list has no keys.
+    let key = json!({ "key": "colour" });
+    let of_key = view(&mut tab, searched_in(&file, &all, &key, "red"));
+    assert_eq!(tab.counted(&of_key)["matched"], 0);
+
+    let failed = error(
+        &mut tab,
+        searched_in(&file, &all, &json!({ "path": "a ==" }), "x"),
+    );
+    assert_eq!(
+        (&failed["code"], &failed["link"], &failed["span"]),
+        (
+            &json!("filter"),
+            &json!(0),
+            &json!({ "start": 0, "end": 4 })
+        )
+    );
+    for odd in [json!({}), json!("a"), json!({ "path": "a", "key": "b" })] {
+        let failed = error(&mut tab, searched_in(&file, &all, &odd, "x"));
+        assert_eq!(failed["code"], "bad_request", "{odd}");
+    }
+    let mut no_search = searched_in(&file, &all, &json!({ "path": "a" }), "x");
+    no_search["spec"]["within"][0]["search"] = json!(false);
+    assert_eq!(error(&mut tab, no_search)["code"], "bad_request");
+}
+
+/// A member has a value and a key, and both can have changed.
+#[test]
+fn a_search_in_one_member_sees_the_changes() {
+    let (_server, mut tab, file) = opened(r#"{"m":{"a":{"x":"red"},"b":{"x":"red"},"c":1}}"#);
+    let members = json!(["0", "m"]);
+    let matched = |tab: &mut Tab, place: Value, text: &str| {
+        let view = view(tab, searched_in(&file, &members, &place, text));
+        tab.counted(&view)["matched"].clone()
+    };
+    let (a, x) = (json!({ "key": "a" }), json!({ "path": "x" }));
+    assert_eq!(matched(&mut tab, a.clone(), "RED"), 1);
+    assert_eq!(matched(&mut tab, x.clone(), "red"), 2);
+    // Its name does not count.
+    assert_eq!(matched(&mut tab, a.clone(), "a"), 0);
+    let change = |tab: &mut Tab, change: Value| {
+        tab.ask(
+            "change.add",
+            json!({ "file": file["id"], "change": change }),
+        );
+    };
+    let first = json!({ "container": [], "id": "0" });
+    let with = |more: Value| {
+        let mut all = first.clone();
+        for (name, value) in more.as_object().expect("fields") {
+            all[name] = value.clone();
+        }
+        all
+    };
+    change(
+        &mut tab,
+        with(json!({ "kind": "set", "path": ["m", "a", "x"], "text": "\"blue\"" })),
+    );
+    change(
+        &mut tab,
+        with(json!({ "kind": "rename", "path": ["m", "b"], "to": "z" })),
+    );
+    assert_eq!(matched(&mut tab, a.clone(), "blue"), 1);
+    assert_eq!(matched(&mut tab, a, "red"), 0);
+    // The member that has the name now.
+    assert_eq!(matched(&mut tab, json!({ "key": "z" }), "red"), 1);
+    assert_eq!(matched(&mut tab, json!({ "key": "b" }), "red"), 0);
+    assert_eq!(matched(&mut tab, x, "red"), 1);
+}
+
 /// A result that is kept is found by the name of its filter.
 #[test]
 fn no_search_gets_the_result_of_another() {
@@ -390,6 +503,7 @@ fn no_search_gets_the_result_of_another() {
 #[test]
 fn the_drawer_knows_a_search() {
     let long = "9".repeat(CHANGE_TEXT_MAX_CHARS + 1);
+    let wide = format!("level{}", " ".repeat(CHANGE_TEXT_MAX_CHARS));
     let (_server, mut tab, file) = opened(&format!("{}{long}\n", lines(20)));
     for (search, text, shown) in [
         (
@@ -411,8 +525,18 @@ fn the_drawer_knows_a_search() {
             { "text": format!("{}…", &long[1..]), "search": true }] }),
         ),
         (" ", "n > 3", json!({ "mode": "filter", "text": "n > 3" })),
+        (
+            "in",
+            "",
+            json!({ "mode": "filter", "text": "", "within": [
+            { "text": "in", "search": true, "in": { "path": format!("{wide:.CHANGE_TEXT_MAX_CHARS$}…") } }] }),
+        ),
     ] {
-        let view = view(&mut tab, searched(&file, search, text));
+        let mut asked = searched(&file, search, text);
+        if search == "in" {
+            asked["spec"]["within"][0]["in"] = json!({ "path": wide });
+        }
+        let view = view(&mut tab, asked);
         tab.counted(&view);
         let change = json!({ "kind": "bulk", "view": view["id"], "action": { "op": "delete" } });
         tab.ask(

@@ -1570,6 +1570,16 @@ partly?: boolean, };
 export type SchemaShow = "violations" | "matches";
 
 /**
+ * The one value of each record in which a search looks. The name around it does not count,
+ * names inside of it do.
+ *
+ * - `path`: a path of the filter language, such as `stock.berlin`. With `[*]`, any item. In an
+ *   object it starts at the value of each member.
+ * - `key`: only in an object: the value of the member with this key.
+ */
+export type SearchIn = { "path": string } | { "key": string };
+
+/**
  * A message that the server sends by itself: `{"ev": "view.count", …}`.
  *
  * `view.records` and `error` can have a `re` too, so a reader looks for `ev`
@@ -1726,6 +1736,10 @@ filter?: string,
  */
 search?: string, 
 /**
+ * As in `SessionWanted`.
+ */
+searchIn?: SearchIn, 
+/**
  * The query of the last export of this container.
  */
 query?: string, 
@@ -1823,7 +1837,11 @@ wanted?: SessionWanted, };
 /**
  * Search and filter of the files in view.
  */
-export type SessionWanted = { search?: string, filter?: string, };
+export type SessionWanted = { search?: string, 
+/**
+ * Where it looks, as `in` of a `StageFilter`. Only with a search.
+ */
+searchIn?: SearchIn, filter?: string, };
 
 /**
  * A stage. In a list of stages a parent stands before its children.
@@ -1864,7 +1882,11 @@ rest?: boolean,
  * `text` is no condition but the search of the page: it is looked for in the whole record,
  * in any letter case. Absent means no.
  */
-search?: boolean, };
+search?: boolean, 
+/**
+ * Only with `search`: the one value in which it looks. Absent: the whole record.
+ */
+in?: SearchIn, };
 
 /**
  * The number of a stage in the tree of its container, from 1, given by the server.

@@ -403,6 +403,7 @@ fn place_with(stages: Vec<Stage>, shown: Option<u32>) -> SessionPlace {
     });
     SessionPlace {
         search: None,
+        search_in: None,
         file: "/data/a.json".to_owned(),
         container: list("a"),
         filter: Some("c".to_owned()),

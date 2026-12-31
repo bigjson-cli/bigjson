@@ -376,6 +376,7 @@ fn a_chain_as_one_text() {
         text,
         is_rest,
         is_search: false,
+        search_in: None,
     });
     assert_eq!(text, joined_text(&links).expect("a text"));
 

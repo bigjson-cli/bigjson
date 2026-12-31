@@ -45,6 +45,7 @@ fn links(stages: &[Stage]) -> Vec<Link<'_>> {
                 text: search.unwrap_or(text),
                 is_rest: *is_rest,
                 is_search: search.is_some(),
+                search_in: None,
             }
         })
         .collect()

@@ -63,6 +63,7 @@ fn a_view_has_what_narrows_it() {
     assert_eq!(view.chosen, ["/a", "/b"]);
     let wanted = SessionWanted {
         search: " s".to_owned(),
+        search_in: None,
         filter: "f".to_owned(),
     };
     assert_eq!(view.wanted.as_deref(), Some(&wanted));

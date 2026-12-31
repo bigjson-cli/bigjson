@@ -28,7 +28,7 @@ use crate::protocol::{
     BulkAction, BulkWhere, Change, ChangeAdd, ChangeAddAnswer, ChangeDiscard, ChangeEntry,
     ChangeList, ChangeListAnswer, ChangeRedo, ChangeRevert, ChangeSummary, ChangeUndo,
     ClientRequest, ContainerFind, ContainerFindAnswer, ContainerNamed, ContainerPath, Empty,
-    FileId, PathStep, RecordId, ValuePath,
+    FileId, PathStep, RecordId, SearchIn, ValuePath,
 };
 
 /// What the entries of a list may take of a message. The texts in them are cut, but not the
@@ -520,6 +520,9 @@ fn shown_scope(label: &str) -> BulkWhere {
         BulkWhere::Filter { text, mut within } => {
             for link in &mut within {
                 link.text = cut(&link.text);
+                if let Some(SearchIn::Path(text) | SearchIn::Key(text)) = &mut link.search_in {
+                    *text = cut(text);
+                }
             }
             BulkWhere::Filter {
                 text: cut(&text),

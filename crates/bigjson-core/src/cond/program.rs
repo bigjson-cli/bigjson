@@ -32,6 +32,14 @@ pub(super) struct Program<P> {
     pub(super) names: Vec<NamePath>,
     /// Whether the result can depend on the record being valid.
     pub(super) checks: bool,
+    /// The searches in one value that must all find something for the condition to be true.
+    pub(super) sought: Vec<Sought>,
+}
+
+/// A search in one value: what a record must have before its fields are looked for.
+pub(super) struct Sought {
+    pub(super) key: Option<String>,
+    pub(super) search: Arc<Search>,
 }
 
 /// The paths that start at the same place: the record, or the item of one call
@@ -104,6 +112,12 @@ pub(super) enum TestKind<P> {
     SearchPattern(Arc<Search>),
     /// See [`Tree::Seen`].
     Seen(Arc<Search>),
+    /// See [`SeenIn`](super::tree::SeenIn).
+    SeenIn {
+        key: Option<String>,
+        value: Operand<P>,
+        search: Arc<Search>,
+    },
     /// Any other value alone.
     Bare(Operand<P>),
 }
@@ -200,7 +214,23 @@ fn built<O: Outside>(tree: &Tree, has_value: bool) -> Program<O::Picker> {
         scope: builder.record.scope::<O>(),
         names: names.collect(),
         checks: builder.checks,
+        sought: sought(tree),
     }
+}
+
+fn sought(tree: &Tree) -> Vec<Sought> {
+    let parts = match tree {
+        Tree::And(parts) => &parts[..],
+        one => std::slice::from_ref(one),
+    };
+    let sought = parts.iter().filter_map(|part| match part {
+        Tree::SeenIn(seen) => Some(Sought {
+            key: seen.key.clone(),
+            search: seen.pattern.search.clone(),
+        }),
+        _ => None,
+    });
+    sought.collect()
 }
 
 /// The paths of a scope, with the place of each.
@@ -328,6 +358,11 @@ impl<O: Outside> Builder<O> {
                 self.note(|uses| uses.content = true);
                 TestKind::Seen(pattern.search.clone())
             }
+            Tree::SeenIn(seen) => TestKind::SeenIn {
+                key: seen.key.clone(),
+                value: self.operand(&seen.value),
+                search: seen.pattern.search.clone(),
+            },
             other => TestKind::Bare(self.operand(other)),
         }
     }

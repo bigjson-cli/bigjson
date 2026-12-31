@@ -14,6 +14,7 @@ import type {
   ContainerPath,
   FileId,
   RecordId,
+  StageFilter,
   ValuePath,
 } from '../protocol/index.ts';
 import type { Text } from '../text.ts';
@@ -148,6 +149,12 @@ function cut(text: string): string {
   // Two units are at most one character.
   const start = [...text.slice(0, 2 * CHANGE_TEXT_CHARS + 2)];
   return start.length > CHANGE_TEXT_CHARS ? `${start.slice(0, CHANGE_TEXT_CHARS).join('')}…` : text;
+}
+
+/** A link of a chain, with its texts cut. */
+function cutLink({ in: place, ...link }: StageFilter): StageFilter {
+  const looks = place && ('path' in place ? { path: cut(place.path) } : { key: cut(place.key) });
+  return { ...link, text: cut(link.text), ...(looks && { in: looks }) };
 }
 
 function checkText(text: string): void {
@@ -761,7 +768,7 @@ export class DemoPending {
     const where: BulkWhere = {
       mode: 'filter',
       text: cut(text),
-      ...(within?.length && { within: within.map((link) => ({ ...link, text: cut(link.text) })) }),
+      ...(within?.length && { within: within.map(cutLink) }),
     };
     const shown = Object.fromEntries(Object.entries(action).map(([name, value]) => [name, cut(value)]));
     return {

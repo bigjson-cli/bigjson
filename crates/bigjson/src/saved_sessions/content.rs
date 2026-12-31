@@ -30,8 +30,8 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::prefs::{check_length, check_query_length};
 use crate::protocol::{
-    ContainerPath, ErrorCode, FileKind, HistoryEntry, SessionAnchor, SessionCheck, SessionPlace,
-    SessionStage, SessionView, SessionWanted, StageId,
+    ContainerPath, ErrorCode, FileKind, HistoryEntry, SearchIn, SessionAnchor, SessionCheck,
+    SessionPlace, SessionStage, SessionView, SessionWanted, StageId,
 };
 
 const FORMAT: u64 = 1;
@@ -272,6 +272,8 @@ struct PlaceEntry {
     filter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     search: Option<String>,
+    #[serde(rename = "searchIn", skip_serializing_if = "Option::is_none")]
+    search_in: Option<SearchIn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     query: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -789,10 +791,12 @@ fn view_of(
         let name = place_name(&file);
         // No export takes one that is too long, and a page would send it back for ever.
         let query: Option<String> = place.take("query")?;
+        let search = search_with_room(place.take("search")?);
         places.push(SessionPlace {
             file: context.file_of(file)?,
             filter: place.take("filter")?,
-            search: search_with_room(place.take("search")?),
+            search_in: search_in_of(&mut place, search.as_deref())?,
+            search,
             query: query.filter(|query| check_query_length(query).is_ok()),
             anchor: place.take("anchor")?,
             fraction: place.need("fraction")?,
@@ -810,7 +814,18 @@ fn view_of(
     let chosen: Vec<FileName> = entry.take("chosen")?.unwrap_or_default();
     let chosen = chosen.into_iter().map(|file| context.file_of(file));
     let chosen = chosen.collect::<Result<_, _>>()?;
-    let wanted = wanted_with_room(entry.take("wanted")?);
+    let wanted = match entry.take::<Entry>("wanted")? {
+        Some(mut wanted) => {
+            let search: String = wanted.take("search")?.unwrap_or_default();
+            Some(Box::new(SessionWanted {
+                search_in: search_in_of(&mut wanted, Some(&search))?,
+                search,
+                filter: wanted.take("filter")?.unwrap_or_default(),
+            }))
+        }
+        None => None,
+    };
+    let wanted = wanted_with_room(wanted);
     unknown.keep(&["view"], entry.others());
     let mut view = SessionView {
         active: active.transpose()?,
@@ -846,6 +861,7 @@ fn place_entry(place: &SessionPlace, context: Context, unknown: &Unknown) -> Pla
         container: place.container.clone(),
         filter: place.filter.clone(),
         search: place.search.clone(),
+        search_in: place.search_in.clone(),
         query: place.query.clone(),
         anchor: place.anchor.clone(),
         fraction: place.fraction,
@@ -874,11 +890,33 @@ pub(crate) fn search_with_room(search: Option<String>) -> Option<String> {
     search.filter(|search| check_length(search).is_ok())
 }
 
-/// The same for what narrows the files in view. Half of it would show other records.
-pub(crate) fn wanted_with_room(wanted: Option<Box<SessionWanted>>) -> Option<Box<SessionWanted>> {
-    wanted.filter(|wanted| {
-        check_length(&wanted.search).is_ok() && check_length(&wanted.filter).is_ok()
+/// Where a search looks, unless it is longer than a filter can be. Without a search it says
+/// nothing.
+pub(crate) fn search_in_with_room(
+    place: Option<SearchIn>,
+    search: Option<&str>,
+) -> Option<SearchIn> {
+    place.filter(|place| {
+        search.is_some_and(|search| !search.is_empty()) && check_length(place.text()).is_ok()
     })
+}
+
+/// The same from a file. One of a form that nobody knows is left out, and the search stays.
+fn search_in_of(entry: &mut Entry, search: Option<&str>) -> Result<Option<SearchIn>, String> {
+    const NAME: &str = "searchIn";
+    let place = entry.peek(NAME);
+    // It is not one of the fields that are kept as they are.
+    entry.take::<&RawValue>(NAME)?;
+    Ok(search_in_with_room(place, search))
+}
+
+/// The same for what narrows the files in view. Half of a text would show other records.
+pub(crate) fn wanted_with_room(wanted: Option<Box<SessionWanted>>) -> Option<Box<SessionWanted>> {
+    let mut wanted = wanted.filter(|wanted| {
+        check_length(&wanted.search).is_ok() && check_length(&wanted.filter).is_ok()
+    })?;
+    wanted.search_in = search_in_with_room(wanted.search_in.take(), Some(&wanted.search));
+    Some(wanted)
 }
 
 /// Whether a place has something that the user made, and that comes back from nowhere else:
@@ -990,6 +1028,7 @@ fn bring_together(view: &mut SessionView) {
             container: ContainerPath(Vec::new()),
             filter: filter.cloned(),
             search: None,
+            search_in: None,
             query: None,
             anchor: None,
             fraction: 0.0,

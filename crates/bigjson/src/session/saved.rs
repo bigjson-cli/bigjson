@@ -39,7 +39,7 @@ use crate::protocol::{
 };
 use crate::saved_sessions::{
     FileKey, FilePlace, Locked, NamedContainer, NotSaved, SavedFile, State, check_with_room,
-    hold_view, length_of, search_with_room, wanted_with_room,
+    hold_view, length_of, search_in_with_room, search_with_room, wanted_with_room,
 };
 use crate::server::in_short;
 use crate::server::testing::{Clock, Gate, Hooks};
@@ -1126,6 +1126,7 @@ pub(super) async fn keep_view(asked: Asked<'_>, request: SessionSave) -> Result<
         place.query = query.filter(|query| prefs::check_query_length(query).is_ok());
         place.check = check_with_room(place.check.take());
         place.search = search_with_room(place.search.take());
+        place.search_in = search_in_with_room(place.search_in.take(), place.search.as_deref());
     }
     view.wanted = wanted_with_room(view.wanted.take());
     let open: HashMap<String, Arc<File>> = {

@@ -42,7 +42,8 @@ use directories::UserDirs;
 
 use self::content::{Content, Context, Damaged, is_sealed, not_saved, sealed, split, tidy};
 pub(crate) use self::content::{
-    NotSaved, check_with_room, hold_view, length_of, search_with_room, wanted_with_room,
+    NotSaved, check_with_room, hold_view, length_of, search_in_with_room, search_with_room,
+    wanted_with_room,
 };
 use self::disk::Disk;
 use self::lock::{Lock, Share, TryLock};
