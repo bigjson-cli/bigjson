@@ -321,6 +321,65 @@ describe('the heading', () => {
     host.show();
     expect([heading(), boxes().length]).toEqual([[], 3]);
   });
+
+  const object = (id: FileId) => file(id, { isList: false, isObject: true, records: 5 });
+
+  it.each([
+    ['one object', [object(1)], view.fileHeading],
+    ['two objects', [object(1), object(2)], texts.files],
+    ['one list and one object', [file(1), object(2)], texts.files],
+  ])('with %s it stands there, without All files and without a box', (_, files, title) => {
+    mount({ files });
+    expect([heading(), boxes().length]).toEqual([[title], 0]);
+    expect(names()).toHaveLength(files.length);
+    expect(shown('.all-files')).toEqual([]);
+    expect(root.classList.contains('one')).toBe(true);
+  });
+
+  it('with two lists and one object there is All files, and each row has a box', () => {
+    mount({ files: [file(1), file(2), object(3)] });
+    expect([heading(), boxes().length]).toEqual([[], 4]);
+    expect(name(0).textContent).toContain(view.allFiles);
+    expect(root.classList.contains('one')).toBe(false);
+  });
+
+  it('a name shows its file, and no click and no key chooses more than one', () => {
+    mount({ files: [file(1), object(2)], chosen: { files: [2], before: null, last: 1 } });
+    click(name(0), { ctrlKey: true });
+    click(name(0), { shiftKey: true });
+    press(name(0), ' ');
+    expect(press(name(0), 'a', { ctrlKey: true })).toBe(true);
+    expect([host.chosen.files, host.told]).toEqual([[2], []]);
+    click(name(0));
+    expect(host.chosen.files).toEqual([1]);
+    click(name(1));
+    expect(host.chosen.files).toEqual([2]);
+  });
+
+  it('comes when a list is closed until one is left, and the focus of All files goes on', () => {
+    mount({ files: [file(1), file(2), object(3)] });
+    name(0).focus();
+    host.files = [file(1), object(3)];
+    host.show();
+    expect([heading(), boxes().length]).toEqual([[texts.files], 0]);
+    expect(document.activeElement).toBe(name(0));
+    expect(name(0).textContent).toContain('file-1.json');
+    host.files = [file(1), file(2), object(3)];
+    host.show();
+    expect([heading(), boxes().length]).toEqual([[], 4]);
+  });
+
+  it('comes when a file is read again as an object, and the focus of its box goes to its name', () => {
+    mount({ files: [file(1), file(2)] });
+    box(2).focus();
+    host.files = [file(1), object(2)];
+    host.show();
+    expect([heading(), boxes().length]).toEqual([[texts.files], 0]);
+    expect(document.activeElement).toBe(name(1));
+    host.files = [file(1), file(2)];
+    host.show();
+    expect([heading(), boxes().length]).toEqual([[], 3]);
+  });
 });
 
 describe('keys', () => {

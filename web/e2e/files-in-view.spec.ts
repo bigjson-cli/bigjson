@@ -157,3 +157,27 @@ test('a file that is read as one object leaves the list of records, and comes ba
     await expect(rows(page)).toHaveCount(7);
   });
 });
+
+test('has no All files for two files that are one object', async ({ page, run }, testInfo) => {
+  const object = (name: string, key: string) => {
+    const path = join(testInfo.outputPath('.'), name);
+    writeFileSync(path, `{"${key}": 1}`);
+    return path;
+  };
+  const program = await run({ files: [object('left.json', 'west'), object('right.json', 'east')] });
+  await page.goto(program.url);
+  const names = page.locator('#files .file .open');
+  await expect(names).toHaveCount(2);
+  await expect(page.locator('#files h2')).toHaveText(sidebar.files);
+  await expect(page.locator('.all-files')).toBeHidden();
+  await expect(page.locator('#files').getByRole('checkbox')).toHaveCount(0);
+
+  for (const [name, key] of [
+    ['right.json', 'east'],
+    ['left.json', 'west'],
+  ] as const) {
+    await names.filter({ hasText: name }).click();
+    await expect(page.locator('#file-name')).toHaveText(name);
+    await expect(page.locator('#viewport')).toContainText(key);
+  }
+});

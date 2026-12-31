@@ -99,7 +99,7 @@ bigjson --from-dir logs --yes
 
 ## One, some or all files at once
 
-With more than one file open, the sidebar lists them under **All files**, each with a box. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The status bar names the file and the record under the mouse, else that of the first line.
+When at least two of the open files are lists, the sidebar lists the files under **All files**, each with a box. With fewer, it lists them under **Files** (**File** for one), without boxes, and a click on a name shows that file. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The status bar names the file and the record under the mouse, else that of the first line.
 
 | Click on | What happens |
 |---|---|

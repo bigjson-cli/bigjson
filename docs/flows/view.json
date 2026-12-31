@@ -4,7 +4,7 @@
   "root": "open",
   "nodes": [
     {"id": "open", "name": "How many files are open?", "types": ["file"], "actor": "system", "decision": true, "detail": "The first one is in view at the start", "transitions": ["reading:A-1"], "no_shot": "decided by the page, nothing is on the screen"},
-    {"id": "only", "name": "One open file", "types": ["file"], "actor": "person", "detail": "No boxes and no All files", "transitions": ["reading:A-1", "reading:A-2"], "picture": "view-only.jpg"},
+    {"id": "only", "name": "One open file", "types": ["file"], "actor": "person", "detail": "No boxes and no All files, as with fewer than two lists", "transitions": ["reading:A-1", "reading:A-2"], "picture": "view-only.jpg"},
     {"id": "alone", "name": "One file in view", "types": ["file", "session"], "actor": "person", "detail": "Its name and folder are in the top bar", "transitions": ["reading:A-16", "reading:A-17", "reading:A-19", "reading:A-20", "reading:A-22"], "picture": "view-alone.jpg"},
     {"id": "box", "name": "Can the file join?", "types": ["file"], "actor": "person", "decision": true, "detail": "Its box, or a click with Ctrl or Cmd", "transitions": ["reading:A-17"], "no_shot": "decided by the page, nothing is on the screen"},
     {"id": "off", "name": "Its box is off", "types": ["file"], "actor": "person", "detail": "@files_in_view.one_object", "transitions": ["reading:A-17"], "no_shot": "the reason is a hint of the browser, which no picture has"},

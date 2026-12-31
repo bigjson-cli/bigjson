@@ -4,6 +4,7 @@
 import {
   allInView,
   type Chosen,
+  canJoin,
   viewAll as chooseAll,
   viewOnly as chooseOnly,
   toggle,
@@ -85,7 +86,7 @@ const recordsAndSize = (count: number, size: number): Text =>
 interface Shown {
   readonly name: Text;
   readonly path: Text | null;
-  /** With one open file there is no box. */
+  /** Where fewer than two files can be in view together, there is no box. */
   readonly hasBox: boolean;
   readonly isIn: boolean | 'mixed';
   readonly isAlone: boolean;
@@ -235,8 +236,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   function toggleOne(id: FileId): void {
     const { files, chosen } = host;
-    // One object says why in its box, and with one file there is nothing to choose.
-    if (files.length < 2 || !files.find((file) => file.id === id)?.isList) return;
+    // One object says why in its box.
+    if (!canJoin(files) || !files.find((file) => file.id === id)?.isList) return;
     const next = toggle(chosen, id, files);
     if (!next) host.tell(texts.oneStays);
     choose(next ?? touched(chosen, id));
@@ -245,8 +246,9 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
   function clicked(id: FileId, event: MouseEvent, isBox: boolean): void {
     // The second click of two would lead back.
     if (event.detail > 1 && !isBox) return;
-    if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
-    else if (isBox || event.ctrlKey || event.metaKey) toggleOne(id);
+    if (event.shiftKey) {
+      if (canJoin(host.files)) choose(viewRange(host.chosen, id, host.files));
+    } else if (isBox || event.ctrlKey || event.metaKey) toggleOne(id);
     else choose(chooseOnly(host.chosen, id));
   }
 
@@ -353,20 +355,20 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       rows.delete(id);
     }
 
-    const isOne = files.length < 2;
-    if (isOne && allRow.contains(focus)) focused = 0;
-    if (heading.hidden !== !isOne) heading.hidden = !isOne;
-    if (allRow.hidden !== isOne) allRow.hidden = isOne;
+    const hasChoice = canJoin(files);
+    if (!hasChoice && allRow.contains(focus)) focused = 0;
+    if (heading.hidden !== hasChoice) heading.hidden = hasChoice;
+    if (allRow.hidden === hasChoice) allRow.hidden = !hasChoice;
     const title = files.length === 1 ? texts.fileHeading : sidebar.files;
     if (heading.textContent !== title) say(heading, title);
-    if (root.classList.contains('one') !== isOne) root.classList.toggle('one', isOne);
+    if (root.classList.contains('one') === hasChoice) root.classList.toggle('one', !hasChoice);
 
-    if (!isOne) showAll();
+    if (hasChoice) showAll();
     const inView = new Set(chosen.files);
     // A row is changed, never made again, so that the focus and a double click survive.
     files.forEach((file, at) => {
       if (!rows.has(file.id)) rows.set(file.id, makeRow(file.id));
-      showFile(file, inView, !isOne);
+      showFile(file, inView, hasChoice);
       place((rows.get(file.id) as FileRow).row.item, at);
     });
     missing.forEach((file, at) => {
@@ -385,7 +387,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     alone = only;
     if (focused >= 0) refocus(focused, lost);
     // Without a box, its focus is that of the name beside it.
-    else if (isOne) [...rows.values()].find(({ row }) => row.box === focus)?.row.pick.focus();
+    else if (!hasChoice) [...rows.values()].find(({ row }) => row.box === focus)?.row.pick.focus();
   }
 
   /** The row with the focus has gone. */
@@ -453,7 +455,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       column.at((column.indexOf(button) + step) % column.length)?.focus();
     } else if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
       event.preventDefault();
-      if (allInView(host.chosen, host.files) !== true) choose(chooseAll(host.chosen, host.files));
+      if (canJoin(host.files) && allInView(host.chosen, host.files) !== true)
+        choose(chooseAll(host.chosen, host.files));
     } else if (event.key === ' ') {
       const id = fileOf(button);
       if (id === null) return;
