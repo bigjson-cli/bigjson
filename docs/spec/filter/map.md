@@ -434,7 +434,7 @@ look: the field of the search
 fx: a text that stands there is looked for in the whole record at once, and the caret stays in the search
 
 ## rules
-R-1 | the search looks in the whole record as it is written, names and signs included, in any letter case; also in the same text with the escapes of JSON read, so that é is found where the file has its escape | fn core::cond::chain::compile_chain; marks#Search.placesIn | at A-1
+R-1 | without a field (with one: R-54) the search looks in the whole record as it is written, names and signs included, in any letter case; also in the same text with the escapes of JSON read, so that é is found where the file has its escape | fn core::cond::chain::compile_chain; marks#Search.placesIn | at A-1
 R-2 | blanks alone are no search; beside other letters every blank counts | fn session::chain::Chain::of; wanted#specOf | at A-1
 R-3 | a key in the search field is applied 300 milliseconds after the last one; Enter applies at once and goes to the records; Esc empties the field, and in an empty one takes the field of the search away, and without one goes to the records | fn session#Session.setSearch; session#Session.#pause; searchbar#mountSearchBar | at A-1; A-2
 R-4 | a search that cannot be keeps the records of the search before, and stays in the field; it is not asked again until the text or its field is another one; of a refused field the page says the reason of the server | fn scope#InScope.canSearch; session#Session.#searchRefused | at A-1; A-5
