@@ -28,10 +28,11 @@ const named = (name: string, file: SampleFile): SampleFile => ({ ...file, name }
 /** `count` lines with the numbers from `from` in `n`. */
 const numbers = (name: string, count: number, from = 0, more: object = {}): SampleFile =>
   named(name, fileOf(Array.from({ length: count }, (_, at) => JSON.stringify({ n: from + at, ...more }))));
-const anObject: SampleFile = {
+const objectOf = (members: Record<string, unknown>): SampleFile => ({
   ...{ dir: '/', name: 'object.json', kind: 'json', sizeLabel: '' },
-  content: [{ key: 'n', value: '1' }],
-};
+  content: Object.entries(members).map(([key, value]) => ({ key, value: JSON.stringify(value) })),
+});
+const anObject = objectOf({ n: 1 });
 
 const talliesOf = ({ events }: TestTab): TallyCounts[] =>
   events.filter(
@@ -84,12 +85,14 @@ it('a tally counts each file once', async () => {
   ];
   const { server, step } = stepped({ samples });
   const tab = open(server);
-  const id = await tally(tab, [1, 2, 3, 4, 5], 'n >= 90 and n < 410');
+  // The sixth is not open.
+  const id = await tally(tab, [1, 2, 3, 4, 5, 6], 'n >= 90 and n < 410');
   expect(id).toBe(tab.lastId());
   await settle();
   // Nothing is counted before the first step but what has nothing to count.
   expect(talliesOf(tab)).toHaveLength(1);
-  expect(lastOf(tab, 2)).toEqual({ file: 2, ...FAILED });
+  expect(lastOf(tab, 6)).toEqual({ file: 6, ...FAILED });
+  expect(lastOf(tab, 2)).toEqual({ file: 2, rev: 0, matched: 0, bytes: 0, checked: 0, done: false });
   expect(lastOf(tab, 3)).toEqual({ file: 3, rev: 0, matched: 0, bytes: 0, checked: 0, done: true });
   expect(lastOf(tab, 1)).toMatchObject({ checked: 0, done: false });
   for (const [first, last, done] of [
@@ -103,8 +106,10 @@ it('a tally counts each file once', async () => {
     expect(talliesOf(tab).at(-1)?.done).toBe(done);
   }
   expect([1, 4, 5].map((file) => lastOf(tab, file)?.matched)).toEqual([160, 50, 10]);
+  // The key of the object is its record.
+  expect(lastOf(tab, 2)).toEqual({ file: 2, rev: 0, matched: 0, bytes: 0, checked: 1, done: true });
   // Each file is told as done once, and nothing comes behind the end.
-  for (const file of [1, 2, 3, 4, 5]) {
+  for (const file of [1, 2, 3, 4, 5, 6]) {
     expect(
       toldOf(tab, file).filter(({ done }) => done),
       `${file}`,
@@ -139,6 +144,36 @@ it('the matches have a size', async () => {
   await doneOf(tab);
   const last = container.record(199);
   expect(lastOf(tab, 1)?.bytes).toBe(last.at + last.bytes);
+});
+
+it('an object is counted by its keys, as its view counts it', async () => {
+  const members = { total: 3, first: { n: 1 }, second: { n: 2, t: 'total' }, third: { n: 3 } };
+  const server = new DemoServer({ samples: [objectOf(members), numbers('b.jsonl', 10)] });
+  const tab = open(server);
+  const counted = async (text: string, search?: string) => {
+    const within = search === undefined ? [] : [{ text: search, search: true }];
+    const spec = { mode: 'filter', text, within } as const;
+    newest = (await tab.ask('tally.open', { files: [{ file: 1 }, { file: 2 }], spec })).tally;
+    await doneOf(tab);
+    const { view } = await tab.ask('view.open', { file: 1, container: [], spec });
+    const isOfView = (event: ServerEvent) =>
+      event.ev === 'view.count' && event.view === view.id && event.done;
+    await until(() => tab.events.some(isOfView), 'the view');
+    const { matched, checked, bytes, done } = lastOf(tab, 1) as FileCount;
+    expect(tab.events.findLast(isOfView)).toMatchObject({ matched, checked });
+    expect({ done, hasBytes: bytes > 0 }).toEqual({ done: true, hasBytes: matched > 0 });
+    return [matched, checked, lastOf(tab, 2)?.matched];
+  };
+  expect(await counted('n >= 2')).toEqual([2, 4, 8]);
+  expect(await counted('$key == "first"')).toEqual([1, 4, 0]);
+  // One by its name only, and one by its value.
+  expect(await counted('', 'total')).toEqual([2, 4, 0]);
+  const [id = ''] = recordIds(server, 1);
+  const rename: Change = { kind: 'rename', container: [], id, path: [], to: 'sum' };
+  await tab.ask('change.add', { file: 1, change: rename });
+  expect(await counted('', 'total')).toEqual([1, 4, 0]);
+  await tab.ask('save', { file: 1 });
+  expect(await counted('', 'sum')).toEqual([1, 4, 0]);
 });
 
 it('8 files are counted at once, in their order', async () => {
@@ -501,7 +536,7 @@ it('a tally counts what a search finds', async () => {
   const samples = [
     named('a.jsonl', fileOf(['{"n":1,"t":"Timed OUT"}', '{"n":2,"t":"fine"}', '{"n":3,"t":"a timed out"}'])),
     named('b.jsonl', fileOf(['{"n":9,"t":"\\u0074imed out"}', '{"n":2,"t":"timed out"}'])),
-    anObject,
+    objectOf({ 'timed out': { n: 7 }, other: { n: 1 } }),
   ];
   const tab = open(new DemoServer({ samples }));
   const files = [{ file: 1 }, { file: 2 }, { file: 3 }];
@@ -512,7 +547,7 @@ it('a tally counts what a search finds', async () => {
     return [1, 2, 3].map((file) => lastOf(tab, file)?.matched);
   };
   // Alone it is a filter, too.
-  expect(await matched('')).toEqual([2, 2, 0]);
+  expect(await matched('')).toEqual([2, 2, 1]);
   expect(await matched('n < 3')).toEqual([1, 1, 0]);
 });
 
@@ -569,7 +604,7 @@ it('a profile of several files', async () => {
     named('a.jsonl', fileOf(['{"level":"info","user":{"id":1}}', '{"level":"error","user":{"id":2}}'])),
     named('b.jsonl', fileOf(['{"code":7,"user":{"name":"x"}}', '{"level":"info"}'])),
     named('c.jsonl', fileOf(['{"size":1}', '{"size":2}', '{"size":3}', '{"size":4}'])),
-    anObject,
+    objectOf({ one: 1, two: { size: 5 }, three: [] }),
   ];
   const tab = open(new DemoServer({ samples }));
   const profile = (file: FileId, more?: FileId[]) =>
@@ -595,7 +630,14 @@ it('a profile of several files', async () => {
   expect(shares(three)).toMatchObject({ level: 0.375, size: 0.5 });
   // One file is one file, also when it is named twice.
   expect({ ...(await profile(1, [1])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
-  await expect(profile(1, [4])).rejects.toMatchObject({ code: 'bad_request' });
+  // The values of the keys of an object are its records.
+  const beside = await profile(1, [4]);
+  expect(beside).toMatchObject({ sampled: 5, whole: true });
+  expect(beside.members).toBeUndefined();
+  expect(shares(beside)).toEqual({ level: 0.4, user: 0.4, 'user.id': 0.4, size: 0.2 });
+  const before = await profile(4, [1]);
+  expect(before.members).toBeUndefined();
+  expect(before.fields.map(({ path }) => path)).toEqual(['size', 'level', 'user', 'user.id']);
   // One that is not open is left out, as long as there is another one.
   expect({ ...(await profile(1, [9])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
   expect({ ...(await profile(9, [1])), re: 0 }).toEqual({ ...(await profile(1)), re: 0 });
@@ -611,7 +653,7 @@ it('the fields of several files are offered', async () => {
   const samples = [
     numbers('a.jsonl', 20),
     named('b.jsonl', fileOf(['{"color":"red"}', '{"color":"blue"}', '{"color":"red"}'])),
-    anObject,
+    objectOf({ one: { width: 1 } }),
   ];
   const tab = open(new DemoServer({ samples }));
   const offers = async (text: string, more?: FileId[], container: string[] = []) => {
@@ -630,7 +672,11 @@ it('the fields of several files are offered', async () => {
   const change: Change = { kind: 'replace', container: [], id: '0', text: '{"shape":"round"}' };
   await tab.ask('change.add', { file: 2, change });
   expect(await offers('', [2])).toContain('shape');
-  await expect(offers('', [3])).rejects.toMatchObject({ code: 'bad_request' });
+  // Beside an object a record can have a name, whichever file is the first.
+  expect(await offers('', [2])).not.toContain('$key');
+  await tab.ask('profile.get', { file: 1, container: [], more: [3] });
+  expect(await offers('', [3])).toEqual(expect.arrayContaining(['n', 'width', '$key']));
+  await expect(offers('', [3], ['0'])).rejects.toMatchObject({ code: 'bad_request' });
   expect(await offers('', [9])).toEqual(await offers(''));
 });
 

@@ -47,7 +47,11 @@ export default {
     // Until the page has asked for the fields of all, those of the first one are known.
     const isKnown = several && isAsked(server, several.ids);
     const profile = isKnown ? profileOfFiles(server, several.files) : profileOf(rows, file.rev, records);
-    const known = { ...profile, kind: container.kind };
+    // Beside an object, a record can have a name in whichever file it is.
+    const hasNames = [container, ...(several?.files ?? []).map(({ root }) => root)].some(
+      ({ kind }) => kind === 'object',
+    );
+    const known = { ...profile, kind: hasNames ? ('object' as const) : ('list' as const) };
     const tokens = tokenize(text).map(({ start, end, type }) => ({ start, end, type }));
     const tree = isTree ? formOf(text) : null;
     return {
