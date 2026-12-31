@@ -1,8 +1,8 @@
 # One filter syntax: design
 
-Date: 2026-12-29. **Approved by the owner on that day**, from a table of examples. **Built** in the program and in the demo by the [plan](../plans/2026-12-29-bigjson-one-filter-syntax.md) of the same date. The points marked **[filled in]** settle what the examples left open. It replaces the decision "Beside the filter bar" of the [design document](2026-12-23-bigjson-design.md), section 11a.
+Date: 2026-12-29. **Approved by the owner on that day**, from a table of examples. **Built** in the program and in the demo by the plan of the same date (in the workspace repository). The points marked **[filled in]** settle what the examples left open. It replaces the decision "Beside the filter bar" of the [design document](2026-12-23-bigjson-design.md), section 11a.
 
-"Conditions" is the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), "Queries" the [Queries reference](2026-12-25-bigjson-queries-reference.md). Package `ref` of the [plan](../plans/2026-12-29-bigjson-one-filter-syntax.md) has written these rules into both. What had to be settled on the way is in section 7.
+"Conditions" is the [Conditions reference](2026-12-23-bigjson-conditions-reference.md), "Queries" the [Queries reference](2026-12-25-bigjson-queries-reference.md). Package `ref` of the plan has written these rules into both. What had to be settled on the way is in section 7.
 
 ## 1. What it is
 

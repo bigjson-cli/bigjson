@@ -1,6 +1,6 @@
 # Contributing to bigjson
 
-[What bigjson is](../README.md) · [the user guide](guide/files.md) · [design spec](superpowers/specs/2026-12-23-bigjson-design.md) · [plans](superpowers/plans/)
+[What bigjson is](../README.md) · [the user guide](guide/files.md) · [design spec](superpowers/specs/2026-12-23-bigjson-design.md)
 
 ## Layout
 

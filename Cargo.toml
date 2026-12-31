@@ -7,7 +7,7 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT"
-repository = "https://github.com/nullseal/bigjson"
+repository = "https://github.com/bigjson-cli/bigjson"
 publish = false
 
 # Every outside crate is declared here, once, with its version. The members

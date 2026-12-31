@@ -119,7 +119,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
-9. **Repository.** `nullseal/bigjson` on GitHub. It is private today.
+9. **Repository.** `bigjson-cli/bigjson` on GitHub. It is public.
 10. **Sessions and indexes.** Named sessions that remember files, their filters, places and indexes, in the user's data folder or in a folder that the user gives. Indexes on fields that the user picks. Both are managed in the page. Asked for after the approval; sections 8a and 14a.
 
 ## 3. Waiting for the owner
@@ -1634,7 +1634,7 @@ It builds on package 2h of phase 2: opening many files at once (`--from-file`, `
 | h Field indexes in the server | `files`, `session` in `crates/bigjson` | d, e2 |
 | j Joining | contract and end-to-end tests in `web/` | all others |
 
-The plan is `docs/superpowers/plans/2026-12-24-bigjson-phase-2x-sessions-and-indexes.md`.
+The plan is `2026-12-24-bigjson-phase-2x-sessions-and-indexes.md` in the workspace repository.
 
 Acceptance:
 
@@ -1660,7 +1660,7 @@ At its end the user can export what a query makes of the records of a view, as J
 | f The dialog: query field, completion, preview, history; demo server | `web/`: `bulk`, `queryfield` (new), `demo` | s |
 | j Joining | contract and end-to-end tests in `web/`, README | all others |
 
-The plan is `docs/superpowers/plans/2026-12-25-bigjson-phase-2y-queries.md`.
+The plan is `2026-12-25-bigjson-phase-2y-queries.md` in the workspace repository.
 
 Acceptance:
 
@@ -1686,7 +1686,7 @@ At its end the user can filter step by step, go back to any stage, branch from i
 | f The chain, Next stage and the tree | `web/`: `stagebar` (new), `stagespanel` (new), `filterbar`, `sidebar` | w |
 | j Joining | contract and end-to-end tests in `web/`, README, UI reference | all others |
 
-The plan is `docs/superpowers/plans/2026-12-25-bigjson-phase-2z-stages.md`.
+The plan is `2026-12-25-bigjson-phase-2z-stages.md` in the workspace repository.
 
 Acceptance:
 
@@ -1826,7 +1826,7 @@ Acceptance:
 
 Not in version 1:
 
-- **extensions** that open data from other places, such as AWS or MongoDB, and **import** of CSV and other structured files as JSON, in stages such as flatten: next on the roadmap, built only when the owner asks ([research](2026-12-30-bigjson-sources-research.md))
+- **extensions** that open data from other places, such as AWS or MongoDB, and **import** of CSV and other structured files as JSON, in stages such as flatten: next on the roadmap, built only when the owner asks (the research is in the workspace repository)
 - a jq mode; a table view; compressed files
 - for stages: kept results, so that a stage tests only its parent's records; a chain used on another file
 - in queries: sorting, grouping and totals over all records; helpers for dates; a `filter` step that uses field indexes; an export written from field indexes alone
@@ -1842,7 +1842,7 @@ Not in version 1:
 
 ### Verified on 2026-12-23
 
-The checked versions are listed in the phase 0 index, `docs/superpowers/plans/2026-12-23-bigjson-phase-0-foundations.md`.
+The checked versions are listed in the phase 0 index, `2026-12-23-bigjson-phase-0-foundations.md` in the workspace repository.
 
 - Names and current versions of the crates in section 4 and of the npm packages.
 - The interfaces that the plans use of ts-rs, axum, rust-embed, notify, directories and open.

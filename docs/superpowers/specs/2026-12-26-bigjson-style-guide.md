@@ -1,6 +1,6 @@
 # bigjson: how a text is written
 
-For everybody who writes something that a user can see: a button, a tooltip, an error, a line in the terminal, a text for screen readers. It comes from the [research](2026-12-26-bigjson-language-research.md), section 4, with the owner's answers.
+For everybody who writes something that a user can see: a button, a tooltip, an error, a line in the terminal, a text for screen readers. It comes from the research (in the workspace repository), section 4, with the owner's answers.
 
 ## Where the words are
 
