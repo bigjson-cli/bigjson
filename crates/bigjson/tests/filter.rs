@@ -1094,6 +1094,8 @@ fn a_filter_on_a_growing_file() {
     lines
         .write_all(numbered_lines(5).as_bytes())
         .expect("it is written");
+    // macOS tells of it only then.
+    drop(lines);
     // One in between is not done, or has the new total already.
     let done = tab.count_that(&view, "the new count", |count| {
         assert!(count["done"] == false || count["total"] == 15, "{count}");

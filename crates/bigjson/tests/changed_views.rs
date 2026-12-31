@@ -1832,7 +1832,10 @@ fn a_burst_of_steps_starves_no_count() {
     let steps = std::thread::scope(|scope| {
         let stepping = scope.spawn(|| {
             let mut steps = 0_u64;
-            while steps < 1_000 || !is_done.load(Ordering::Acquire) {
+            // The last one comes behind the whole count, so that one more count is told.
+            let mut is_last = false;
+            while !is_last {
+                is_last = steps >= 1_000 && is_done.load(Ordering::Acquire);
                 let op = match steps {
                     0 => None,
                     n if n % 2 == 1 => Some("change.undo"),
