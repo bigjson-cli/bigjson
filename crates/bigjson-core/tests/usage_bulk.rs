@@ -1607,6 +1607,26 @@ fn an_edit_stays_with_an_item_beside_one_with_a_set_member() {
     }
 }
 
+/// All texts of an item are taken back, and beside its list a member had come and gone. The edit is
+/// on the first value then.
+#[test]
+fn an_edit_stays_with_an_item_whose_texts_are_all_taken_back() {
+    for count in 0..30 {
+        let mut open = lines("{\"l\":[0,0]}\n");
+        let root = open.root();
+        open.bulk(&root, &[0], set_all("c", "1"));
+        let texts = (0..count).map(|text| set_all("l[0]", &(100 + text).to_string()));
+        let texts: Vec<u64> = texts.map(|action| open.bulk(&root, &[0], action)).collect();
+        open.change(&root, 0, set(&[key("l"), item(0)], "9999"));
+        open.bulk(&root, &[0], remove_all("c"));
+        for seq in texts {
+            open.revert(seq);
+        }
+        assert_eq!(open.saved(), "{\"l\":[9999,0]}\n", "{count}");
+        assert_eq!(resting(&open), [], "{count}");
+    }
+}
+
 /// At the limit of the names, and beyond it, an edit is written, or it rests and says so. Each of
 /// these has once gone wrong.
 #[test]
