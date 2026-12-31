@@ -800,7 +800,7 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns), with t
 
 | Section | Entries (meaning: key) |
 |---|---|
-| Filter | Go to the search: `/` · Go to the records: `Enter` · Open the filter: `F` · Apply the filter: `⌘Enter` / `Ctrl Enter` · Accept a completion: `Tab` · Open completion: `↓` · Open completion: `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` |
+| Filter | Go to the search: `/` · Go to the records: `Enter` · In the empty search: take its field away: `Esc` · In the empty search: take its field away: `Backspace` · Open the filter: `F` · Apply the filter: `⌘Enter` / `Ctrl Enter` · Accept a completion: `Tab` · Open completion: `↓` · Open completion: `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` |
 | Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` |
 | Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →` · Expand a record fully: `⌥ click` / `Alt click` |
 | Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo: `⌘Z` / `Ctrl Z` · Redo: `⇧⌘Z` / `Ctrl Shift Z` · Redo: `⌘Y` / `Ctrl Y` · Save: `⌘S` / `Ctrl S` |
@@ -1615,10 +1615,10 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 
 **Search in one field.** The first button of a row, `Search in colour`, puts the field of its value into the search, as a part of its own before the text: `colour ×`. A text that stands there stays, is selected, and is looked for in the field at once.
 
-- The field is the path of the value. An item of a list stands for its list (`tags`), and a field inside an item for that field of every item (`items[*].title`). In a closed row the picked value counts. The line of a whole record has no field: the button says `Search`. In an object the line of a key is that key alone, by its name.
+- The field is the path of the value. An item of a list stands for its list (`tags`), and a field inside an item for that field of every item (`items[*].title`). In a closed row the picked value counts. The line of a whole record has no field: the button says `Search`. In an object the line of a key is that key alone, by its name. A name that is no word stands in quotes, `"a.b"`, so that it is not taken for a path.
 - Only the value of the field is searched and marked: not its own name, but the keys inside its value. Of a name that stands twice in an object the last value counts. A broken record has no fields.
 - The empty search says `Search in colour`. A name takes at most 45 % of the search, is cut with `…`, and its tooltip has all of it. At 480px and less the count is not shown beside a field; a screen reader still has it.
-- `Search everything`, the `×` of the field, looks for the text everywhere again. So do `Backspace` and `Esc` in the empty search; a `Backspace` that is held down stops at the field. `Clear the search` empties the text and keeps the field.
+- `Search everywhere`, the `×` of the field, looks for the text everywhere again. So do `Backspace` and `Esc` in the empty search; a `Backspace` that is held down stops at the field. `Clear the search` empties the text and keeps the field.
 - The field belongs to the search: the lists in view share it, and an object has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
 - The dialogs of an export and of a bulk change, and the list of changes, say `Search in colour: red`.
 
@@ -1666,7 +1666,7 @@ At 720px and less the lists of the popup stand below the editor. At 640px and le
 
 | Element | Roles and attributes |
 |---|---|
-| Search | `searchbox`, label `Search the records`, in an object `Search the keys and values`; its count has `role="status"`, and `aria-busy` while it climbs. With a field, the description `Search in colour`, and before it the button `Search everything` |
+| Search | `searchbox`, label `Search the records`, in an object `Search the keys and values`; its count has `role="status"`, and `aria-busy` while it climbs. With a field, the description `Search in colour`, and before it the button `Search everywhere` |
 | Popup | `dialog`, label `Filter`, not modal; `Code` and `Tree` are a `tablist`, and so are the three lists; the state has `role="status"` |
 | Text of `Code` | `textarea`, label `Filter as code`, `aria-multiline="true"` |
 | Menu | `menu`, label `More`; its entries `menuitem`, `menuitemradio`, `menuitemcheckbox` |

@@ -80,8 +80,8 @@ pub static REMOVE_FILTER: Text = Text::fixed("Remove the filter");
 /// placeholder: Search the records
 pub static SEARCH: Text = Text::fixed("Search the records");
 
-/// action: Search everything
-pub static SEARCH_EVERYTHING: Text = Text::fixed("Search everything");
+/// action: Search everywhere
+pub static SEARCH_EVERYWHERE: Text = Text::fixed("Search everywhere");
 
 /// action: Search in {field:data}
 pub fn search_in(field: impl Display) -> Text { Text::made(format!("Search in {field}")) }

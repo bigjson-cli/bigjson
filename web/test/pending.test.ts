@@ -503,7 +503,7 @@ describe('the drawer', () => {
         pending.bulkRename(2, 'b', 'a'),
         undefined,
         undefined,
-        ['m', 'The rest of k', wasSearched('Pay'), wasSearchedIn('user-agent', 'Pay'), 'n > 3'],
+        ['m', 'The rest of k', wasSearched('Pay'), wasSearchedIn('"user-agent"', 'Pay'), 'n > 3'],
       ],
     ];
     await listing(...cases.map(([more], index) => entry(index + 1, more)));

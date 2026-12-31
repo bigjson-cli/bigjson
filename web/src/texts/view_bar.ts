@@ -76,8 +76,8 @@ export const removeFilter: Text = /* @__PURE__ */ made(`Remove the filter`);
 /** placeholder: Search the records */
 export const search: Text = /* @__PURE__ */ made(`Search the records`);
 
-/** action: Search everything */
-export const searchEverything: Text = /* @__PURE__ */ made(`Search everything`);
+/** action: Search everywhere */
+export const searchEverywhere: Text = /* @__PURE__ */ made(`Search everywhere`);
 
 /** action: Search in {field:data} */
 export const searchIn = (field: string): Text => made(`Search in ${field}`);

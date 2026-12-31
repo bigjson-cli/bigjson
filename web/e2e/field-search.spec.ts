@@ -116,18 +116,18 @@ test('a field of the items, a list, a name with a sign, and a filter beside it',
   await page.keyboard.press('Escape');
   await expect(chip(page)).toHaveText('tags');
   await toStart(page);
-  await searchIn(page, '2', ['user-agent'], 'user-agent');
+  await searchIn(page, '2', ['user-agent'], '"user-agent"');
   await page.keyboard.type('robot 3');
   await expect(page.locator('#search-count')).toHaveText(/^30 match/);
   await applyFilter(page, 'colour == "red"');
   expect(await matches(page)).toBe(10);
   await openExport(page);
   await expect(page.getByRole('dialog').locator('.where-line').first()).toHaveText(
-    viewBar.wasSearchedIn('user-agent', 'robot 3'),
+    viewBar.wasSearchedIn('"user-agent"', 'robot 3'),
   );
   await page.keyboard.press('Escape');
   await openBulkChange(page, 'Remove a field');
-  await expect(page.getByRole('dialog')).toContainText(viewBar.wasSearchedIn('user-agent', 'robot 3'));
+  await expect(page.getByRole('dialog')).toContainText(viewBar.wasSearchedIn('"user-agent"', 'robot 3'));
 });
 
 test('the ways back to everything', async ({ page, run }, testInfo) => {
@@ -136,7 +136,7 @@ test('the ways back to everything', async ({ page, run }, testInfo) => {
   await page.keyboard.type('red');
   expect(await matches(page)).toBe(100);
   // The text stays, and is looked for everywhere.
-  await page.getByRole('button', { name: viewBar.searchEverything }).click();
+  await page.getByRole('button', { name: viewBar.searchEverywhere }).click();
   await expect(chip(page)).toBeHidden();
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue('red');
@@ -176,7 +176,7 @@ test('the keyboard reaches the button of a row', async ({ page, run }, testInfo)
   expect(await matches(page)).toBe(100);
   await field(page).focus();
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByRole('button', { name: viewBar.searchEverything })).toBeFocused();
+  await expect(page.getByRole('button', { name: viewBar.searchEverywhere })).toBeFocused();
   await page.keyboard.press('Space');
   await expect(chip(page)).toBeHidden();
   await expect(field(page)).toBeFocused();
@@ -190,8 +190,8 @@ test('in an object it is the key of a line, or a field of the values', async ({ 
   writeFileSync(path, JSON.stringify(users));
   await openPage(page, await run({ files: [path] }));
   await record(page, '3').locator('.num').click();
-  await button(page, viewBar.searchIn('user.2')).click();
-  await expect(chip(page)).toHaveText('user.2');
+  await button(page, viewBar.searchIn('"user.2"')).click();
+  await expect(chip(page)).toHaveText('"user.2"');
   await page.keyboard.type('gold');
   expect(await matches(page)).toBe(1);
   await expect.poll(() => numbers(page)).toEqual(['3']);
@@ -247,8 +247,8 @@ test.describe('on a phone', () => {
     expect(text.width).toBeGreaterThanOrEqual(56);
     expect(text.x).toBeGreaterThanOrEqual(name.right);
     expect(clear.right).toBeLessThanOrEqual(all.right);
-    const away = page.locator('#search-everything');
-    expect((await box('#search-everything')).width).toBeGreaterThanOrEqual(30);
+    const away = page.locator('#search-everywhere');
+    expect((await box('#search-everywhere')).width).toBeGreaterThanOrEqual(30);
     await away.tap();
     await expect(chip(page)).toBeHidden();
     await expect(field(page)).toHaveValue('red');

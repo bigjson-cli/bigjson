@@ -52,17 +52,17 @@ function stepsOf(text: string): Step[] | null {
   return steps.length > 0 ? steps : null;
 }
 
-/** Its name on the page: a single name as it is, and else the path. */
+/**
+ * Its name on the page: the path, or a single name. That stands plain when it is a word, and else in
+ * quotes, so that `"a.b"` is not taken for `a.b`.
+ */
 export function nameOf(field: SearchIn): string {
-  if ('path' in field) {
-    const [step, ...others] = stepsOf(field.path) ?? [];
-    return typeof step === 'string' && others.length === 0 ? seen(step) : field.path;
-  }
-  return seen(field.key);
+  if ('key' in field) return seen(field.key);
+  const [step, ...others] = stepsOf(field.path) ?? [];
+  return typeof step === 'string' && others.length === 0 ? seen(step) : field.path;
 }
 
-/** Of a name of blanks alone the quotes show where it is. */
-const seen = (name: string): string => (name.trim() === '' ? JSON.stringify(name) : name);
+const seen = (name: string): string => (pathText([name]).includes('"') ? JSON.stringify(name) : name);
 
 export const isSameField = (one: SearchIn | null, other: SearchIn | null): boolean =>
   JSON.stringify(one) === JSON.stringify(other);

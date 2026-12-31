@@ -39,9 +39,12 @@ describe('the field of a line', () => {
 it('the name of a field', () => {
   const names = ['colour', 'stock.berlin', 'items[*].title', '."user-agent"', '.in', '."a.b"', 'a."b c"'];
   expect(names.map((path) => nameOf({ path }))).toEqual([
-    ...['colour', 'stock.berlin', 'items[*].title', 'user-agent', 'in', 'a.b', 'a."b c"'],
+    ...['colour', 'stock.berlin', 'items[*].title', '"user-agent"', 'in', '"a.b"', 'a."b c"'],
   ]);
-  expect(nameOf({ key: 'a.b "c"' })).toBe('a.b "c"');
+  expect([nameOf({ key: 'archive' }), nameOf({ key: 'in' })]).toEqual(['archive', 'in']);
+  expect(nameOf({ key: 'a.b "c"' })).toBe('"a.b \\"c\\""');
+  // Two fields never look the same: one name with a dot, and a name in another.
+  expect(nameOf({ path: '."a.b"' })).not.toBe(nameOf({ path: 'a.b' }));
   // Not one that the page writes: as it is.
   expect(nameOf({ path: 'a[' })).toBe('a[');
 });

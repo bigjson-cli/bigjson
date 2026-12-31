@@ -423,7 +423,7 @@ g1 * page | the record is not deleted | ViewRecord.state | text - | fn rowaction
 g2 * filter | the path is one of the filter language; else the search of before stays applied, and the reason is said once | StageFilter.in | text filters.expected_field_path | fn core::cond::columns::field_path; session#Session.#searchRefused; session#Session.#tellSearch
 fx: the field is the one that the button names, also when the record in the row is another one by now; the caret is in the search, and a text that stands there is selected and looked for in this field at once; without a text nothing is applied; `Search` takes the field away
 
-### A-26 none "Search everything"
+### A-26 none "Search everywhere"
 actor: person
 api: view.open; tally.open
 perm: any
@@ -487,7 +487,7 @@ R-50 | Tab goes round in the popup and does not leave it | fn filterpopup#openFr
 R-51 | when a file was read again and is another one, a list inside of it is looked for by the name of the member of the document that it is or is in, and keeps search, filter and draft; until it is found, its completions, its fields, the check of its draft and its stages wait; without such a name, or when nothing has it, the file itself or the part around it is shown | fn session#Session.ofList; session#Session.#find; session#Session.#found; files#TabFile.putBack | at A-3; A-4; A-7; A-10; A-23
 R-52 | when a record is changed, a count that was stopped is put right for the records that were counted, and stays stopped | fn session::filter::tell_count | at A-15; A-21
 
-R-53 | the field of a value is its path in the record; an item stands for its list, and a field inside an item for that field of every item, `items[*].title`; in an object the line of a key stands for that key alone; a single name is shown without quotes and dots | fn searchfield#fieldOf; searchfield#nameOf | at A-25
+R-53 | the field of a value is its path in the record; an item stands for its list, and a field inside an item for that field of every item, `items[*].title`; in an object the line of a key stands for that key alone; a single name is shown plain when it is a word, and else in quotes, `"a.b"` | fn searchfield#fieldOf; searchfield#nameOf | at A-25
 R-54 | a search in one field looks in the text of its value alone, with the keys inside of it and without its own name; with `[*]` one item has to hold all of the text; of a name that stands twice in an object the last value counts; a broken record matches nothing | fn core::cond::eval::lacks; core::cond::chain::seen; searchfield#Field.partsOf | at A-1; A-25
 R-55 | the field belongs to the search: the files that are lists share it, and each list inside of a file and each object has its own; a session keeps it only beside a text | fn scope#InScope.scope; savestate#ofScope; saved_sessions::content::search_in_with_room | at A-25; A-26
 

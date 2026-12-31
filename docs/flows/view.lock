@@ -804,7 +804,7 @@ view-inside.jpg function help#mountHelp c58e0696f60602b9
 view-inside.jpg function paths#pathInside dc7c1dc10b33a3af
 view-inside.jpg function rowactions#mountRowActions 6742a2ef1302d818
 view-inside.jpg function searchbar#insidesOf fcd670c571730654
-view-inside.jpg function searchbar#mountSearchBar 2f207b1f311facdd
+view-inside.jpg function searchbar#mountSearchBar e99d0504afeb6c73
 view-inside.jpg function searchbar#sizeOf d381f9fd9e590f69
 view-inside.jpg function session#Session.#zoomChoice 968a4dc3723acadc
 view-inside.jpg function session#Session.up 68b1a58d1bac58fe
@@ -1244,7 +1244,7 @@ view-object.png constant STATES 8ec55523c97d78c1
 view-object.png function chosen#viewOnly 19edc69fa67a6b75
 view-object.png function filelist#mountFileList 3b2f6b9a0f5fb018
 view-object.png function searchbar#insidesOf fcd670c571730654
-view-object.png function searchbar#mountSearchBar 2f207b1f311facdd
+view-object.png function searchbar#mountSearchBar e99d0504afeb6c73
 view-object.png function searchbar#sizeOf d381f9fd9e590f69
 view-object.png function session#Session.choose 4d117235c94dc05e
 view-object.png function session#Session.goTo 5808bd97212572a8

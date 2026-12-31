@@ -52,7 +52,7 @@ it('nothing is on at the start', async () => {
   // The schema check comes with Release 3, and its button with it.
   const names = [...$('search-bar').querySelectorAll('button')].map((it) => it.title);
   expect(names).toEqual([
-    ...[viewBar.searchEverything, viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more],
+    ...[viewBar.searchEverywhere, viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more],
   ]);
   expect(isShown('search-in')).toBe(false);
 });
@@ -681,8 +681,8 @@ describe('a search in one field', () => {
     expect(chip().nextElementSibling).toBe(search());
     expect(search().placeholder).toBe('Search in colour');
     expect(search().getAttribute('aria-description')).toBe('Search in colour');
-    const button = $('search-everything');
-    expect([button.title, button.getAttribute('aria-label')]).toEqual(Array(2).fill('Search everything'));
+    const button = $('search-everywhere');
+    expect([button.title, button.getAttribute('aria-label')]).toEqual(Array(2).fill('Search everywhere'));
   });
 
   it('a long name is cut, and its tooltip has all of it', async () => {
@@ -696,7 +696,7 @@ describe('a search in one field', () => {
     const { session } = await open(searchIn, 'red');
     expect(session.place?.filter).toMatchObject({ search: 'red', searchIn });
     $('viewport').focus();
-    $('search-everything').click();
+    $('search-everywhere').click();
     expect(document.activeElement).toBe(search());
     expect([search().value, isShown('search-in')]).toEqual(['red', false]);
     await until(() => session.place?.filter?.searchIn === undefined, 'the search everywhere');
@@ -750,9 +750,9 @@ describe('a search in one field', () => {
   it('an object has its own, a key by its name', async () => {
     const { session } = await openBar({ samples: [orders] });
     await session.setSearch('', { isNow: true, searchIn: { key: 'a.b' } });
-    expect(chip().textContent).toBe('a.b');
+    expect(chip().textContent).toBe('"a.b"');
     expect([search().placeholder, search().getAttribute('aria-label')]).toEqual([
-      ...['Search in a.b', viewBar.searchInObject],
+      ...['Search in "a.b"', viewBar.searchInObject],
     ]);
   });
 });

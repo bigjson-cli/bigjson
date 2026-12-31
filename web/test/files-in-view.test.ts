@@ -1463,6 +1463,24 @@ describe('what happens in between', () => {
       expect(session.place?.filter).toBeNull();
     });
 
+    it('`Show in context` that is on its way ends the field too when another file is shown', async () => {
+      const { session, backend, file } = await open();
+      backend.release();
+      const searchIn = { path: 'n' };
+      await session.setSearch('1', { isNow: true, searchIn });
+      expect(session.place?.filter).toMatchObject({ search: '1', searchIn });
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      void session.showInContext({ id: '0', key: '[]', path: [], kind: 'compact' });
+      // It is not over yet.
+      expect(session.place).toMatchObject({ search: '1', searchIn });
+      session.choose(viewOnly(session.chosen, file(1).info.id));
+      expect(session.place?.file).toBe(file(1));
+      expect(session.place).toMatchObject({ search: '', searchIn: null });
+      backend.release();
+      await settle();
+      expect(session.place).toMatchObject({ search: '', searchIn: null, filter: null });
+    });
+
     it('is there after a key that is taken back, also when the list asks for another file', async () => {
       const { session, backend, file } = await open();
       const applied = session.setFilter('n >= 5');

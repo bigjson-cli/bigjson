@@ -23,7 +23,7 @@ Point at a record, click on a value, and press the first button at the right of 
 
 - An item of a list stands for the whole list, such as `tags`. A field inside an item stands for that field in every item, such as `items[*].title`.
 - On the line of a whole record the button is **Search** and goes to the search without a field. In an object the line of a key searches the value of that key alone.
-- The **×** beside the field, **Search everything**, looks for the text everywhere again. So does Esc or Backspace when the search is empty.
+- The **×** beside the field, **Search everywhere**, looks for the text everywhere again. So does Esc or Backspace when the search is empty.
 - A session keeps the field together with the text.
 
 The status bar shows the matches as they are counted. **Stop** there stops the count and the search; **Continue**, or more scrolling, starts the search again from the same place.

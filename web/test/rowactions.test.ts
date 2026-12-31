@@ -379,7 +379,7 @@ describe('search in the field of a value', () => {
     const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'a.b', value: RECORD }] };
     const { session, row, hover, pick, group } = await withRow('compact', { file });
     hover();
-    expect(searchButton(group()).title).toBe('Search in a.b');
+    expect(searchButton(group()).title).toBe('Search in "a.b"');
     pick(['user', 'email']);
     expect(searchButton(group()).title).toBe('Search in user.email');
     row.click();

@@ -38,7 +38,7 @@
     {"from": "all", "to": "field", "label": "@layout.fields"},
     {"from": "all", "to": "one-field", "label": "@view_bar.search_in"},
     {"from": "one-field", "to": "typed", "label": "A key"},
-    {"from": "one-field", "to": "all", "label": "@view_bar.search_everything"},
+    {"from": "one-field", "to": "all", "label": "@view_bar.search_everywhere"},
     {"from": "all", "to": "value", "label": "@records.filter_by_this"},
     {"from": "object", "to": "typed", "label": "A key"},
     {"from": "object", "to": "popup", "label": "@view_bar.filter_button"},

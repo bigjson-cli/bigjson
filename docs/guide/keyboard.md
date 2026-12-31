@@ -10,7 +10,7 @@ The key `?`, or the button **Keyboard shortcuts** in the top bar, lists the keys
 |---|---|
 | `/` | Go to the search |
 | `Enter` | In the search: go to the records |
-| `Esc`, `Backspace` | In the empty search: search everything again, and not one field |
+| `Esc`, `Backspace` | In the empty search: search everywhere again, and not one field |
 | `F` | Open the filter |
 | `Ctrl Enter` | In the filter popup: apply the filter |
 | `Tab` | Accept a completion |

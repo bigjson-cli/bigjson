@@ -131,10 +131,10 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
   const everywhere = h(
     'button',
     {
-      id: 'search-everything',
+      id: 'search-everywhere',
       type: 'button',
-      'aria-label': viewBar.searchEverything,
-      title: viewBar.searchEverything,
+      'aria-label': viewBar.searchEverywhere,
+      title: viewBar.searchEverywhere,
     },
     icon('close'),
   );

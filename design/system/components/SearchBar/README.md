@@ -6,7 +6,7 @@ The bar above the records is the only thing that always stands between them and 
 - **The search field** takes the room. The count stands at its right end, 12px in `text-muted`, then a cross that empties it. While it counts the number climbs, and a 2px line in `accent` below the bar says how far it is.
 - The count is empty while it would not be that of what was typed. An old number is never shown beside a new text.
 - **In an object** it is a search of its own, and its placeholder says so: `Search the keys and values`.
-- **A search in one field** has the field before the text: 22px high, on `bg-raised` with `border-strong` and a radius of 4px, its name in `font-data` at 12px. The name takes 45% of the search at most, is cut with `…`, and has all of it in the tooltip. Its cross is a button of 20px, `Search everything`. The placeholder says `Search in colour`. For a finger the field is 32px high and its cross 30px. At 480px and less the count makes room for it and is only heard.
+- **A search in one field** has the field before the text: 22px high, on `bg-raised` with `border-strong` and a radius of 4px, its name in `font-data` at 12px. The name takes 45% of the search at most, is cut with `…`, and has all of it in the tooltip. Its cross is a button of 20px, `Search everywhere`. The placeholder says `Search in colour`. For a finger the field is 32px high and its cross 30px. At 480px and less the count makes room for it and is only heard.
 - **`Filter`** has the accent while a filter is applied: border, word and a tint on `bg`. While its popup is open it has `bg-active`.
 - **At 520px and less** `Filter` is its icon. The name stays for a reader.
 

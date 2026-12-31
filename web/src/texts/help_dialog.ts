@@ -72,6 +72,9 @@ export const indexes: Text = /* @__PURE__ */ made(`Indexes of the list on screen
 /** help: Into the card of a field and back */
 export const intoCard: Text = /* @__PURE__ */ made(`Into the card of a field and back`);
 
+/** help: In the empty search: take its field away */
+export const leaveField: Text = /* @__PURE__ */ made(`In the empty search: take its field away`);
+
 /** help: Leave the record as it is */
 export const leaveRecord: Text = /* @__PURE__ */ made(`Leave the record as it is`);
 
