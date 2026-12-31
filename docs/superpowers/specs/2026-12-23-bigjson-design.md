@@ -366,7 +366,7 @@ Broken records use three-valued logic, as in the preview:
 - A record matches only on true.
 - Tests on `$valid`, `$line`, `$bytes`, `$raw`, `$key` and text search work on broken records.
 
-**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. A schema check lists it under neither `Does not fit` nor `Fits`. The status bar says how many records had an unknown result for this reason: "2 records untested". Records above 16 MiB are tested one at a time, to keep memory low. **Decision:** the filters and the field profile together hold at most 4 records above 4 MiB in memory at one time, and so does each export, whatever the number of cores.
+**Decision:** a record above 64 MiB is not read by a filter or a schema check. For a filter only `$line`, `$bytes` and `$key` are known; every other test on it is "unknown", with the logic above. The search still finds a member by its key. A schema check lists it under neither `Does not fit` nor `Fits`. The status bar says how many records had an unknown result for this reason: "2 records untested". Records above 16 MiB are tested one at a time, to keep memory low. **Decision:** the filters and the field profile together hold at most 4 records above 4 MiB in memory at one time, and so does each export, whatever the number of cores.
 
 ### Speed-ups
 
@@ -414,7 +414,11 @@ There are no search or count limits. A search for the next match runs until it f
 
 ### Object containers
 
-The filter works on each member's value, and `$key` is its name. **Decision:** an object with 1,000 members or fewer also reports its members. A reported member is its record id, its name, the type of its value, and the number of items or members of that value (unknown while the index is inside it). The sidebar then lists them, and the strip offers "Zoom in", as in the preview. A larger object is profiled like a list.
+The filter works on each member's value, and `$key` is its name.
+
+**Decision (owner):** the search works in an object as well. It finds a member when its key or its value has the text, in any letter case. The two are looked at each on its own, so no match runs from the key into the value. The key counts as `$key` has it: with its escapes read, and with its new name when a rename is pending. So a member whose value is above 64 MiB is found by its key; when the key does not have the text, the member stays unknown and is counted as too large.
+
+**Decision:** an object with 1,000 members or fewer also reports its members. A reported member is its record id, its name, the type of its value, and the number of items or members of that value (unknown while the index is inside it). The sidebar then lists them, and the strip offers "Zoom in", as in the preview. A larger object is profiled like a list.
 
 ## 8a. Field indexes
 
@@ -1366,7 +1370,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 |---|---|---|
 | Record numbers | Always exact | Estimates marked `≈` until indexed |
 | Search and count | Stop after 2,000,000 and 1,000,000 records | No such limits; each can be canceled |
-| Object containers | Filter disabled | Filter works, with `$key`; members can be deleted and renamed |
+| Object containers | Filter disabled | Filter works, with `$key`; the search looks at keys and values; members can be deleted and renamed |
 | Regular expressions | JavaScript's | Rust `regex` crate |
 | Conditions | No arithmetic; integers rounded above 2^53; days such as 31 February accepted by `is date` | Arithmetic; integers exact in 64 bits; dates must exist; a `-` touching a name is an error. Full list: Conditions reference, section 15 |
 | Bulk change | Can be added while counting, with a projected `≈` number; later applied by its condition | Waits for the complete count; applies to a frozen set |

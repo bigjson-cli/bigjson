@@ -18,7 +18,7 @@ import { randomFrom } from './queries/filters.ts';
 import { fileOf } from './view.ts';
 
 const search = (text: string): StageFilter => ({ text, search: true });
-const tested = (raw: string, key: string | undefined = 'a name'): Tested => {
+const tested = (raw: string, key?: string): Tested => {
   const facts = { line: 1, bytes: utf8Length(raw), raw, key };
   try {
     return { ...facts, state: 'valid', value: JSON.parse(raw) as unknown };
@@ -78,11 +78,7 @@ describe('the demo searches as the program', () => {
     // Records that are not valid.
     ['panic', 'Panic: at main.rs', true],
     ['é', String.raw`{"a":"\u00e9`, true],
-    ['q', '', false],
-    // The name of a member, and nothing that begins there and ends in the value.
-    ['A Name', '1', true],
-    ['name1', '1', false],
-    ['"a name"', '1', false],
+    ['e', '', false],
     // Only escapes are read, and the quotes of a text stay.
     ['"a\nb"', String.raw`"a\nb"`, true],
     ['\\u12\n', String.raw`\u12\n`, true],
@@ -101,6 +97,41 @@ describe('the demo searches as the program', () => {
     ['\ufffd\n\ufffd', String.raw`\ud83d\n\ude00`, true],
   ])('%j in %j', (text, raw, isFound) => {
     expect(finds(text, raw)).toBe(isFound);
+  });
+
+  it.each<[string, string, string, boolean]>([
+    ['ORDER', 'my orders', '1', true],
+    ['order', 'x', '{"Order":1}', true],
+    ['order', 'x', '1', false],
+    ['order', '', '1', false],
+    ['order', '', '"order"', true],
+    // Each on its own.
+    ['ab', 'a', 'b', false],
+    ['a1', 'a', '1', false],
+    ['"a"', 'a', '1', false],
+    // Its escapes are read once, and never again.
+    ['a\nb', 'a\nb', '1', true],
+    [String.raw`a\nb`, String.raw`a\nb`, '1', true],
+    ['a\nb', String.raw`a\nb`, '1', false],
+    [String.raw`\u00e9`, 'é', '1', false],
+    // Any letter case, letter by letter.
+    ['É', 'café', '1', true],
+    ['ΟΔΟΣ', 'η οδος', '1', true],
+    ['οδοσ', 'ΟΔΟς', '1', true],
+    ['I', 'istanbul', '1', true],
+    ['i', 'İstanbul', '1', false],
+    ['İ', 'istanbul', '1', false],
+    ['I', 'ırmak', '1', false],
+    ['STRASSE', 'straße', '1', false],
+    // A value that is broken or empty.
+    ['order', 'orders', '[1,', true],
+    ['order', 'orders', '', true],
+    ['order', 'x', '[1,', false],
+    ['a.c', 'abc', '1', false],
+    [' b', 'a b', '1', true],
+    [' b', 'ab', '1', false],
+  ])('%j in the key %j or in %j', (text, key, raw, isFound) => {
+    expect(conditionFor([search(text)]).test(tested(raw, key))).toBe(isFound);
   });
 
   it('a search and a filter are one `and`', () => {
@@ -127,8 +158,8 @@ describe('the demo searches as the program', () => {
       for (const raw of [`{"a":"${value}"}`, `{"b":"${value}","a":1}`, `{"${value}":[]}`, `{"a":"${value}`]) {
         const expected = asOne.test(tested(raw));
         if (expected) found += 1;
-        expect([text, raw, both.test(tested(raw, ''))]).toEqual([text, raw, expected]);
-        expect([text, raw, turned.test(tested(raw, ''))]).toEqual([text, raw, expected]);
+        expect([text, raw, both.test(tested(raw))]).toEqual([text, raw, expected]);
+        expect([text, raw, turned.test(tested(raw))]).toEqual([text, raw, expected]);
       }
     }
     expect(found).toBeGreaterThan(300);
@@ -139,13 +170,12 @@ describe('the demo searches as the program', () => {
     expect(conditionFor([search('x')]).test(large)).toBeNull();
     expect(conditionFor([search('x')], '$line == 1').test(large)).toBeNull();
     expect(conditionFor([search('x')], '$line == 2').test(large)).toBe(false);
-  });
-
-  it('knows the key of a member that is too large', () => {
-    const large: Tested = { state: 'large', line: 1, bytes: TESTED_BYTES + 1, raw: 'x', key: 'Orders' };
-    expect(conditionFor([search('order')]).test(large)).toBe(true);
-    expect(conditionFor([search('order')], 'a == 1').test(large)).toBeNull();
-    expect(conditionFor([search('x')]).test(large)).toBeNull();
+    // The key of a member is known.
+    const member: Tested = { ...large, key: 'records' };
+    expect(conditionFor([search('RECORD')]).test(member)).toBe(true);
+    expect(conditionFor([search('RECORD')], '$line == 2').test(member)).toBe(false);
+    expect(conditionFor([search('RECORD')], 'a == 1').test(member)).toBeNull();
+    expect(conditionFor([search('meta')]).test(member)).toBeNull();
   });
 
   it('gives the marks of both, those of the search first', () => {
