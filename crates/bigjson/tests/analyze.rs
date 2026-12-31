@@ -172,6 +172,33 @@ fn the_fields_of_all_files_are_offered() {
     assert_eq!(tab.refused("analyze", inside), "bad_request");
 }
 
+/// Beside an object the records of a filter can have names, whichever file is the first.
+#[test]
+fn the_fields_of_an_object_are_offered() {
+    let (server, mut tab, list) = with_lines(Hooks::default());
+    let content = "{\"first\":{\"left\":\"yes\"},\"second\":{\"left\":\"no\"}}";
+    let object = tab.open(&server.write("b.json", content));
+    let offered = |tab: &mut Tab, files: [&Value; 2], text: &str| {
+        let mut fields = fields(files[0], text, text.len());
+        fields["more"] = json!([files[1]["id"]]);
+        labels(&tab.ask("analyze", fields))
+    };
+    for files in [[&list, &object], [&object, &list]] {
+        let several = json!({ "file": files[0]["id"], "container": [], "more": [files[1]["id"]] });
+        tab.ask("profile.get", several);
+        let names = offered(&mut tab, files, "le");
+        assert!(
+            ["level", "left"]
+                .iter()
+                .all(|name| names.contains(&(*name).to_owned())),
+            "{names:?}"
+        );
+        assert!(offered(&mut tab, files, "left == ").contains(&"\"yes\"".to_owned()));
+        assert_eq!(offered(&mut tab, files, "$ke"), ["$key"]);
+    }
+    assert!(labels(&analyze(&mut tab, &list, "$ke")).is_empty());
+}
+
 #[test]
 fn nothing_waits_for_the_profile() {
     let gate = Gate::new();

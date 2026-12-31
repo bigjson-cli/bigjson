@@ -6,8 +6,8 @@ use ts_rs::TS;
 use super::common::{FileId, is_false};
 use super::views::ViewSpec;
 
-/// `tally.open`: counts the records of whole files that a spec lists. A tab has one tally: a
-/// new one ends the one before.
+/// `tally.open`: counts the records of whole files that a spec lists, of a file that is one object
+/// its keys. A tab has one tally: a new one ends the one before.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct TallyOpen {
     /// In the order in which they are counted.
@@ -63,7 +63,7 @@ pub struct FileCount {
     /// The records that were tested.
     pub checked: u64,
     pub done: bool,
-    /// It cannot be counted: it is one object, or it cannot be read. Absent means no.
+    /// It cannot be counted: it cannot be read, or it is not open. Absent means no.
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
     pub failed: bool,

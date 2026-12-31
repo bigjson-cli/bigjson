@@ -2,11 +2,12 @@
 // view, and the pace at which the demo server tests. What the product does with
 // chunks and threads is one loop over the records here.
 import type { ViewCount } from '../protocol/index.ts';
-import { wholeText } from './containers.ts';
+import { memberName, wholeText } from './containers.ts';
 import type { Condition, Tested } from './evaluate.ts';
 import type { Index } from './indexing.ts';
 import { DENSITY_PARTS, PROGRESS_EVENTS_PER_SECOND, TESTED_BYTES } from './limits.ts';
 import { type DemoRow, type DemoRows, type Key, KeySet } from './overlay.ts';
+import { utf8Length } from './text.ts';
 
 /** Without the option `filtering`, so many records are tested in one turn of the event loop … */
 const RECORDS_A_TURN = 1_000;
@@ -358,13 +359,14 @@ export class Count {
     const before = this.#results.get(index);
     if (before === result) return;
     const { container } = this.#rows();
-    const { at, bytes } = container.record(index);
+    const { at, bytes, key } = container.record(index);
     const part = this.#partOf(at);
     this.#sum(before, part, -1);
     this.#sum(result, part, 1);
     if (isMatching(before) !== isMatching(result)) {
-      // The last one goes to the end of its text.
-      const next = index + 1 < container.count ? container.record(index + 1).at : at + bytes;
+      // The last one goes to the end of its text, which stands behind its name.
+      const end = at + utf8Length(memberName(key)) + bytes;
+      const next = index + 1 < container.count ? container.record(index + 1).at : end;
       this.#bytes += isMatching(result) ? next - at : at - next;
     }
     this.#results.set(index, result);

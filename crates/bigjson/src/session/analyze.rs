@@ -88,17 +88,17 @@ async fn analysed(
     request: Analyze,
 ) -> Result<AnalyzeAnswer, Failure> {
     check_length(&request.text)?;
-    let several = several(files, request.file, &request.container, &request.more)?;
+    let several = several(request.file, &request.container, &request.more)?;
     let track = track(files, work, call, request.file, &request.container).await?;
     let files = files.clone();
     typed
         .run(move || {
-            let profile = match several {
-                Some(ids) => files.latest_common(&track, &ids),
-                None => files.latest_profile(&track),
+            let (profile, kind) = match several {
+                Some(ids) => (files.latest_common(&track, &ids), files.common_kind(&ids)),
+                None => (files.latest_profile(&track), track.kind()),
             };
             let cursor = usize::try_from(request.cursor).unwrap_or(usize::MAX);
-            let analysis = cond::analyze(&request.text, cursor, track.kind(), profile.as_deref());
+            let analysis = cond::analyze(&request.text, cursor, kind, profile.as_deref());
             let form = (request.tree && analysis.error.is_none())
                 .then(|| cond::form(&request.text))
                 .flatten();
@@ -117,7 +117,6 @@ async fn analysed(
 ///
 /// `bad_request`.
 pub(super) fn several(
-    files: &Files,
     file: FileId,
     container: &ContainerPath,
     more: &[FileId],
@@ -135,10 +134,6 @@ pub(super) fn several(
     if ids.len() > TALLY_FILES_MAX {
         // not a text: for whoever writes a page, ours never asks so
         return Err(bad_request("a profile of too many files"));
-    }
-    if !files.are_lists(&ids) {
-        // not a text: for whoever writes a page, ours never asks so
-        return Err(bad_request("one of several files is no list"));
     }
     Ok((ids.len() > 1).then_some(ids))
 }
