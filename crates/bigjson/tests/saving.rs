@@ -2866,6 +2866,7 @@ fn a_lost_file_stays_in_its_session() {
             }
             Ok(())
         }),
+        late_wait: Some(support::PATIENCE),
         ..Hooks::default()
     });
     let path = place.write("a.jsonl", "1\n2\n");
