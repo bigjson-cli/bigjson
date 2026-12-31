@@ -1,4 +1,5 @@
-//! One profile of the records of several files, for the fields of all files in view.
+//! One profile of the records of several files, for the fields of all files in view. The records
+//! of a file that is one object are the values of its keys, however many it has.
 //!
 //! It is taken when a page asks for it, and stops when nobody waits any more: a choice of files
 //! that is changed with each click would keep all threads busy otherwise. The last ones are
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use bigjson_core::cancel::Cancel;
 use bigjson_core::error::Error;
+use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::MIB;
 use bigjson_core::path::FieldStep;
 use bigjson_core::profile::{Field, Listed, Profile, Scalar, SeenValue, Shape, profile_of_lists};
@@ -205,11 +207,15 @@ impl Files {
         }
     }
 
-    /// Whether all of these that are open are lists.
-    pub(crate) fn are_lists(&self, ids: &[FileId]) -> bool {
-        let open = self.open_of(ids);
-        open.iter()
-            .all(|(_, job)| job.container().kind() == bigjson_core::kind::ContainerKind::List)
+    /// What a filter over these files can ask about: with an object among those that are open,
+    /// the records can have names.
+    pub(crate) fn common_kind(&self, ids: &[FileId]) -> ContainerKind {
+        let is_object = |job: &Job| job.container().kind() == ContainerKind::Object;
+        if self.open_of(ids).iter().any(|(_, job)| is_object(job)) {
+            ContainerKind::Object
+        } else {
+            ContainerKind::List
+        }
     }
 
     /// Those of the files that are open, in the same order.

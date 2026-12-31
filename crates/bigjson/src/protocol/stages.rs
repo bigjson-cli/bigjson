@@ -34,7 +34,8 @@ pub struct StageFilter {
 ///
 /// - `path`: a path of the filter language, such as `stock.berlin`. With `[*]`, any item. In an
 ///   object it starts at the value of each member.
-/// - `key`: only in an object: the value of the member with this key.
+/// - `key`: only in an object: the value of the member with this key. In `tally.open`, whose files
+///   can be of both kinds, it is the field of this name in a file that is a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchIn {

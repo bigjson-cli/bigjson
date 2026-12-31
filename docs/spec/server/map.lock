@@ -16,6 +16,7 @@ client#ProtocolClient.#receive c66acf7a3543d7fc
 client#ProtocolClient.#send e48c06b6e2a65daf
 client#ProtocolClient.#stop 871ebe5c73ac24ef
 client#ProtocolClient.#welcome 7c40d2bd3ed6303c
+core::profile::profile_of_lists e296555630785040
 export::command::refuse_words 9ad98d813f8b08ff
 files::Files::stop f4de635533736acb
 files::hub::Hub::add_tab 89fed5a6f303fc2c
@@ -25,6 +26,7 @@ files::hub::Hub::remove_tab 229cd43f7972d8e7
 files::hub::Hub::stop fc52a710c086fd36
 files::hub::Hub::tell_all 5b1810642242eb25
 files::hub::Hub::tell_viewers adda984c4918eeba
+files::profiles::common::Files::answer_common 74f5bc8f845e59aa
 files::restore::Files::let_go c061a0b3e9068f15
 files::save::Files::stop_saves 58b9f2e250fc3e23
 files::switch::Files::changes_at_risk 8221cf394c08de93
@@ -80,6 +82,8 @@ server::show::start e8d9190c62cbef78
 server::start_with 47b7e2f5a9e874af
 server::stop_files abc69b4224a3746c
 server::work::Work::run_in_time 13b36406df013a50
+session::analyze::several 2e51534beb6f512e
+session::chain::Chain::for_lists bc65d421a4820dc4
 session::message::read c926abccb7feda0c
 session::requests::Context::hello 27fa249391453746
 session::requests::Context::open_view 8d0eeaab5f138a4e
@@ -92,6 +96,8 @@ session::tab::Tab::begin_tally 044c9e725685ebf8
 session::tab::Tab::has_room 5ad9b18151454b7d
 session::tab::Tab::new 3afe9d64b2d9b7f3
 session::tab::Tab::turn e4fb131edcfdb156
-session::tally::open 6756fad281b36da2
+session::tally::One::counted cbee295a36ca522f
+session::tally::One::open af067f3d187f2dfb
+session::tally::open 4f690ed0d8163239
 session::tally::run 43661975623deaa3
 sources::steps e176f44f3eee8433

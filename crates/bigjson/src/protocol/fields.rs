@@ -12,8 +12,9 @@ use super::common::{ContainerPath, FileId, RecordId, is_false};
 pub struct ProfileGet {
     pub file: FileId,
     pub container: ContainerPath,
-    /// Other files, whose records are sampled together with those of `file`. All of them are
-    /// lists, and `container` is empty.
+    /// Other files, whose records are sampled together with those of `file`. `container` is
+    /// empty then. The records of a file that is one object are the values of its keys, and the
+    /// answer has no `members`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<FileId>>", optional)]
     pub more: Vec<FileId>,

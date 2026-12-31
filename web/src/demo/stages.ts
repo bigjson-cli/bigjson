@@ -1,5 +1,7 @@
 // The trees of stages of the demo server, and what a chain of them means: as a condition,
 // and as one text. The rules are those of the program.
+
+import { pathText } from '../paths.ts';
 import type {
   ContainerPath,
   FileId,
@@ -420,6 +422,15 @@ function searchFor({ text, in: place }: StageFilter, link: number | undefined): 
     },
   };
 }
+
+/**
+ * The same links for the lists beside an object: no record of a list has a key, so a search in the
+ * value of one looks in the field of that name.
+ */
+export const forLists = (within: readonly StageFilter[]): StageFilter[] =>
+  within.map((link) =>
+    link.in && 'key' in link.in ? { ...link, in: { path: pathText([link.in.key]) } } : link,
+  );
 
 /** The condition of `view.open`. `null`: all records. Throws a `Refusal`, with `link`. */
 export function conditionOf(text: string, within: readonly StageFilter[]): Condition | null {

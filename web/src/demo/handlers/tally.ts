@@ -1,5 +1,5 @@
 // `tally.*`: how many records of many files match, without a view of each.
-import type { FileCount, FileId, TallyId } from '../../protocol/index.ts';
+import type { FileCount, FileId, TallyId, ViewKind } from '../../protocol/index.ts';
 import * as terminal from '../../texts/terminal.ts';
 import type { Condition } from '../evaluate.ts';
 import { type Handlers, Refusal } from '../handler.ts';
@@ -7,7 +7,7 @@ import { TALLY_FILES, TALLY_FILES_AT_ONCE } from '../limits.ts';
 import type { KeySet } from '../overlay.ts';
 import { Count } from '../passes.ts';
 import type { DemoServer, DemoTab } from '../server.ts';
-import { conditionOf } from '../stages.ts';
+import { conditionOf, forLists } from '../stages.ts';
 
 /** Each tab has one. */
 const tallies = new WeakMap<DemoTab, Tally>();
@@ -20,14 +20,15 @@ export default {
     // not a text: no page of ours asks for it
     if (files.length > TALLY_FILES) throw unreadable('a tally names too many files');
     const condition = conditionOf(spec.text, spec.within ?? []);
+    const ofLists = conditionOf(spec.text, forLists(spec.within ?? []));
     // not a text: no page of ours asks for it
-    if (!condition) throw unreadable('a tally without a filter');
+    if (!condition || !ofLists) throw unreadable('a tally without a filter');
     const before = tallies.get(tab);
     // This one has waited longer than a newer one: that one wins, as in the program.
     if (before && before.id > id) return { tally: id };
     before?.end();
     const wanted = files.map(({ file }) => file);
-    const tally = new Tally(id, wanted, condition, server, tab);
+    const tally = new Tally(id, wanted, { object: condition, list: ofLists }, server, tab);
     tallies.set(tab, tally);
     afterAnswer(() => tally.start());
     return { tally: id };
@@ -50,7 +51,7 @@ interface Counted {
 
 class Tally {
   readonly id: TallyId;
-  readonly #condition: Condition;
+  readonly #conditions: Record<ViewKind, Condition>;
   readonly #server: DemoServer;
   readonly #tab: DemoTab;
   /** In the order in which they are counted. */
@@ -64,9 +65,15 @@ class Tally {
   #hasToldDone = false;
   #isOver = false;
 
-  constructor(id: TallyId, files: readonly FileId[], condition: Condition, server: DemoServer, tab: DemoTab) {
+  constructor(
+    id: TallyId,
+    files: readonly FileId[],
+    conditions: Record<ViewKind, Condition>,
+    server: DemoServer,
+    tab: DemoTab,
+  ) {
     this.id = id;
-    this.#condition = condition;
+    this.#conditions = conditions;
     this.#server = server;
     this.#tab = tab;
     this.#files = new Map(files.map((file) => [file, { count: null, state: 'waiting' }]));
@@ -127,7 +134,7 @@ class Tally {
     const { pending, pace } = this.#server;
     const count = new Count(
       () => pending.rowsOf(open, []),
-      this.#condition,
+      this.#conditions[open.root.kind],
       this.#server.index(open, [], open.root),
       pace,
       // After a save or a reload another one counts the file.

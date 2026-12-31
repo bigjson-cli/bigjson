@@ -665,7 +665,7 @@ impl Context {
     ) -> Result<(), Failure> {
         let files = &self.app.files;
         let (file, container) = (request.file, &request.container);
-        if let Some(ids) = analyze::several(files, file, container, &request.more)? {
+        if let Some(ids) = analyze::several(file, container, &request.more)? {
             drop(charge);
             return files.answer_common(&self.tab, &self.call, &ids).await;
         }

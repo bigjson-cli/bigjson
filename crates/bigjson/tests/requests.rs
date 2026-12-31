@@ -1251,7 +1251,6 @@ fn several_files_have_one_profile() {
     let mut open = |name: &str, content: String| tab.open(&server.write(name, content));
     let with = open("a.jsonl", "{\"a\":1}\n".repeat(1_000));
     let without = open("b.json", format!("[{}{{}}]", "{\"b\":1},".repeat(8_999)));
-    let object = open("c.json", "{\"c\":1}".to_owned());
     let answer = tab.ask("profile.get", of_several(&[with.clone(), without.clone()]));
     assert_eq!(
         (&answer["sampled"], &answer["whole"]),
@@ -1275,8 +1274,6 @@ fn several_files_have_one_profile() {
     let mut inside = of_several(&[without.clone(), with.clone()]);
     inside["container"] = json!([0]);
     assert_eq!(tab.refused("profile.get", inside), "bad_request");
-    let with_object = of_several(&[with.clone(), object]);
-    assert_eq!(tab.refused("profile.get", with_object), "bad_request");
     let many = |count: usize| {
         let more: Vec<_> = (1_000..999 + count).collect();
         json!({ "file": with["id"], "container": [], "more": more })
@@ -1288,6 +1285,41 @@ fn several_files_have_one_profile() {
     assert_eq!(refused, "bad_request");
     let nobody = json!({ "file": 1_000, "container": [], "more": [1_001] });
     assert_eq!(tab.refused("profile.get", nobody), "not_open");
+}
+
+/// The values of the keys of an object are its records, however many it has.
+#[test]
+fn an_object_among_several_files() {
+    let server = Server::new();
+    let mut tab = server.tab();
+    let mut open = |name: &str, content: String| tab.open(&server.write(name, content));
+    let list = open("list.jsonl", "{\"a\":1}\n".repeat(1_000));
+    let objects = [1, 1_000, 1_001].map(|count: u64| {
+        let member = |n: u64| format!("\"key{n}\":{{\"b\":{n},\"c\":{{\"d\":true}}}}");
+        let members: Vec<String> = (0..count).map(member).collect();
+        let content = format!("{{{}}}", members.join(","));
+        (count, open(&format!("object{count}.json"), content))
+    });
+    let paths = |answer: &Value| each(&json!({ "records": answer["fields"] }), "path");
+    for (count, object) in &objects {
+        let answer = tab.ask("profile.get", of_several(&[list.clone(), object.clone()]));
+        assert_eq!(
+            (&answer["sampled"], &answer["whole"]),
+            (&json!(1_000 + count), &json!(true))
+        );
+        assert_eq!(answer.get("members"), None, "{count}");
+        assert_eq!(paths(&answer), ["a", "b", "c", "c.d"]);
+        let answer = tab.ask("profile.get", of_several(&[object.clone(), list.clone()]));
+        assert_eq!(answer.get("members"), None, "{count}");
+        assert_eq!(paths(&answer), ["b", "c", "c.d", "a"]);
+        // Alone, an object with few keys is described by them.
+        let alone = tab.ask("profile.get", of_several(&[object.clone(), object.clone()]));
+        assert_eq!(alone.get("members").is_some(), *count <= 1_000, "{count}");
+    }
+    let both = of_several(&[objects[0].1.clone(), objects[2].1.clone()]);
+    let answer = tab.ask("profile.get", both);
+    assert_eq!(answer["sampled"], 1_002);
+    assert_eq!(answer.get("members"), None);
 }
 
 /// The page hears of a better one once the index of the last file is there.
