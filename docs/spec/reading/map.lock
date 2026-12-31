@@ -105,7 +105,7 @@ scroller#Scroller.#updateBar 367b758d537c97eb
 scroller#Scroller.#wait 32100787c38a9cfa
 scroller#Scroller.#wheeled dc30fd05575256ba
 scroller#Scroller.constructor b4c95809ce20add2
-scroller#Scroller.goToShare 273fa27276ba88e0
+scroller#Scroller.goToShare 4b45ec399084b0d3
 scroller#Scroller.hold f41a5c401f1b779c
 scroller#Scroller.jump 0c9eacb6dedd5bb1
 scroller#Scroller.moveBy 548b7bb5f01c20b7
@@ -195,7 +195,7 @@ windows#Windows.#fetchFailed bcf0978e2e95f29e
 windows#Windows.#searchFailed d48d29b9ac6dede3
 windows#Windows.#searched 512575307f1350f9
 windows#Windows.#trim 93379500ee653c53
-windows#Windows.complete 983356548a92716c
+windows#Windows.complete 160217c7e1b63142
 windows#Windows.look 2ad663fdaccf5c09
 windows#Windows.opened 334933a119cd2a96
 windows#Windows.retry 5c6d20a0d84fd42b

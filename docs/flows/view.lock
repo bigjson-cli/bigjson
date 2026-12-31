@@ -208,7 +208,7 @@ view-border.jpg constant UNSEEN 740e13eb8581c434
 view-border.jpg constant WAYS ae9db9cbb1e26e62
 view-border.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
 view-border.jpg function windows#Windows.#fetch ea33d8527f879302
-view-border.jpg function windows#Windows.complete e22cb7b8e383736e
+view-border.jpg function windows#Windows.complete fd1b24cbd3385900
 view-border.jpg function windows#Windows.look 81138edff4ae4917
 view-border.jpg function windows#Windows.seek d78f84221561d3b5
 view-border.jpg text files.bad_id 081c87207ce79a01
@@ -298,7 +298,7 @@ view-broken.png constant UNSEEN 740e13eb8581c434
 view-broken.png constant WAYS ae9db9cbb1e26e62
 view-broken.png function windows#Windows.#ask 6b39055ca5aa1ab1
 view-broken.png function windows#Windows.#fetch ea33d8527f879302
-view-broken.png function windows#Windows.complete e22cb7b8e383736e
+view-broken.png function windows#Windows.complete fd1b24cbd3385900
 view-broken.png function windows#Windows.look 81138edff4ae4917
 view-broken.png function windows#Windows.seek d78f84221561d3b5
 view-broken.png text files.bad_id 081c87207ce79a01
@@ -611,7 +611,7 @@ view-go-bad.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go-bad.jpg constant UNREAD 681d217e0e8c71bf
 view-go-bad.jpg constant WAYS ae9db9cbb1e26e62
 view-go-bad.jpg function dataview#mountDataView 1d853c194a35cce7
-view-go-bad.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
+view-go-bad.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
 view-go-bad.jpg function scroller#Scroller.jump e298c3a534233773
 view-go-bad.jpg function session#Session.goTo 5808bd97212572a8
 view-go-bad.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -672,7 +672,7 @@ view-go.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go.jpg constant UNREAD 681d217e0e8c71bf
 view-go.jpg constant WAYS ae9db9cbb1e26e62
 view-go.jpg function dataview#mountDataView 1d853c194a35cce7
-view-go.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
+view-go.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
 view-go.jpg function scroller#Scroller.jump e298c3a534233773
 view-go.jpg function session#Session.goTo 5808bd97212572a8
 view-go.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -1356,7 +1356,7 @@ view-only.jpg function session#Session.#opened f0a9a91f72384219
 view-only.jpg function session#Session.choose 4d117235c94dc05e
 view-only.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
 view-only.jpg function windows#Windows.#fetch ea33d8527f879302
-view-only.jpg function windows#Windows.complete e22cb7b8e383736e
+view-only.jpg function windows#Windows.complete fd1b24cbd3385900
 view-only.jpg function windows#Windows.look 81138edff4ae4917
 view-only.jpg function windows#Windows.seek d78f84221561d3b5
 view-only.jpg text files.bad_id 081c87207ce79a01
@@ -1453,7 +1453,7 @@ view-part.jpg function joined#Joined.retry 809f31d7b07e8e0e
 view-part.jpg function session#Session.tryAgain ae3b04579f0e74e9
 view-part.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
 view-part.jpg function windows#Windows.#fetch ea33d8527f879302
-view-part.jpg function windows#Windows.complete e22cb7b8e383736e
+view-part.jpg function windows#Windows.complete fd1b24cbd3385900
 view-part.jpg function windows#Windows.look 81138edff4ae4917
 view-part.jpg function windows#Windows.retry f3a3ac46029ac769
 view-part.jpg function windows#Windows.seek d78f84221561d3b5
@@ -1614,7 +1614,7 @@ view-there.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-there.jpg constant UNREAD 681d217e0e8c71bf
 view-there.jpg constant WAYS ae9db9cbb1e26e62
 view-there.jpg function dataview#mountDataView 1d853c194a35cce7
-view-there.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
+view-there.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
 view-there.jpg function scroller#Scroller.jump e298c3a534233773
 view-there.jpg function session#Session.goTo 5808bd97212572a8
 view-there.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
