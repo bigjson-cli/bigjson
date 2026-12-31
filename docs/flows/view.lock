@@ -632,7 +632,7 @@ view-go-bad.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go-bad.jpg constant UNREAD 681d217e0e8c71bf
 view-go-bad.jpg constant WAYS ae9db9cbb1e26e62
 view-go-bad.jpg function dataview#mountDataView 1d853c194a35cce7
-view-go-bad.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
+view-go-bad.jpg function scroller#Scroller.goToShare e349ed9bd42cceb0
 view-go-bad.jpg function scroller#Scroller.jump e298c3a534233773
 view-go-bad.jpg function session#Session.goTo 5808bd97212572a8
 view-go-bad.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -693,7 +693,7 @@ view-go.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go.jpg constant UNREAD 681d217e0e8c71bf
 view-go.jpg constant WAYS ae9db9cbb1e26e62
 view-go.jpg function dataview#mountDataView 1d853c194a35cce7
-view-go.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
+view-go.jpg function scroller#Scroller.goToShare e349ed9bd42cceb0
 view-go.jpg function scroller#Scroller.jump e298c3a534233773
 view-go.jpg function session#Session.goTo 5808bd97212572a8
 view-go.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -1644,7 +1644,7 @@ view-there.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-there.jpg constant UNREAD 681d217e0e8c71bf
 view-there.jpg constant WAYS ae9db9cbb1e26e62
 view-there.jpg function dataview#mountDataView 1d853c194a35cce7
-view-there.jpg function scroller#Scroller.goToShare 32b8e5699e4adc14
+view-there.jpg function scroller#Scroller.goToShare e349ed9bd42cceb0
 view-there.jpg function scroller#Scroller.jump e298c3a534233773
 view-there.jpg function session#Session.goTo 5808bd97212572a8
 view-there.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
