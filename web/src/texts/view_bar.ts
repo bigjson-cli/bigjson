@@ -118,5 +118,8 @@ export const wasSearchedIn = (field: string, typed: string): Text => made(`Searc
 /** action: Wrap long lines */
 export const wrapLines: Text = /* @__PURE__ */ made(`Wrap long lines`);
 
+/** action: Zoom */
+export const zoom: Text = /* @__PURE__ */ made(`Zoom`);
+
 /** action: Zoom into a list */
 export const zoomInto: Text = /* @__PURE__ */ made(`Zoom into a list`);

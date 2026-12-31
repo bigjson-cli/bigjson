@@ -64,9 +64,14 @@ kind = "part"
 where = "behind what changes or exports records, while several files are in view"
 text = "show one file first"
 
+[save_first]
+kind = "part"
+where = "behind `Edit` in the menu `More` of a line, while a save runs"
+text = "wait until the save is done"
+
 [one_file_to_edit]
 kind = "error"
-where = "an edit while several files are in view; also the tooltip of `Edit` then"
+where = "an edit while several files are in view; also the tooltip of `Restore` then"
 text = "Show one file to edit its records"
 
 [would_be_lost]
@@ -211,7 +216,7 @@ text = "Zoom in to edit this list"
 
 [edit]
 kind = "action"
-where = "button beside a line"
+where = "menu `More` of a line"
 text = "Edit"
 
 [restore]

@@ -122,5 +122,8 @@ pub fn was_searched_in(field: impl Display, typed: impl Display) -> Text { let f
 /// action: Wrap long lines
 pub static WRAP_LINES: Text = Text::fixed("Wrap long lines");
 
+/// action: Zoom
+pub static ZOOM: Text = Text::fixed("Zoom");
+
 /// action: Zoom into a list
 pub static ZOOM_INTO: Text = Text::fixed("Zoom into a list");

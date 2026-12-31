@@ -218,13 +218,14 @@ A click on a card button applies its filter; Shift click adds it with `and`.
 | Chip `filter ≈N%` | Click: apply as the filter. Shift click: add with `and` |
 | `More…` | Popover with every suggestion, grouped. Same click rules |
 | Collapse button | Collapses or expands the strip (one setting for all files). Tooltip `Hide suggestions` / `Show suggestions`; `aria-expanded`; the arrow turns over |
-| Object container chips `name N items · Zoom in` | Zooms into that list |
+| Object container chips `name N items · Zoom in` | Zooms into that list. As built there are no chips: the button `Zoom` of the view bar has a menu |
 
 ### View bar
 
 | Control | What it does | States |
 |---|---|---|
 | Breadcrumb `file` (and `› list` when zoomed) | The file name returns to the root. The last crumb has `aria-current` and does nothing | `Backspace` also returns |
+| `Zoom` (tooltip `Zoom into a list`) | A menu of the lists and objects in an object, a list with `N items` and an object with `N keys`. A click zooms in | Only in an object that has them |
 | Collapse all | Closes every record to one line | |
 | Expand all | Opens every record **to the selected depth** | |
 | Depth `1` `2` `3` `All` | Opens every record to that depth | The button for the current depth is pressed. At start `2` is pressed while records are collapsed |
@@ -534,7 +535,7 @@ Every edit is a **pending change** laid over the file; the file is untouched unt
 
 ### Inline value
 
-- Starts by: double-click on a scalar value (also inside a collapsed record); `Enter` on a current line whose value is a scalar; the `Edit` row action on a scalar. On an object, array, closing bracket or broken record, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
+- Starts by: double-click on a scalar value (also inside a collapsed record); `Enter` on a current line whose value is a scalar; `Edit` in the `More` menu of a line on a scalar. On an object, array, closing bracket or broken record, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
 - The value becomes an input holding its JSON text (strings keep their quotes), 8 to 80 characters wide, all selected.
 - `Enter` commits valid JSON. Invalid: red border and the note `Not valid JSON. Text needs double quotes, as in "warn".` below, updated while typing.
 - `Esc` cancels. Leaving the field commits a valid value and drops an invalid one.
@@ -551,7 +552,6 @@ A small floating group at the right of the hovered row, else of the current line
 | `Search in colour`, or `Search` on a whole record | Puts the field of the line's (or picked) value into the search: see "The bar" |
 | `Copy value` | Copies the line's (or picked) value: strings as they are, others as indented JSON, a broken record as its text. Toast `Copied` / `The browser did not allow copying`; on a lazy list `Zoom in to copy from this list` |
 | `Filter by this` | Section 5 |
-| `Edit` | Inline or JSON editor; on a lazy list `Zoom in to edit this list` |
 | `Restore` | Shown only on deleted records; then only `Copy value`, `Restore`, `More` show |
 | `More` | Menu below |
 
@@ -562,6 +562,7 @@ A small floating group at the right of the hovered row, else of the current line
 | `Copy path` (hint: the path) | no path (the record itself in a list) |
 | `Copy record as JSON` | lazy list |
 | (divider) | |
+| `Edit` (hint `Enter`): inline or JSON editor; on a lazy list `Zoom in to edit this list` | a save runs (hint `wait until the save is done`), or several files are in view (hint `show one file first`). Not shown on a deleted record |
 | `Edit record as JSON` | deleted, or lazy list |
 | `Insert record below` | object container |
 | `Duplicate record` | object container, or broken record |
@@ -827,7 +828,7 @@ Below them stand four sentences about writing a filter inside of a query.
 
 **Data view**: `Searching…` · `Searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
 
-**Row actions**: `Search in …` · `Search` · `Copy value` · `Filter by this` · `Edit` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
+**Row actions**: `Search in …` · `Search` · `Copy value` · `Filter by this` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
 
 **Editors**: `New value as JSON` · `Not valid JSON. Text needs double quotes, as in "warn".` · `Record as JSON` · `Valid JSON` · `Not valid JSON: MESSAGE` · `Cancel` · `Apply`
 
@@ -911,7 +912,7 @@ This section says what the product does, for the whole page. The schema check is
 | Bar above the records | `role="search"`; `Filter` has `aria-haspopup="dialog"`, `More` `aria-haspopup="menu"`, both with `aria-expanded` |
 | Breadcrumb | `nav`, label `Place in the file`; the last part has `aria-current` |
 | Records | `role="region"`, label `Records`, `tabindex="0"`; the rows are a `role="list"` of `listitem`, and the current line has `aria-current="true"` |
-| Buttons of a line | `role="group"`, label `Actions for this line`; `Search in …` or `Search`, `Copy value`, `Filter by this`, `Edit`, `More` |
+| Buttons of a line | `role="group"`, label `Actions for this line`; `Search in …` or `Search`, `Copy value`, `Filter by this`, `More` |
 | Bar of a changed line | an image with the name `New record`, `Changed` or `Deleted` |
 | Popovers, field card | `role="dialog"` with a label, not modal |
 | Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. So does `Edit` beside a line while several files are in view |
