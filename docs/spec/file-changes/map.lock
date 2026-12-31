@@ -81,9 +81,9 @@ session#Session.#isShown 099fa60b4891e4a6
 session#Session.#join 47ec8683207158ae
 session#Session.#loadProfile ddf8c2617f9393d7
 session#Session.#open 81534ddfe2bace07
-session#Session.#openFailed 68a432b174ac4953
+session#Session.#openFailed 513af0bf46d7e701
 session#Session.#openOthersAgain e82dbc7ed7466280
-session#Session.#opened 7289436433760564
+session#Session.#opened 2f2fef5ae5e09889
 session#Session.#profileReady 1368394314eefa21
 session#Session.#reloaded 10982814472e34af
 session#Session.#show a8c7e1987014e50d
