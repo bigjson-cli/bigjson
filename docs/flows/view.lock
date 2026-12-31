@@ -175,7 +175,6 @@ view-border.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-border.jpg constant OVERSCAN 5c276f0560226563
 view-border.jpg constant PATIENCE 759866475e833ac2
 view-border.jpg constant POOL 38b71b4debcd8634
-view-border.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-border.jpg constant REST 79837f6c669f47a5
 view-border.jpg constant ROOT e488563594fdf099
 view-border.jpg constant SAID b4592657a3065544
@@ -205,9 +204,9 @@ view-border.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-border.jpg constant UNREAD 681d217e0e8c71bf
 view-border.jpg constant UNSEEN 740e13eb8581c434
 view-border.jpg constant WAYS ae9db9cbb1e26e62
-view-border.jpg function windows#Windows.#ask b58f6cbe96e3c194
-view-border.jpg function windows#Windows.#completeShort f65f41d89d9538d4
-view-border.jpg function windows#Windows.#fetch ea4f397fe8884fac
+view-border.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
+view-border.jpg function windows#Windows.#fetch ea33d8527f879302
+view-border.jpg function windows#Windows.complete e22cb7b8e383736e
 view-border.jpg function windows#Windows.look 81138edff4ae4917
 view-border.jpg function windows#Windows.seek d78f84221561d3b5
 view-border.jpg text files.bad_id 081c87207ce79a01
@@ -266,7 +265,6 @@ view-broken.png constant OPEN_VIEWS d48b04a8b720a7d3
 view-broken.png constant OVERSCAN 5c276f0560226563
 view-broken.png constant PATIENCE 759866475e833ac2
 view-broken.png constant POOL 38b71b4debcd8634
-view-broken.png constant READ_AT_ONCE f42ea7a69f68ba9c
 view-broken.png constant REST 79837f6c669f47a5
 view-broken.png constant ROOT e488563594fdf099
 view-broken.png constant SAID b4592657a3065544
@@ -296,9 +294,9 @@ view-broken.png constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-broken.png constant UNREAD 681d217e0e8c71bf
 view-broken.png constant UNSEEN 740e13eb8581c434
 view-broken.png constant WAYS ae9db9cbb1e26e62
-view-broken.png function windows#Windows.#ask b58f6cbe96e3c194
-view-broken.png function windows#Windows.#completeShort f65f41d89d9538d4
-view-broken.png function windows#Windows.#fetch ea4f397fe8884fac
+view-broken.png function windows#Windows.#ask 6b39055ca5aa1ab1
+view-broken.png function windows#Windows.#fetch ea33d8527f879302
+view-broken.png function windows#Windows.complete e22cb7b8e383736e
 view-broken.png function windows#Windows.look 81138edff4ae4917
 view-broken.png function windows#Windows.seek d78f84221561d3b5
 view-broken.png text files.bad_id 081c87207ce79a01
@@ -512,7 +510,6 @@ view-expanded.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-expanded.jpg constant OVERSCAN 5c276f0560226563
 view-expanded.jpg constant PATIENCE 759866475e833ac2
 view-expanded.jpg constant POOL 38b71b4debcd8634
-view-expanded.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-expanded.jpg constant RESERVED c3b6eb8cad5cf9dc
 view-expanded.jpg constant REST 79837f6c669f47a5
 view-expanded.jpg constant ROOT e488563594fdf099
@@ -539,7 +536,7 @@ view-expanded.jpg constant UNFOLDS dce81a1dd685717a
 view-expanded.jpg constant VALUES c6a7a283937683fa
 view-expanded.jpg constant WORD 66edcd872f569cd5
 view-expanded.jpg function changes#Changes.find 8a83cff56e765b67
-view-expanded.jpg function dataview#mountDataView 5494384a84b8bcbc
+view-expanded.jpg function dataview#mountDataView 1d853c194a35cce7
 view-expanded.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-expanded.jpg function folds#FoldState.setOpen 2b8aa62943a152d9
 view-expanded.jpg function paths#pathInside dc7c1dc10b33a3af
@@ -593,7 +590,6 @@ view-go-bad.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-go-bad.jpg constant OVERSCAN 5c276f0560226563
 view-go-bad.jpg constant PATIENCE 759866475e833ac2
 view-go-bad.jpg constant POOL 38b71b4debcd8634
-view-go-bad.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-go-bad.jpg constant ROOT e488563594fdf099
 view-go-bad.jpg constant SAID b4592657a3065544
 view-go-bad.jpg constant SAID_FAULT 4093544199442c1e
@@ -612,8 +608,8 @@ view-go-bad.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-go-bad.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go-bad.jpg constant UNREAD 681d217e0e8c71bf
 view-go-bad.jpg constant WAYS ae9db9cbb1e26e62
-view-go-bad.jpg function dataview#mountDataView 5494384a84b8bcbc
-view-go-bad.jpg function scroller#Scroller.goToShare 4050fb07da66377a
+view-go-bad.jpg function dataview#mountDataView 1d853c194a35cce7
+view-go-bad.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
 view-go-bad.jpg function scroller#Scroller.jump e298c3a534233773
 view-go-bad.jpg function session#Session.goTo 5808bd97212572a8
 view-go-bad.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -655,7 +651,6 @@ view-go.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-go.jpg constant OVERSCAN 5c276f0560226563
 view-go.jpg constant PATIENCE 759866475e833ac2
 view-go.jpg constant POOL 38b71b4debcd8634
-view-go.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-go.jpg constant ROOT e488563594fdf099
 view-go.jpg constant SAID b4592657a3065544
 view-go.jpg constant SAID_FAULT 4093544199442c1e
@@ -674,8 +669,8 @@ view-go.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-go.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go.jpg constant UNREAD 681d217e0e8c71bf
 view-go.jpg constant WAYS ae9db9cbb1e26e62
-view-go.jpg function dataview#mountDataView 5494384a84b8bcbc
-view-go.jpg function scroller#Scroller.goToShare 4050fb07da66377a
+view-go.jpg function dataview#mountDataView 1d853c194a35cce7
+view-go.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
 view-go.jpg function scroller#Scroller.jump e298c3a534233773
 view-go.jpg function session#Session.goTo 5808bd97212572a8
 view-go.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -723,7 +718,6 @@ view-gone.png constant NOT_GIVEN 623f262244dcb7a9
 view-gone.png constant NO_RECORD d05cc4912179dc0a
 view-gone.png constant NO_VIEW 16de3eb49af0c02b
 view-gone.png constant OPEN_VIEWS d48b04a8b720a7d3
-view-gone.png constant READ_AT_ONCE f42ea7a69f68ba9c
 view-gone.png constant REST 79837f6c669f47a5
 view-gone.png constant ROOT e488563594fdf099
 view-gone.png constant SCREEN_TOPICS 1b224a15ab95262f
@@ -873,7 +867,6 @@ view-large.png constant OPEN_VIEWS d48b04a8b720a7d3
 view-large.png constant OVERSCAN 5c276f0560226563
 view-large.png constant PATIENCE 759866475e833ac2
 view-large.png constant POOL 38b71b4debcd8634
-view-large.png constant READ_AT_ONCE f42ea7a69f68ba9c
 view-large.png constant RESERVED c3b6eb8cad5cf9dc
 view-large.png constant REST 79837f6c669f47a5
 view-large.png constant ROOT e488563594fdf099
@@ -900,7 +893,7 @@ view-large.png constant UNFOLDS dce81a1dd685717a
 view-large.png constant VALUES c6a7a283937683fa
 view-large.png constant WORD 66edcd872f569cd5
 view-large.png function changes#Changes.find 8a83cff56e765b67
-view-large.png function dataview#mountDataView 5494384a84b8bcbc
+view-large.png function dataview#mountDataView 1d853c194a35cce7
 view-large.png function folds#FoldState.setOpen 2b8aa62943a152d9
 view-large.png function paths#pathInside dc7c1dc10b33a3af
 view-large.png function rowactions#mountRowActions eb7a93ee329e66e9
@@ -1044,7 +1037,6 @@ view-line.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-line.jpg constant OVERSCAN 5c276f0560226563
 view-line.jpg constant PATIENCE 759866475e833ac2
 view-line.jpg constant POOL 38b71b4debcd8634
-view-line.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-line.jpg constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
 view-line.jpg constant RECONNECT_TIME_MAX 24863013be3ce431
 view-line.jpg constant RELOADED_FOR b12868c24f0dd51a
@@ -1073,7 +1065,7 @@ view-line.jpg constant UNFOLDS dce81a1dd685717a
 view-line.jpg constant VALUES c6a7a283937683fa
 view-line.jpg constant WORD 66edcd872f569cd5
 view-line.jpg function changes#Changes.find 8a83cff56e765b67
-view-line.jpg function dataview#mountDataView 5494384a84b8bcbc
+view-line.jpg function dataview#mountDataView 1d853c194a35cce7
 view-line.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-line.jpg function paths#pathInside dc7c1dc10b33a3af
 view-line.jpg function paths#pathText 48f0f0334ee05ff4
@@ -1143,7 +1135,6 @@ view-long.png constant OPEN_VIEWS d48b04a8b720a7d3
 view-long.png constant OVERSCAN 5c276f0560226563
 view-long.png constant PATIENCE 759866475e833ac2
 view-long.png constant POOL 38b71b4debcd8634
-view-long.png constant READ_AT_ONCE f42ea7a69f68ba9c
 view-long.png constant REST 79837f6c669f47a5
 view-long.png constant ROOT e488563594fdf099
 view-long.png constant SAID b4592657a3065544
@@ -1164,7 +1155,7 @@ view-long.png constant UI_PREFETCH_SCREENS fb37e8dbe3cd8f84
 view-long.png constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-long.png constant UNFOLDS dce81a1dd685717a
 view-long.png constant VALUES c6a7a283937683fa
-view-long.png function dataview#mountDataView 5494384a84b8bcbc
+view-long.png function dataview#mountDataView 1d853c194a35cce7
 view-long.png function folds#FoldState.showInFull ed84c2f8500c0454
 view-long.png function lines#Builder.addText e6bbcd0eeb3125c9
 view-long.png function session#Session.showInFull 61d42e3b00760da9
@@ -1315,7 +1306,6 @@ view-only.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-only.jpg constant OVERSCAN 5c276f0560226563
 view-only.jpg constant PATIENCE 759866475e833ac2
 view-only.jpg constant POOL 38b71b4debcd8634
-view-only.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-only.jpg constant REST 79837f6c669f47a5
 view-only.jpg constant ROOT e488563594fdf099
 view-only.jpg constant SAID b4592657a3065544
@@ -1347,9 +1337,9 @@ view-only.jpg constant UNSEEN 740e13eb8581c434
 view-only.jpg constant WAYS ae9db9cbb1e26e62
 view-only.jpg function session#Session.#open 9cfd9711d14d7673
 view-only.jpg function session#Session.#opened f0a9a91f72384219
-view-only.jpg function windows#Windows.#ask b58f6cbe96e3c194
-view-only.jpg function windows#Windows.#completeShort f65f41d89d9538d4
-view-only.jpg function windows#Windows.#fetch ea4f397fe8884fac
+view-only.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
+view-only.jpg function windows#Windows.#fetch ea33d8527f879302
+view-only.jpg function windows#Windows.complete e22cb7b8e383736e
 view-only.jpg function windows#Windows.look 81138edff4ae4917
 view-only.jpg function windows#Windows.seek d78f84221561d3b5
 view-only.jpg text files.bad_id 081c87207ce79a01
@@ -1411,7 +1401,6 @@ view-part.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-part.jpg constant OVERSCAN 5c276f0560226563
 view-part.jpg constant PATIENCE 759866475e833ac2
 view-part.jpg constant POOL 38b71b4debcd8634
-view-part.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-part.jpg constant REST 79837f6c669f47a5
 view-part.jpg constant ROOT e488563594fdf099
 view-part.jpg constant SAID b4592657a3065544
@@ -1441,13 +1430,13 @@ view-part.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-part.jpg constant UNREAD 681d217e0e8c71bf
 view-part.jpg constant UNSEEN 740e13eb8581c434
 view-part.jpg constant WAYS ae9db9cbb1e26e62
-view-part.jpg function dataview#mountDataView 5494384a84b8bcbc
+view-part.jpg function dataview#mountDataView 1d853c194a35cce7
 view-part.jpg function joined#Joined.moved a57ffdcfbdd7001c
 view-part.jpg function joined#Joined.retry 809f31d7b07e8e0e
 view-part.jpg function session#Session.tryAgain ae3b04579f0e74e9
-view-part.jpg function windows#Windows.#ask b58f6cbe96e3c194
-view-part.jpg function windows#Windows.#completeShort f65f41d89d9538d4
-view-part.jpg function windows#Windows.#fetch ea4f397fe8884fac
+view-part.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
+view-part.jpg function windows#Windows.#fetch ea33d8527f879302
+view-part.jpg function windows#Windows.complete e22cb7b8e383736e
 view-part.jpg function windows#Windows.look 81138edff4ae4917
 view-part.jpg function windows#Windows.retry f3a3ac46029ac769
 view-part.jpg function windows#Windows.seek d78f84221561d3b5
@@ -1588,7 +1577,6 @@ view-there.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-there.jpg constant OVERSCAN 5c276f0560226563
 view-there.jpg constant PATIENCE 759866475e833ac2
 view-there.jpg constant POOL 38b71b4debcd8634
-view-there.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-there.jpg constant ROOT e488563594fdf099
 view-there.jpg constant SAID b4592657a3065544
 view-there.jpg constant SAID_FAULT 4093544199442c1e
@@ -1607,8 +1595,8 @@ view-there.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-there.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-there.jpg constant UNREAD 681d217e0e8c71bf
 view-there.jpg constant WAYS ae9db9cbb1e26e62
-view-there.jpg function dataview#mountDataView 5494384a84b8bcbc
-view-there.jpg function scroller#Scroller.goToShare 4050fb07da66377a
+view-there.jpg function dataview#mountDataView 1d853c194a35cce7
+view-there.jpg function scroller#Scroller.goToShare 60a3dc2383be89f4
 view-there.jpg function scroller#Scroller.jump e298c3a534233773
 view-there.jpg function session#Session.goTo 5808bd97212572a8
 view-there.jpg function statusbar#mountStatusBar a2cabad4eb6c081f
@@ -1661,7 +1649,6 @@ view-whole.jpg constant OPEN_VIEWS d48b04a8b720a7d3
 view-whole.jpg constant OVERSCAN 5c276f0560226563
 view-whole.jpg constant PATIENCE 759866475e833ac2
 view-whole.jpg constant POOL 38b71b4debcd8634
-view-whole.jpg constant READ_AT_ONCE f42ea7a69f68ba9c
 view-whole.jpg constant REST 79837f6c669f47a5
 view-whole.jpg constant ROOT e488563594fdf099
 view-whole.jpg constant SAID b4592657a3065544
@@ -1682,7 +1669,7 @@ view-whole.jpg constant UI_PREFETCH_SCREENS fb37e8dbe3cd8f84
 view-whole.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-whole.jpg constant UNFOLDS dce81a1dd685717a
 view-whole.jpg constant VALUES c6a7a283937683fa
-view-whole.jpg function dataview#mountDataView 5494384a84b8bcbc
+view-whole.jpg function dataview#mountDataView 1d853c194a35cce7
 view-whole.jpg function folds#FoldState.showInFull ed84c2f8500c0454
 view-whole.jpg function lines#Builder.addText e6bbcd0eeb3125c9
 view-whole.jpg function session#Session.showInFull 61d42e3b00760da9

@@ -153,7 +153,7 @@ When a file was read the wrong way, the menu of the file in the sidebar has **Re
 A file of any size shows at once. bigjson reads it in the background to know where every record starts. Until then the record numbers are marked `≈`, because they are estimates.
 
 - In a JSONL file you can jump anywhere with the scrollbar or with **Go to** (the key `G`), also while it is read.
-- In a long list the scrollbar and the percentage in the status bar show the place in the bytes of the list. In a short one, of which the page has every record, they show the place among the lines that you see: a collapsed record is one line, however large it is.
+- The scrollbar and the percentage in the status bar show the place in the bytes of the list. In a list of up to 400 records, or matches, they show the place among the lines that you see: a collapsed record is one line, however large it is.
 - A JSON document is read from its start on one processor core, and you cannot scroll past the part read so far.
 - A record above 1 MiB opens in parts. A large list inside a record shows with its size and count, and you can **Zoom in** to read it.
 
