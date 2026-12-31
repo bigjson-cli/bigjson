@@ -632,6 +632,7 @@ fn open_all(
     let mut failures = Vec::new();
     let mut is_any_open = false;
     let mut recent = Vec::new();
+    let _paused = files.pause_looks();
     let mut spare = SpareHandles::take(hooks);
     let mut left_out = 0_usize;
     for step in steps {
@@ -661,7 +662,9 @@ fn open_all(
                     last = Some(file.path().to_owned());
                     recent.push(file);
                 }
-                Err(_) if spare.are_needed() => {
+                // The handle that was missing can be free again: a thread that stores an index
+                // has one for a moment.
+                Err(failure) if failure == no_handles() || spare.are_needed() => {
                     left_out = 1;
                     spare = SpareHandles::default();
                     if current.is_some() {

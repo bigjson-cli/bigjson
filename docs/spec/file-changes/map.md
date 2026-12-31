@@ -157,8 +157,8 @@ g3 * not_open | the view is there | ViewHint.view | text files.list_not_open | f
 ## rules
 R-1 | the system watches the folder of each open file, not the folders below it, and each folder once; opening and closing of a file are not reported | fn files::watch::Watcher::watch; files::watch::watch_folders | at T-1; T-2; T-3; T-4; T-6; T-7
 R-2 | a notice marks the files at its paths; one without a path, or that says notices were lost, marks all open files | fn files::watch::mark | at T-1; T-2; T-3; T-6
-R-3 | when a folder begins to be watched, its open files are marked, so a change from before is found | fn files::watch::watch_folders
-R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed | fn files::watch::look_at_marked | at T-1; T-2; T-3; T-4; T-6; T-7
+R-3 | when a file is opened, all open files of its folder are marked, so a change from before its folder was watched is found | fn files::watch::watch_folders
+R-4 | marked files are looked at 200 ms after the first notice, so a file that is written all the time is still followed; while the files of the command line are opened they stay marked, and are looked at 200 ms after that | fn files::watch::look_at_marked; files::watch::Files::pause_looks | at T-1; T-2; T-3; T-4; T-6; T-7
 R-5 | one thread looks at a file at a time; a change during a look causes another one | fn files::watch::Files::check
 R-6 | files are also looked at after they are read again, when reading shows that the file is another one, before a save and after one that has failed, and after bigjson writes into its copy of piped data | fn files::Files::start_again; session::requests::Context::note_change; files::watch::Files::look_now; files::save::Files::why_not_saved; files::Files::write_own_copy
 R-7 | there is no timer: without notices of the system, a change is found by the look at the focus, which is only for the file on the screen, with several files in view for that of the first row, or by one of the other looks | fn files::watch::watch_folders; session#Session.#focused | at T-1; T-2; T-3; T-4; T-6; T-7

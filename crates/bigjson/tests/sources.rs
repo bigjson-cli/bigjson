@@ -6,8 +6,8 @@ mod support;
 use std::fs;
 
 use bigjson::server::StartError;
-use bigjson::server::testing::{Gate, Hooks, lists_told};
-use bigjson_text::{paths, terminal};
+use bigjson::server::testing::{Gate, Handles, Hooks, lists_told};
+use bigjson_text::{files, paths, terminal};
 use serde_json::{Value, json};
 use support::program::Program;
 use support::server::{OpenAtEnd, Place, Server};
@@ -486,6 +486,23 @@ fn clear_cache_goes_before_the_sources() {
     let (_tab, hello) = program.greeted_tab();
     assert_eq!(each(&hello, "name"), ["a.json"]);
     assert!(!copy.exists());
+}
+
+/// Something else, such as the storing of an index, can have the last handle when a file wants
+/// it, and has given it back when somebody asks whether there is one.
+#[test]
+fn a_handle_that_is_back_at_once_changes_nothing() {
+    let place = Place::new();
+    numbered(&place, "d", 9);
+    let hooks = Hooks {
+        handles: Some(Handles::lent(5)),
+        ..Hooks::default()
+    };
+    let server = place.start_with(&["--from-dir", "d"], hooks);
+    assert_eq!(names(&server).len(), 5);
+    let failures = server.running().failures();
+    let said: Vec<&str> = failures.iter().map(|failure| failure.message()).collect();
+    assert_eq!(said, [files::left_out(4).as_str()]);
 }
 
 /// The server keeps enough handles for itself, so that it still answers.

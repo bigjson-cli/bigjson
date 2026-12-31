@@ -6,6 +6,7 @@
 //! events that follow from it, is put in line under one hold of it.
 
 use std::collections::{HashMap, VecDeque};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
@@ -1568,8 +1569,12 @@ pub(crate) fn to_core(kind: FileKind) -> kind::FileKind {
     }
 }
 
-/// The message names the path, and it is written as the user knows it.
+/// The message names the path, and it is written as the user knows it. That there is no handle
+/// says nothing about the file.
 fn failure_of_file(error: Error) -> Failure {
+    if matches!(&error, Error::Read(reason) if is_out_of_handles(reason)) {
+        return no_handles();
+    }
     let shown = |path: PathBuf| PathBuf::from(shown_path(&path));
     match error {
         Error::NotFound { path } => Error::NotFound { path: shown(path) },
@@ -1578,6 +1583,18 @@ fn failure_of_file(error: Error) -> Failure {
         error => error,
     }
     .into()
+}
+
+/// Whether this program may not open more files: `EMFILE`, which is 24 on Linux and on macOS.
+#[cfg(unix)]
+fn is_out_of_handles(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(24)
+}
+
+/// Windows has no such limit for files that are opened as here.
+#[cfg(not(unix))]
+fn is_out_of_handles(_error: &io::Error) -> bool {
+    false
 }
 
 /// For a file that was being opened while the session changed.
@@ -1611,6 +1628,15 @@ mod tests {
 
     use super::*;
     use crate::server::testing::runtime;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_a_handle_says_so() {
+        let of_system = |code| failure_of_file(io::Error::from_raw_os_error(code).into());
+        assert_eq!(of_system(24), no_handles());
+        // Any other error is one of the file.
+        assert_ne!(of_system(5), no_handles());
+    }
 
     #[test]
     fn the_list_is_told_once_for_many_closes() {

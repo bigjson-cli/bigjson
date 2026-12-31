@@ -57,6 +57,7 @@ files::Files::try_to_take_out 96499444d67bf9ac
 files::Files::write_own_copy bf4f915e312ff23b
 files::OwnCopy::end 7a2df4b166138a36
 files::OwnCopy::state f126c82d30994535
+files::failure_of_file b7f77260cc7d0ad5
 files::hub::Hub::remove_file 603562206b926114
 files::pending::File::may_be_dropped 5c8490d142c070f3
 files::restore::Files::forget 224c87738ef24747
@@ -68,6 +69,7 @@ files::save_as::Files::no_place_to_save 9a129d9150733e97
 files::switch::Files::switch_to 6745baf4d33f4324
 files::switch::Making::copy fe46e221a32baf84
 files::switch::Making::plan 2337e85f29b85499
+files::watch::Files::pause_looks 2f73ab56da9af13a
 folders::Folders::clear_cache 28e4646ac01e467b
 folders::Folders::hold_copy 2c19781c45eb6b44
 folders::Folders::left_alone 0f889b6bb78d20e7
@@ -106,7 +108,7 @@ server::Running::stop_within 928e173629a412d4
 server::SpareHandles::take 1377cce7301aa971
 server::http::route f485d9b90e69e717
 server::in_short 2cada5744337dc7f
-server::open_all 11d18c9fe7821d1b
+server::open_all e1d221578234d276
 server::open_input 31db12ea8bc0f7bd
 server::prepare 4313f8cc3be895c8
 server::program::run d7d30f5bba07f8ea

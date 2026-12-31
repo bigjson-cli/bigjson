@@ -350,12 +350,29 @@ impl Clock {
 
 /// So many files can be open at once.
 #[derive(Clone, Debug)]
-pub struct Handles(Arc<Mutex<usize>>);
+pub struct Handles {
+    left: Arc<Mutex<usize>>,
+    /// See [`Handles::lent`].
+    is_lent: bool,
+}
 
 impl Handles {
     #[must_use]
     pub fn new(count: usize) -> Self {
-        Self(Arc::new(Mutex::new(count)))
+        Self {
+            left: Arc::new(Mutex::new(count)),
+            is_lent: false,
+        }
+    }
+
+    /// One more than `count`, which something else has whenever a file wants it, and gives
+    /// back at once.
+    #[must_use]
+    pub fn lent(count: usize) -> Self {
+        Self {
+            is_lent: true,
+            ..Self::new(count)
+        }
     }
 
     /// How many are left.
@@ -365,7 +382,7 @@ impl Handles {
     }
 
     pub(crate) fn are_gone(&self) -> bool {
-        *self.left() == 0
+        !self.is_lent && *self.left() == 0
     }
 
     /// `None` when there is no more.
@@ -376,7 +393,7 @@ impl Handles {
     }
 
     fn left(&self) -> MutexGuard<'_, usize> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.left.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

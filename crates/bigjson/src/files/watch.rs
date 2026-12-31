@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
@@ -91,6 +91,16 @@ impl Drop for LookAlone<'_> {
     }
 }
 
+/// Marked files are not looked at as long as this is there.
+pub(crate) struct LooksPaused<'a>(&'a Watcher);
+
+impl Drop for LooksPaused<'_> {
+    fn drop(&mut self) {
+        self.0.is_paused.store(false, Ordering::Release);
+        self.0.marked.notify_one();
+    }
+}
+
 enum Command {
     Watch(PathBuf),
     Unwatch(PathBuf),
@@ -102,6 +112,8 @@ pub(super) struct Watcher {
     /// `None` in a test that turned it off.
     commands: Option<Mutex<mpsc::Sender<Command>>>,
     marked: Arc<Notify>,
+    /// See [`Files::pause_looks`].
+    is_paused: AtomicBool,
 }
 
 /// Dropped with the open files. The task that looks at them then ends.
@@ -118,6 +130,7 @@ impl Watcher {
             return Self {
                 commands: None,
                 marked,
+                is_paused: AtomicBool::new(false),
             };
         }
         runtime.spawn(look_at_marked(files.clone(), Arc::clone(&marked)));
@@ -132,6 +145,7 @@ impl Watcher {
         Self {
             commands: Some(Mutex::new(sender)),
             marked,
+            is_paused: AtomicBool::new(false),
         }
     }
 
@@ -254,6 +268,10 @@ async fn look_at_marked(files: Weak<Shared>, marked: Arc<Notify>) {
         let Some(shared) = files.upgrade() else {
             return;
         };
+        if shared.watcher.is_paused.load(Ordering::Acquire) {
+            // The files stay marked, and the end of the pause tells of them.
+            continue;
+        }
         let files = Files { shared };
         for file in files.shared.hub_files() {
             if std::mem::take(&mut lock(&file.disk).is_marked) {
@@ -307,6 +325,14 @@ impl File {
 }
 
 impl Files {
+    /// For the time in which the files of the command line are opened, by one thread. Each look
+    /// has a second handle of its file for a moment, and those would be missing there.
+    pub(crate) fn pause_looks(&self) -> LooksPaused<'_> {
+        let watcher = &self.shared.watcher;
+        watcher.is_paused.store(true, Ordering::Release);
+        LooksPaused(watcher)
+    }
+
     /// Compares an open file with the disk, on another thread, and tells the
     /// pages what happened to it.
     pub(crate) fn check(&self, file: &Arc<File>) {
@@ -557,6 +583,32 @@ mod tests {
         wait_until("the look", PATIENCE, &|| !is_looked_at());
         assert_eq!(lock(&file.disk).told, None);
         assert_eq!(lock(&file.disk).source.identity().size, 4);
+        files.stop();
+    }
+
+    #[test]
+    fn a_change_during_a_pause_is_found_after_it() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&folders);
+        let files = Files::new(folders, access, false, Work::new(), Hooks::default());
+        let size = |file: &File| lock(&file.disk).source.identity().size;
+        let paused = files.pause_looks();
+        let file = files.open(&path, None).expect("it opens");
+        std::fs::write(&path, "1\n2\n").expect("it is written");
+        files.shared.watcher.mark(&file);
+        std::thread::sleep(4 * COLLECT_TIME);
+        assert_eq!(size(&file), 2, "it was looked at");
+        drop(paused);
+        let until = Instant::now() + PATIENCE;
+        while size(&file) == 2 {
+            assert!(Instant::now() < until, "nobody looks at it");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         files.stop();
     }
 

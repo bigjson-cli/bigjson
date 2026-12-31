@@ -39,6 +39,7 @@ index-building.jpg text files.cannot_be_written b09427cc6798b644
 index-building.jpg text files.changed 6abd9e9ea744330b
 index-building.jpg text files.file_not_open e5917183190c359f
 index-building.jpg text files.list_gone 48af09139adeebf7
+index-building.jpg text files.no_handles b3a04b2b61b3e792
 index-building.jpg text files.no_permission 9410fec813aa4c86
 index-building.jpg text files.not_found 6d808319a4a0ea93
 index-building.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
@@ -94,6 +95,7 @@ index-failed.jpg text files.cannot_be_written b09427cc6798b644
 index-failed.jpg text files.changed 6abd9e9ea744330b
 index-failed.jpg text files.file_not_open e5917183190c359f
 index-failed.jpg text files.list_gone 48af09139adeebf7
+index-failed.jpg text files.no_handles b3a04b2b61b3e792
 index-failed.jpg text files.no_permission 9410fec813aa4c86
 index-failed.jpg text files.not_found 6d808319a4a0ea93
 index-failed.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
@@ -190,6 +192,7 @@ index-none.jpg text files.cannot_be_read 382a086e0b13815d
 index-none.jpg text files.changed 6abd9e9ea744330b
 index-none.jpg text files.file_not_open e5917183190c359f
 index-none.jpg text files.list_gone 48af09139adeebf7
+index-none.jpg text files.no_handles b3a04b2b61b3e792
 index-none.jpg text files.no_permission 9410fec813aa4c86
 index-none.jpg text files.not_found 6d808319a4a0ea93
 index-none.jpg text filters.expected_field_path 0e66ffb13bfe86f8
@@ -246,6 +249,7 @@ index-ready.jpg text files.cannot_be_written b09427cc6798b644
 index-ready.jpg text files.changed 6abd9e9ea744330b
 index-ready.jpg text files.file_not_open e5917183190c359f
 index-ready.jpg text files.list_gone 48af09139adeebf7
+index-ready.jpg text files.no_handles b3a04b2b61b3e792
 index-ready.jpg text files.no_permission 9410fec813aa4c86
 index-ready.jpg text files.not_found 6d808319a4a0ea93
 index-ready.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
@@ -284,6 +288,7 @@ index-rebuild.jpg text editing.wait_for_save 38f06a5db6e34137
 index-rebuild.jpg text editing.would_be_lost 15760ed24760435f
 index-rebuild.jpg text files.cannot_be_read 382a086e0b13815d
 index-rebuild.jpg text files.file_not_open e5917183190c359f
+index-rebuild.jpg text files.no_handles b3a04b2b61b3e792
 index-rebuild.jpg text files.no_permission 9410fec813aa4c86
 index-rebuild.jpg text files.not_found 6d808319a4a0ea93
 index-rebuild.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
@@ -332,6 +337,7 @@ index-stopped.jpg text files.cannot_be_written b09427cc6798b644
 index-stopped.jpg text files.changed 6abd9e9ea744330b
 index-stopped.jpg text files.file_not_open e5917183190c359f
 index-stopped.jpg text files.list_gone 48af09139adeebf7
+index-stopped.jpg text files.no_handles b3a04b2b61b3e792
 index-stopped.jpg text files.no_permission 9410fec813aa4c86
 index-stopped.jpg text files.not_found 6d808319a4a0ea93
 index-stopped.jpg text index_panel.rebuild_title 17a368d5b2c54d1e
