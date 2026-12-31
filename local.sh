@@ -9,6 +9,8 @@ if [ ! -f Dockerfile.linux ] || [ ! -f crates/bigjson/Cargo.toml ]; then
   echo "local.sh: $PWD is not the folder of bigjson. Start the script there, not through a link." >&2
   exit 1
 fi
+# A Cargo setting of this computer may name another folder.
+export CARGO_TARGET_DIR="$PWD/target"
 
 usage() {
   cat <<'TEXT'
@@ -77,12 +79,25 @@ page() {
   (cd web && npm ci && npm run build)
 }
 
+# Builds the program, and prints where Cargo has put it. That is not always
+# target/release: a Cargo setting of this computer may name a target.
+compiled() {
+  cargo build --release -p bigjson --message-format=json-render-diagnostics | node -e '
+    let text = "";
+    process.stdin.on("data", (part) => (text += part)).on("end", () => {
+      const parts = text.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+      const program = parts.find((part) => part.executable && part.target.name === "bigjson");
+      if (program) console.log(program.executable);
+    });'
+}
+
 build() {
   need_tools
   page
   say 'The program'
-  cargo build --release -p bigjson
-  keep target/release/bigjson "$(here)"
+  local program
+  program=$(compiled)
+  keep "$program" "$(here)"
   say "Done: ./dist/$(here)/bigjson <file.json>"
 }
 
@@ -105,6 +120,7 @@ run_tests() {
   [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium)
   # One of these wants the browser too, and is left out without it.
   node --test docs/spec/tools/*.test.mjs
+  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
   (cd web && npm run contract && npm run e2e -- --project=chromium --trace off)
   say 'Every test passed.'
 }
