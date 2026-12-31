@@ -575,7 +575,7 @@ E-1 | a file is opened | with a session it is added to it, on sessions | fn file
 E-2 | a file is closed | it leaves the session, and its copy and indexes are deleted when the state is on the disk, on sessions and indexes | fn files::restore::Files::forget; session::saved::Current::take_out | at T-7; A-12
 E-3 | a file is closed or read again | its views and exports end in all tabs, on export | fn files::hub::Hub::remove_file | at T-7; A-12; A-13; A-14
 E-4 | bigjson starts | old copies are deleted, and with --clear-cache all copies but the piped data that another bigjson writes and the copies that it has open | fn server::prepare; folders::Folders::clear_cache
-E-5 | a file that is a list is opened beside others | the search and the filter of the open lists hold for it, too; when no file was open, it is shown with all of its records (filter) | fn session#Session.#takeFiles; files#TabPlace.constructor | at A-9
+E-5 | a file is opened beside others | the search and the filter of the open files hold for it, too, also when it is one object; when no file was open, it is shown with all of its records (filter) | fn session#Session.#takeFiles; files#TabPlace.constructor | at A-9
 
 ## fields
 OpenFile.id | number | the file in this run

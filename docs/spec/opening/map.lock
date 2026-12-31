@@ -41,7 +41,7 @@ drop#mountDrop 349b7603ea36d748
 drop#showDropped 4564c9dc4c1f776d
 export::command::open 9c07e5b9dbca8120
 filelist#mountFileList 5d504e3519d39b5f
-files#TabPlace.constructor a773c60ce1a97f8e
+files#TabPlace.constructor 01a80022bbc93b6c
 files::File::info a1fbd531fc4bc298
 files::Files::add 73b0d67c8d10cc63
 files::Files::closed 0f6ef790ac20cce7
@@ -126,7 +126,7 @@ server::work::in_time aad2fc7b146c54c2
 session#Session.#reloaded 1019a90c4e294a12
 session#Session.#showAny aa9f7f3dda11ed2a
 session#Session.#stayInView 66ed13e79fc12608
-session#Session.#takeFiles 2872233ca6fd2a0b
+session#Session.#takeFiles deb5bf6b203371a3
 session#Session.activate 8dfa6cc03409ab4f
 session#Session.closeAll cb982004be45abcf
 session#Session.openFiles 2af2f2caab60d78c

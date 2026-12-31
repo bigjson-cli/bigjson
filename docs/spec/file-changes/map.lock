@@ -81,14 +81,14 @@ session#Session.#isShown 099fa60b4891e4a6
 session#Session.#join 47ec8683207158ae
 session#Session.#loadProfile ddf8c2617f9393d7
 session#Session.#open 81534ddfe2bace07
-session#Session.#openFailed 513af0bf46d7e701
+session#Session.#openFailed 724672ba65e0c569
 session#Session.#openOthersAgain e82dbc7ed7466280
-session#Session.#opened 2f2fef5ae5e09889
+session#Session.#opened 0eacb114d95c851b
 session#Session.#profileReady 1368394314eefa21
 session#Session.#reloaded 1019a90c4e294a12
 session#Session.#show a8c7e1987014e50d
 session#Session.#stayInView 66ed13e79fc12608
-session#Session.#takeFiles 2872233ca6fd2a0b
+session#Session.#takeFiles deb5bf6b203371a3
 session#Session.#tellGone 69da37351609b430
 session#Session.#viewGone ba40fefaf6a7374b
 session#Session.#windowFailed cfe9ba3c6603a16c

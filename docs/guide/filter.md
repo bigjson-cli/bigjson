@@ -6,7 +6,7 @@ A filter is a test on one record. bigjson shows the records for which it is true
 
 In the page there are two ways to narrow the records, and they work together: a record is listed when it passes both.
 
-One search and one filter count for all [files in view](files.md#one-some-or-all-files-at-once): a change of the files keeps them. A list inside of a file has its own, and so has a file that is one object. When nothing matches in the files in view, the list says so, and **Look in all files** offers the other files that have matches.
+One search and one filter count for all open files: a change of the [files in view](files.md#one-some-or-all-files-at-once) keeps them, also when a file is one object. A list inside of a file has its own. When nothing matches in the files in view, the list says so, and **Look in all files** offers the other files that have matches.
 
 ## Search
 
@@ -22,7 +22,7 @@ The field **Search the records**, above the records, finds a text anywhere in a 
 Point at a record, click on a value, and press the first button at the right of the line: **Search in color**. The field stands before the text in the search, and only its values are searched and marked. A text that is there already is looked for in the field at once.
 
 - An item of a list stands for the whole list, such as `tags`. A field inside an item stands for that field in every item, such as `items[*].title`.
-- On the line of a whole record the button is **Search** and goes to the search without a field. In an object the line of a key searches the value of that key alone.
+- On the line of a whole record the button is **Search** and goes to the search without a field. In an object the line of a key searches the value of that key alone. In a file that is a list, that key is the field with the same name.
 - The **×** beside the field, **Search everywhere**, looks for the text everywhere again. So does Esc or Backspace when the search is empty.
 - A session keeps the field together with the text.
 
