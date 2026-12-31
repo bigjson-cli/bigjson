@@ -315,7 +315,7 @@ impl Bulk {
                 Some(of(splice.span.start)?)
             };
             let around = owner.as_ref().or(replaced.as_ref()).ok_or(Error::Fault)?;
-            let whole = Part::of_bulk(self.seq, around, replaced.clone());
+            let whole = Part::of_bulk(self.seq, around, owner.is_none(), replaced.clone());
             let part = |start: usize| Part {
                 start: start as u64,
                 ..whole.clone()

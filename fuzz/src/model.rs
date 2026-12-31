@@ -68,6 +68,9 @@ pub(crate) struct Who {
     start: Rc<Start>,
 }
 
+/// The texts of bulk changes that a value has got, by their numbers, and what each was put to.
+type Texts = Vec<(u64, Rc<Start>)>;
+
 impl Who {
     /// Whether the value that has this name now, too, can be this one. "An edit never goes to
     /// another value", but the text of a bulk change can come back as a new member, and is the
@@ -87,6 +90,14 @@ impl Who {
         let (own, other) = (before(&self.names), before(&now.names));
         if own > 0 && other == 0 {
             return true;
+        }
+        // This one began in that text, and there the text has taken the place of a value. What
+        // that value was before says nothing: the two are one when the text was put to one place.
+        if own == 0
+            && other > 0
+            && let Some((_, text)) = now.texts.iter().find(|(own, _)| *own == seq)
+        {
+            return can_be((&[], &self.start), (&[], text));
         }
         can_be(
             (&self.names[..own], &self.start),
@@ -192,6 +203,7 @@ pub(crate) struct Value {
     /// The first one is where it was born.
     names: Vec<Name>,
     start: Rc<Start>,
+    texts: Texts,
     pub(crate) body: Body,
     /// White space between its parts is not known.
     is_loose: bool,
@@ -266,9 +278,15 @@ impl Reader<'_> {
                 Body::Plain(self.text[from..self.at].to_vec())
             }
         };
+        let texts = self.origins.iter().find_map(|origin| match origin {
+            Origin::Instead { seq, .. } | Origin::Member { seq, .. } => Some(*seq),
+            Origin::File | Origin::Text(_) => None,
+        });
+        let texts = texts.map(|seq| (seq, Rc::clone(&start)));
         Value {
             names,
             start,
+            texts: texts.into_iter().collect(),
             body,
             is_loose: !is_of_file,
             is_of_file,
@@ -359,6 +377,7 @@ impl Value {
         read(text, start, &[Origin::File]).unwrap_or_else(|| Self {
             names: vec![Name::File(start)],
             start: Rc::new(Start::Own(Name::File(start))),
+            texts: Texts::new(),
             body: Body::Broken(text.to_vec()),
             is_loose: false,
             is_of_file: true,
@@ -370,6 +389,7 @@ impl Value {
         Self {
             names: vec![Name::Root],
             start: Rc::new(Start::Own(Name::Root)),
+            texts: Texts::new(),
             body: Body::Holder {
                 is_object,
                 slots,
@@ -841,6 +861,9 @@ fn put(value: &mut Value, mut new: Value) {
     let mut names = std::mem::take(&mut value.names);
     names.append(&mut new.names);
     new.names = names;
+    let mut texts = std::mem::take(&mut value.texts);
+    texts.append(&mut new.texts);
+    new.texts = texts;
     new.start = Rc::clone(&value.start);
     *value = new;
 }
