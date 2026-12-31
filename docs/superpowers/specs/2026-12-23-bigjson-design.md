@@ -873,7 +873,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 
 | Name | Fields | Answer | Phase |
 |---|---|---|---|
-| `hello` | | `version`, `run`, `limits`, `files`, `openDialog?`, `session?` | 1; `session` from 2x |
+| `hello` | | `version`, `run`, `limits`, `files`, `openDialog?`, `session?`, `showsFile?`: `finder`, `explorer` or `folder` | 1; `session` from 2x |
 | `prefs.get` | | all preferences | 1 |
 | `prefs.set` | `key`, `value` | empty | 1 |
 | `fs.list` | `path`, `all` | `path`, `parent`, `entries` (`name`, `kind`, `size`, `mtime`), `cut` | 1 |
@@ -883,6 +883,7 @@ A field with `?` is optional. The last column is the phase that delivers the mes
 | `file.open` | `path`, `as?` | `file` (`id`, `path`, `name`, `kind`, `size`, `pending`, `records`, `input?`) | 1 |
 | `file.close` | `file` | empty | 1 |
 | `file.reload` | `file`, `as?` | `file` | 1 |
+| `file.show` | `file` | empty | 1 |
 | `view.open` | `file`, `container`, `spec` | `view` (`id`, `kind`: `list` or `object`, `records`, `start`, `end`, `highlights?`, `unindexed?`) | 1; specs from 2 and 4; `unindexed` from 2x; `within` in `spec` from 2z |
 | `view.window` | `view`, `from`, `dir`, `count`, `inclusive`, `whole?` | `records`, `end`, `checked`, `rev`, `syntaxError?` | 1 |
 | `view.hint` | `view`, `anchor`, `keep?`, `focus?` | empty | 1 |
@@ -959,6 +960,7 @@ Details:
 - **`run`** is a random name for this run of the server. After a lost connection the UI uses it to see whether it reached the same run.
 - **`limits`** holds the limits that the UI must know: `windowRecords` (most records in a window), `openWhole` (largest record or value sent whole when opened), `copy`, `rawEdit` and `duplicate` (largest record for each), `keepIds` (most ids in `keep`), `hash` (how much of a file's start and end `head` and `tail` cover) and `message` (largest message). Sizes are in bytes.
 - **`openDialog`** is a folder given on the command line.
+- **`file.show`** shows an open file in its folder, on the screen of the computer on which bigjson runs. macOS and Windows select the file, Linux opens the folder; so it is also when the file is gone and its folder is not. `showsFile` says which of the three it is. It is absent, and the request is refused, when the connection of the page does not come from this computer, when bigjson was started over SSH, and on a Linux without a screen or without a program that opens folders. A copy in a folder of bigjson is never shown. One request of a page works at a time.
 - **`input`** of a file is there only for the copy of standard input (section 14): `"arriving"` while more can come, then `"ended"`.
 - **`fs.locate`** without hashes answers `sure: false`, and the user confirms.
 - **`fs.list`** returns at most 10,000 entries and sets `cut` if there are more. With an empty `path` it lists the folder in which bigjson was started. `size` and `mtime` may be `null`, here and in `fs.recent`.
