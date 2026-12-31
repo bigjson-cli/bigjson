@@ -68,9 +68,6 @@ pub fn no_match_in(file: impl Display) -> Text { Text::made(format!("No record m
 /// empty: No record matches in these {files:number} files
 pub fn no_match_in_files(files: u64) -> Text { let files = format::number(files); Text::made(format!("No record matches in these {files} files")) }
 
-/// hint: An object has no records to search
-pub static NO_SEARCH_IN_OBJECT: Text = Text::fixed("An object has no records to search");
-
 /// status: Changes not applied
 pub static NOT_APPLIED: Text = Text::fixed("Changes not applied");
 
@@ -83,8 +80,20 @@ pub static REMOVE_FILTER: Text = Text::fixed("Remove the filter");
 /// placeholder: Search the records
 pub static SEARCH: Text = Text::fixed("Search the records");
 
+/// action: Search everywhere
+pub static SEARCH_EVERYWHERE: Text = Text::fixed("Search everywhere");
+
+/// action: Search in {field:data}
+pub fn search_in(field: impl Display) -> Text { Text::made(format!("Search in {field}")) }
+
+/// placeholder: Search the keys and values
+pub static SEARCH_IN_OBJECT: Text = Text::fixed("Search the keys and values");
+
 /// reader: Search the records
 pub static SEARCH_NAME: Text = Text::fixed("Search the records");
+
+/// action: Search
+pub static SEARCH_RECORD: Text = Text::fixed("Search");
 
 /// notification: This search is too long
 pub static SEARCH_TOO_LONG: Text = Text::fixed("This search is too long");
@@ -106,6 +115,9 @@ pub static STILL_COUNTING: Text = Text::fixed("still counting");
 
 /// label: Search: {typed:apart}
 pub fn was_searched(typed: impl Display) -> Text { let typed = format!("\u{2068}{typed}\u{2069}"); Text::made(format!("Search: {typed}")) }
+
+/// label: Search in {field:apart}: {typed:apart}
+pub fn was_searched_in(field: impl Display, typed: impl Display) -> Text { let field = format!("\u{2068}{field}\u{2069}"); let typed = format!("\u{2068}{typed}\u{2069}"); Text::made(format!("Search in {field}: {typed}")) }
 
 /// action: Wrap long lines
 pub static WRAP_LINES: Text = Text::fixed("Wrap long lines");

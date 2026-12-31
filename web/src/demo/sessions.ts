@@ -102,11 +102,22 @@ function wantedOf({
   chosen?: string[] | undefined;
   wanted: SessionWanted | undefined;
 }) {
-  const { search, filter } = wanted ?? {};
+  const { search, searchIn, filter } = wanted ?? {};
   return {
     ...(chosen.length > 0 && { chosen: [...new Set(chosen)] }),
-    ...(wanted && { wanted: { ...(search && { search }), ...(filter && { filter }) } }),
+    ...(wanted && {
+      wanted: {
+        ...(search && { search }),
+        ...(search && searchIn && { searchIn }),
+        ...(filter && { filter }),
+      },
+    }),
   };
+}
+
+/** Where a search looks says nothing without one. */
+function searchedPlace({ searchIn, ...place }: SessionPlace): SessionPlace {
+  return { ...place, ...(place.search && searchIn && { searchIn }) };
 }
 
 /**
@@ -332,7 +343,9 @@ export class DemoSessions {
     const isMissing = (path: string) => files.some((file) => file.path === path && file.missing);
     // The trees in the same three steps as in the program.
     const { stages } = this.#server;
-    const places = keepLeft(stages.fill(view).places, old.places).filter(({ file }) => isKnown(file));
+    const places = keepLeft(stages.fill(view).places.map(searchedPlace), old.places).filter(({ file }) =>
+      isKnown(file),
+    );
     const named = new Set(places.map(({ file }) => file));
     const lists = new Set(places.map(listOf));
     // A tab never names a file that is missing, and it can have missed that one was

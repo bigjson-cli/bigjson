@@ -105,7 +105,9 @@ test('row actions', async ({ page, run, browserName }) => {
     await page.keyboard.press('ArrowDown');
     // Safari on a Mac goes to a button with Option and Tab only.
     const next = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
-    await page.keyboard.press(next); // "Copy value", the first button
+    await page.keyboard.press(next); // the search, the first button
+    await expect(actions.getByRole('button').first()).toBeFocused();
+    await page.keyboard.press(next);
     await expect(actions.getByRole('button', { name: records.copyValue })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(toast).toHaveText(statusBar.copied);

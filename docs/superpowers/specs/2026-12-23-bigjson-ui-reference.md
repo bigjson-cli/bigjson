@@ -282,7 +282,7 @@ After any change, the current line follows to the same line or its nearest ances
 ### Scrollbar
 
 - The place is counted in one of two ways, never in both at once. The status bar shows the same number.
-  - The length of the list alone decides, and never what the page has read of it, or where the user was. A **short** list has at most 400 records (two windows); several files in view together, and at most 24 files. With a filter or a search the matches count, once they are counted; until then the list is long. While the length is not known for a moment, as after an edit, a reload or an added line, what was decided last holds. A list that grows past 400 goes over to bytes once, and is short again only at 200.
+  - The length of the list alone decides, and never what the page has read of it, or where the user was. A **short** list has at most 400 records (two windows); several files in view together, and at most 24 files. With a filter or a search the matches count, once they are counted; until then the list is long. The same text searched in another field is another list. While the length is not known for a moment, as after an edit, a reload or an added line, what was decided last holds. A list that grows past 400 goes over to bytes once, and is short again only at 200.
   - **Lines** in a short list, which the page reads as a whole at once: lines above the view ÷ (all lines − lines of one screen). 0 at the first line, 1 when the last line is on the screen. A collapsed record is one line, however large it is; with `Wrap` a line counts as one, whatever its height; the JSON editor counts as the lines whose room it takes. Expanding and collapsing change the place at once. Of an expanded record whose text is not read yet, the lines are estimated: its bytes times the lines per byte of the expanded records of its file that were read, or from its own start while none was. A record that is not here yet is one line. A better estimate never moves the thumb: it stays, and the way that is left is spread evenly over the bar that is left, so each step moves it the way of the step. A jump, a drag, a press on the bar and folding set it to the true place.
   - **Bytes** in every other list: (start of the top record + its bytes × line ÷ lines of that record) ÷ bytes of the list. The number of records is not known while a large file is indexed, and the server looks a place up by its bytes. At the end of the list the thumb is at the bottom. A filter does not move it.
   - Several files in view: their lines, or the bytes of all files, one after the other.
@@ -553,6 +553,7 @@ A small floating group at the right of the hovered row, else of the current line
 
 | Button | Does |
 |---|---|
+| `Search in colour`, or `Search` on a whole record | Puts the field of the line's (or picked) value into the search: see "The bar" |
 | `Copy value` | Copies the line's (or picked) value: strings as they are, others as indented JSON, a broken record as its text. Toast `Copied` / `The browser did not allow copying`; on a lazy list `Zoom in to copy from this list` |
 | `Filter by this` | Section 5 |
 | `Restore` | Shown only on deleted records; then only `Copy value`, `Restore`, `More` show |
@@ -776,7 +777,8 @@ As the product has them. "Dialog" says whether the shortcuts dialog lists the ke
 | `⌥ click` / `Alt click` | expand arrow of a record | Expand fully | yes |
 | Double-click | value | Edit it | yes |
 | `Enter` | search | Look at once, and go to the records | yes |
-| `Esc` | search | Empty it; when it is empty, go to the records | no |
+| `Esc` | search | Empty it; when it is empty, take its field away, and without one go to the records | no |
+| `Backspace` | the empty search | Take its field away | no |
 | `⌘Enter` / `Ctrl Enter` | filter popup | Apply | yes |
 | `Enter` | a box of `Tree` | Apply; with an entry of its list chosen: accept that | no |
 | `Tab` | completion | Accept | yes |
@@ -802,7 +804,7 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns), with t
 
 | Section | Entries (meaning: key) |
 |---|---|
-| Filter | Go to the search: `/` · Go to the records: `Enter` · Open the filter: `F` · Apply the filter: `⌘Enter` / `Ctrl Enter` · Accept a completion: `Tab` · Open completion: `↓` · Open completion: `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` |
+| Filter | Go to the search: `/` · Go to the records: `Enter` · In the empty search: take its field away: `Esc` · In the empty search: take its field away: `Backspace` · Open the filter: `F` · Apply the filter: `⌘Enter` / `Ctrl Enter` · Accept a completion: `Tab` · Open completion: `↓` · Open completion: `Ctrl Space` · Move in the completion list, accept: `↑ ↓ Enter` |
 | Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` |
 | Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →` · Expand a record fully: `⌥ click` / `Alt click` |
 | Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo: `⌘Z` / `Ctrl Z` · Redo: `⇧⌘Z` / `Ctrl Shift Z` · Redo: `⌘Y` / `Ctrl Y` · Save: `⌘S` / `Ctrl S` |
@@ -830,7 +832,7 @@ Below them stand four sentences about writing a filter inside of a query.
 
 **Data view**: `Searching…` · `Searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
 
-**Row actions**: `Copy value` · `Filter by this` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
+**Row actions**: `Search in …` · `Search` · `Copy value` · `Filter by this` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
 
 **Editors**: `New value as JSON` · `Not valid JSON. Text needs double quotes, as in "warn".` · `Record as JSON` · `Valid JSON` · `Not valid JSON: MESSAGE` · `Cancel` · `Apply`
 
@@ -914,7 +916,7 @@ This section says what the product does, for the whole page. The schema check is
 | Bar above the records | `role="search"`; `Filter` has `aria-haspopup="dialog"`, `More` `aria-haspopup="menu"`, both with `aria-expanded` |
 | Breadcrumb | `nav`, label `Place in the file`; the last part has `aria-current` |
 | Records | `role="region"`, label `Records`, `tabindex="0"`; the rows are a `role="list"` of `listitem`, and the current line has `aria-current="true"` |
-| Buttons of a line | `role="group"`, label `Actions for this line`; `Filter by this`, `Copy value`, `Edit`, `More` |
+| Buttons of a line | `role="group"`, label `Actions for this line`; `Search in …` or `Search`, `Copy value`, `Filter by this`, `More` |
 | Bar of a changed line | an image with the name `New record`, `Changed` or `Deleted` |
 | Popovers, field card | `role="dialog"` with a label, not modal |
 | Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. So does `Edit` beside a line while several files are in view |
@@ -1610,10 +1612,19 @@ What it is and why: the designs of the [simple view](2026-12-30-bigjson-simple-v
 
 | Part | What it does |
 |---|---|
-| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. Off in an object: `An object has no records to search` |
+| Search | `Search the records`, in any letter case, 300 ms after the last key; `Enter` at once, and goes to the records; `Esc` empties it, and then goes to the records. In an object `Search the keys and values`: an object has a search of its own, and what is found is marked in the key too. Looks in one field after the button of a row, below |
 | Count, in the field | `N match · P%`, or `N so far` while bigjson reads. `Clear the search` beside it |
 | `Filter` | Opens the popup. It has the accent while a filter is applied |
 | `More` | The menu below |
+
+**Search in one field.** The first button of a row, `Search in colour`, puts the field of its value into the search, as a part of its own before the text: `colour ×`. A text that stands there stays, is selected, and is looked for in the field at once.
+
+- The field is the path of the value. An item of a list stands for its list (`tags`), and a field inside an item for that field of every item (`items[*].title`). In a closed row the picked value counts. The line of a whole record has no field: the button says `Search`. In an object the line of a key is that key alone, by its name. A name that is no word stands in quotes, `"a.b"`, so that it is not taken for a path.
+- Only the value of the field is searched and marked: not its own name, but the keys inside its value. Of a name that stands twice in an object the last value counts. A broken record has no fields.
+- The empty search says `Search in colour`. A name takes at most 45 % of the search, is cut with `…`, and its tooltip has all of it. At 480px and less the count is not shown beside a field; a screen reader still has it.
+- `Search everywhere`, the `×` of the field, looks for the text everywhere again. So do `Backspace` and `Esc` in the empty search; a `Backspace` that is held down stops at the field. `Clear the search` empties the text and keeps the field.
+- The field belongs to the search: the lists in view share it, and an object has its own. Without a text it narrows nothing. A session keeps it together with the text. `Show in context` and `Show all records` end both.
+- The dialogs of an export and of a bulk change, and the list of changes, say `Search in colour: red`.
 
 A search and a filter narrow the list together. The applied filter stands on a second line, `Filter`, with `Remove the filter`; a click on it opens the popup. `Changes not applied` says that the draft of the popup differs.
 
@@ -1644,6 +1655,8 @@ While several files are in view, nothing is edited and nothing is exported: `Edi
 | Key | Where | Action |
 |---|---|---|
 | `/` | global | Go to the search, and select its text |
+| `Esc` | search | Empty it; then take the field away; then go to the records |
+| `Backspace` | the empty search | Take the field away |
 | `F` | global | Open the popup |
 | `Ctrl Enter` / `⌘Enter` | popup | Apply |
 | `Enter` | `Code` | A new line; with the completion list open: accept |
@@ -1657,7 +1670,7 @@ At 720px and less the lists of the popup stand below the editor. At 640px and le
 
 | Element | Roles and attributes |
 |---|---|
-| Search | `searchbox`, label `Search the records`; its count has `role="status"`, and `aria-busy` while it climbs |
+| Search | `searchbox`, label `Search the records`, in an object `Search the keys and values`; its count has `role="status"`, and `aria-busy` while it climbs. With a field, the description `Search in colour`, and before it the button `Search everywhere` |
 | Popup | `dialog`, label `Filter`, not modal; `Code` and `Tree` are a `tablist`, and so are the three lists; the state has `role="status"` |
 | Text of `Code` | `textarea`, label `Filter as code`, `aria-multiline="true"` |
 | Menu | `menu`, label `More`; its entries `menuitem`, `menuitemradio`, `menuitemcheckbox` |

@@ -915,6 +915,23 @@ describe('the files in view', () => {
     expect(await viewNow(started(bare).tab)).toEqual(bare);
   });
 
+  it('keep where a search looks, beside a search', async () => {
+    const { tab } = started();
+    const save = async (search: string) => {
+      const looks = { search, searchIn: { path: 'items[*].title' } };
+      const inside = { file: EVENTS, container: ['0'], fraction: 0, search, searchIn: { key: 'a' } };
+      const places = [place, inside];
+      await tab.ask('session.save', { view: { ...view, places, wanted: { ...looks, filter: 'n > 1' } } });
+      const now = await viewNow(tab);
+      return [now?.wanted, now?.places.find(({ container }) => container.length > 0)?.searchIn];
+    };
+    expect(await save('x')).toEqual([
+      { search: 'x', searchIn: { path: 'items[*].title' }, filter: 'n > 1' },
+      { key: 'a' },
+    ]);
+    expect(await save('')).toEqual([{ filter: 'n > 1' }, undefined]);
+  });
+
   it('give their filter to the file that is shown when no page does', async () => {
     const [stages, list] = [[{ id: 1, text: 'n > 1', fraction: 0 }], { container: ['0'], fraction: 0 }];
     const { tab } = started();

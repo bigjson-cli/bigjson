@@ -8,6 +8,7 @@ mod text;
 
 use bigjson_text::filters;
 
+use super::columns::field_path;
 use super::facts::facts;
 use super::lexer::{Lexical, PATTERNS_MAX, tokens};
 use super::needs::Needs;
@@ -15,7 +16,7 @@ use super::outside::{Core, Outside};
 use super::parser::parse;
 use super::pattern::Pattern;
 use super::program::program;
-use super::tree::Tree;
+use super::tree::{Origin, SeenIn, Tree};
 use super::{Condition, ConditionError, TextSpan};
 
 pub use text::joined_text;
@@ -37,6 +38,22 @@ pub struct Link<'a> {
     /// Every blank counts. An empty text is in every record: the caller treats it as "no
     /// search" and makes no link of it.
     pub is_search: bool,
+    /// Where a search looks. `None`: in the whole record, and in the key of a member. Not
+    /// looked at without `is_search`.
+    pub search_in: Option<SearchIn<'a>>,
+}
+
+/// The one value in which a search looks. The names around that value are not looked at, those
+/// inside of it are. It is read as it is written, or with every escape read. Without such a
+/// value there is no match, and none in a record that is broken; for one that is too large the
+/// search is unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchIn<'a> {
+    /// What a [path](super::field_path) leads to in the record, as a condition reads it: with
+    /// `[*]` in any of the items.
+    Path(&'a str),
+    /// The value of the members with this key, as `$key` has it. A list has none.
+    Key(&'a str),
 }
 
 /// Why a chain does not compile.
@@ -45,7 +62,7 @@ pub struct Link<'a> {
 pub struct ChainError {
     /// The place of the link that has the error, from 0.
     pub link: usize,
-    /// Its spans count in the text of that link.
+    /// Its spans count in the text of that link, and in its path when that cannot be read.
     pub error: ConditionError,
 }
 
@@ -59,7 +76,8 @@ pub struct ChainError {
 /// # Errors
 ///
 /// That of the first link that has one. A chain without links is an error, as an empty
-/// text is. A search that is too long is refused as a regular expression that is too large.
+/// text is. A search that is too long is refused as a regular expression that is too large, and
+/// a path that is none as [`field_path`] says.
 pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
     let mut patterns = 0;
     let mut trees = Vec::with_capacity(links.len());
@@ -68,6 +86,7 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
             text,
             is_rest,
             is_search,
+            search_in,
         } = *one;
         if is_search {
             let pattern = Pattern::new(&regex::escape(text), "i");
@@ -78,7 +97,8 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
                     span: TextSpan { start: 0, end: 0 },
                 },
             })?;
-            trees.push(Tree::Seen(text.to_owned(), Box::new(pattern)));
+            let seen = seen(text, pattern, search_in);
+            trees.push(seen.map_err(|error| ChainError { link, error })?);
             continue;
         }
         let tree = parsed(text, &mut patterns).map_err(|error| ChainError { link, error })?;
@@ -100,10 +120,10 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
     };
     let mut highlights: Vec<_> = trees
         .iter()
-        .filter(|tree| matches!(tree, Tree::Seen(..)))
+        .filter(|tree| is_search(tree))
         .flat_map(|tree| facts(tree).1)
         .collect();
-    if !matches!(last, Tree::Seen(..)) {
+    if !is_search(last) {
         highlights.extend(facts(last).1);
     }
     let tree = if trees.len() == 1 {
@@ -117,6 +137,26 @@ pub fn compile_chain(links: &[Link<'_>]) -> Result<Condition, ChainError> {
         highlights,
         needs: Needs::new(&tree),
     })
+}
+
+fn is_search(tree: &Tree) -> bool {
+    matches!(tree, Tree::Seen(..) | Tree::SeenIn(_))
+}
+
+/// The tree of a search.
+fn seen(text: &str, pattern: Pattern, place: Option<SearchIn<'_>>) -> Result<Tree, ConditionError> {
+    let text = text.to_owned();
+    let (key, steps) = match place {
+        None => return Ok(Tree::Seen(text, Box::new(pattern))),
+        Some(SearchIn::Path(path)) => (None, field_path(path)?.0),
+        Some(SearchIn::Key(key)) => (Some(key.to_owned()), Vec::new()),
+    };
+    Ok(Tree::SeenIn(Box::new(SeenIn {
+        text,
+        pattern,
+        key,
+        value: Tree::Path(Origin::Item, steps),
+    })))
 }
 
 /// The tree of one link. `patterns` is how many regular expressions there were before it.

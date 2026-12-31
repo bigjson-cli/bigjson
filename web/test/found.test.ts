@@ -458,6 +458,28 @@ describe('in the rows', () => {
     expect(right()).toBeNull();
   });
 
+  it('the key of a member is the first place, and shows when it is cut away', () => {
+    const note = (key: string, text: string, search: string) => {
+      const record = { id: '1', at: 0, number: 1, bytes: 9, valid: true, text, key } as ViewRecord;
+      const marks = new Marks({ text: '', search, highlights: [], unindexed: [] });
+      const folds = new FoldState();
+      const opened = () => ({ state: 'text' as const, text, bytes: 9, cut: false });
+      const [line] = buildLines({ record, folds, isMember: true, children: null, openWhole: 1_000, opened });
+      const host = document.createElement('div');
+      host.append(renderLine(line as Line, record, false, marks));
+      showFound(host);
+      return host.querySelector<HTMLElement>('.found-at');
+    };
+    // The value has it too, far behind the edge. The key is to be seen.
+    expect(note('needle', `{"a":"${wide}needle"}`, 'needle')).toBeNull();
+    const cut = note(`${wide}needle`, '1', 'NEEDLE');
+    expect(cut?.textContent).toBe('…xxxxxxxxneedle');
+    expect(cut?.querySelector('mark')?.textContent).toBe('needle');
+    expect(cut?.getAttribute('aria-label')).toBe('Found at …xxxxxxxxneedle');
+    // In the value alone it is as in a list.
+    expect(note('key', `{"a":"${wide}needle"}`, 'needle')?.textContent).toBe('a: …xxxxxxxxneedle');
+  });
+
   it('a name alone shows the path', async () => {
     const { right } = await searched([`{"a":{"b":"${wide}","user_id":1}}`], 'USER');
     expect(right()?.textContent).toBe('a.user_id');

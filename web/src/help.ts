@@ -3,6 +3,7 @@
 import { $, h, isMac, keyLabel } from './dom.ts';
 import type { Editing } from './editing.ts';
 import { openDialog } from './layers.ts';
+import { focusSearch } from './searchbar.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -17,6 +18,8 @@ const shortcuts = (): Group[] => [
     [
       [data('/'), helpDialog.goToSearch], // not a text: the name of a key
       [data('Enter'), helpDialog.searchToRecords], // not a text: the name of a key
+      [data('Esc'), helpDialog.leaveField], // not a text: the name of a key
+      [data('Backspace'), helpDialog.leaveField], // not a text: the name of a key
       [data('F'), helpDialog.openFilter], // not a text: the name of a key
       [data(keyLabel('Enter')), helpDialog.applyFilter], // not a text: the name of a key
       [data('Tab'), helpDialog.acceptCompletion], // not a text: the name of a key
@@ -126,12 +129,6 @@ export interface HelpActions {
   redo(): void;
   /** `Enter` on the current line stays with the data view, which finds it in the session. */
   editing: Editing;
-}
-
-function focusSearch(): void {
-  const input = $('search') as HTMLInputElement;
-  input.focus();
-  input.select();
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {

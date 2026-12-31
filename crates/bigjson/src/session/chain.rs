@@ -1,13 +1,14 @@
 //! What a view with a filter tests: the search and the stages above, and the text of the bar.
 
-use bigjson_core::cond::{ChainError, Condition, Link, compile_chain};
+use bigjson_core::cond::{self, ChainError, Condition, Link, compile_chain};
 use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
 use bigjson_text::stages;
 
 use super::filter::{is_blank, trimmed};
+use super::message::bad_request;
 use crate::failure::Failure;
 use crate::prefs::check_length;
-use crate::protocol::{BulkWhere, ErrorCode, StageFilter};
+use crate::protocol::{BulkWhere, ErrorCode, SearchIn, StageFilter};
 
 /// At least one link. A search in it is not blank.
 pub(crate) struct Chain {
@@ -22,14 +23,19 @@ impl Chain {
     ///
     /// # Errors
     ///
-    /// `stage_refused`: too many stages. `filter`: too long, alone or together.
+    /// `bad_request`: a value to search and no search. `stage_refused`: too many stages.
+    /// `filter`: too long, alone or together.
     pub fn of(text: String, within: Vec<StageFilter>) -> Result<Option<Self>, Failure> {
         check_length(&text)?;
+        if (within.iter()).any(|link| link.search_in.is_some() && !link.search) {
+            // not a text: no page of ours asks for it
+            return Err(bad_request("a filter has no `in`"));
+        }
         if within.len() > STAGE_DEPTH_MAX {
             let message = stages::chain_too_deep(STAGE_DEPTH_MAX as u64);
             return Err(Failure::said(ErrorCode::StageRefused, message));
         }
-        let bytes: usize = within.iter().map(|link| link.text.len()).sum();
+        let bytes: usize = within.iter().map(bytes_of).sum();
         if bytes as u64 > STAGE_TEXTS_MAX_BYTES {
             let message = stages::FILTERS_TOO_LONG_TOGETHER.clone();
             return Err(Failure::said(ErrorCode::Filter, message));
@@ -43,6 +49,7 @@ impl Chain {
                 text,
                 rest: false,
                 search: false,
+                search_in: None,
             });
         }
         Ok((!links.is_empty()).then_some(Self { links, places }))
@@ -56,6 +63,7 @@ impl Chain {
                 text,
                 rest: false,
                 search: false,
+                search_in: None,
             },
         ] = &self.links[..]
         {
@@ -68,7 +76,7 @@ impl Chain {
             } else {
                 trimmed(&link.text)
             };
-            (text, link.rest, link.search)
+            (text, link.rest, link.search, &link.search_in)
         });
         let links: Vec<_> = links.collect();
         format!("stages:{}", serde_json::json!(links))
@@ -96,6 +104,10 @@ impl Chain {
             text: &link.text,
             is_rest: link.rest,
             is_search: link.search,
+            search_in: link.search_in.as_ref().map(|place| match place {
+                SearchIn::Path(path) => cond::SearchIn::Path(path),
+                SearchIn::Key(key) => cond::SearchIn::Key(key),
+            }),
         });
         let links: Vec<_> = links.collect();
         compile_chain(&links).map_err(|ChainError { link, error }| {
@@ -103,6 +115,12 @@ impl Chain {
             Failure::from(error).with_link(place)
         })
     }
+}
+
+/// What the user has written in a link.
+fn bytes_of(link: &StageFilter) -> usize {
+    let place = link.search_in.as_ref().map_or("", SearchIn::text);
+    link.text.len() + place.len()
 }
 
 #[cfg(test)]
@@ -114,6 +132,7 @@ mod tests {
             text: text.to_owned(),
             rest,
             search: false,
+            search_in: None,
         }
     }
 
@@ -170,6 +189,72 @@ mod tests {
         let different: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(different.len(), names.len(), "{names:?}");
         assert_eq!(name(&[search("a")], " a "), names[7]);
+    }
+
+    fn search_at(place: SearchIn, text: &str) -> StageFilter {
+        StageFilter {
+            search_in: Some(place),
+            ..search(text)
+        }
+    }
+
+    #[test]
+    fn a_search_in_one_value_has_its_own_name() {
+        let path = |path: &str| SearchIn::Path(path.to_owned());
+        let key = |key: &str| SearchIn::Key(key.to_owned());
+        let name = |link: StageFilter| chain(&[link], "").name();
+        let names = [
+            name(search("a")),
+            name(search_at(path("b"), "a")),
+            name(search_at(path("c"), "a")),
+            name(search_at(key("b"), "a")),
+            name(search_at(path("b"), "c")),
+        ];
+        let different: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(different.len(), names.len(), "{names:?}");
+    }
+
+    #[test]
+    fn a_value_to_search_needs_a_search() {
+        let odd = StageFilter {
+            search: false,
+            ..search_at(SearchIn::Path("a".to_owned()), "b")
+        };
+        for within in [vec![odd.clone()], vec![link("a", false), odd]] {
+            let refused = Chain::of("a".to_owned(), within).err();
+            let code = refused.map(|failure| failure.code());
+            assert_eq!(code, Some(ErrorCode::BadRequest));
+        }
+    }
+
+    #[test]
+    fn a_path_counts_as_a_text() {
+        let most = usize::try_from(STAGE_TEXTS_MAX_BYTES).expect("it fits");
+        for place in [SearchIn::Path, SearchIn::Key] {
+            let of = |bytes| {
+                let link = search_at(place("a".repeat(bytes)), "b");
+                Chain::of(String::new(), vec![link]).err()
+            };
+            assert!(of(most - 1).is_none());
+            let message = stages::FILTERS_TOO_LONG_TOGETHER.to_string();
+            let refused = of(most).expect("it is refused");
+            assert_eq!(
+                (refused.code(), refused.message().to_owned()),
+                (ErrorCode::Filter, message)
+            );
+        }
+        let wrong = chain(
+            &[
+                link("a", false),
+                search_at(SearchIn::Path("a ==".into()), "b"),
+            ],
+            "",
+        );
+        let failure = wrong.compile().err().expect("it is no path");
+        assert_eq!(
+            (failure.code(), failure.link()),
+            (ErrorCode::Filter, Some(1))
+        );
     }
 
     #[test]

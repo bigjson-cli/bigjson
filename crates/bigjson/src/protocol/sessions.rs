@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use super::common::{ContainerPath, RecordId, is_false, nullable};
 use super::events::ErrorCode;
-use super::stages::{Stage, StageId};
+use super::stages::{SearchIn, Stage, StageId};
 use super::views::SchemaShow;
 
 /// The name of a session's folder. It stays when the session is renamed. Taken from
@@ -213,6 +213,10 @@ pub struct SessionWanted {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[ts(as = "Option<String>", optional)]
     pub search: String,
+    /// Where it looks, as `in` of a `StageFilter`. Only with a search.
+    #[serde(rename = "searchIn", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search_in: Option<SearchIn>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[ts(as = "Option<String>", optional)]
     pub filter: String,
@@ -232,6 +236,10 @@ pub struct SessionPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub search: Option<String>,
+    /// As in `SessionWanted`.
+    #[serde(rename = "searchIn", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub search_in: Option<SearchIn>,
     /// The query of the last export of this container.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

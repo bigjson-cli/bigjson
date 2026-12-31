@@ -2072,6 +2072,8 @@ fn a_session_saves_the_choice() {
     let mut view = view_with(&[&a, &c], " Zoë ", "a == 1");
     let mut inside = place_in(&b, &json!(["1"]), 0.25);
     inside["search"] = "x y".into();
+    inside["searchIn"] = json!({ "key": "a" });
+    view["wanted"]["searchIn"] = json!({ "path": "items[*].title" });
     view["places"].as_array_mut().expect("a list").push(inside);
     save_view(&mut tab, &view);
     // Another tab gets it at once.
