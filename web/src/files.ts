@@ -773,9 +773,7 @@ export class TabFile implements FileTab {
       place.joinsWith = filter ?? '';
       place.hadStage = stage !== undefined;
       if (place.scope !== this.view) {
-        // The members of a file are not searched.
-        const isSearched = search && container.length > 0;
-        place.scope.restore({ ...(isSearched && { search }), ...(filter && { filter }) });
+        place.scope.restore({ ...(search && { search }), ...(filter && { filter }) });
       }
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

@@ -357,6 +357,11 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#zoom-into').click();
     await look('an object, with the menu of its lists');
     await close(page.getByRole('menu'));
+    await expect(page.locator('#search')).toHaveAccessibleName(viewBar.searchInObject);
+    await page.locator('#search').fill('ORD-');
+    await expect(page.locator('#search-count')).toContainText('match');
+    await look('an object with a search');
+    await page.locator('#search').fill('');
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
     await expect(applied(page)).toBeVisible();
     await page.setViewportSize({ width: 380, height: 720 });

@@ -27,10 +27,12 @@ import {
   applied,
   applyFilter,
   count,
+  dialog,
   expect,
   goTo,
   hasMarks,
   matches,
+  menuEntry,
   numbers,
   openBulkChange,
   openCode,
@@ -38,6 +40,7 @@ import {
   openPage,
   record,
   rows,
+  savedSessions,
   screen,
   search,
   test,
@@ -362,45 +365,202 @@ test('a long name, and one that turns the text around, stay in their places', as
   expect(places).toEqual(places.toSorted((a, b) => a - b));
 });
 
-test('an object has no search, and says why', async ({ page, run }) => {
-  await openPage(page, await run({ files: [twoThousand(), orders()] }));
+/** One object with a user as each value. The names count from `user_0001`. */
+function users(path: string, amount = 3_000): string {
+  const members = Array.from({ length: amount }, (_, at) => {
+    const name = `user_${String(at + 1).padStart(4, '0')}`;
+    return [name, { plan: at % 100 === 0 ? 'gold' : 'free', note: at === 6 ? 'met at the pier' : 'none' }];
+  });
+  writeFileSync(path, JSON.stringify(Object.fromEntries(members)));
+  return path;
+}
+
+test('an object is searched, with a search of its own', async ({ page, run }, testInfo) => {
+  const path = users(testInfo.outputPath('users.json'));
+  await openPage(page, await run({ files: [twoThousand(), orders(), path] }));
   const field = page.locator('#search');
+  const found = page.locator('#search-count');
   const open = (name: string) => page.locator('#files .file .open').filter({ hasText: name }).click();
-  const isOff = async () => {
-    await expect(field).toHaveValue('');
-    await expect(field).toHaveAttribute('aria-disabled', 'true');
-    await expect(field).toHaveAttribute('placeholder', viewBar.noSearchInObject);
-    await expect(field).toHaveAccessibleDescription(viewBar.noSearchInObject);
-    await expect(page.locator('#search-clear')).toBeHidden();
-    await expect(page.locator('#search-count')).toHaveText('');
+  const isObject = async (typed: string) => {
+    await expect(field).toHaveValue(typed);
+    await expect(field).toHaveAttribute('placeholder', viewBar.searchInObject);
+    await expect(field).toHaveAccessibleName(viewBar.searchInObject);
+    await expect(field).toBeEditable();
   };
+  await open('events.jsonl');
+  await expect(field).toHaveAttribute('placeholder', viewBar.search);
   await search(page, 'checkout');
   await matches(page);
-  await open('orders.json');
-  await isOff();
-  // The keyboard reaches the reason, and types nothing.
+
+  // It begins by itself after the last key.
+  await open('users.json');
+  await isObject('');
+  await expect(page.locator('#search-clear')).toBeHidden();
+  await expect(found).toHaveText('');
   await page.locator('#viewport').focus();
   await page.keyboard.press('/');
   await expect(field).toBeFocused();
-  await page.keyboard.type('x');
-  await isOff();
+  await page.keyboard.type('GOLD');
+  await expect(found).toHaveText(/^30 match · 1%$/);
+  await expect(field).toBeFocused();
+  await expect.poll(async () => (await numbers(page)).slice(0, 3)).toEqual(['1', '101', '201']);
+  await expect(page.locator('#viewport .flow .row mark').first()).toHaveText('gold');
   await page.keyboard.press('Escape');
+  await isObject('');
+  await expect(found).toHaveText('');
+  await expect(record(page, '2')).toBeVisible();
+  // With Enter at once, and together with a filter.
+  await page.keyboard.type('gold');
+  await page.keyboard.press('Enter');
   await expect(page.locator('#viewport')).toBeFocused();
+  await expect(found).toHaveText(/^30 match/);
+  await applyFilter(page, '$key startswith "user_10"');
+  await expect(found).toHaveText(/^1 match/);
+  await page.locator('#filter-remove').click();
+  await expect(found).toHaveText(/^30 match/);
 
+  // Nothing is found: what is said, and the way back.
+  await search(page, 'nobody has this');
+  await expect(page.locator('#viewport')).toContainText(viewBar.noMatchIn('users.json'));
+  await page.getByRole('button', { name: viewBar.showAll }).click();
+  await isObject('');
+  await expect(rows(page).nth(5)).toBeVisible();
+  await search(page, 'met at');
+  await expect(found).toHaveText(/^1 match/);
+  // Out of what was found, to all members around it.
+  await rows(page).first().locator('.num').click();
+  await page
+    .getByRole('group', { name: records.lineActions })
+    .getByRole('button', { name: common.more })
+    .click();
+  await expect(page.getByRole('menuitem', { name: records.showInContext })).toContainText(
+    records.clearsSearch,
+  );
+  await page.getByRole('menuitem', { name: records.showInContext }).click();
+  await isObject('');
+  await expect(record(page, '7')).toBeVisible();
+  await expect(record(page, '8')).toBeVisible();
+  await search(page, 'gold');
+
+  // The lists have theirs, another object too, and a list in it.
+  await open('orders.json');
+  await isObject('');
   await page.locator('#zoom-into').click();
   await page.getByRole('menuitem', { name: /^orders/ }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
-  await expect(field).not.toHaveAttribute('aria-disabled');
+  await expect(field).toHaveAttribute('placeholder', viewBar.search);
   await search(page, 'a');
   await matches(page);
   await page.keyboard.press('Backspace');
-  await isOff();
-  await page.locator('#zoom-into').click();
-  await page.getByRole('menuitem', { name: /^orders/ }).click();
-  await expect(field).toHaveValue('a');
+  await isObject('');
   await open('events.jsonl');
   await expect(field).toHaveValue('checkout');
-  await expect(page.locator('#search-count')).toContainText('match');
+  await expect(found).toContainText('match');
+  await open('users.json');
+  await isObject('gold');
+  await expect(found).toHaveText(/^30 match/);
+});
+
+test('an object that was zoomed into is searched', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('nested.json');
+  const inner = Object.fromEntries(Array.from({ length: 300 }, (_, at) => [`k${at}`, `value ${at}`]));
+  writeFileSync(path, JSON.stringify({ version: 1, inner }));
+  await openPage(page, await run({ files: [path] }));
+  await expect(page.locator('#zoom-into')).toBeVisible();
+  await page.locator('#zoom-into').click();
+  await page.getByRole('menuitem', { name: /^inner/ }).click();
+  await expect(page.locator('#crumbs button')).toHaveCount(2);
+  await expect(page.locator('#search')).toHaveAttribute('placeholder', viewBar.searchInObject);
+  await search(page, 'value 29');
+  expect(await matches(page)).toBe(11);
+  await expect.poll(async () => (await numbers(page)).slice(0, 2)).toEqual(['30', '291']);
+});
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`a member is found by its key and marked in it, ${colorScheme}`, async ({ page, run }, testInfo) => {
+    await page.emulateMedia({ colorScheme });
+    await openPage(page, await run({ files: [users(testInfo.outputPath('users.json'))] }));
+    // By the key alone: no value has it.
+    await search(page, 'USER_0042');
+    expect(await matches(page)).toBe(1);
+    await expect.poll(() => numbers(page)).toEqual(['42']);
+    const row = record(page, '42');
+    const mark = row.locator('.k mark');
+    const isMarked = async () => {
+      await expect(row.locator('mark')).toHaveText(['user_0042']);
+      await expect(mark).toBeVisible();
+      const color = await mark.evaluate((it) => getComputedStyle(it).backgroundColor);
+      expect(color).not.toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
+      // What was found is seen already.
+      await expect(row.locator('.found-at')).toHaveCount(0);
+    };
+    await isMarked();
+    await page.keyboard.press('ArrowRight');
+    await expect(rows(page)).toHaveCount(4);
+    await isMarked();
+    await toggleLook(page);
+    await expect(page.locator('#viewport')).toHaveClass(/wrap/);
+    await isMarked();
+    await page.keyboard.press('ArrowLeft');
+    await expect(rows(page)).toHaveCount(1);
+    await isMarked();
+  });
+}
+
+test('the search of an object is there after a reload and a restart', async ({ page, run }, testInfo) => {
+  const path = users(testInfo.outputPath('users.json'));
+  const args = ['--session', 'work'];
+  const program = await run({ args, files: [path] });
+  await openPage(page, program);
+  await search(page, 'gold');
+  await applyFilter(page, '$key < "user_1000"');
+  const isThere = async () => {
+    await expect(page.locator('#search')).toHaveValue('gold');
+    await expect(applied(page)).toHaveText('$key < "user_1000"');
+    await expect(page.locator('#search-count')).toHaveText(/^10 match/);
+  };
+  await isThere();
+  await expect
+    .poll(() => savedSessions(program).get('work')?.view)
+    .toMatchObject({ places: [{ container: [], search: 'gold', filter: '$key < "user_1000"' }] });
+  await page.reload();
+  await isThere();
+  await program.stop();
+  await page.goto((await run({ args })).url);
+  await isThere();
+});
+
+test('a bulk change of what a search found in an object changes these members alone', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = users(testInfo.outputPath('users.json'));
+  const before = JSON.parse(readFileSync(path, 'utf8'));
+  await openPage(page, await run({ files: [path] }));
+  await expect(await menuEntry(page, viewBar.bulkEdit)).toContainText(viewBar.narrowFirst);
+  await page.keyboard.press('Escape');
+  await search(page, 'gold');
+  expect(await matches(page)).toBe(30);
+  await openBulkChange(page, bulkEdit.setField);
+  const box = dialog(page, bulkEdit.setTitle);
+  await expect(box.locator('.where-line')).toHaveText([viewBar.wasSearched('gold')]);
+  await expect(box).toContainText(bulkEdit.affected(30));
+  await box.getByLabel(bulkEdit.field).fill('seen');
+  await box.getByLabel(bulkEdit.valueAsJson).fill('true');
+  await box.getByRole('button', { name: bulkEdit.add }).click();
+  await expect(box).toHaveCount(0);
+  await openExport(page);
+  await expect(page.locator('.where-line')).toHaveText([viewBar.wasSearched('gold')]);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+s');
+  type Users = Record<string, { plan: string }>;
+  const wanted = Object.fromEntries(
+    Object.entries(before as Users).map(([key, user]) => [
+      key,
+      user.plan === 'gold' ? { ...user, seen: true } : user,
+    ]),
+  );
+  await expect.poll(() => JSON.parse(readFileSync(path, 'utf8'))).toEqual(wanted);
 });
 
 test('with nothing on, the records stand right below the bar', async ({ page, run }) => {

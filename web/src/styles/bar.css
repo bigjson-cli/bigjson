@@ -32,11 +32,6 @@
   border-color: var(--focus);
   outline: 1px solid var(--focus);
 }
-/* In an object there are no records to search. */
-.search-field:has([aria-disabled="true"]):not(:focus-within) {
-  border-color: var(--border);
-  background: none;
-}
 .search-field > .i {
   flex: none;
 }

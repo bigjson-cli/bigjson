@@ -68,9 +68,6 @@ pub fn no_match_in(file: impl Display) -> Text { Text::made(format!("No record m
 /// empty: No record matches in these {files:number} files
 pub fn no_match_in_files(files: u64) -> Text { let files = format::number(files); Text::made(format!("No record matches in these {files} files")) }
 
-/// hint: An object has no records to search
-pub static NO_SEARCH_IN_OBJECT: Text = Text::fixed("An object has no records to search");
-
 /// status: Changes not applied
 pub static NOT_APPLIED: Text = Text::fixed("Changes not applied");
 
@@ -82,6 +79,9 @@ pub static REMOVE_FILTER: Text = Text::fixed("Remove the filter");
 
 /// placeholder: Search the records
 pub static SEARCH: Text = Text::fixed("Search the records");
+
+/// placeholder: Search the keys and values
+pub static SEARCH_IN_OBJECT: Text = Text::fixed("Search the keys and values");
 
 /// reader: Search the records
 pub static SEARCH_NAME: Text = Text::fixed("Search the records");

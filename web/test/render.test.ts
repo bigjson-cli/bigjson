@@ -209,13 +209,47 @@ it('names are not marked', () => {
 });
 
 it('the search marks names too', () => {
-  const record = recordOf('{"a":"an a","b":[1,true,null]}', { key: 'a' });
-  // The name of the record itself is not in its text.
+  const record = recordOf('{"a":"an a","b":[1,true,null]}');
   for (const isOpen of [false, true]) {
     expect(marksOf(searchedRows(record, isOpen, 'A'))).toEqual(['a', 'a', 'a']);
     expect(marksOf(searchedRows(record, isOpen, 'NULL'))).toEqual(['null']);
   }
   expect(marksOf(searchedRows(recordOf('{"a":', { valid: false }), false, '"A"'))).toEqual(['"a"']);
+});
+
+it('the search marks the key of a member', () => {
+  const keyMarks = (rows: HTMLElement[]) => rows.map((row) => marksOf([row]).length);
+  const nameOf = (rows: HTMLElement[]) => rows[0]?.querySelector('.k');
+  for (const [text, facts] of [
+    ['{"a":1}', {}],
+    ['[1,2]', {}],
+    ['"text"', {}],
+    ['7', {}],
+    ['{}', {}],
+    ['[1,2', { cut: true, bytes: 5_000 }],
+    ['{"a":', { valid: false, reason: 'cut' }],
+  ] as const) {
+    const record = recordOf(text, { ...facts, key: 'user_42' });
+    for (const isOpen of [false, true]) {
+      const rows = searchedRows(record, isOpen, 'USER_4');
+      expect(keyMarks(rows).reduce((sum, one) => sum + one)).toBe(1);
+      expect(nameOf(rows)?.innerHTML).toBe('"<mark>user_4</mark>2"');
+      // What was found is on the screen, so the right of the row says nothing.
+      expect(rows[0]?.querySelector('.found-at')).toBeNull();
+    }
+  }
+  // As in the names inside: only the search is marked, and not the filter.
+  expect(marksOf(markedRows(recordOf('1', { key: 'user_42' }), false, 'user'))).toEqual([]);
+  // The key and the value, in one row.
+  expect(marksOf(searchedRows(recordOf('["x user"]', { key: 'user' }), false, 'user'))).toEqual([
+    'user',
+    'user',
+  ]);
+  // A key is found as it stands on the screen, and as text.
+  const evil = '<img src=x>é';
+  const [row] = searchedRows(recordOf('1', { key: evil }), false, evil.toUpperCase());
+  expect(marksOf([row as HTMLElement])).toEqual([evil]);
+  expect(row?.querySelector('img')).toBeNull();
 });
 
 it('blanks between the parts of a closed row move no mark', () => {

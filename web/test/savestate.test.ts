@@ -70,6 +70,38 @@ it('an object has a filter of its own, for which the state has room when the lis
   expect(viewOf([one, two], two).places.map(({ filter }) => filter)).toEqual(['$key == "y"', 'a == 1']);
 });
 
+it('an object has a search of its own, with the same room as its filter', () => {
+  const lists = new Scope();
+  const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
+  const one = new TabFile(info, 2, lists);
+  const said = (wanted: SessionWanted) => {
+    lists.restore(wanted);
+    const { chosen, wanted: sent, places } = viewOf([one], one);
+    return [chosen, sent, places[0]?.filter, places[0]?.search];
+  };
+  one.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
+  expect(said({})).toEqual([undefined, undefined, undefined, ' red']);
+  one.place.filter = { text: '$key == "y"', search: ' red', highlights: [], unindexed: [] };
+  expect(said({})).toEqual([undefined, undefined, '$key == "y"', ' red']);
+  const view = viewOf([one], one);
+  // The lists get nothing of it.
+  expect(wantedOf(view, '/one.json', () => true)).toEqual({ wanted: {}, others: [] });
+  const after = new TabFile(info, 2, new Scope());
+  after.restore(view.places, 2);
+  expect(after.place).toMatchObject({ search: ' red', filter: { text: '$key == "y"', search: ' red' } });
+  expect(after.view.filter).toBeNull();
+  expect(viewOf([after], after)).toEqual(view);
+  // There is room for one of the file on the screen: that of the lists. The other goes as a whole.
+  expect(said({ search: 'Ann' })).toEqual([['/one.json'], { search: 'Ann' }, undefined, undefined]);
+  // Beside another file on the screen both are kept.
+  const two = new TabFile(file(2, 'two.json').info, 2, lists);
+  const { places } = viewOf([one, two], two);
+  expect(places[0]).toMatchObject({ file: '/one.json', filter: '$key == "y"', search: ' red' });
+  // An object that was only searched, and in which nobody has moved.
+  one.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
+  expect(viewOf([one, two], two).places[0]).toMatchObject({ file: '/one.json', search: ' red' });
+});
+
 it('a list that was only searched is kept', () => {
   const one = file(1, 'one.json');
   one.placeAt(['0', 'list'], 2).scope.restore({ search: 'Ann' });

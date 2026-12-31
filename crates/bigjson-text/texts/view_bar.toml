@@ -10,10 +10,10 @@ kind = "reader"
 where = "the name of that field"
 text = "Search the records"
 
-[no_search_in_object]
-kind = "hint"
-where = "in the empty field, which is off there, and its tooltip"
-text = "An object has no records to search"
+[search_in_object]
+kind = "placeholder"
+where = "the same field while an object is on the screen, and its name for a reader"
+text = "Search the keys and values"
 
 [search_too_long]
 kind = "notification"

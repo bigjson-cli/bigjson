@@ -50,8 +50,7 @@ function countOf(session: Session): Text | '' {
     return isWhole ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
   }
   if (!place?.count || place.isBroken || place.applying !== null) return '';
-  // An object has no records to search: a count there is that of a filter, or it is none.
-  if (isObject(place) ? place.filter?.search : isSearchWaiting(place)) return '';
+  if (isSearchWaiting(place)) return '';
   const { matched, checked, done, cancelled } = place.count;
   if (cancelled) return '';
   return done ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
@@ -150,19 +149,12 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   function showSearch(): void {
     const { place } = session;
-    const isOff = isObject(place);
-    // It is empty there, and stands in the field again when a list is shown.
-    const typed = isOff ? '' : (place?.search ?? '');
+    // An object has a search of its own: see `Scope`.
+    const typed = place?.search ?? '';
     input.value = typed;
-    // Not `disabled`: the keyboard reaches the reason too, and a reader says it.
-    input.readOnly = isOff;
-    sayAs(input, 'placeholder', isOff ? viewBar.noSearchInObject : viewBar.search);
-    if (isOff) {
-      input.setAttribute('aria-disabled', 'true');
-      sayAs(input, 'title', viewBar.noSearchInObject);
-    } else {
-      for (const name of ['aria-disabled', 'title']) input.removeAttribute(name);
-    }
+    const isMembers = isObject(place);
+    sayAs(input, 'placeholder', isMembers ? viewBar.searchInObject : viewBar.search);
+    sayAs(input, 'aria-label', isMembers ? viewBar.searchInObject : viewBar.searchName);
     clear.hidden = typed === '';
     say(count, countOf(session));
     const isCounting = session.isOneOfSeveral
@@ -191,7 +183,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     if (event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (!input.readOnly) void session.setSearch(input.value, { isNow: true });
+      void session.setSearch(input.value, { isNow: true });
       session.view.focus();
     } else if (event.key === 'Escape') {
       event.preventDefault();

@@ -32,11 +32,17 @@ function filterOf(place: Place, witness: string | null): string {
   return place.filter?.text ?? '';
 }
 
+/** The search that is written for a place. That of the files in view has no witness: it is in `wanted`. */
+function searchOf(place: Place, witness: string | null): string {
+  if (isWhole(place) && (witness !== null || place.file.info.holds === 'list')) return '';
+  return place.filter?.search ?? '';
+}
+
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = (place: Place, witness: string | null) => {
   const { anchor, query, fraction } = place;
   const { hadStage } = place as TabPlace;
-  const isNarrow = filterOf(place, witness) !== '' || (!isWhole(place) && place.filter !== null);
+  const isNarrow = filterOf(place, witness) !== '' || searchOf(place, witness) !== '';
   return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
 };
 
@@ -44,14 +50,15 @@ const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: 
 
 function saved(place: Place, file: string, witness: string | null): SessionPlace {
   const text = filterOf(place, witness);
-  const { path, filter, query, anchor, fraction } = place;
+  const search = searchOf(place, witness);
+  const { path, query, anchor, fraction } = place;
   // The trees of stages are not named: the server has them, and the session keeps them.
   const stage = joinsOf(place);
   const at = savedAnchor(anchor);
   return {
     ...{ file, container: path },
     ...(text && { filter: text }),
-    ...(filter?.search && !isWhole(place) && { search: filter.search }),
+    ...(search && { search }),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
@@ -94,9 +101,9 @@ export function viewOf(
   const { text: filter, search } = (active as TabFile | null)?.view.filter ?? {};
   const wanted: SessionWanted = { ...(search && { search }), ...(filter && { filter }) };
   // The state has room for one filter of the file on the screen. An object is in view alone: while
-  // the lists have nothing, nothing is lost without the choice, and its own filter stays.
-  const own = active?.info.holds !== 'list' && active?.places.find(isWhole)?.filter?.text;
-  const isOwn = Boolean(own) && !search && !filter;
+  // the lists have nothing, nothing is lost without the choice, and its own search and filter stay.
+  const own = active?.info.holds === 'list' ? null : active?.places.find(isWhole)?.filter;
+  const isOwn = Boolean(own?.text || own?.search) && !search && !filter;
   const choice = active && !isOwn ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
   let room = SESSION_VIEW_MAX_BYTES - encoder.encode(JSON.stringify(choice)).length;
   const take = (places: readonly SessionPlace[]): boolean => {
