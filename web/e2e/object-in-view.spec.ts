@@ -75,13 +75,13 @@ test('an object with two keys and a list have a box each, and are searched as on
   });
 
   await test.step('a search', async () => {
-    // In one key of the object, and in 3 records of the list.
+    // In one key of the object, and in 9 records of the list: 12, and 120 to 127.
     await search(page, '/new/12');
-    await expect(rows(page)).toHaveCount(11);
-    await expect(page.locator('#search-count')).toHaveText('11 match · 8.46%');
+    await expect(rows(page)).toHaveCount(10);
+    await expect(page.locator('#search-count')).toHaveText('10 match · 7.7%');
     await expect(row(page, 'redirects.json').locator('.matches')).toHaveText(/^1 match · /);
-    await expect(row(page, 'exports.json').locator('.matches')).toHaveText(/^10 match · /);
-    await expect(page.locator('.all-files .matches')).toHaveText(/^11 match · /);
+    await expect(row(page, 'exports.json').locator('.matches')).toHaveText(/^9 match · /);
+    await expect(page.locator('.all-files .matches')).toHaveText(/^10 match · /);
     await expect(starts(page)).toHaveCount(1);
     await expect(rows(page).first().locator('.code')).toContainText('"moved": [');
     // What is found stands behind the end of the row that is cut, at its right.
