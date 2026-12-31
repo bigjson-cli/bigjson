@@ -1082,3 +1082,102 @@ fn an_object_is_read_once() {
     assert_eq!(page.only(one, 0)["matched"], 2);
     assert_eq!(gate.read(), read);
 }
+
+/// A search in the value of a key looks in the field of that name in the files that are lists,
+/// and it shares the pass of a view that names the path.
+#[test]
+fn a_key_is_a_field_in_a_list() {
+    let (hooks, gate) = gated();
+    let lines =
+        b"{\"to\":\"Oslo\",\"a b\":\"Rome\"}\n{\"from\":\"Oslo\"}\n{\"to\":{\"x\":\"oslo\"}}\n";
+    let mut page = Page::with(&[lines], hooks);
+    let _open = OpenPassesAtEnd(gate.clone());
+    gate.open();
+    with_documents(
+        &mut page,
+        &["{\"to\":[\"Oslo\"],\"from\":\"Oslo\",\"a b\":{\"to\":\"Oslo Rome\"}}"],
+    );
+    let files: Vec<Value> = page
+        .files
+        .iter()
+        .map(|file| json!({ "file": file["id"] }))
+        .collect();
+    let search = |text: &str, place: Value| {
+        json!({
+            "mode": "filter", "text": "",
+            "within": [{ "text": text, "search": true, "in": place }],
+        })
+    };
+    let matched = |page: &mut Page, spec: Value| {
+        let answer = page
+            .tab
+            .ask("tally.open", json!({ "files": files, "spec": spec }));
+        let told = page.told(answer["tally"].as_u64().expect("a number"));
+        [0, 1].map(|at| told.counts[&id(&page.files[at])]["matched"].as_u64())
+    };
+    let key = |key: &str| json!({ "key": key });
+    assert_eq!(
+        matched(&mut page, search("oslo", key("to"))),
+        [Some(2), Some(1)]
+    );
+    assert_eq!(
+        matched(&mut page, search("rome", key("a b"))),
+        [Some(1), Some(1)]
+    );
+    assert_eq!(
+        matched(&mut page, search("oslo", key("none"))),
+        [Some(0), Some(0)]
+    );
+    // A path is one in both.
+    let path = json!({ "path": "to" });
+    assert_eq!(
+        matched(&mut page, search("oslo", path.clone())),
+        [Some(2), Some(1)]
+    );
+
+    // The page names the path when it opens the view of a list.
+    let key_again = search("oslo", key("to"));
+    assert_eq!(matched(&mut page, key_again), [Some(2), Some(1)]);
+    let read = gate.read();
+    for (file, place) in [(0, path), (1, key("to"))] {
+        let fields = json!({
+            "file": page.files[file]["id"], "container": [], "spec": search("oslo", place),
+        });
+        let view = page.tab.ask("view.open", fields)["view"].take();
+        assert_eq!(page.tab.counted(&view)["matched"], [2, 1][file]);
+    }
+    assert_eq!(gate.read(), read);
+}
+
+/// Each of the two filters of such a tally takes the room of the one before.
+#[test]
+fn a_tally_in_a_key_leaves_its_room() {
+    let lines = numbered_lines(3);
+    let mut page = Page::new(&[lines.as_bytes()]);
+    with_documents(&mut page, &["{\"n\":1}"]);
+    let files: Vec<Value> = page
+        .files
+        .iter()
+        .map(|file| json!({ "file": file["id"] }))
+        .collect();
+    for name in ["a", "b", "c", "d"] {
+        let within = json!([{ "text": name, "search": true, "in": { "key": "n" } }]);
+        let spec = json!({ "mode": "filter", "text": "n > 1", "within": within });
+        let answer = page
+            .tab
+            .ask("tally.open", json!({ "files": files, "spec": spec }));
+        assert_eq!(
+            page.told(answer["tally"].as_u64().expect("a number"))
+                .counts
+                .len(),
+            2
+        );
+    }
+    let answer = page.tab.ask("tally.open", tally(&page.files, &heavy("a")));
+    assert_eq!(
+        page.told(answer["tally"].as_u64().expect("a number"))
+            .counts
+            .len(),
+        2
+    );
+}

@@ -83,6 +83,7 @@ server::start_with 47b7e2f5a9e874af
 server::stop_files abc69b4224a3746c
 server::work::Work::run_in_time 13b36406df013a50
 session::analyze::several 2e51534beb6f512e
+session::chain::Chain::for_lists bc65d421a4820dc4
 session::message::read c926abccb7feda0c
 session::requests::Context::hello 27fa249391453746
 session::requests::Context::open_view 8d0eeaab5f138a4e
@@ -96,6 +97,7 @@ session::tab::Tab::has_room 5ad9b18151454b7d
 session::tab::Tab::new 3afe9d64b2d9b7f3
 session::tab::Tab::turn e4fb131edcfdb156
 session::tally::One::counted cbee295a36ca522f
-session::tally::open 6756fad281b36da2
+session::tally::One::open af067f3d187f2dfb
+session::tally::open 4f690ed0d8163239
 session::tally::run 43661975623deaa3
 sources::steps e176f44f3eee8433

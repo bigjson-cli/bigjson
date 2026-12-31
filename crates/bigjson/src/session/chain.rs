@@ -2,6 +2,7 @@
 
 use bigjson_core::cond::{self, ChainError, Condition, Link, compile_chain};
 use bigjson_core::limits::{STAGE_DEPTH_MAX, STAGE_TEXTS_MAX_BYTES};
+use bigjson_core::path::{FieldPath, FieldStep};
 use bigjson_text::stages;
 
 use super::filter::{is_blank, trimmed};
@@ -53,6 +54,23 @@ impl Chain {
             });
         }
         Ok((!links.is_empty()).then_some(Self { links, places }))
+    }
+
+    /// The same chain for the lists beside an object. No record of a list has a key, so a search
+    /// in the value of one looks in the field of that name. The page writes that path in the same
+    /// way for the view of a list, so both have one name. `None`: no search looks in a key.
+    pub fn for_lists(&self) -> Option<Self> {
+        let mut links = self.links.clone();
+        let mut has_key = false;
+        for link in &mut links {
+            if let Some(SearchIn::Key(key)) = &mut link.search_in {
+                let path = FieldPath(vec![FieldStep::Key(std::mem::take(key))]);
+                link.search_in = Some(SearchIn::Path(path.to_string()));
+                has_key = true;
+            }
+        }
+        let places = self.places.clone();
+        has_key.then_some(Self { links, places })
     }
 
     /// Two chains with one name have the same records. A filter that has become a stage
@@ -212,6 +230,25 @@ mod tests {
         ];
         let different: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(different.len(), names.len(), "{names:?}");
+    }
+
+    #[test]
+    fn a_key_is_a_field_of_a_list() {
+        let key = |key: &str| search_at(SearchIn::Key(key.to_owned()), "a");
+        let path = |path: &str| search_at(SearchIn::Path(path.to_owned()), "a");
+        for (name, written) in [
+            ("b", "b"),
+            ("b.c", ".\"b.c\""),
+            ("in", ".in"),
+            ("", ".\"\""),
+        ] {
+            let of_lists = chain(&[link("x", true), key(name)], "y").for_lists();
+            let of_lists = of_lists.expect("it has a key");
+            let wanted = chain(&[link("x", true), path(written)], "y");
+            assert_eq!(of_lists.name(), wanted.name());
+            assert!(of_lists.compile().is_ok(), "{name}");
+        }
+        assert!(chain(&[path("b"), search("a")], "y").for_lists().is_none());
     }
 
     #[test]

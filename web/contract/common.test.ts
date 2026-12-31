@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
-import type { Change, FileCount, FileId, ViewSpec } from '../src/protocol/index.ts';
+import type { Change, FileCount, FileId, SearchIn, ViewSpec } from '../src/protocol/index.ts';
 import { demo, program, Refused, type Server, type Tab } from './servers.ts';
 
 const DEMO_FOLDER = '/data/';
@@ -222,6 +222,21 @@ it('the keys of an object are counted with the records of a list', async () => {
   expect((await countsOf('', 'key99')).map(({ matched }) => matched)).toEqual([0, 0, 0, 11, 11]);
   expect((await countsOf('$key == "last"'))[1]).toMatchObject({ matched: 1 });
   expect((await countsOf('missing(n)', 'first'))[1]).toMatchObject({ matched: 0, bytes: 0 });
+});
+
+it('a search in the value of a key looks in the field of that name in a list', async () => {
+  const matched = (place: SearchIn, search: string) =>
+    sameOf(['a', 'd', 'one'], async (tab, files) => {
+      const within = [{ text: search, search: true, in: place }];
+      return (await talliedOf(tab, files, { mode: 'filter', text: '', within })).map(
+        ({ matched }) => matched,
+      );
+    });
+  expect(await matched({ key: 'level' }, 'ERR')).toEqual([9, 0, 0]);
+  expect(await matched({ key: 'first' }, 'ERR')).toEqual([0, 1, 0]);
+  expect(await matched({ key: 'é "total"' }, '2')).toEqual([0, 1, 0]);
+  // A path stays one in both.
+  expect(await matched({ path: 'level' }, 'ERR')).toEqual([9, 1, 0]);
 });
 
 it('the keys of an object are counted as they look now', async () => {

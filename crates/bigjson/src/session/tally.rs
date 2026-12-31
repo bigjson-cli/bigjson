@@ -13,6 +13,7 @@ use std::time::Duration;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::container::Container;
 use bigjson_core::error::Error;
+use bigjson_core::kind::ContainerKind;
 use bigjson_core::limits::{TALLY_FILES_AT_ONCE, TALLY_FILES_MAX, TALLY_INTERVAL};
 use futures_util::FutureExt;
 use tokio::sync::{mpsc, watch};
@@ -57,12 +58,18 @@ pub(super) async fn open(context: &Context, request: TallyOpen) -> Result<(), Fa
     // One room for all files, in a list that no view has: a tally takes no room of a view, and
     // the next one of the tab takes the place of this one.
     let list = List::of_tally(tab.id);
+    let of_lists = chain.for_lists();
     // What is wrong with the filter is said here and once.
     let filter = CompiledFilter::new(files, work, chain, &list).await?;
+    let for_lists = match of_lists {
+        Some(chain) => Some(CompiledFilter::new(files, work, chain, &list).await?),
+        None => None,
+    };
     let one = One {
         files: files.clone(),
         work: work.clone(),
         filter,
+        for_lists,
         news: tab.news_of_files(),
     };
     let mut known = HashSet::new();
@@ -105,6 +112,8 @@ struct One {
     work: Work,
     /// It has the room of the condition, as long as the tally lives.
     filter: CompiledFilter,
+    /// The one for the files that are lists, when it is another: see [`Chain::for_lists`].
+    for_lists: Option<CompiledFilter>,
     /// See [`Tab::news_of_files`].
     news: watch::Receiver<()>,
 }
@@ -411,9 +420,13 @@ impl One {
         before: Option<Known>,
     ) -> Result<Filter, Failure> {
         let files = &self.files;
+        let filter = match (&self.for_lists, track.kind()) {
+            (Some(filter), ContainerKind::List) => filter,
+            _ => &self.filter,
+        };
         let before = before.filter(|before| before.is_of(file));
         let before = before.map(|before| files.moment_at(track, &before.pending));
-        if let Some(filter) = Filter::go_on(files, track, self.filter.again(), before)? {
+        if let Some(filter) = Filter::go_on(files, track, filter.again(), before)? {
             return Ok(filter);
         }
         // So that the pass has them from its first chunk on.
@@ -421,6 +434,6 @@ impl One {
         let opens = files.clone();
         let open = move || opens.open_indexes(&of, &path);
         self.work.run(&self.work.records, open).await?;
-        Filter::open_at(files, track, self.filter.again(), files.moment(file, track))
+        Filter::open_at(files, track, filter.again(), files.moment(file, track))
     }
 }
