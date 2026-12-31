@@ -86,7 +86,7 @@ files::restore::move_places a7dd04ee8a323373
 files::restore::not_cleared b81a67bb707b490c
 files::switch::Files::leave 29485bded14ddf36
 files::switch::Making::plan 2337e85f29b85499
-files::track::Files::save_when_due f5257eee8b2dda7c
+files::track::Files::save_when_due b91ffbf00e8a9a62
 files::track::Job::cancel 8730b68250350555
 files::track::Job::index_now 294174534034e2b5
 files::track::Job::keep_indexing 5dd0be72c78ec417
@@ -94,7 +94,7 @@ files::track::Job::missed_failure 33dae0ef236616e5
 files::track::Job::report 6ae7c04777b95662
 files::track::Job::report_failure 6ba0089d3ca4133f
 files::track::Job::run_index f6893c060e2549d9
-files::track::Job::start_index b397ff6ff5cc156e
+files::track::Job::start_index 0e6f5fc0928a6257
 files::track::Pools::for_file_of 5e5640be84680580
 files::track::index ab663a51955c5b41
 files::track::index_once 898630762fbb0759

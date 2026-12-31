@@ -2188,13 +2188,14 @@ pub(crate) fn indexed_chunks(files: &Files, file: FileId, field: &str) -> Option
 mod tests {
     use std::io::Read as _;
 
-    use bigjson_core::limits::CHUNK_BYTES;
+    use bigjson_core::limits::{CHUNK_BYTES, SESSION_INDEX_SAVE_INTERVAL};
+    use bigjson_core::source::SourceFile;
 
     use super::*;
     use crate::browse::Access;
     use crate::folders::Folders;
     use crate::saved_sessions::SavedSessions;
-    use crate::server::testing::{PassGate, runtime};
+    use crate::server::testing::{Clock, PassGate, runtime};
     use crate::server::work::Work;
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -2332,6 +2333,45 @@ mod tests {
         assert_eq!(now.bytes, bytes());
         assert!(now.built_at > before.built_at, "{now:?} {before:?}");
         assert!((now.share - 1.0).abs() < f64::EPSILON, "{now:?}");
+    }
+
+    /// The threads of a filter index what they read. They can be through the new part of a
+    /// file before its own index begins, and that has nothing left to do but to save.
+    #[test]
+    fn a_new_part_that_a_filter_has_indexed_is_saved() {
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let clock = Clock::new();
+        let hooks = Hooks {
+            clock: Some(clock.clone()),
+            ..any_size()
+        };
+        let content = "{\"a\":1}\n".repeat(1 << 18);
+        let (_folder, files, file) = in_session(hooks, &content);
+        let lines = file.lines.as_ref().expect("lines");
+        let wait_until = |what: &str, is_so: &dyn Fn() -> bool| {
+            let until = std::time::Instant::now() + PATIENCE;
+            while !is_so() {
+                assert!(std::time::Instant::now() < until, "{what}: not in time");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let is_saved = || lines.progress().done && lines.save_due().is_none();
+        wait_until("the first index", &|| {
+            is_saved() && !file.root.job().is_being_indexed()
+        });
+
+        std::fs::write(&file.path, content.repeat(2)).expect("it is written");
+        let grown = SourceFile::open(&file.path).expect("it opens");
+        let identity = grown.identity().clone();
+        lines.grow(Arc::new(grown), identity);
+        // In the place of the filter. The last save is less than a minute ago.
+        lines.index(&Cancel::new()).expect("it is indexed");
+        assert_eq!(lines.save_due(), Some(SESSION_INDEX_SAVE_INTERVAL));
+        file.root.job().start_index(&files);
+        wait_until("a plan to save", &|| clock.is_awaited());
+        clock.advance(SESSION_INDEX_SAVE_INTERVAL);
+        wait_until("the saved index", &is_saved);
     }
 
     /// The pass ends for all fields, and says only why.

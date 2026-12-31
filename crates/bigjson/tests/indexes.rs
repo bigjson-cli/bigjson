@@ -868,10 +868,9 @@ fn a_log_that_stops_growing_uses_its_index() {
     assert_eq!(matched, errors_in(whole));
     assert!(from_index < 0.5, "{from_index}");
 
-    // Nothing happens any more but that the time goes on. The save before this one can still
-    // be under way, and then the time begins at its end.
+    // Nothing happens any more but that the time goes on.
+    clock.advance(SESSION_INDEX_SAVE_INTERVAL);
     wait_until("the new part of the index", || {
-        clock.advance(SESSION_INDEX_SAVE_INTERVAL);
         indexed_chunks(server.running(), id, "level") == Some(7)
     });
     // Another filter: what the one above has found is still known.

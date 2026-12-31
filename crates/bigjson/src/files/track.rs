@@ -408,9 +408,11 @@ impl Job {
     }
 
     /// Starts the index if it is not complete and does not run, also after a
-    /// failure. If it is complete already, the pages are told.
+    /// failure. If it is complete already, the pages are told. But it runs also when only
+    /// the save is left: the threads of a filter can be through the new part of a file
+    /// before this is called, and they do not save it.
     pub(crate) fn start_index(self: &Arc<Self>, files: &Files) {
-        if self.container.progress().done {
+        if self.container.progress().done && self.save_due().is_none() {
             self.report(files);
         } else {
             self.run_index(files, true);
@@ -423,6 +425,12 @@ impl Job {
         if !self.container.progress().done {
             self.run_index(files, false);
         }
+    }
+
+    /// See [`Lines::save_due`]. `None` also for what is no file of lines.
+    fn save_due(&self) -> Option<Duration> {
+        let file = self.owner.upgrade().filter(|_| self.is_root())?;
+        file.lines.as_ref()?.save_due()
     }
 
     fn run_index(self: &Arc<Self>, files: &Files, also_after_failure: bool) {
@@ -652,12 +660,12 @@ impl Files {
     /// count (design spec, section 8a, "Lost growth"). The index of the file runs once
     /// more when the time is over: it finds nothing to read, and saves.
     fn save_when_due(&self, job: &Arc<Job>) {
-        let due = |job: &Job| {
-            let file = job.owner.upgrade().filter(|_| job.is_root())?;
-            let due = file.lines.as_ref()?.save_due()?;
-            Some((file, due))
+        if job.save_due().is_none() {
+            return;
+        }
+        let Some(file) = job.owner.upgrade() else {
+            return;
         };
-        let Some((file, _)) = due(job) else { return };
         if file.is_save_due.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -677,7 +685,7 @@ impl Files {
                     file.is_save_due.store(false, Ordering::Release);
                     // Before the question: a clock that is turned after it counts, too.
                     let now = clock.as_ref().map(Clock::now);
-                    let Some((_, wait)) = due(&job) else { return };
+                    let Some(wait) = job.save_due() else { return };
                     if wait.is_zero() {
                         if let Some(files) = files.upgrade() {
                             job.run_index(&files, false);
