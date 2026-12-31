@@ -84,6 +84,11 @@ text = "General"
 kind = "help"
 text = "Go to the search"
 
+[leave_field]
+kind = "help"
+where = "`Esc` and `Backspace` in the search without a text, while it looks in one field"
+text = "In the empty search: take its field away"
+
 [open_filter]
 kind = "help"
 text = "Open the filter"

@@ -178,6 +178,7 @@ esc
 escape
 every
 everything
+everywhere
 example
 excel
 exists

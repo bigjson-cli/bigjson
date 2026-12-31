@@ -15,6 +15,7 @@ fn search(text: &str) -> Link<'_> {
         text,
         is_rest: false,
         is_search: true,
+        search_in: None,
     }
 }
 
@@ -23,6 +24,7 @@ fn filter(text: &str) -> Link<'_> {
         text,
         is_rest: false,
         is_search: false,
+        search_in: None,
     }
 }
 

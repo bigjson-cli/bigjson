@@ -5,7 +5,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { LineRef, Place } from '../src/files.ts';
 import { resetLayers } from '../src/layers.ts';
-import type { ViewCount } from '../src/protocol/index.ts';
+import type { SearchIn, ViewCount } from '../src/protocol/index.ts';
 import type { Session } from '../src/session.ts';
 import * as records from '../src/texts/records.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
@@ -51,7 +51,10 @@ it('nothing is on at the start', async () => {
   // The check comes with a later release.
   // The schema check comes with Release 3, and its button with it.
   const names = [...$('search-bar').querySelectorAll('button')].map((it) => it.title);
-  expect(names).toEqual([viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more]);
+  expect(names).toEqual([
+    ...[viewBar.searchEverywhere, viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more],
+  ]);
+  expect(isShown('search-in')).toBe(false);
 });
 
 it('the count in the field', async () => {
@@ -453,13 +456,14 @@ it('the buttons say what is on', async () => {
   expect(filter.classList.contains('on')).toBe(false);
 });
 
-it('an object container has no search, but a filter and the menu of its lists', async () => {
+/** What the field says of itself: its name for a reader, and its words when it is empty. */
+const saidOfSearch = () => [search().getAttribute('aria-label'), search().placeholder];
+
+it('an object container has a search, a filter and the menu of its lists', async () => {
   const { session } = await openBar({ samples: [orders] });
-  expect(['search', 'filter-button'].map(isOff)).toEqual([true, false]);
-  expect([search().title, search().placeholder]).toEqual([
-    viewBar.noSearchInObject,
-    viewBar.noSearchInObject,
-  ]);
+  expect(['search', 'filter-button'].map(isOff)).toEqual([false, false]);
+  expect(search().readOnly).toBe(false);
+  expect(saidOfSearch()).toEqual([viewBar.searchInObject, viewBar.searchInObject]);
   // Also at the root, where the file is the object.
   expect(isShown('place-line')).toBe(true);
   expect(text('crumbs')).toBe('orders.json');
@@ -486,47 +490,100 @@ it('an object container has no search, but a filter and the menu of its lists', 
   expect(zoomTo).toHaveBeenCalledExactlyOnceWith([id], 'orders');
   await viewOf(session);
   expect(['search', 'filter-button'].map(isOff)).toEqual([false, false]);
-  expect([search().title, search().placeholder]).toEqual(['', viewBar.search]);
+  expect(saidOfSearch()).toEqual([viewBar.searchName, viewBar.search]);
   expect(isShown('zoom-into')).toBe(false);
 });
 
 describe('a search and an object', () => {
-  const ask = () => ({
-    field: search().value,
-    ...{ isOff: isOff('search'), isReadOnly: search().readOnly, canClear: isShown('search-clear') },
-  });
-  const off = { field: '', isOff: true, isReadOnly: true, canClear: false };
-  const on = (field: string) => ({ field, isOff: false, isReadOnly: false, canClear: field !== '' });
-  const fileOf = (session: Session, isDocument: boolean) =>
-    session.files.find(({ info }) => (info.name === 'orders.json') === isDocument) as never;
+  /** One object with the list `orders` in it. */
+  const orders: SampleFile = {
+    ...{ dir: '/', name: 'orders.json', kind: 'json', sizeLabel: '' },
+    content: [
+      { key: 'by', value: '"Ann"' },
+      { key: 'count', value: '2' },
+      { key: 'orders', value: '[{"a":1},{"b":2}]' },
+    ],
+  };
+  const field = () => [search().value, isShown('search-clear')];
+  const open = (session: Session, isDocument: boolean) => {
+    const file = session.files.find(({ info }) => (info.name === 'orders.json') === isDocument);
+    session.activate(file as never);
+  };
+  const isCounted = (session: Session) =>
+    until(() => Boolean(session.place?.count?.done && text('search-count')), 'the count');
 
-  it('it is not in the field there, and comes back with the other file', async () => {
+  it('it finds the members, and the count is that of them', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    type('ann');
+    expect(text('search-count')).toBe('');
+    await until(() => session.place?.filter?.search === 'ann', 'the search');
+    await isCounted(session);
+    expect(text('search-count')).toBe('1 match · 33.3%');
+    // The count of before is not said of what is typed now.
+    type('ann b');
+    expect(text('search-count')).toBe('');
+    press('Escape', search());
+    expect(field()).toEqual(['', false]);
+    await until(() => session.place?.filter === null, 'all members');
+    expect(text('search-count')).toBe('');
+  });
+
+  it('the count climbs as in a list', async () => {
+    const { session, backend } = await openBar({ samples: [orders] });
+    await session.setSearch('ann', { isNow: true });
+    await isCounted(session);
+    const told = { ...(session.place?.count as ViewCount), ev: 'view.count', matched: 1_204 };
+    backend.push({ ...told, done: false });
+    expect(text('search-count')).toBe('1,204 so far');
+  });
+
+  it('Enter looks at once and goes to the records', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    const calls = searches(session);
+    type('ann');
+    press('Enter', search());
+    expect(calls).toHaveBeenLastCalledWith('ann', { isNow: true });
+    expect(document.activeElement).toBe($('viewport'));
+  });
+
+  it('a search that is too long is refused', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    await session.setSearch('ann', { isNow: true });
+    const tell = vi.spyOn(session, 'tell');
+    await session.setSearch('x'.repeat(50_001), { isNow: true });
+    expect(tell).toHaveBeenCalledWith(viewBar.searchTooLong);
+    expect(session.place?.filter?.search).toBe('ann');
+  });
+
+  it('an object and the lists each have their own', async () => {
     const { session } = await openBar({ samples: [events, orders] });
-    session.activate(fileOf(session, false));
+    open(session, false);
     await viewOf(session);
     await session.setSearch('timed out', { isNow: true });
-    expect(ask()).toEqual(on('timed out'));
-    session.activate(fileOf(session, true));
+    open(session, true);
     // At once, also before the view of the object is open.
-    expect(ask()).toEqual(off);
+    expect([...field(), ...saidOfSearch()]).toEqual([
+      ...['', false],
+      ...[viewBar.searchInObject, viewBar.searchInObject],
+    ]);
     await viewOf(session);
     await settle();
-    expect([ask(), text('search-count')]).toEqual([off, '']);
-    // Its keys lead to the records, and change nothing.
-    const calls = searches(session);
-    for (const key of ['Enter', 'Escape']) {
-      search().focus();
-      expect(document.activeElement).toBe(search());
-      press(key, search());
-      expect(document.activeElement).toBe($('viewport'));
-    }
-    expect(calls).not.toHaveBeenCalled();
-    session.activate(fileOf(session, false));
+    expect([...field(), text('search-count')]).toEqual(['', false, '']);
+    await session.setSearch('ann', { isNow: true });
+    open(session, false);
+    expect([...field(), ...saidOfSearch()]).toEqual([
+      ...['timed out', true],
+      ...[viewBar.searchName, viewBar.search],
+    ]);
     await viewOf(session);
-    expect(ask()).toEqual(on('timed out'));
+    expect(session.place?.filter?.search).toBe('timed out');
+    open(session, true);
+    await viewOf(session);
+    expect(field()).toEqual(['ann', true]);
+    expect(session.place?.filter?.search).toBe('ann');
   });
 
-  it('it comes back with the list in the object', async () => {
+  it('an object and a list in it each have their own', async () => {
     const { session } = await openBar({ samples: [orders] });
     await until(() => isShown('zoom-into'), 'the lists');
     const member = session.place?.profile?.members?.find(({ key }) => key === 'orders');
@@ -534,15 +591,15 @@ describe('a search and an object', () => {
       session.zoomTo([member?.id ?? ''], 'orders');
       await viewOf(session);
     };
-    expect(ask()).toEqual(off);
+    await session.setSearch('ann', { isNow: true });
     await zoomIn();
+    expect(field()).toEqual(['', false]);
     await session.setSearch('a', { isNow: true });
-    expect(ask()).toEqual(on('a'));
     session.up();
     await viewOf(session);
-    expect(ask()).toEqual(off);
+    expect(field()).toEqual(['ann', true]);
     await zoomIn();
-    expect(ask()).toEqual(on('a'));
+    expect(field()).toEqual(['a', true]);
   });
 });
 
@@ -597,8 +654,105 @@ it('a list at the root has no line for the place', async () => {
 
 it('every control has a name', async () => {
   await openBar({ samples: [orders] });
-  expect(search().getAttribute('aria-label')).toBe(viewBar.searchName);
+  expect(search().getAttribute('aria-label')).toBe(viewBar.searchInObject);
   for (const name of [viewBar.clearSearch, viewBar.filterButton, viewBar.removeFilter]) {
     expect(button(name)).toBeTruthy();
   }
+});
+
+describe('a search in one field', () => {
+  const colours = () =>
+    fileOf(Array.from({ length: 30 }, (_, n) => JSON.stringify({ n, colour: ['red', 'blue'][n % 2] })));
+  const searchIn = { path: 'colour' };
+  const chip = () => $('search-in');
+  const open = async (field: SearchIn = searchIn, words = '') => {
+    const page = await openBar({ samples: [colours()] });
+    await page.session.setSearch(words, { isNow: true, searchIn: field });
+    return page;
+  };
+
+  it('the field stands before the text, and the empty input and a reader say it', async () => {
+    const { session } = await openBar({ samples: [colours()] });
+    expect(isShown('search-in')).toBe(false);
+    expect(search().hasAttribute('aria-description')).toBe(false);
+    await session.setSearch('', { isNow: true, searchIn });
+    expect(isShown('search-in')).toBe(true);
+    expect([chip().textContent, chip().querySelector('bdi')?.title]).toEqual(['colour', 'colour']);
+    expect(chip().nextElementSibling).toBe(search());
+    expect(search().placeholder).toBe('Search in colour');
+    expect(search().getAttribute('aria-description')).toBe('Search in colour');
+    const button = $('search-everywhere');
+    expect([button.title, button.getAttribute('aria-label')]).toEqual(Array(2).fill('Search everywhere'));
+  });
+
+  it('a long name is cut, and its tooltip has all of it', async () => {
+    const name = 'x'.repeat(1_000);
+    await open({ path: name });
+    expect(chip().textContent).toBe(`${'x'.repeat(200)}…`);
+    expect(chip().querySelector('bdi')?.title).toBe(name);
+  });
+
+  it('its button goes back to everywhere, with the text, and the focus is in the input', async () => {
+    const { session } = await open(searchIn, 'red');
+    expect(session.place?.filter).toMatchObject({ search: 'red', searchIn });
+    $('viewport').focus();
+    $('search-everywhere').click();
+    expect(document.activeElement).toBe(search());
+    expect([search().value, isShown('search-in')]).toEqual(['red', false]);
+    await until(() => session.place?.filter?.searchIn === undefined, 'the search everywhere');
+    expect(session.place?.filter?.search).toBe('red');
+    expect(search().placeholder).toBe(viewBar.search);
+    expect(search().hasAttribute('aria-description')).toBe(false);
+  });
+
+  it.each(['Backspace', 'Escape'])('%s in the empty input takes it away', async (key) => {
+    const { session } = await open(searchIn, 'red');
+    search().focus();
+    press(key, search());
+    // Of a text a letter goes, or all of it, and the field stays.
+    expect(session.place?.searchIn).toEqual(searchIn);
+    if (key === 'Backspace') $('search-clear').click();
+    expect([search().value, isShown('search-in')]).toEqual(['', true]);
+    press(key, search());
+    expect(session.place?.searchIn).toBeNull();
+    expect(isShown('search-in')).toBe(false);
+    expect(document.activeElement).toBe(search());
+  });
+
+  it('a Backspace that is held down stops at the field', async () => {
+    const { session } = await open();
+    search().focus();
+    const held = { key: 'Backspace', repeat: true, bubbles: true, cancelable: true };
+    search().dispatchEvent(new KeyboardEvent('keydown', held));
+    expect(session.place?.searchIn).toEqual(searchIn);
+  });
+
+  it('what is typed is looked for in it, and the button in the input keeps it', async () => {
+    const { session } = await open();
+    type('blue');
+    press('Enter', search());
+    await until(() => session.place?.filter?.search === 'blue', 'the search');
+    expect(session.place?.filter?.searchIn).toEqual(searchIn);
+    $('search-clear').click();
+    expect(session.place).toMatchObject({ search: '', searchIn });
+    expect(isShown('search-in')).toBe(true);
+  });
+
+  it('the count of another field is not shown beside one that was refused', async () => {
+    const { session, backend } = await open(searchIn, 'red');
+    await until(() => text('search-count') !== '', 'the count');
+    backend.reply = ({ op }) => (op === 'view.open' ? { ...failure('filter'), link: 0 } : undefined);
+    await session.setSearch('red', { isNow: true, searchIn: { path: 'n' } });
+    expect(session.place?.filter?.searchIn).toEqual(searchIn);
+    expect(text('search-count')).toBe('');
+  });
+
+  it('an object has its own, a key by its name', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    await session.setSearch('', { isNow: true, searchIn: { key: 'a.b' } });
+    expect(chip().textContent).toBe('"a.b"');
+    expect([search().placeholder, search().getAttribute('aria-label')]).toEqual([
+      ...['Search in "a.b"', viewBar.searchInObject],
+    ]);
+  });
 });

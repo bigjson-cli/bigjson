@@ -60,7 +60,8 @@ const inFile = { file: count };
 const inList = { file: count, container: path };
 const as = maybe(oneOf('jsonl', 'json'));
 const format = oneOf('jsonl', 'json', 'csv', 'tsv');
-const within = listOf(object({ text, rest: absentOr(flag), search: absentOr(flag) }));
+const searchIn = maybe(single({ path: text, key: text }));
+const within = listOf(object({ text, rest: absentOr(flag), search: absentOr(flag), in: searchIn }));
 const spec = tagged('mode', {
   filter: { text, within: absentOr(within) },
   schema: { schema: text, show: oneOf('violations', 'matches'), kind: maybe(text), within: absentOr(within) },
@@ -103,7 +104,7 @@ const stage = {
 };
 const place = {
   ...{ file: text, container: path, filter: maybe(text), search: maybe(text), query: maybe(text) },
-  ...{ anchor, fraction: real },
+  ...{ searchIn, anchor, fraction: real },
   ...{ stages: absentOr(listOf(object(stage))), stage: maybe(count) },
 };
 
@@ -164,7 +165,7 @@ const SHAPES: Record<Op, Fields> = {
       ...{ active: maybe(text), places: listOf(object(place)) },
       ...{
         chosen: absentOr(listOf(text)),
-        wanted: maybe(object({ search: absentOr(text), filter: absentOr(text) })),
+        wanted: maybe(object({ search: absentOr(text), searchIn, filter: absentOr(text) })),
       },
     }),
   },

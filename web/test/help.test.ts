@@ -61,6 +61,8 @@ it('the shortcuts dialog lists what works', async () => {
     expect.arrayContaining([
       ['/', helpDialog.goToSearch],
       ['Enter', helpDialog.searchToRecords],
+      ['Esc', helpDialog.leaveField],
+      ['Backspace', helpDialog.leaveField],
       ['F', helpDialog.openFilter],
       ['Ctrl Enter', helpDialog.applyFilter],
       ['Tab', helpDialog.acceptCompletion],
@@ -86,7 +88,7 @@ it('the shortcuts dialog lists what works', async () => {
       ['→ ←', helpDialog.intoCard],
     ]),
   );
-  expect(keys).toHaveLength(38);
+  expect(keys).toHaveLength(40);
   expect(groups().map(({ title }) => title)).toEqual([
     helpDialog.groupFilter,
     helpDialog.groupMove,

@@ -602,7 +602,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const isList = place.file.info.holds === 'list';
       const hasOthers = all !== null && all.is !== 'failed' && isList && !isAll;
       const showAll = () => {
-        void session.setSearch('', { isNow: true });
+        void session.setSearch('', { isNow: true, searchIn: null });
         void session.setFilter('');
       };
       tellInstead(text, viewBar.showAll, showAll, hasOthers ? all.matched : 0);

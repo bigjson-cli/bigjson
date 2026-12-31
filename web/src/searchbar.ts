@@ -6,14 +6,17 @@ import { $, h, icon, say, sayAs } from './dom.ts';
 import type { Place, Refused } from './files.ts';
 import type { FilterPopup } from './filterpopup.ts';
 import { onOneLine, wordsOf } from './filtertext.ts';
+import { shownText } from './format.ts';
 import { closePopover, openMenu, toast, togglePopover } from './layers.ts';
-import type { Member, Token } from './protocol/index.ts';
+import type { Member, SearchIn, Token } from './protocol/index.ts';
+import { nameOf } from './searchfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as filesInView from './texts/files_in_view.ts';
 import * as layout from './texts/layout.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
+import { isSameSearch } from './wanted.ts';
 
 /** So much of a filter is drawn: the line has no room for more, and each word is an element. */
 const SHOWN_FILTER = 2_000;
@@ -33,8 +36,24 @@ export function isObject(place: Place | null): boolean {
 }
 
 /** Whether the search in the field is not that of the records yet. Blanks alone are none. */
-const isSearchWaiting = ({ search, filter }: Place): boolean =>
-  search !== (filter?.search ?? '') && Boolean(search.trim() || filter?.search);
+const isSearchWaiting = ({ search, searchIn, filter }: Place): boolean =>
+  !isSameSearch({ search, searchIn }, { search: filter?.search ?? '', searchIn: filter?.searchIn ?? null });
+
+/** What a control says that looks in one field, by its name: see `nameOf`. */
+export const searchInWords = (name: string): Text => viewBar.searchIn(shownText(name, SHOWN_NAME));
+
+/** What was looked for, and in which field, for whoever says which records something is about. */
+export function searchSaid(search: string, field: SearchIn | null | undefined, length: number): Text {
+  const text = shownText(search, length);
+  return field ? viewBar.wasSearchedIn(shownText(nameOf(field), length), text) : viewBar.wasSearched(text);
+}
+
+/** Puts the caret into the search, and selects what stands there. */
+export function focusSearch(): void {
+  const input = $('search') as HTMLInputElement;
+  input.focus();
+  input.select();
+}
 
 /**
  * What the count says. Nothing while nothing is narrowed, and until the records are those of what
@@ -50,8 +69,7 @@ function countOf(session: Session): Text | '' {
     return isWhole ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
   }
   if (!place?.count || place.isBroken || place.applying !== null) return '';
-  // An object has no records to search: a count there is that of a filter, or it is none.
-  if (isObject(place) ? place.filter?.search : isSearchWaiting(place)) return '';
+  if (isSearchWaiting(place)) return '';
   const { matched, checked, done, cancelled } = place.count;
   if (cancelled) return '';
   return done ? viewBar.matched(matched, matched / Math.max(1, checked)) : viewBar.soFar(matched);
@@ -109,8 +127,21 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     icon('filter'),
     h('span', {}, viewBar.filterButton),
   );
+  const fieldName = h('bdi');
+  const everywhere = h(
+    'button',
+    {
+      id: 'search-everywhere',
+      type: 'button',
+      'aria-label': viewBar.searchEverywhere,
+      title: viewBar.searchEverywhere,
+    },
+    icon('close'),
+  );
+  const chip = h('span.search-in', { id: 'search-in', hidden: true }, fieldName, everywhere);
   const progress = h('i.count-progress', { id: 'count-progress', hidden: true });
-  $('search-bar').append(h('div.search-field', {}, icon('search'), input, count, clear), filter, progress);
+  const field = h('div.search-field', {}, icon('search'), chip, input, count, clear);
+  $('search-bar').append(field, filter, progress);
 
   const crumbs = h('nav.crumbs', { id: 'crumbs', 'aria-label': layout.placeInFile });
   const lists = h(
@@ -157,19 +188,23 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
 
   function showSearch(): void {
     const { place } = session;
-    const isOff = isObject(place);
-    // It is empty there, and stands in the field again when a list is shown.
-    const typed = isOff ? '' : (place?.search ?? '');
+    // An object has a search of its own: see `Scope`.
+    const typed = place?.search ?? '';
     input.value = typed;
-    // Not `disabled`: the keyboard reaches the reason too, and a reader says it.
-    input.readOnly = isOff;
-    sayAs(input, 'placeholder', isOff ? viewBar.noSearchInObject : viewBar.search);
-    if (isOff) {
-      input.setAttribute('aria-disabled', 'true');
-      sayAs(input, 'title', viewBar.noSearchInObject);
+    const isMembers = isObject(place);
+    const name = place?.searchIn ? nameOf(place.searchIn) : null;
+    chip.hidden = name === null;
+    if (name === null) {
+      sayAs(input, 'placeholder', isMembers ? viewBar.searchInObject : viewBar.search);
+      input.removeAttribute('aria-description');
     } else {
-      for (const name of ['aria-disabled', 'title']) input.removeAttribute(name);
+      say(fieldName, data(shownText(name, SHOWN_NAME)));
+      sayAs(fieldName, 'title', data(name));
+      const words = searchInWords(name);
+      sayAs(input, 'placeholder', words);
+      sayAs(input, 'aria-description', words);
     }
+    sayAs(input, 'aria-label', isMembers ? viewBar.searchInObject : viewBar.searchName);
     clear.hidden = typed === '';
     say(count, countOf(session));
     const isCounting = session.isOneOfSeveral
@@ -182,6 +217,12 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
   function empty(): void {
     replaceText(input, 0, input.value.length, '');
     void session.setSearch('', { isNow: true });
+  }
+
+  /** Looks everywhere again, for the text that is there. */
+  function leaveField(): void {
+    void session.setSearch(input.value, { isNow: true, searchIn: null });
+    input.focus(); // the button is gone
   }
 
   input.addEventListener('input', () => {
@@ -198,15 +239,21 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     if (event.isComposing) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (!input.readOnly) void session.setSearch(input.value, { isNow: true });
+      void session.setSearch(input.value, { isNow: true });
       session.view.focus();
     } else if (event.key === 'Escape') {
       event.preventDefault();
       if (input.value) empty();
+      else if (session.place?.searchIn) leaveField();
       else session.view.focus();
+    } else if (event.key === 'Backspace' && !event.repeat && !input.value && session.place?.searchIn) {
+      // Not while it is held down: that takes the letters away, and stops at the field.
+      event.preventDefault();
+      leaveField();
     }
   });
   clear.onclick = empty;
+  everywhere.onclick = leaveField;
 
   // -------------------------------------------------------------- the filter
 

@@ -258,6 +258,7 @@ mod tests {
             text,
             is_rest,
             is_search: false,
+            search_in: None,
         });
         let refused = compile_chain(&links).err().expect("it is too long");
         assert_eq!(

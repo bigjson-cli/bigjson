@@ -576,6 +576,14 @@ const STEPS: Record<string, Steps> = {
       await demo.leave();
     },
   ],
+  FieldSearch: [
+    COUNTING,
+    async (demo) => {
+      await demo.click('#viewport .row:nth-child(2) [data-path=\'["service"]\']');
+      await demo.click('.row-actions button:first-child');
+      await demo.type('BILL', 1100);
+    },
+  ],
   SimpleSchema: [
     '',
     async (demo) => {

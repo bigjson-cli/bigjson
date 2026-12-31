@@ -77,6 +77,9 @@ pub static INDEXES: Text = Text::fixed("Indexes of the list on screen");
 /// help: Into the card of a field and back
 pub static INTO_CARD: Text = Text::fixed("Into the card of a field and back");
 
+/// help: In the empty search: take its field away
+pub static LEAVE_FIELD: Text = Text::fixed("In the empty search: take its field away");
+
 /// help: Leave the record as it is
 pub static LEAVE_RECORD: Text = Text::fixed("Leave the record as it is");
 

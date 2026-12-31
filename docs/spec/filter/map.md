@@ -2,7 +2,8 @@
 release bigjson=db9b6a96b8d8ffed054ca5b2a467f061ef5c7517
 
 ## about
-search | the field "Search the records" in the bar above the records: a text that is looked for in the whole record; its count stands in the field
+search | the field "Search the records" in the bar above the records, "Search the keys and values" over the members of an object: a text that is looked for in the whole record; its count stands in the field
+field of the search | before the text in the same field, with a cross: the one field of the records in which the search looks; `Search in {field:data}` at a line puts it there
 filter | a condition on the fields of a record; both narrow the list together, and a record has to pass both
 button `Filter` | in the same bar, or the key F: opens and closes the popup of the filter
 popup | at the left the filter as `Tree` or as `Code`, at the right `Suggested`, `Recent` and `Syntax`, below them what is wrong, `Clear` and `Apply`
@@ -18,7 +19,7 @@ command line | `bigjson export` with --filter
 --no-cache | of `bigjson export`: changes nothing here but the time that the filter takes
 
 ## objects
-file | the files that are a list share one search and one filter; a file that is one object has a filter of its own and no search
+file | the files that are a list share one search and one filter; a file that is one object has a search and a filter of its own
 list inside of a file | has a search and a filter of its own, which are there again when it is shown again
 session | keeps search, filter and history; one with stages of an older version makes one filter of them when its list is shown (sessions:E-14)
 index | answers a filter without reading the file where it can (indexes:R-39)
@@ -104,15 +105,14 @@ perm: any
 who: any tab
 screen: the field in the bar above the records, or the key /
 fn: searchbar#mountSearchBar; session#Session.setSearch; session#Session.#search; session::requests::Context::open_view
-look: the count in the field, the marks in the records
-g1 * page | what is in view is a list, and not one object | View.kind | text view_bar.no_search_in_object | fn searchbar#isObject
-g2 * page | it has at most 50,000 characters | - | text view_bar.search_too_long | fn scope#InScope.canSearch
-g3 * page | the page is connected to bigjson; else it is applied when the connection is back | - | text - | fn session#Session.#open
-g4 * filter | the search and the filter alone need at most 1 GiB of memory, as guessed from their texts | - | text filters.needs_too_much_memory | fn files::conditions::Limits::check
-g5 * filter | there is room for them beside the open filters of all tabs | - | text filters.no_room | fn files::conditions::Limits::check
-g6 * regex | the search is not too large as a regular expression that ignores the case | StageFilter.text | text filters.pattern_too_large page view_bar.search_too_long | fn core::cond::chain::compile_chain; session#Session.#searchRefused
-g7 * not_open | the file is still open; else nothing is said | - | text files.file_not_open | fn files::hub::Hub::file
-g8 * container_gone | the list is still in the file; else the one around it is shown | - | text files.list_gone page records.part_gone | fn session::requests::Context::track; session#Session.#gone
+look: the count in the field, the marks in the records; in the empty field "Search in {field:data}" while it looks in one field
+g1 * page | it has at most 50,000 characters | - | text view_bar.search_too_long | fn scope#InScope.canSearch
+g2 * page | the page is connected to bigjson; else it is applied when the connection is back | - | text - | fn session#Session.#open
+g3 * filter | the search and the filter alone need at most 1 GiB of memory, as guessed from their texts | - | text filters.needs_too_much_memory | fn files::conditions::Limits::check
+g4 * filter | there is room for them beside the open filters of all tabs | - | text filters.no_room | fn files::conditions::Limits::check
+g5 * regex | the search is not too large as a regular expression that ignores the case | StageFilter.text | text filters.pattern_too_large page view_bar.search_too_long | fn core::cond::chain::compile_chain; session#Session.#searchRefused
+g6 * not_open | the file is still open; else nothing is said | - | text files.file_not_open | fn files::hub::Hub::file
+g7 * container_gone | the list is still in the file; else the one around it is shown | - | text files.list_gone page records.part_gone | fn session::requests::Context::track; session#Session.#gone
 ev: view.count; tally.counts
 fx: the list shows the records with this text, and the filter stays; the record at the top stays at the top when it matches, else the next one that does
 
@@ -124,7 +124,7 @@ who: any tab
 screen: the cross in the field, only while something stands in it; or Esc in the field
 fn: searchbar#mountSearchBar; session#Session.setSearch
 look: the field
-fx: the search is gone at once, without the pause after a key; the filter stays
+fx: the search is gone at once, without the pause after a key; the filter stays, and so does the field of the search
 
 ### A-3 none "Filter"
 actor: person
@@ -261,7 +261,7 @@ actor: person
 api: view.open; tally.open
 perm: any
 who: any tab
-screen: the first button at the right of a line, then a filter of its menu; a click, or a click with Shift
+screen: the button `Filter by this` at the right of a line, then a filter of its menu; a click, or a click with Shift
 fn: rowactions#mountRowActions; conditions#conditionsFor; session#Session.useCondition; conditions#combine
 look: the menu "Click to use it. Shift click to add it with "and"."
 g1 * page | the record is not deleted | ViewRecord.state | text - | fn rowactions#mountRowActions
@@ -322,7 +322,7 @@ screen: the button below "No record matches in {file:data}" or "No record matche
 fn: dataview#mountDataView; session#Session.setSearch; session#Session.setFilter
 look: the message in the place of the records
 g1 * page | there are records, and none of them is listed | ViewCount.matched | text - | fn dataview#mountDataView
-fx: the search and the filter are gone
+fx: the search with its field and the filter are gone
 
 ### A-18 none "Look in all files, {count:number} match"
 actor: person
@@ -345,7 +345,7 @@ screen: the menu `More` of a line, only while something narrows the list; behind
 fn: rowactions#mountRowActions; session#Session.showInContext
 look: the record, which is marked for a moment
 g1 * page | the page is connected to bigjson; else nothing happens | - | text - | fn session#Session.#open
-fx: the search and the filter are gone, and the record stays where it is on the screen, among all records
+fx: the search with its field and the filter are gone, and the record stays where it is on the screen, among all records
 
 ### A-20 none "Try again"
 actor: person
@@ -411,18 +411,40 @@ g6 * regex | it has at most 100 regular expressions, and each can be used | - | 
 g7 * filter | words and signs stand as in a filter: the first mistake is told, with its line and column | FilterError.start | text filters.expected_field_or_value; filters.expected_field_name; filters.expected_position; filters.expected_value_after; filters.expected_value_in_list; filters.expected_list; filters.expected_kind_after; filters.expected_and_or_before; filters.expected_and_or_before_quoted; filters.missing; filters.unmatched_parenthesis; filters.nested_too_deeply; filters.not_a_real_date; filters.unknown_operator; filters.unknown_operator_meant; filters.unknown_type; filters.unknown_type_meant; filters.unknown_function; filters.unknown_function_meant; filters.unknown_field; filters.function_signature; filters.needs_field_name; filters.needs_text_not_pattern; filters.matches_needs_pattern; filters.only_in_items | fn core::cond::chain::parsed; core::cond::parser::parse; export::command::placed
 fx: a refused filter ends the program with the code 2, before the file is opened; the records that match are written (exports)
 
+### A-25 none "Search in {field:data}"
+actor: person
+api: view.open; tally.open
+perm: any
+who: any tab
+screen: the first button at the right of a line; `Search` on the line of a whole record of a list
+fn: rowactions#mountRowActions; searchfield#fieldOf; searchbar#focusSearch; session#Session.setSearch
+look: the field of the search, before its text
+g1 * page | the record is not deleted | ViewRecord.state | text - | fn rowactions#mountRowActions
+g2 * filter | the path is one of the filter language; else the search of before stays applied, and the reason is said once | StageFilter.in | text filters.expected_field_path | fn core::cond::columns::field_path; session#Session.#searchRefused; session#Session.#tellSearch
+fx: the field is the one that the button names, also when the record in the row is another one by now; the caret is in the search, and a text that stands there is selected and looked for in this field at once; without a text nothing is applied; `Search` takes the field away
+
+### A-26 none "Search everywhere"
+actor: person
+api: view.open; tally.open
+perm: any
+who: any tab
+screen: the cross behind the field of the search; or Esc or Backspace in the empty search, but no Backspace that is held down
+fn: searchbar#mountSearchBar; session#Session.setSearch
+look: the field of the search
+fx: a text that stands there is looked for in the whole record at once, and the caret stays in the search
+
 ## rules
-R-1 | the search looks in the whole record as it is written, names and signs included, in any letter case; also in the same text with the escapes of JSON read, so that é is found where the file has its escape | fn core::cond::chain::compile_chain; marks#Search.placesIn | at A-1
+R-1 | without a field (with one: R-54) the search looks in the whole record as it is written, names and signs included, in any letter case; also in the same text with the escapes of JSON read, so that é is found where the file has its escape | fn core::cond::chain::compile_chain; marks#Search.placesIn | at A-1
 R-2 | blanks alone are no search; beside other letters every blank counts | fn session::chain::Chain::of; wanted#specOf | at A-1
-R-3 | a key in the search field is applied 300 milliseconds after the last one; Enter applies at once and goes to the records; Esc empties the field, and in an empty one goes to the records | fn session#Session.setSearch; session#Session.#pause; searchbar#mountSearchBar | at A-1; A-2
-R-4 | a search that cannot be keeps the records of the search before, and stays in the field; it is not asked again until the text is another one | fn scope#InScope.canSearch; session#Session.#searchRefused | at A-1; A-5
+R-3 | a key in the search field is applied 300 milliseconds after the last one; Enter applies at once and goes to the records; Esc empties the field, and in an empty one takes the field of the search away, and without one goes to the records | fn session#Session.setSearch; session#Session.#pause; searchbar#mountSearchBar | at A-1; A-2
+R-4 | a search that cannot be keeps the records of the search before, and stays in the field; it is not asked again until the text or its field is another one; of a refused field the page says the reason of the server | fn scope#InScope.canSearch; session#Session.#searchRefused | at A-1; A-5
 R-5 | the count stands in the search field only when it is that of what was typed and applied; else nothing stands there: "{count:number} so far" while it is counted, "{count:number} match · {share:percent}" at the end, nothing when it was stopped; with several files in view `Stop` does not end this count | fn searchbar#countOf | at A-1; A-5; A-15; A-21
-R-6 | search and filter are marked in the records: the search also in names and signs, the filter in values and in the text of broken records; at most 1,000 places in a line | fn marks#Marks.put; marks#Marks.putName | at A-1; A-5
+R-6 | search and filter are marked in the records: the search also in names and signs, but with a field only inside its value; the filter in values and in the text of broken records; at most 1,000 places in a line | fn marks#Marks.put; marks#Marks.putName; marks#Marks.foundIn; searchfield#Field.has | at A-1; A-5
 R-7 | the regular expressions of a filter are not marked in a text of more than 4 KiB; when they take more than 200 milliseconds for one text, none of them is marked any more, and the status bar says "Some matches are not marked" | fn marks#Marks.look; marks#isGivenUp; statusbar#mountStatusBar | at A-5
-R-8 | a closed record that is cut before the first place of the search shows that place at the right of its row: the path and the value around it; a name that was found shows its path alone, and a broken record the text around the place | fn render#renderLine; render#showFound; render#foundNote; found#foundAt | at A-1
+R-8 | a closed record that is cut before the first place of the search shows that place at the right of its row: the path and the value around it; a name that was found shows its path alone, and a broken record the text around the place; the key of a member comes before its value, and shows itself when it is cut | fn render#renderLine; render#showFound; render#foundNote; render#keyNote; found#foundAt | at A-1
 R-9 | the place at the right has at most 9 letters before the mark, or `…` and 8, and `…` at its end where something was left out; an open record has none, nor has a wrapped one that shows the mark | fn found#around; render#closedOf; render#renderLine | at A-1
 R-10 | one search and one filter hold for all open files that are lists, also for those that are not in view and those that are opened later; each list inside of a file and each file that is one object has its own | fn scope#InScope.scope; files#TabPlace.constructor; session#Session.#leaveOld | at A-1; A-5; A-6; A-22
-R-11 | over the members of an object the field of the search is off, with "An object has no records to search"; the search of the lists comes back with them; the filter works, and tests each member | fn searchbar#mountSearchBar; searchbar#isObject | at A-1; A-5
+R-11 | over the members of an object the field of the search says "Search the keys and values", in its place and for a screen reader; the search and the filter there are those of the object alone, and test each member; the search finds it by its value or by its key, in which the quotes are not looked at and what was found is marked too; those of the lists come back with them | fn core::cond::eval::Place::sees_key; marks#Search.placesInKey; searchbar#mountSearchBar; searchbar#isObject; files#TabPlace.constructor; render#renderLine | at A-1; A-5
 R-12 | the draft of the popup begins with the applied filter and stays when the popup is closed, one for the lists and one for each list inside of a file and each object | fn session#Session.draftOf; files#TabPlace.constructor | at A-3; A-4
 R-13 | when another filter is applied elsewhere, a draft that was the applied filter becomes the new one; any other draft stays, and the line below the bar says "Changes not applied" while the popup is closed | fn session#Session.#followFilter; searchbar#mountSearchBar | at A-3; A-12; A-14
 R-14 | the popup is closed by its button, the cross, Esc, or a press outside of it, but not by one on the list of files; a filter that is on its way is called back then, and the one of before stays | fn filterpopup#openFrame; session#Session.callBackFilter; searchbar#mountSearchBar | at A-3; A-5
@@ -465,10 +487,14 @@ R-50 | Tab goes round in the popup and does not leave it | fn filterpopup#openFr
 R-51 | when a file was read again and is another one, a list inside of it is looked for by the name of the member of the document that it is or is in, and keeps search, filter and draft; until it is found, its completions, its fields, the check of its draft and its stages wait; without such a name, or when nothing has it, the file itself or the part around it is shown | fn session#Session.ofList; session#Session.#find; session#Session.#found; files#TabFile.putBack | at A-3; A-4; A-7; A-10; A-23
 R-52 | when a record is changed, a count that was stopped is put right for the records that were counted, and stays stopped | fn session::filter::tell_count | at A-15; A-21
 
+R-53 | the field of a value is its path in the record; an item stands for its list, and a field inside an item for that field of every item, `items[*].title`; in an object the line of a key stands for that key alone; a single name is shown plain when it is a word, and else in quotes, `"a.b"` | fn searchfield#fieldOf; searchfield#nameOf | at A-25
+R-54 | a search in one field looks in the text of its value alone, with the keys inside of it and without its own name; with `[*]` one item has to hold all of the text; of a name that stands twice in an object the last value counts; a broken record matches nothing | fn core::cond::eval::lacks; core::cond::chain::seen; searchfield#Field.partsOf | at A-1; A-25
+R-55 | the field belongs to the search: the files that are lists share it, and each list inside of a file and each object has its own; a session keeps it only beside a text | fn scope#InScope.scope; savestate#ofScope; saved_sessions::content::search_in_with_room | at A-25; A-26
+
 ## effects
 E-1 | a filter is applied | it goes first into the history, of the open session or else of the user; when that has no room, the filter is applied all the same (storage) | fn session#Session.#remember | at A-5; A-12; A-14
 E-2 | a search or a filter is applied | with one file in view `Export…` and `Bulk edit` in the menu `More` take the records that are left; with several both are off, with "show one file first" (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
-E-3 | a search or a filter is applied while a session is open | the session keeps both, for the lists together, and for each list inside of a file and each object; a draft is not kept (sessions) | fn savestate#viewOf | at A-1; A-5; A-6
+E-3 | a search or a filter is applied while a session is open | the session keeps both, the search with its field, for the lists together, and for each list inside of a file and each object; those of a file that is one object are not kept while it is on the screen and the lists have a search or a filter; a draft is not kept (sessions) | fn savestate#viewOf | at A-1; A-5; A-6
 E-4 | a count took more than 1 second, and the filter reads fields that could have an index | the status bar offers "Index {field}" or "Index {count:number} fields" (indexes) | fn statusbar#mountStatusBar | at A-21
 E-5 | indexes have answered at least half of the count of one file | "· index" stands behind the count (indexes) | fn statusbar#mountStatusBar | at A-21
 E-6 | the file on the disk is another one | a running count stops, and the list of files says "cannot be counted" for the file, at once when it was being counted, else with the next search or filter (file-changes) | fn session::filter::tell_failure; session::tally::One::count | at A-21; A-22
@@ -478,6 +504,7 @@ E-7 | the connection is lost | search and filter stay in the page, and the recor
 View.highlights | list of Highlight | what is marked in the records
 View.unindexed | list of strings | fields that the filter reads and that could have an index
 StageFilter.search | boolean | the text is the search, and no filter
+StageFilter.in | SearchIn | the one field in which the search looks, as `path` of the filter language or, in an object, as `key`; without it the whole record
 StageFilter.text | string | the search, or a filter
 ViewCount.matched | number | records that match so far
 ViewCount.checked | number | records that were tested
