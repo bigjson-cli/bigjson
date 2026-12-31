@@ -1149,7 +1149,7 @@ fn a_key_is_a_field_in_a_list() {
     assert_eq!(gate.read(), read);
 }
 
-/// Each of the two filters of such a tally takes the room of the one before.
+/// The next tally needs no room beside the two filters of such a one, however heavy they are.
 #[test]
 fn a_tally_in_a_key_leaves_its_room() {
     let lines = numbered_lines(3);
@@ -1160,24 +1160,15 @@ fn a_tally_in_a_key_leaves_its_room() {
         .iter()
         .map(|file| json!({ "file": file["id"] }))
         .collect();
-    for name in ["a", "b", "c", "d"] {
+    for name in ["a", "b", "c"] {
         let within = json!([{ "text": name, "search": true, "in": { "key": "n" } }]);
-        let spec = json!({ "mode": "filter", "text": "n > 1", "within": within });
+        let spec = json!({ "mode": "filter", "text": heavy(name), "within": within });
         let answer = page
             .tab
             .ask("tally.open", json!({ "files": files, "spec": spec }));
-        assert_eq!(
-            page.told(answer["tally"].as_u64().expect("a number"))
-                .counts
-                .len(),
-            2
-        );
+        let told = page.told(answer["tally"].as_u64().expect("a number"));
+        assert_eq!(told.counts.len(), 2);
     }
-    let answer = page.tab.ask("tally.open", tally(&page.files, &heavy("a")));
-    assert_eq!(
-        page.told(answer["tally"].as_u64().expect("a number"))
-            .counts
-            .len(),
-        2
-    );
+    let one = page.open(&heavy("d"));
+    assert_eq!(page.told(one).counts.len(), 2);
 }

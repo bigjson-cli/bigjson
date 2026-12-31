@@ -55,8 +55,9 @@ pub(super) async fn open(context: &Context, request: TallyOpen) -> Result<(), Fa
         return Err(bad_request("a tally needs a filter or a search"));
     };
     let (tab, files, work) = (&context.tab, &context.app.files, &context.app.work);
-    // One room for all files, in a list that no view has: a tally takes no room of a view, and
-    // the next one of the tab takes the place of this one.
+    // One room for all files, and a second one when the lists have a filter of their own, in a
+    // list that no view has: a tally takes no room of a view, and the next one of the tab needs
+    // none beside this one.
     let list = List::of_tally(tab.id);
     let of_lists = chain.for_lists();
     // What is wrong with the filter is said here and once.

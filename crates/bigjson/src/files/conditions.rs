@@ -102,6 +102,10 @@ impl List {
         }
     }
 
+    fn is_tally(&self) -> bool {
+        *self == Self::of_tally(u64::MAX - self.tab)
+    }
+
     /// Whether one of the two is the tally of the tab in which the other is a view. The page
     /// gives both the next filter, one after the other.
     fn goes_with(&self, other: &Self) -> bool {
@@ -116,6 +120,15 @@ impl Use {
     fn is_left_to_tally(&self, tab: u64) -> bool {
         let tally = List::of_tally(tab);
         !self.rooms.is_empty() && self.rooms.iter().all(|room| room.list == tally)
+    }
+
+    /// Whether it is compiled, and only the tally of this list has it: the next tally of the
+    /// tab, which asks now, ends that one. It can have two such filters.
+    fn is_before_tally(&self, next: &List) -> bool {
+        let mut rooms = self.rooms.iter();
+        next.is_tally()
+            && !self.rooms.is_empty()
+            && rooms.all(|room| room.is_open && room.list == *next)
     }
 
     /// A window or an export can still have it when the view is closed.
@@ -170,7 +183,9 @@ impl Conditions {
     /// same list, and the newest one that is still being compiled, because the user
     /// goes on typing. When that one is compiled then, it is [refused](Room::place) if it
     /// does not fit beside both others. Nor does the filter count that only the tally of the
-    /// tab still has, because the tally follows the views.
+    /// tab still has, because the tally follows the views, nor for the next tally of the tab what
+    /// only the one before has. A tally can have two filters, and the first does not count for the
+    /// second either.
     ///
     /// So the limit is one for new filters, and no bound for what is there: each tab can have
     /// its old filters on top as long as the page has not closed them and its tally has not
@@ -286,6 +301,7 @@ impl Limits {
                 && !replaced.contains(&Some(other.as_str()))
                 && one.is_live()
                 && !one.is_left_to_tally(list.tab)
+                && !one.is_before_tally(list)
         });
         let is_small = bytes < self.small;
         // The large ones have to fit beside all others, the small ones beside the
@@ -631,6 +647,34 @@ mod tests {
         let view = open(&all, "a", 60, elsewhere).expect("the first");
         let tally = open(&all, "a", 60, List::of_tally(1)).expect("the same");
         assert!(is_full(open(&all, "b", 60, list(1))));
+        drop((view, tally));
+    }
+
+    /// It has two filters when a search looks in the value of a key: one for the objects, and one
+    /// for the lists.
+    #[test]
+    fn a_tally_of_two_filters_makes_room_for_the_next() {
+        let all = conditions();
+        let pair = |name: &str| {
+            ["object", "list"].map(|kind| {
+                let name = format!("{name} {kind}");
+                open(&all, &name, 40, List::of_tally(1)).expect(&name)
+            })
+        };
+        // The one before is there until the next one has both.
+        let mut before = pair("a");
+        for name in ["b", "c", "d"] {
+            before = pair(name);
+        }
+        // For everybody else they count.
+        assert!(is_full(open(&all, "other", 40, List::of_tally(2))));
+        assert!(is_full(open(&all, "other", 40, list(2))));
+        drop(before);
+
+        // So does one that a view of another tab has, too.
+        let view = open(&all, "seen", 70, list(2)).expect("the first");
+        let tally = open(&all, "seen", 70, List::of_tally(1)).expect("the same");
+        assert!(is_full(open(&all, "next", 40, List::of_tally(1))));
         drop((view, tally));
     }
 
