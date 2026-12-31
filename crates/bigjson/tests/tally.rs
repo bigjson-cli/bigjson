@@ -540,7 +540,9 @@ fn no_step_is_missed() {
 /// Nothing is wrong with a file that is read again or closed while it is counted.
 #[test]
 fn a_file_goes_in_the_middle_of_a_count() {
-    let (large, small) = (chunks_of_lines(12), numbered_lines(3));
+    // One for each thread.
+    let chunks = pass_threads().max(12);
+    let (large, small) = (chunks_of_lines(chunks), numbered_lines(3));
     let (hooks, gate) = gated();
     let mut page = Page::with(&[&large, &large, small.as_bytes()], hooks);
     let _open = OpenPassesAtEnd(gate.clone());
@@ -550,7 +552,7 @@ fn a_file_goes_in_the_middle_of_a_count() {
     page.of_file("file.close", 1);
     gate.open();
     let told = page.told(one);
-    let all = 12 * LINES_PER_CHUNK as u64;
+    let all = (chunks * LINES_PER_CHUNK) as u64;
     let count = &told.counts[&id(&page.files[0])];
     assert_eq!(
         (&count["matched"], count.get("failed")),
@@ -608,7 +610,8 @@ fn nothing_is_told_of_a_closed_file() {
 /// The old state of a file that is read again ends its count early. That is no fault to tell.
 #[test]
 fn a_file_that_is_read_again_does_not_fail() {
-    let lines = chunks_of_lines(12);
+    // One for each thread.
+    let lines = chunks_of_lines(pass_threads().max(12));
     let (hooks, gate) = gated();
     let mut page = Page::with(&[&lines], hooks);
     let _open = OpenPassesAtEnd(gate.clone());

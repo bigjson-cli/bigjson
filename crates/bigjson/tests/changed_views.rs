@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bigjson::server::testing::{Gate, Hooks, PassGate, load};
-use bigjson_core::limits::WINDOW_MAX_TEXT_BYTES;
+use bigjson_core::limits::{WINDOW_MAX_RECORDS, WINDOW_MAX_TEXT_BYTES};
 use bigjson_core::profile::Profile;
 use serde_json::{Value, json};
 #[cfg(target_os = "linux")]
@@ -390,7 +390,8 @@ fn a_window_that_waits(is_stopped: bool) {
     if is_stopped {
         page.tab.ask("cancel", json!({ "target": open }));
     }
-    let lines = 8 * chunks as u64;
+    // On a computer with many cores there are more than a window shows.
+    let shown = (8 * chunks).min(WINDOW_MAX_RECORDS) as u64;
     let id = page.tab.send(
         "view.window",
         window(&view, json!({ "fraction": 0 }), 1, 200),
@@ -400,8 +401,8 @@ fn a_window_that_waits(is_stopped: bool) {
         (&first["end"], &first["rev"]),
         (&json!("pending"), &json!(0))
     );
-    // The last record.
-    let last = ((lines - 1) * (4 << 20) / 8).to_string();
+    // The last record of the window.
+    let last = ((shown - 1) * (4 << 20) / 8).to_string();
     page.add(set(&last, json!(["n"]), "\"changed\""));
     // The view goes on to the new state without it.
     let next = window(&view, json!({ "fraction": 0 }), 1, 1);
@@ -417,11 +418,11 @@ fn a_window_that_waits(is_stopped: bool) {
             break;
         }
     }
-    assert_eq!(rows.len() as u64, lines);
-    assert!(texts(&rows)[rows.len() - 1].contains(&lines.to_string()));
+    assert_eq!(rows.len() as u64, shown);
+    assert!(texts(&rows)[rows.len() - 1].contains(&shown.to_string()));
     // The next one is of the new state.
     let (rows, rev) = page.rows(&view);
-    assert_eq!((rows.len() as u64, rev), (lines, 1), "{is_stopped}");
+    assert_eq!((rows.len() as u64, rev), (shown, 1), "{is_stopped}");
     assert_eq!(rows[rows.len() - 1]["kept"], true);
 }
 
@@ -1525,13 +1526,14 @@ fn a_bulk_change_needs_the_whole_count() {
     let view = page.filter("n > 8");
     page.counted(&view);
     assert_eq!(page.add(bulk(&view, delete.clone()))["seq"], 1);
-    let lines = 8 * chunks as u64;
     page.tab
         .count_that(&view, "the count without them", |count| {
             count["matched"] == 0 && count["total"] == 8 && count["done"] == true
         });
     let (rows, rev) = page.rows(&view);
-    assert_eq!((rows.len() as u64, rev), (lines - 8, 1));
+    // All of them, or as many as a window shows.
+    let shown = (8 * chunks - 8).min(WINDOW_MAX_RECORDS);
+    assert_eq!((rows.len(), rev), (shown, 1));
     assert!(rows.iter().all(|row| row["state"] == "deleted"));
     // Nothing is left that it could change.
     assert_eq!(page.add(bulk(&view, delete))["seq"], 0);
@@ -1720,7 +1722,10 @@ fn a_million_records_change_at_once() {
     let most = system_number(&program, "status", "VmHWM:") << 10;
     let more = most.saturating_sub(before);
     println!("{} MiB more", more >> 20);
-    assert!(more < 100 << 20, "{more} bytes more");
+    // Each thread keeps what it needs for a chunk of the file, on a computer with many cores
+    // as well.
+    let most_allowed = 100.max(16 * pass_threads() as u64) << 20;
+    assert!(more < most_allowed, "{more} bytes more");
 }
 
 /// However many records are touched, one edit is one record for each view.
