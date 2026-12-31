@@ -1021,7 +1021,10 @@ mod tests {
         let size = |file: &File| lock(&file.disk).source.identity().size;
         let paused = files.pause_watching();
         let file = files.open(&path, None).expect("it opens");
-        std::fs::write(&path, "1\n2\n").expect("it is written");
+        // Not written anew: the index can read the file while that has emptied it, and then
+        // asks for a look itself.
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        writer.write_all(b"2\n").expect("it is written");
         files.shared.watcher.mark(&file);
         std::thread::sleep(4 * COLLECT_TIME);
         assert_eq!(size(&file), 2, "it was looked at");
