@@ -87,7 +87,7 @@ Made by `cargo xtask measure --size 10GB --runs 3`. A target is met when every r
 - A save, and the copy with `cp` just before it, read the file from the disk, and both end when all is on the disk. Each share is that of such a pair.
 - The rows "`file.open` to the first window, in memory" and "Indexing JSONL of 10.000 GB, in memory" were taken in a second run on the same commit, with `--only`. In the first run their file had not stayed in memory as a whole, so the command refused them.
 - What a pending change of a million records holds grows with the number of reading threads. The test `a_million_records_change_at_once` took 19, 39, 88 and 140 MiB more with 2, 4, 8 and 12 cores. The cores were pretended on a machine with 4, with `sched_getaffinity`.
-- Since this commit only tests have changed below `crates/`, so the program is that of the release.
+- Since this commit the program has changed in one place, which no row here measures: the new part of a file that grows is saved in its index also when a filter has read it first (`Job::start_index`). Everything else that changed below `crates/` are tests.
 
 ## A file of 100 GB, by hand
 
