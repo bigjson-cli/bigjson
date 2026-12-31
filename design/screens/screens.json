@@ -30,6 +30,7 @@
       { "name": "NoMatch", "title": "No record matches" },
       { "name": "SimpleNone", "title": "No match in the file in view, but in others" },
       { "name": "SimpleFiles", "title": "Two files in view as one list, with a filter" },
+      { "name": "ObjectFiles", "title": "An object and a list in view as one list" },
       { "name": "SimpleMenu", "title": "The menu of the view, after a search" }
     ]
   },

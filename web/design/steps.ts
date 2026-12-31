@@ -352,6 +352,15 @@ const STEPS: Record<string, Steps> = {
       await demo.wait(400);
     },
   ],
+  ObjectFiles: [
+    '',
+    async (demo) => {
+      await demo.openDocument();
+      await demo.click('#files .file:has-text("users.jsonl") .tickbox', 800);
+      await demo.page.hover('#viewport .row:nth-child(2) .code');
+      await demo.wait(400);
+    },
+  ],
   SimpleNone: [
     COUNTING,
     async (demo) => {
