@@ -108,7 +108,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 - **Release 1:** editing, `Bulk edit…` and `Export…` are off while several files are in view, with the reason `show one file first`. They come with Release 2.
 - **Release 1:** after several files were opened at once, one of them is in view, and `All files` shows them all.
 - **[filled in]** The session keeps which files are in view.
-- **[filled in]** Known limit: a file that is one object has a filter of its own. So it has a search of its own. When it is on the screen while the lists have a search or a filter, the session keeps those of the lists, and the search and the filter of the object are gone after the next start. A state has room for one filter of the file on the screen, and by it bigjson knows a state that an older version has changed.
+- A file that is one object has the same search and the same filter as all other files: a choice of files never changes them. Only a list inside of a file has its own. The session keeps the search and the filter once, for all files.
 - The menu of a file stays at the end of its row.
 
 ## 8. Where the rest goes
