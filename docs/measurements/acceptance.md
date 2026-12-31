@@ -20,7 +20,7 @@ This page is written by hand. A test stands here only when it was found in its f
 | Text tools | 37 passed, 1 ignored |
 | Tests of the npm packages | 50 passed |
 | Contract | 78 passed, 1 skipped: the export of several files, for Release 2 |
-| End to end in Chromium, three times | 215 passed and 1 failed, then 216 passed, then 216 passed. The one that failed is `axe finds nothing with several files in view, dark`. It asked whether the sidebar was open before the page had closed it for the narrow window, so it did not open it again. It is mended in the test |
+| End to end in Chromium, three times | 215 passed and 1 failed, then 216 passed, then 216 passed. The one that failed is `axe finds nothing with several files in view, dark`. It asked whether the sidebar was open before the page had closed it for the narrow window, so it did not open it again. It is mended in the test: on e4e57dd54d12 all 28 tests of `web/e2e/accessibility.spec.ts` passed in each of five runs |
 | Designed screens | 62 passed |
 | Feature maps, `check.mjs`, and the tests of its tools | no error; 136 passed |
 | The guide, `cargo xtask guide` | passed |
