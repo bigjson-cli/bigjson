@@ -134,6 +134,9 @@ pub fn said_new(line: &Text) -> Text { Text::made(format!("{line}, new record"))
 /// reader: {line:text}, no longer matches
 pub fn said_no_match(line: &Text) -> Text { Text::made(format!("{line}, no longer matches")) }
 
+/// part: wait until the save is done
+pub static SAVE_FIRST: Text = Text::fixed("wait until the save is done");
+
 /// hint: Stays listed until the filter is applied again
 pub static STAYS_LISTED: Text = Text::fixed("Stays listed until the filter is applied again");
 

@@ -110,5 +110,8 @@ pub fn was_searched(typed: impl Display) -> Text { let typed = format!("\u{2068}
 /// action: Wrap long lines
 pub static WRAP_LINES: Text = Text::fixed("Wrap long lines");
 
+/// action: Zoom
+pub static ZOOM: Text = Text::fixed("Zoom");
+
 /// action: Zoom into a list
 pub static ZOOM_INTO: Text = Text::fixed("Zoom into a list");

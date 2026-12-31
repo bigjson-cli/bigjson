@@ -14,9 +14,6 @@ pub static BROKEN_LINES: Text = Text::fixed("Broken records");
 /// label: Format outliers
 pub static FORMAT_OUTLIERS: Text = Text::fixed("Format outliers");
 
-/// action: {count:item} · Zoom in
-pub fn items_zoom_in(count: u64) -> Text { let count = format::counted(count, "item", "items"); Text::made(format!("{count} · Zoom in")) }
-
 /// label: Large records
 pub static LARGE_RECORDS: Text = Text::fixed("Large records");
 

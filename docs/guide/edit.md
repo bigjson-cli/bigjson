@@ -4,11 +4,11 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-While several files are shown, there is no editing: show one file to edit its records. **Edit** is off and says `Show one file to edit its records`, and **Bulk edit** and **Export…** say `show one file first`. Pending changes stay as they are while you look at more files.
+While several files are shown, there is no editing: show one file to edit its records. **Edit**, **Bulk edit** and **Export…** are off and say `show one file first`. Enter, a double click and **Restore** say `Show one file to edit its records`. Pending changes stay as they are while you look at more files.
 
 ## Change one value
 
-Double-click a value, or move to its line and press Enter. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
+Double-click a value, or move to its line and press Enter. **Edit** in the menu **More** of the line does the same. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
 
 The line gets a yellow mark. Only the bytes of that value change; every other byte of the record stays.
 
@@ -18,6 +18,7 @@ The menu **More** of a record or a line has:
 
 | In the menu | What it does |
 |---|---|
+| **Edit** | The value of the line, or the picked value, as Enter does |
 | **Edit record as JSON** | The whole record in an editor. Only for a record up to 1 MiB |
 | **Rename key…** | A new name for one key. Refused when the object has that name already |
 | **Insert record below** | A new record. A green mark stands beside it. The first record also has **Insert record above** |
