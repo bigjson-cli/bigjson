@@ -19,6 +19,7 @@ Usage: ./local.sh <command>
   build      Build the page and the program for this computer
   build-all  Build the programs for macOS, Linux and Windows, without a test
   test       Run the tests on this computer: page, program, browser
+  retest     Run only the parts that failed the last time
   linux      Docker: build both Linux programs, run the Rust tests of one
   windows    Docker: build bigjson.exe (no test: that needs a real Windows)
   mac-intel  Build the program for Macs with an Intel chip
@@ -101,38 +102,111 @@ build() {
   say "Done: ./dist/$(here)/bigjson <file.json>"
 }
 
-# At the end, because the names stand far above the last line of Cargo.
-failed_tests() {
-  say 'These Rust tests failed (all of it: dist/rust-tests.log)'
-  grep -E '^(test .* FAILED|error.*)$' dist/rust-tests.log || true
-  printf '\n'
-  grep -A 3 "^thread '.*panicked at" dist/rust-tests.log || true
+# What failed the last time, for `retest`. A line for each: a part, and for the Rust
+# tests also what Cargo is to run. Always a whole group of them: some faults show only
+# beside the other tests.
+FAILED=dist/failed-tests
+RUST_LOG_FILE=dist/rust-tests.log
+
+form() {
+  say 'Rust: form, warnings'
+  cargo fmt --all --check && cargo clippy --workspace --all-targets --release -- -D warnings
+}
+
+rust() { # <what Cargo is to run>
+  say "Rust: tests ($*)"
+  BIGJSON_REQUIRE_PAGE=1 BIGJSON_REQUIRE_NODE=1 BIGJSON_REQUIRE_PROGRAM=1 \
+    cargo test --release --no-fail-fast "$@" 2>&1 | tee -a "$RUST_LOG_FILE"
+}
+
+web() {
+  say 'The page: form, types, tests'
+  (cd web && npm run check && npm run typecheck && npm test)
+}
+
+docs() {
+  say 'npm and the feature documentation'
+  node --test npm/test/*.test.mjs && node docs/spec/tools/check.mjs
+}
+
+browser() { # [again]
+  local only=''
+  # Playwright keeps the names of those that failed. An old list would hide the others.
+  if [ "${1:-}" != again ]; then
+    rm -f target/e2e-results/.last-run.json
+  elif grep -q '"failedTests": \[$' target/e2e-results/.last-run.json 2>/dev/null; then
+    only=--last-failed
+  fi
+  say 'The page and the program together, in Chromium'
+  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
+  # BIGJSON_CHROMIUM names a browser that is there already.
+  { [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium); } \
+    && node --test docs/spec/tools/*.test.mjs \
+    && (cd web && npm run contract && npm run e2e -- --project=chromium --trace off $only)
+}
+
+# Goes on after a part that fails, so that one run finds all of it.
+part() { # <part> [what of it]
+  "$@" || printf '%s\n' "$*" >>"$FAILED.new"
+}
+
+begin_tests() {
+  build
+  # Some tests open 500 files at once. macOS allows 256 at first.
+  ulimit -n 10240 2>/dev/null || true
+  mkdir -p dist
+  : >"$FAILED.new"
+  : >"$RUST_LOG_FILE"
+}
+
+# The names stand far above the last line of Cargo, so they come again.
+end_tests() { # <what to say when nothing has failed>
+  mv -f "$FAILED.new" "$FAILED"
+  if [ ! -s "$FAILED" ]; then
+    rm -f "$FAILED"
+    say "$1"
+    return
+  fi
+  if grep -q '^rust ' "$FAILED"; then
+    say "Rust tests that failed (all of it: $RUST_LOG_FILE)"
+    grep -E '^(test .* FAILED|error.*)$' "$RUST_LOG_FILE" || true
+    printf '\n'
+    grep -A 3 "^thread '.*panicked at" "$RUST_LOG_FILE" || true
+  fi
+  say 'What failed. To run only this again: ./local.sh retest'
+  sed 's/^/  /' "$FAILED"
   exit 1
 }
 
 run_tests() {
-  build
-  # Some tests open 500 files at once. macOS allows 256 at first.
-  ulimit -n 10240 2>/dev/null || true
-  say 'Rust: form, warnings, tests'
-  cargo fmt --all --check
-  cargo clippy --workspace --all-targets --release -- -D warnings
-  mkdir -p dist
-  BIGJSON_REQUIRE_PAGE=1 BIGJSON_REQUIRE_NODE=1 BIGJSON_REQUIRE_PROGRAM=1 \
-    cargo test --workspace --release --no-fail-fast 2>&1 | tee dist/rust-tests.log || failed_tests
-  say 'The page: form, types, tests'
-  (cd web && npm run check && npm run typecheck && npm test)
-  say 'npm and the feature documentation'
-  node --test npm/test/*.test.mjs
-  node docs/spec/tools/check.mjs
-  say 'The page and the program together, in Chromium'
-  # BIGJSON_CHROMIUM names a browser that is there already.
-  [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium)
-  # One of these wants the browser too, and is left out without it.
-  node --test docs/spec/tools/*.test.mjs
-  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
-  (cd web && npm run contract && npm run e2e -- --project=chromium --trace off)
-  say 'Every test passed.'
+  begin_tests
+  part form
+  if ! rust --workspace; then
+    # Cargo lists the groups at its end. Without that list it has not come so far.
+    sed -n 's/^    `\(-p .*\)`$/rust \1/p' "$RUST_LOG_FILE" | grep . >>"$FAILED.new" \
+      || echo 'rust --workspace' >>"$FAILED.new"
+  fi
+  part web
+  part docs
+  part browser
+  end_tests 'Every test passed.'
+}
+
+run_failed_tests() {
+  if [ ! -s "$FAILED" ]; then
+    say 'Nothing failed the last time. All tests: ./local.sh test'
+    return
+  fi
+  begin_tests
+  local line
+  while IFS= read -r line <&3; do
+    case "$line" in
+      browser*) part browser again ;;
+      # Each word is an argument.
+      *) part $line ;;
+    esac
+  done 3<"$FAILED"
+  end_tests 'What had failed passes now. All tests: ./local.sh test'
 }
 
 linux_one() { # <system> <arch>
@@ -210,6 +284,7 @@ case "${1:-help}" in
   build) build ;;
   build-all) need_docker; build; others; programs ;;
   test) run_tests ;;
+  retest) run_failed_tests ;;
   linux) linux_programs; linux_tests ;;
   windows) windows ;;
   mac-intel) mac_intel ;;

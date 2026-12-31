@@ -25,7 +25,8 @@ home, the other systems in Docker.
 |---|---|
 | `./local.sh build` | The page and the program for this computer |
 | `./local.sh build-all` | The programs for macOS, Linux and Windows, without a test |
-| `./local.sh test` | The tests on this computer: Rust, page, browser |
+| `./local.sh test` | The tests on this computer: Rust, page, browser. It goes on after a failure, and lists what failed at its end |
+| `./local.sh retest` | Only the parts that failed the last time: of the Rust tests each group with a failure, of the browser tests each failed one |
 | `./local.sh linux` | Docker: both Linux programs, and the Rust tests for this computer's kind of chip |
 | `./local.sh windows` | Docker: `bigjson.exe`, without a test: Docker on a Mac runs no Windows |
 | `./local.sh mac-intel` | The program for Macs with an Intel chip, on a Mac |
