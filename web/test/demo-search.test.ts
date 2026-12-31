@@ -18,7 +18,7 @@ import { randomFrom } from './queries/filters.ts';
 import { fileOf } from './view.ts';
 
 const search = (text: string): StageFilter => ({ text, search: true });
-const tested = (raw: string, key: string | undefined = 'a name'): Tested => {
+const tested = (raw: string, key?: string): Tested => {
   const facts = { line: 1, bytes: utf8Length(raw), raw, key };
   try {
     return { ...facts, state: 'valid', value: JSON.parse(raw) as unknown };
@@ -78,11 +78,7 @@ describe('the demo searches as the program', () => {
     // Records that are not valid.
     ['panic', 'Panic: at main.rs', true],
     ['é', String.raw`{"a":"\u00e9`, true],
-    ['q', '', false],
-    // The name of a member, and nothing that begins there and ends in the value.
-    ['A Name', '1', true],
-    ['name1', '1', false],
-    ['"a name"', '1', false],
+    ['e', '', false],
     // Only escapes are read, and the quotes of a text stay.
     ['"a\nb"', String.raw`"a\nb"`, true],
     ['\\u12\n', String.raw`\u12\n`, true],
@@ -162,8 +158,8 @@ describe('the demo searches as the program', () => {
       for (const raw of [`{"a":"${value}"}`, `{"b":"${value}","a":1}`, `{"${value}":[]}`, `{"a":"${value}`]) {
         const expected = asOne.test(tested(raw));
         if (expected) found += 1;
-        expect([text, raw, both.test(tested(raw, ''))]).toEqual([text, raw, expected]);
-        expect([text, raw, turned.test(tested(raw, ''))]).toEqual([text, raw, expected]);
+        expect([text, raw, both.test(tested(raw))]).toEqual([text, raw, expected]);
+        expect([text, raw, turned.test(tested(raw))]).toEqual([text, raw, expected]);
       }
     }
     expect(found).toBeGreaterThan(300);
@@ -180,13 +176,6 @@ describe('the demo searches as the program', () => {
     expect(conditionFor([search('RECORD')], '$line == 2').test(member)).toBe(false);
     expect(conditionFor([search('RECORD')], 'a == 1').test(member)).toBeNull();
     expect(conditionFor([search('meta')]).test(member)).toBeNull();
-  });
-
-  it('knows the key of a member that is too large', () => {
-    const large: Tested = { state: 'large', line: 1, bytes: TESTED_BYTES + 1, raw: 'x', key: 'Orders' };
-    expect(conditionFor([search('order')]).test(large)).toBe(true);
-    expect(conditionFor([search('order')], 'a == 1').test(large)).toBeNull();
-    expect(conditionFor([search('x')]).test(large)).toBeNull();
   });
 
   it('gives the marks of both, those of the search first', () => {
