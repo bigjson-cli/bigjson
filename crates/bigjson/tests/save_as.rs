@@ -886,6 +886,8 @@ fn odd_targets() {
     let expected = said("locked", &saving::LOCKED);
     assert_eq!(page.not_saved_as("held.jsonl", true), expected);
     assert_eq!(read(&server.path("held.jsonl")), "9\n");
+    // Closing alone would leave the lock to a program that another test starts in this instant.
+    held.unlock().expect("it is given back");
     drop(held);
     page.save_as("held.jsonl", true);
     stop(page);
