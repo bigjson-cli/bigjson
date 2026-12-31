@@ -189,8 +189,9 @@ impl Conditions {
     ///
     /// So the limit is one for new filters, and no bound for what is there: each tab can have
     /// its old filters on top as long as the page has not closed them and its tally has not
-    /// followed. In a random run all together took up to 3.4 times the limit while filters
-    /// changed, 3.9 times with those that were being compiled, and 2.6 times at rest.
+    /// followed. In a random run, with one filter for each tally, all together took up to 3.4
+    /// times the limit while filters changed, 3.9 times with those that were being compiled,
+    /// and 2.6 times at rest.
     ///
     /// # Errors
     ///
@@ -676,6 +677,12 @@ mod tests {
         let tally = open(&all, "seen", 70, List::of_tally(1)).expect("the same");
         assert!(is_full(open(&all, "next", 40, List::of_tally(1))));
         drop((view, tally));
+
+        // Two that are still being compiled count: nobody has ended them.
+        let all = conditions();
+        let typed = ["x", "y"].map(|name| room(&all, name, 60, List::of_tally(1)).expect(name));
+        assert!(is_full(room(&all, "z", 60, List::of_tally(1))));
+        drop(typed);
     }
 
     #[test]
