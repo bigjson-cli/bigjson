@@ -17,7 +17,7 @@ use crate::session::chain::Chain;
 
 /// How long a job that asks for files by their path may take. A network drive
 /// that is gone can hang for minutes.
-const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
+pub(crate) const FOLDER_TIME_MAX: Duration = Duration::from_secs(10);
 
 /// The texts of conditions and queries that are compiled at once, for all tabs together.
 /// One text with a hundred large regular expressions takes seconds and up to about a
@@ -300,15 +300,17 @@ impl Work {
         limit: &Arc<Semaphore>,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Failure> {
-        tokio::time::timeout(FOLDER_TIME_MAX, self.run(limit, job))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Failure::said(
-                    ErrorCode::ReadFailed,
-                    files::FOLDER_SILENT.clone(),
-                ))
-            })
+        in_time(FOLDER_TIME_MAX, self.run(limit, job)).await?
     }
+}
+
+/// Waits for what a drive that hangs can hold up, but no longer than `most`.
+pub(crate) async fn in_time<T>(
+    most: Duration,
+    work: impl Future<Output = T>,
+) -> Result<T, Failure> {
+    let ended = tokio::time::timeout(most, work).await;
+    ended.map_err(|_| Failure::said(ErrorCode::ReadFailed, files::FOLDER_SILENT.clone()))
 }
 
 type Job = Box<dyn FnOnce() + Send>;

@@ -40,4 +40,10 @@ export default {
     tellAll(call);
     return {};
   },
+
+  // Its files are on no disk, so nothing opens.
+  'file.show': ({ file }, { server }) => {
+    server.file(file);
+    return {};
+  },
 } satisfies Handlers;

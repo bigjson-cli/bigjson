@@ -140,6 +140,21 @@ kind = "action"
 where = "the same"
 text = "Remove from the session"
 
+[show_in_finder]
+kind = "action"
+where = "the menu of a file, when bigjson runs on macOS"
+text = "Show in Finder"
+
+[show_in_explorer]
+kind = "action"
+where = "the same, on Windows"
+text = "Show in Explorer"
+
+[open_folder]
+kind = "action"
+where = "the same, on Linux"
+text = "Open the folder"
+
 [reopen_json]
 kind = "action"
 text = "Reopen as JSON"

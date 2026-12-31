@@ -41,6 +41,7 @@ pub mod files {
         r#"{"id": 18, "op": "file.reload", "file": 1}"#,
         r#"{"id": 28, "op": "file.reload", "file": 1, "drop": 4, "as": "jsonl"}"#,
         r#"{"id": 19, "op": "file.reload", "file": 1, "as": "jsonl"}"#,
+        r#"{"id": 29, "op": "file.show", "file": 1}"#,
         r#"{"id": 20, "op": "cancel", "target": 7}"#,
         r#"{"id": 21, "op": "prefs.set", "key": "historyUse", "value": "level == \"error\""}"#,
         r#"{"id": 22, "op": "prefs.set", "key": "historyStar",

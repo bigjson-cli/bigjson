@@ -1,8 +1,8 @@
 //! `hello`, `prefs.*`, `fs.*`, `file.*` and `cancel`.
 
 use bigjson::protocol::{
-    Cancel, ClientRequest, Empty, FileClose, FileOpen, FileReload, FsComplete, FsList, FsLocate,
-    FsRecent, Hello, HistoryEntry, PrefsGet, PrefsSet,
+    Cancel, ClientRequest, Empty, FileClose, FileOpen, FileReload, FileShow, FsComplete, FsList,
+    FsLocate, FsRecent, Hello, HistoryEntry, PrefsGet, PrefsSet,
 };
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ fn hello() {
                        "size": 9, "pending": 0, "records": null, "input": "arriving"},
                       {"id": 3, "path": "/cache/7e", "name": "stdin", "kind": "json", "holds": "object",
                        "size": 9, "pending": 0, "records": 1, "input": "ended"}],
-            "openDialog": "/data"}"#,
+            "openDialog": "/data", "showsFile": "finder"}"#,
     );
     assert_eq!(hello.open_dialog.as_deref(), Some("/data"));
 }
@@ -134,5 +134,6 @@ fn open_files() {
     answer::<FileOpen>(file);
     answer::<FileReload>(file);
     answer::<FileClose>(r#"{"re": 17}"#);
+    answer::<FileShow>(r#"{"re": 29}"#);
     answer::<Cancel>(r#"{"re": 20}"#);
 }

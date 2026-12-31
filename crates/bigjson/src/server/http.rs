@@ -19,7 +19,7 @@ use bigjson_core::limits::MESSAGE_MAX_BYTES;
 
 use super::App;
 use super::access::{Host, has_cookie, is_own_origin, token_of_link};
-use super::connection::Closer;
+use super::connection::{Closer, Link};
 use super::download::download;
 use super::upload::upload;
 use crate::{assets, session};
@@ -114,8 +114,13 @@ async fn route(app: &Arc<App>, host: &Host, parts: &mut Parts, body: Body) -> Re
 /// Closes the connection of this request. Every request has one: `server` serves
 /// with it.
 fn closer_of(parts: &Parts) -> Closer {
-    let closer = parts.extensions.get::<ConnectInfo<Closer>>();
-    closer.map(|closer| closer.0.clone()).unwrap_or_default()
+    let link = link_of(parts);
+    link.map(|link| link.closer.clone()).unwrap_or_default()
+}
+
+fn link_of(parts: &Parts) -> Option<&Link> {
+    let link = parts.extensions.get::<ConnectInfo<Link>>();
+    link.map(|link| &link.0)
 }
 
 async fn page(app: &Arc<App>) -> Response {
@@ -151,11 +156,12 @@ async fn socket(app: &Arc<App>, parts: &mut Parts) -> Response {
         Err(refusal) => return refusal.into_response(),
     };
     let most = usize::try_from(MESSAGE_MAX_BYTES).unwrap_or(usize::MAX);
+    let is_here = link_of(parts).is_some_and(|link| link.is_from_here(app.hooks.comes_from));
     let app = Arc::clone(app);
     upgrade
         .max_message_size(most)
         .max_frame_size(most)
-        .on_upgrade(move |socket| session::run(app, socket))
+        .on_upgrade(move |socket| session::run(app, socket, is_here))
 }
 
 fn plain(status: StatusCode, text: &str) -> Response {

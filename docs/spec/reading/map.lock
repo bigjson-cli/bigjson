@@ -174,7 +174,7 @@ session::windows::place f93d3a9276c0c37c
 session::windows::rows_from 48267beb276689e7
 session::windows::rows_or_ahead 83973634598c3c8a
 sidebar#mountFields 62c5257ee944d12f
-sidebar#mountFiles eb43d8e305c52ab5
+sidebar#mountFiles 7bfb9421c775fe84
 statusbar#mountStatusBar c2532e8e80488d6f
 statusbar#parseTarget f4081b8f85dd8004
 topbar#mountTopbar 10b5710bab2c26c7

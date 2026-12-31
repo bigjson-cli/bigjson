@@ -128,6 +128,7 @@ const SHAPES: Record<Op, Fields> = {
   'fs.locate': { name: text, size: count, mtime: whole, head: maybe(text), tail: maybe(text) },
   'file.open': { path: text, as },
   'file.close': { ...inFile, drop: maybe(count) },
+  'file.show': inFile,
   'file.reload': { ...inFile, drop: maybe(count), as },
   'view.open': {
     ...inList,

@@ -1,9 +1,12 @@
 //! What the program does around the server: it prints, opens the browser, and
 //! ends on Ctrl+C.
 
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::mpsc;
+#[cfg(target_env = "musl")]
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bigjson_core::cond::STACK_BYTES;
@@ -340,38 +343,47 @@ fn announce(running: &Running, opens_browser: bool) {
     if let Some(url) = url {
         // Starting a program can take a while. Nobody waits for it.
         std::thread::spawn(move || {
-            if open_browser(&url).is_err() {
+            if open_apart(url.as_ref()).is_err() {
                 let _ = writeln!(io::stdout(), "{}", terminal::open_the_link(url));
             }
         });
     }
 }
 
+/// Opens a link or a folder with the program that the system has for it.
+pub(super) fn open_apart(what: &OsStr) -> io::Result<()> {
+    // It has started the programs that it tries before it returns.
+    with_huge_pages(|| open::that_detached(what))
+}
+
 #[cfg(not(target_env = "musl"))]
-fn open_browser(url: &str) -> io::Result<()> {
-    open::that_detached(url)
+fn with_huge_pages<T>(start: impl FnOnce() -> T) -> T {
+    start()
 }
 
 /// The allocator of the static program switches huge pages off for the whole process, and
 /// each program that it starts would inherit that: also a browser, for as long as it runs.
-/// So they are on while the browser is started. bigjson starts nothing else on Linux, and
-/// what its other threads do in the meantime needs no huge pages and is not harmed by them.
+/// So they are on while the program is started. On Linux bigjson starts programs only here, one
+/// after the other, and what its other threads do in the meantime needs no huge pages and is not
+/// harmed by them.
 ///
-/// Where the system refuses to tell or to change it, the browser is started all the same.
+/// Where the system refuses to tell or to change it, the program is started all the same.
 #[cfg(target_env = "musl")]
-fn open_browser(url: &str) -> io::Result<()> {
+fn with_huge_pages<T>(start: impl FnOnce() -> T) -> T {
     use rustix::thread::{disable_transparent_huge_pages, transparent_huge_pages_are_disabled};
 
+    // Two at once would each take the change of the other for the state from before.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let is_off = transparent_huge_pages_are_disabled().unwrap_or(false);
     if is_off {
         let _ = disable_transparent_huge_pages(false);
     }
-    // It has started the programs that it tries before it returns.
-    let opened = open::that_detached(url);
+    let started = start();
     if is_off {
         let _ = disable_transparent_huge_pages(true);
     }
-    opened
+    started
 }
 
 /// Only what bigjson itself says. Other crates would log the messages that they

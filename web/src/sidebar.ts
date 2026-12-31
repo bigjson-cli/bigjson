@@ -12,7 +12,16 @@ import { formatNumber, formatPercent, formatShare } from './format.ts';
 import { buildingOf, indexEntry } from './indexpanel.ts';
 import { arrowKeys, type Dialog, type MenuItem, openDialog } from './layers.ts';
 import { pickFile } from './openfiles.ts';
-import type { Field, FileId, Member, MendHow, MissingFile, Suggestion, ValueType } from './protocol/index.ts';
+import type {
+  Field,
+  FileId,
+  Member,
+  MendHow,
+  MissingFile,
+  ShowsFile,
+  Suggestion,
+  ValueType,
+} from './protocol/index.ts';
 import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
 import type { FieldsInView, Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
@@ -216,11 +225,21 @@ function mountFiles(session: Session, to: SidebarActions): void {
     ];
   }
 
+  /** The words of the system on which bigjson runs. */
+  const showWords: Record<ShowsFile, Text> = {
+    finder: texts.showInFinder,
+    explorer: texts.showInExplorer,
+    folder: texts.openFolder,
+  };
+
   function menuOf(id: FileId, button: HTMLElement): (MenuItem | '-')[] {
     const file = tabOf(id);
     const isLines = file.info.kind === 'jsonl';
     const others = session.files.filter((other) => other !== file);
+    // A copy lies in a folder of bigjson, which is of no use to anybody.
+    const shows = isCopy(file.info) ? null : session.showsFile;
     return [
+      ...(shows ? [{ label: showWords[shows], run: () => session.showFile(file) }, '-' as const] : []),
       {
         label: isLines ? texts.reopenJson : texts.reopenJsonl,
         run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
@@ -542,12 +561,14 @@ function fieldCard(session: Session) {
 
 /** Up to four suggestions of the field, and whether it is there when there are fewer than two. */
 function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion[]) {
-  const found: (Suggestion | string)[] = suggestions
+  const found = suggestions
     .filter((each) => each.field === path && each.group !== 'values')
     .slice(0, CARD_CONDITIONS);
+  if (found.length >= 2) return found;
   // not a text: these two are filters, in the syntax of the language
-  if (found.length < 2) found.push(inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`);
-  return found;
+  const presence = [inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`];
+  // One of them can be the suggestion that is there.
+  return [...found, ...presence.filter((filter) => !found.some(({ text }) => text === filter))];
 }
 
 /**

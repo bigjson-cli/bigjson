@@ -30,6 +30,23 @@ pub struct HelloAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session: Option<OpenSession>,
+    /// How `file.show` shows a file. Absent when this page may not ask for it: it is on
+    /// another computer, or nothing here can show a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shows_file: Option<ShowsFile>,
+}
+
+/// How a file is shown in its folder, by the system on which bigjson runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowsFile {
+    /// It is selected in the Finder of macOS.
+    Finder,
+    /// It is selected in the Explorer of Windows.
+    Explorer,
+    /// Its folder is opened.
+    Folder,
 }
 
 /// The limits that the UI must know, so that it does not repeat their numbers.
@@ -333,6 +350,13 @@ pub struct FileReload {
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<FileKind>,
+}
+
+/// `file.show`: shows the file in its folder, on the screen of the computer on which bigjson
+/// runs. Refused for a page on another computer, and for a copy in a folder of bigjson.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FileShow {
+    pub file: FileId,
 }
 
 /// `cancel`: stops another request. The stopped request ends with the error

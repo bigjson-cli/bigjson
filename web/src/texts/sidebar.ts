@@ -118,6 +118,9 @@ export const openCount = (count: number): Text => made(`Open ${plural(count, 'fi
 /** action: Open file */
 export const openFile: Text = /* @__PURE__ */ made(`Open file`);
 
+/** action: Open the folder */
+export const openFolder: Text = /* @__PURE__ */ made(`Open the folder`);
+
 /** title: Open files */
 export const openTitle: Text = /* @__PURE__ */ made(`Open files`);
 
@@ -141,6 +144,12 @@ export const reopenJson: Text = /* @__PURE__ */ made(`Reopen as JSON`);
 
 /** action: Reopen as JSONL */
 export const reopenJsonl: Text = /* @__PURE__ */ made(`Reopen as JSONL`);
+
+/** action: Show in Explorer */
+export const showInExplorer: Text = /* @__PURE__ */ made(`Show in Explorer`);
+
+/** action: Show in Finder */
+export const showInFinder: Text = /* @__PURE__ */ made(`Show in Finder`);
 
 /** error: bigjson is still opening this file. Try again in a moment. */
 export const stillOpening: Text = /* @__PURE__ */ made(`bigjson is still opening this file. Try again in a moment.`);

@@ -26,7 +26,8 @@ pub fn shown_path(path: &Path) -> String {
     }
 }
 
-fn without_prefix(text: &str) -> String {
+/// The path without `\\?\`, where it has a form without it.
+pub(crate) fn without_prefix(text: &str) -> String {
     match text.strip_prefix(r"\\?\") {
         Some(rest) => match rest.strip_prefix(r"UNC\") {
             Some(share) => format!(r"\\{share}"),

@@ -122,6 +122,9 @@ pub fn open_count(count: u64) -> Text { let count = format::counted(count, "file
 /// action: Open file
 pub static OPEN_FILE: Text = Text::fixed("Open file");
 
+/// action: Open the folder
+pub static OPEN_FOLDER: Text = Text::fixed("Open the folder");
+
 /// title: Open files
 pub static OPEN_TITLE: Text = Text::fixed("Open files");
 
@@ -145,6 +148,12 @@ pub static REOPEN_JSON: Text = Text::fixed("Reopen as JSON");
 
 /// action: Reopen as JSONL
 pub static REOPEN_JSONL: Text = Text::fixed("Reopen as JSONL");
+
+/// action: Show in Explorer
+pub static SHOW_IN_EXPLORER: Text = Text::fixed("Show in Explorer");
+
+/// action: Show in Finder
+pub static SHOW_IN_FINDER: Text = Text::fixed("Show in Finder");
 
 /// error: bigjson is still opening this file. Try again in a moment.
 pub static STILL_OPENING: Text = Text::fixed("bigjson is still opening this file. Try again in a moment.");

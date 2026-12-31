@@ -9,6 +9,7 @@ export default {
     run: server.run,
     limits: LIMITS,
     files: server.files,
+    ...(server.showsFile && { showsFile: server.showsFile }),
     ...(server.sessions.opened && { session: server.sessions.opened }),
   }),
 } satisfies Handlers;

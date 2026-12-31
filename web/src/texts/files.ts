@@ -31,6 +31,15 @@ export const fault: Text = /* @__PURE__ */ made(`Something went wrong while filt
 /** error: This file is not open */
 export const fileNotOpen: Text = /* @__PURE__ */ made(`This file is not open`);
 
+/** error: This page is on another system than bigjson, so the folder cannot be shown here */
+export const folderElsewhere: Text = /* @__PURE__ */ made(`This page is on another system than bigjson, so the folder cannot be shown here`);
+
+/** error: The system cannot open the folder {path} */
+export const folderNotOpened = (path: string): Text => made(`The system cannot open the folder ${path}`);
+
+/** error: This file is a copy that bigjson keeps in a folder of its own */
+export const folderOfCopies: Text = /* @__PURE__ */ made(`This file is a copy that bigjson keeps in a folder of its own`);
+
 /** error: The folder does not answer. Is its disk still connected? */
 export const folderSilent: Text = /* @__PURE__ */ made(`The folder does not answer. Is its disk still connected?`);
 
@@ -58,8 +67,14 @@ export const madeByAnother: Text = /* @__PURE__ */ made(`Not opened: somebody el
 /** reason: another file took the place of the new one */
 export const newFileDisplaced: Text = /* @__PURE__ */ made(`another file took the place of the new one`);
 
+/** error: This system has no program that opens a folder */
+export const noFolderProgram: Text = /* @__PURE__ */ made(`This system has no program that opens a folder`);
+
 /** error: The system lets bigjson open no more files */
 export const noHandles: Text = /* @__PURE__ */ made(`The system lets bigjson open no more files`);
+
+/** error: {path} is no longer there */
+export const noLongerThere = (path: string): Text => made(`${path} is no longer there`);
 
 /** error: You are not allowed to read {path} */
 export const noPermission = (path: string): Text => made(`You are not allowed to read ${path}`);
