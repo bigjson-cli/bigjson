@@ -1997,7 +1997,13 @@ mod tests {
         let path = write_lines(&folder);
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let files = with_session(&folder);
+        let hooks = Hooks {
+            no_watcher: true,
+            // Nothing is written by itself, however long the steps here take.
+            clock: Some(Clock::new()),
+            ..Hooks::default()
+        };
+        let files = with_hooks(&folder, hooks);
         let file = files.open(&path, None).expect("it opens");
         wait_indexed(&file);
         let old = file.index_folder().expect("a folder");
@@ -2035,7 +2041,13 @@ mod tests {
         let path = write_lines(&folder);
         let runtime = runtime().expect("a runtime");
         let _entered = runtime.enter();
-        let files = with_session(&folder);
+        let hooks = Hooks {
+            no_watcher: true,
+            // Nothing is written by itself, however long the steps here take.
+            clock: Some(Clock::new()),
+            ..Hooks::default()
+        };
+        let files = with_hooks(&folder, hooks);
         let file = files.open(&path, None).expect("it opens");
         let change = |line: &str| {
             std::fs::write(&path, line.repeat(200_000)).expect("a file");
