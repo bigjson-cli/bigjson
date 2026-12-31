@@ -513,15 +513,7 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
             TestKind::Search(needle) => self.finds::<O>(needle),
             TestKind::SearchPattern(search) => self.finds_pattern::<O>(search),
             TestKind::Seen(search) => self.sees(search),
-            TestKind::SeenIn { value, search, .. } => {
-                let (values, watch) = (self.operand::<O>(value), self.watch());
-                values.some::<O>(watch, |value| {
-                    // What a path leads to is JSON, or nothing.
-                    value.json().is_some_and(|(_, json)| {
-                        watch.scans(json) && is_seen(search, &String::from_utf8_lossy(json), watch)
-                    })
-                })
-            }
+            TestKind::SeenIn { value, search, .. } => self.sees_in::<O>(value, search),
             TestKind::Bare(value) => self
                 .operand::<O>(value)
                 .some::<O>(self.watch(), Val::is_true),
@@ -601,6 +593,18 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
             return false;
         }
         is_seen(search, self.record.readable(), self.watch())
+    }
+
+    /// The search of the page in what a path leads to: in one of the values, by itself.
+    #[inline(never)]
+    fn sees_in<O: Outside>(self, value: &'a Operand<O::Picker>, search: &Search) -> bool {
+        let (values, watch) = (self.operand::<O>(value), self.watch());
+        values.some::<O>(watch, |value| {
+            // What a path leads to is JSON, or nothing.
+            value.json().is_some_and(|(_, json)| {
+                watch.scans(json) && is_seen(search, &String::from_utf8_lossy(json), watch)
+            })
+        })
     }
 
     /// The value of an operand, read from its JSON.
