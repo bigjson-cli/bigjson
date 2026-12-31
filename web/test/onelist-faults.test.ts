@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
 import type { FileTab } from '../src/files.ts';
-import { failure, until } from './backend.ts';
+import { Session } from '../src/session.ts';
+import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
 import { fileOf, giveSizes, type Shown, showView } from './view.ts';
 
@@ -166,6 +167,46 @@ it('a file of the list that is read again is there again, and the place stays', 
   await settle();
   expect(rowsOf(shown)).toEqual(ALL);
   expect(session.active?.info.name).toBe('a.jsonl');
+});
+
+/** Another program writes other records into the file `b`, which is in the list and not that on the screen. */
+function rewriteB(shown: Shown): FileTab {
+  const second = file(shown, 1);
+  const lines = [7, 8].map((n) => `{"f":"b","n":${n}, "more":true}`);
+  shown.backend.server.rewrite(second.info.id, { ...fileOf(lines), name: 'b.jsonl' });
+  return second;
+}
+
+it('a file of the list that this tab reads again has a new view before the list of the files comes', async () => {
+  const shown = await show();
+  await chooseAll(shown);
+  const { session, backend } = shown;
+  const second = file(shown, 1);
+  const { windows, file: tab } = second.place;
+  const before = opened(shown).length;
+  const info = { ...tab.info, moved: (tab.info.moved ?? 0) + 1 };
+  // The answer alone: `files.updated` would have the view opened, too.
+  backend.reply = ({ op }) => (op === 'file.reload' ? { file: info } : undefined);
+  await session.reload(second);
+  await settle();
+  expect(opened(shown).slice(before)).toContain(info.id);
+  expect(second.place.windows).not.toBeNull();
+  expect(second.place.windows).not.toBe(windows);
+  expect(rowsOf(shown)).toEqual(ALL);
+});
+
+it('a file of the list that another tab reads again shows its new records', async () => {
+  const shown = await show();
+  await chooseAll(shown);
+  const other = new Session(testClient(new TestBackend(shown.backend.server)));
+  await other.start();
+  const second = rewriteB(shown);
+  await other.client.request('file.reload', { file: second.info.id });
+  await settle();
+  other.client.close();
+  expect(rowsOf(shown)).toEqual(['a0', 'a1', 'a2', 'b7', 'b8', 'c0', 'c1', 'c2']);
+  expect(second.place.windows).not.toBeNull();
+  expect(shown.session.active?.info.name).toBe('a.jsonl');
 });
 
 it('a syntax error stands behind the records of its file, and the next file follows', async () => {
