@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use notify::event::EventKindMask;
-use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, ErrorKind, Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 const INNER: &str = "BIGJSON_TEST_WITHOUT_HANDLES";
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -75,12 +75,17 @@ fn without_handles() {
 
     let mut held = Vec::new();
     let mut refused = 0;
+    let mut refused_by_system = 0;
     for (number, (watcher, _told)) in fresh.iter_mut().enumerate() {
         // It can also fail after it has got the first ones.
         let left = number % 4;
         take_handles(&mut held, left);
         let begun = watch(watcher, &other);
         refused += usize::from(begun.is_err());
+        // `notify` has a limit of its own, too, and says `MaxFilesWatch` then.
+        let is_by_system =
+            matches!(&begun, Err(error) if matches!(error.kind, ErrorKind::WatchStartFailed));
+        refused_by_system += usize::from(left == 0 && is_by_system);
         println!("{left} handles left: {begun:?}");
     }
     take_handles(&mut held, 0);
@@ -89,6 +94,10 @@ fn without_handles() {
         watch(&mut lasting, &other)
     );
     println!("{refused} of 20 calls were refused");
+    assert!(
+        refused_by_system > 0,
+        "the system refused no call without a handle, so this shows nothing"
+    );
 
     // Both folders are watched when there are handles again, whatever was refused before.
     drop((held, fresh));
