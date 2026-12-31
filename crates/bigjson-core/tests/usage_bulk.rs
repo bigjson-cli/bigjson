@@ -1139,6 +1139,30 @@ fn an_edit_stays_wherever_the_replaced_value_came_from() {
     }
 }
 
+/// The same when the new member was set once more, and its first text goes as well.
+#[test]
+fn an_edit_stays_with_a_member_that_was_set_twice() {
+    for is_brought in [false, true] {
+        let text = if is_brought { "[0]" } else { "[{\"n\":1}]" };
+        let mut open = lines(&format!("{text}\n"));
+        let root = open.root();
+        let bulk =
+            |open: &mut Opened, path: &str, text: &str| open.bulk(&root, &[0], set_all(path, text));
+        if is_brought {
+            bulk(&mut open, "[0]", "{\"n\":1}");
+        }
+        let empty = bulk(&mut open, "[0]", "{}");
+        let first = bulk(&mut open, "[].n", "1");
+        bulk(&mut open, "[].n", "2");
+        open.change(&root, 0, set(&[item(0), key("n")], "5"));
+        for seq in [first, empty] {
+            open.revert(seq);
+            assert_eq!(open.saved(), "[{\"n\":5}]\n", "{is_brought}");
+            assert_eq!(resting(&open), [], "{is_brought}");
+        }
+    }
+}
+
 /// The same when two bulk changes have set the new member, and the first of them goes as well.
 #[test]
 fn an_edit_stays_with_a_member_that_was_new_twice() {
@@ -1684,6 +1708,22 @@ fn an_edit_that_was_not_made_again_is_marked() {
         assert!(open.undo());
         is_left_out(&open);
     }
+}
+
+/// A deletion wants its member to be gone, so it does not rest when that is gone already.
+#[test]
+fn a_deletion_of_what_is_gone_already_is_not_marked() {
+    let text = "{\"a\":1,\"b\":2}\n";
+    let mut open = lines(text);
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let renamed = open.change(&root, 0, rename(&[key("a")], "o"));
+    open.bulk(&root, &[0], rename_all("a", "b"));
+    let deleted = open.change(&object, find(text, "\"b\""), NewChange::Delete);
+    assert_eq!(open.saved(), "{\"o\":1}\n");
+    open.revert(renamed);
+    // The bulk change has taken the old `b` out.
+    assert_eq!(open.saved(), "{\"b\":1}\n");
+    assert!(!resting(&open).contains(&deleted));
 }
 
 /// And one that stands in the file is not marked, also when the name is lost by which it was made.

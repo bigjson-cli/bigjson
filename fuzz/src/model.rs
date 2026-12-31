@@ -123,6 +123,9 @@ fn can_be(was: (&[Name], &Start), now: (&[Name], &Start)) -> bool {
             },
         ) => match (instead, instead_now) {
             (Some(was), Some(now)) => whole(was, now),
+            // It was added as a new member. Its text can take the place of a value then, wherever
+            // that has come from: also of one in the file, as above.
+            (None, Some(_)) => true,
             _ => whole(owner, owner_now),
         },
     }
