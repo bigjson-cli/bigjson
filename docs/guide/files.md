@@ -99,7 +99,7 @@ bigjson --from-dir logs --yes
 
 ## One, some or all files at once
 
-When two or more files are open, the sidebar lists them under **All files**, each with a box. One open file stands under **File**, without a box. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The rows of a file that is one object are its keys, with their own numbers. The status bar names the file and the record under the mouse, such as `events.jsonl · record 5` or `orders.json · key number 2`, else that of the first line.
+When two or more files are open, the sidebar lists them under **All files**, each with a box. One open file stands under **File**, without a box. After opening several, one of them is shown first; a click on **All files** shows all. The records of all files in view stand in one list, one file after the other in the order of the sidebar, with a thin line between two files. The records of a file that is one object are its keys, with their own numbers. The status bar names the file and the record under the mouse, such as `events.jsonl · record 5` or `orders.json · key number 2`, else that of the first line.
 
 | Click on | What happens |
 |---|---|
