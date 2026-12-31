@@ -103,7 +103,7 @@ files::watch::Files::grow 428ba89924cb277b
 files::watch::Files::tell_disk 21aa36b75b6e27d2
 folders::Folders::clear_cache 28e4646ac01e467b
 indexpanel#buildingOf e75f16fcadae6e83
-indexpanel#indexEntry 41d89d82a84f36a5
+indexpanel#indexEntry 30b559b1124097c2
 indexpanel#keyOf 277132bbac0ea2fd
 indexpanel#mountIndexes 6cfa61b21126899a
 indexpanel#notIndexed 8afe8afc4d169258

@@ -737,6 +737,15 @@ fn is_one_name(word: &str) -> bool {
     matches!(&tokens_without_patterns(word)[..], [token] if matches!(token.kind, Lexical::Field(_)))
 }
 
+/// A path without the dot of the record itself, which only stands before a bracket: `[].a`.
+fn text_behind(path: &[FieldStep]) -> String {
+    let text = FieldPath(path.to_vec()).to_string();
+    match text.strip_prefix('.') {
+        Some(steps) if steps.starts_with('[') => steps.to_owned(),
+        _ => text,
+    }
+}
+
 /// A path as it is written behind something else: `$record.a`, `r."a b"`, `r[]`.
 fn written_behind(start: &str, path: &str) -> String {
     let dot = if path.starts_with(['.', '[']) {
@@ -822,7 +831,7 @@ impl<'a> Cursor<'a> {
         let mut later = Vec::new();
         let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
         for Named { path, about } in self.fields(root) {
-            let label = FieldPath(path.to_vec()).to_string();
+            let label = text_behind(path);
             let lower = label.to_lowercase();
             if lower == needle || lower == typed {
                 continue;
@@ -896,7 +905,7 @@ impl<'a> Cursor<'a> {
             };
             let is_whole = self.from(root).is_some_and(|(shape, _)| shape.is_whole());
             for Named { path, about } in self.fields(root) {
-                let label = FieldPath(path.to_vec()).to_string();
+                let label = text_behind(path);
                 let lower = label.to_lowercase();
                 let is_left = left.is_some_and(|(of, steps)| of == root && steps == path);
                 let Some(fit) = fit(&lower, needle).filter(|_| lower != needle && !is_left) else {

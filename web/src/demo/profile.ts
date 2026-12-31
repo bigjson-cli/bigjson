@@ -192,9 +192,10 @@ function fieldsOf(node: Node, names: Name[], records: number): Field[] {
   return fields;
 }
 
+/** As a condition reads it, which has the dot of the record itself before a bracket. */
 function pathOf(names: Name[]): string {
   return names.reduce<string>((text, name) => {
-    if (name === ITEMS) return `${text}[]`;
+    if (name === ITEMS) return `${text || '.'}[]`;
     const step = pathText([name]);
     return text && !step.startsWith('.') ? `${text}.${step}` : text + step;
   }, '');

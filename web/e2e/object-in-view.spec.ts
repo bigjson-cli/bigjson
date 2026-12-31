@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
 import * as inView from '../src/texts/files_in_view.ts';
+import * as popupTexts from '../src/texts/filter_popup.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
@@ -276,4 +277,27 @@ test('a key is searched in, filtered by, zoomed into and left with the others in
     await expect(rows(page)).toHaveCount(2);
     await expect(page.locator('#search-count')).toHaveText('2 match · 33.3%');
   });
+});
+
+test('a field of the items of a key is clicked in the list of fields, and finds the key', async ({
+  page,
+  run,
+}, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const [object, list] = [join(folder, 'redirects.json'), join(folder, 'exports.jsonl')];
+  writeFileSync(object, '{"version":2,"moved":[{"id":1},{"id":3}],"kept":[{"id":4}]}');
+  writeFileSync(list, '{"n":1}\n{"n":2}\n');
+  await page.goto((await run({ files: [object, list] })).url);
+  await name(page, 'redirects.json').click();
+  await box(page, 'exports.jsonl').click();
+  await expect(rows(page)).toHaveCount(5);
+  await page.locator('#fields .field').filter({ hasText: '[].id' }).click();
+  const popup = page.locator('.filter-popup');
+  const line = popup.locator('.ft-row').first();
+  await expect(line.locator('[data-part="field"]')).toHaveValue('.[].id');
+  await line.locator('[data-part="value"]').fill('3');
+  await popup.getByRole('button', { name: popupTexts.apply }).click();
+  await expect(page.locator('#filter-applied')).toHaveText('.[].id == 3');
+  await expect(rows(page).locator('.code')).toHaveText([/^"moved": /]);
+  await expect(page.locator('#search-count')).toHaveText('1 match · 20%');
 });
