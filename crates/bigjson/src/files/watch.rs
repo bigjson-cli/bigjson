@@ -249,7 +249,17 @@ fn watch_folders(
     };
     match <RecommendedWatcher as notify::Watcher>::new(handler, config) {
         Ok(watcher) => follow(Watched::new(watcher), files, marked, commands, pace),
-        Err(error) => tracing::warn!("Files are not watched: {error}"),
+        Err(error) => {
+            tracing::warn!("Files are not watched: {error}");
+            // It watches nothing. The files are asked all the same.
+            follow(
+                Watched::new(notify::NullWatcher),
+                files,
+                marked,
+                commands,
+                pace,
+            );
+        }
     }
 }
 
@@ -320,7 +330,8 @@ fn follow(
     }
 }
 
-/// Marks the open files that have another size or time now. Opens none of them.
+/// Marks the open files that have another size or time now, whether or not their folders are
+/// watched. Opens none of them.
 fn ask_open_files(files: &Weak<Shared>, marked: &Notify) {
     // Not held while the disk is asked: a drive can hang.
     let open = files.upgrade().map(|shared| shared.hub_files());
@@ -787,6 +798,10 @@ mod tests {
     );
 
     fn followed(fails: usize) -> Followed {
+        followed_with(fails, Weak::new(), None)
+    }
+
+    fn followed_with(fails: usize, files: Weak<Shared>, ask: Option<Duration>) -> Followed {
         let fails = Arc::new(AtomicUsize::new(fails));
         let (commands, given) = mpsc::channel();
         let (calls, called) = mpsc::channel();
@@ -799,15 +814,9 @@ mod tests {
         std::thread::spawn(move || {
             let pace = Pace {
                 retry: Duration::from_millis(10),
-                ask: None,
+                ask,
             };
-            follow(
-                Watched::new(watcher),
-                &Weak::new(),
-                &Notify::new(),
-                &given,
-                pace,
-            );
+            follow(Watched::new(watcher), &files, &Notify::new(), &given, pace);
         });
         (commands, called, fails)
     }
@@ -819,6 +828,42 @@ mod tests {
             let told = told.iter().map(PathBuf::from).collect();
             assert_eq!(call, (*name, folder.into(), told));
         }
+    }
+
+    #[test]
+    fn a_file_in_a_folder_that_is_refused_is_asked() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&folders);
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let shared = Arc::downgrade(&files.shared);
+        let ask = Some(Duration::from_millis(10));
+        let (commands, called, _) = followed_with(usize::MAX, shared, ask);
+        let parent = path.parent().expect("a folder").to_owned();
+        commands.send(Command::Watch(parent)).expect("it runs");
+        called.recv_timeout(PATIENCE).expect("it is refused");
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        // What the command itself has marked.
+        let until = Instant::now() + PATIENCE;
+        while !std::mem::take(&mut lock(&file.disk).is_marked) {
+            assert!(Instant::now() < until, "the command marks nothing");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        writer.write_all(b"2\n").expect("it is written");
+        while !lock(&file.disk).is_marked {
+            assert!(Instant::now() < until, "nobody asks for the file");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        files.stop();
     }
 
     /// A file that stays changed, or gone, is no news each second.

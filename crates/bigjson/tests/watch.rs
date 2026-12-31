@@ -97,7 +97,8 @@ fn appended_lines_are_reported() {
 }
 
 /// Whoever writes a log has it open all the time, and macOS tells of a write when a file is
-/// closed.
+/// closed. Not on Windows, where the time of an open file changes late.
+#[cfg(not(windows))]
 #[test]
 fn a_log_that_stays_open_is_followed() {
     let (server, mut tab, _file, _view) = ten_lines(Hooks {
@@ -119,6 +120,36 @@ fn a_log_that_stays_open_is_followed() {
     tab.listen(2 * QUIET);
     let is_news = |message: &Value| is(message, "file.changed");
     assert!(!tab.waiting.iter().any(is_news), "{:?}", tab.names());
+}
+
+/// The count goes on while the writer still has the file open, and nobody comes back to the
+/// page. On a Mac this is what the system itself does. Not on Windows,
+/// which can tell late.
+#[cfg(not(windows))]
+#[test]
+fn a_count_follows_a_log_that_stays_open() {
+    for late_notices in [false, true] {
+        let (server, mut tab, file, _view) = ten_lines(Hooks {
+            late_notices,
+            ..Hooks::default()
+        });
+        let view = tab.filter(&file, "n > 5");
+        assert_eq!(tab.counted(&view)["matched"], 5);
+        let log = OpenOptions::new().append(true).open(server.path("a.jsonl"));
+        let mut log = log.expect("the file is there");
+        for round in 1..=3 {
+            for _ in 0..5 {
+                log.write_all(b"{\"n\":11}\n").expect("it is written");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // All that was written until now, before more comes.
+            let count = tab.count_that(&view, "the count of the new lines", |count| {
+                count["done"] == true && count["total"] == 10 + 5 * round
+            });
+            assert_eq!(count["matched"], 5 + 5 * round, "{late_notices}");
+        }
+        drop(log);
+    }
 }
 
 #[test]
