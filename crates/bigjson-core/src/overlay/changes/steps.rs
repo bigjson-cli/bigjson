@@ -126,7 +126,8 @@ pub(super) struct Steps {
     overlay: Arc<Overlay>,
     list: Vec<Arc<Change>>,
     /// The changes of one record that found nothing to change when they were last made again. What
-    /// is there now can look as if they had: so the marks of the list are taken from here, too.
+    /// is there now can look as if they had: so the marks of the list are taken from here, too. One
+    /// that is in the list no more stays here, for the case that it comes back.
     missed: BTreeSet<u64>,
     done: Vec<Done>,
     undone: Vec<Done>,
@@ -416,15 +417,13 @@ impl Steps {
         if self.list.is_empty() {
             return self.nothing();
         }
-        let turned: Box<[u64]> = self.missed.iter().copied().collect();
         let bytes = (size_of_val(&*self.list) + size_of::<Difference>() + 2 * ALLOCATED_BYTES)
             as u64
-            + allocated(size_of_val(&*turned))
             + self.overlay.state.bytes();
         let done = Done {
             entries: Entries::Taken(self.list.as_slice().into()),
             difference: Arc::new(Difference::Everything(self.overlay.state.clone())),
-            turned,
+            turned: Box::default(),
             bytes,
         };
         let steps = self.done_bytes + bytes;
@@ -505,12 +504,11 @@ impl Steps {
                     Some(bulk) => on_new_records(&maker, bulk, only).map(Some),
                     None => maker.again(change),
                 };
-                // A record that is deleted already is what a deletion wants.
                 let is_missed = matches!(
                     made,
                     Err(Refused::IsDeleted
                         | Refused::File(Error::ContainerGone | Error::BadId { .. }))
-                ) && !matches!(change.does, Does::Delete { .. });
+                );
                 if is_missed != self.missed.contains(&change.seq) {
                     turned.borrow_mut().insert(change.seq);
                 }
@@ -550,9 +548,7 @@ impl Steps {
             .filter(|change| is_taken(change))
             .cloned()
             .collect();
-        let gone = taken.iter().map(|change| change.seq);
-        let gone = gone.filter(|seq| self.missed.contains(seq));
-        let turned: Box<[u64]> = turned.into_inner().into_iter().chain(gone).collect();
+        let turned: Box<[u64]> = turned.into_inner().into_iter().collect();
         let bytes = size_of_val(&*taken) as u64
             + allocated(size_of_val(&*turned))
             + difference_bytes(&difference, &shared);
