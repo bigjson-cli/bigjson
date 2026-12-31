@@ -1627,6 +1627,94 @@ fn an_edit_stays_with_an_item_whose_texts_are_all_taken_back() {
     }
 }
 
+/// An edit that found nothing to change when it was made again is left out of the file, and it is
+/// marked, also when its value can be found in what is there now. Undo, redo and a discard take
+/// the mark along.
+#[test]
+fn an_edit_that_was_not_made_again_is_marked() {
+    for (text, path, way) in [
+        ("{\"b\":0}", "b", vec![key("b")]),
+        ("{\"l\":[0,0]}", "l[0]", vec![key("l"), item(0)]),
+    ] {
+        let mut open = lines(&format!("{text}\n"));
+        let root = open.root();
+        let added = open.bulk(&root, &[0], set_all("c", "1"));
+        let texts: Vec<u64> = (100..131)
+            .map(|text| open.bulk(&root, &[0], set_all(path, &text.to_string())))
+            .collect();
+        let edit = open.change(&root, 0, set(&way, "9999"));
+        open.bulk(&root, &[0], remove_all("c"));
+        let written = open.saved();
+        assert!(written.contains("9999"), "{written}");
+        assert_eq!(resting(&open), []);
+        let (last, others) = texts.split_last().expect("some");
+        for seq in others {
+            open.revert(*seq);
+        }
+        assert_eq!((open.saved(), resting(&open)), (written.clone(), vec![]));
+        open.revert(*last);
+        let without = format!("{text}\n");
+        let is_left_out = |open: &Opened| {
+            assert_eq!(open.saved(), without);
+            assert_eq!(resting(open), [edit]);
+            // Whoever saves looks at a copy.
+            let copy = open.changes.copy();
+            let rests = copy.resting(&[edit], &Cancel::new());
+            assert!(rests.expect("the file can be read").contains(&edit));
+        };
+        is_left_out(&open);
+        assert!(open.undo());
+        assert_eq!((open.saved(), resting(&open)), (written.clone(), vec![]));
+        assert!(open.redo());
+        is_left_out(&open);
+        let discarded = open.step(Step::Discard).expect("discarded");
+        assert!(discarded.is_changed);
+        assert_eq!(resting(&open), []);
+        assert!(open.undo());
+        is_left_out(&open);
+        // Without the member that came and went the value is found again.
+        open.revert(added);
+        assert!(open.saved().contains("9999"), "{}", open.saved());
+        assert_eq!(resting(&open), []);
+        assert!(open.undo());
+        is_left_out(&open);
+        // The edit itself goes with its mark, and comes back with it.
+        open.revert(edit);
+        assert_eq!(resting(&open), []);
+        assert!(open.undo());
+        is_left_out(&open);
+    }
+}
+
+/// And one that stands in the file is not marked, also when the name is lost by which it was made.
+#[test]
+fn an_edit_that_stands_in_the_file_is_not_marked() {
+    for texts in 25..40 {
+        let mut open = lines("{\"o\":0,\"b\":{\"n\":1}}\n");
+        let root = open.root();
+        let bulk =
+            |open: &mut Opened, path: &str, text: &str| open.bulk(&root, &[0], set_all(path, text));
+        let mut made: Vec<u64> = (0..texts)
+            .map(|text| bulk(&mut open, "b", &(1_000 + text).to_string()))
+            .collect();
+        made.push(bulk(&mut open, "b", "{\"o\":{\"n\":3}}"));
+        made.push(bulk(&mut open, "b", "{\"n\":1,\"z\":2}"));
+        made.push(bulk(&mut open, "b.n", "{}"));
+        open.change(&root, 0, set(&[key("b"), key("n")], "9999"));
+        for seq in made
+            .iter()
+            .rev()
+            .skip(3)
+            .step_by(3)
+            .chain([&made[made.len() - 1]])
+        {
+            open.revert(*seq);
+        }
+        assert!(open.saved().contains("9999"), "{texts}: {}", open.saved());
+        assert_eq!(resting(&open), [], "{texts}");
+    }
+}
+
 /// At the limit of the names, and beyond it, an edit is written, or it rests and says so. Each of
 /// these has once gone wrong.
 #[test]

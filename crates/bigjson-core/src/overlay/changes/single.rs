@@ -348,12 +348,16 @@ impl Text {
 
     /// Whether a member is there that a bulk change with a number below this one has added.
     fn has_new_member(&self, below: u64) -> bool {
+        self.has_part(|part| part.is_new_member(below))
+    }
+
+    fn has_part(&self, is_it: impl Fn(&Part) -> bool) -> bool {
         let of_pieces = self.pieces.iter().flat_map(|piece| {
             let news = piece.news.iter().map(|new| &new.new.parts);
             piece.put.iter().map(|put| &put.parts).chain(news)
         });
         let mut all = self.own.iter().map(|own| &own.parts).chain(of_pieces);
-        all.any(|parts| parts.iter().any(|part| part.is_new_member(below)))
+        all.any(|parts| parts.iter().any(&is_it))
     }
 
     /// Whether a value is there. Most often it is where it was, so the pieces at that place are
@@ -1734,7 +1738,10 @@ impl<'a> Maker<'a> {
                     }
                     match (does, text.as_ref().and_then(Option::as_ref)) {
                         (_, None) => false,
-                        (Does::Set { which, .. }, Some(text)) => text.has(which),
+                        // Its own text says that it was made, also when a name is lost.
+                        (Does::Set { which, .. }, Some(text)) => {
+                            text.has(which) || text.has_part(|part| part.seq == change.seq)
+                        }
                         (
                             Does::Rename {
                                 which: Some(member),

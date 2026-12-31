@@ -3,7 +3,8 @@
 //! A step keeps what lies between the two states around it, so undo and redo read nothing
 //! and cost what the step has changed.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::cancel::Cancel;
@@ -94,6 +95,8 @@ enum Entries {
 pub(super) struct Done {
     entries: Entries,
     difference: Arc<Difference>,
+    /// The numbers that come to [`Steps::missed`], or go from it.
+    turned: Box<[u64]>,
     /// What it holds that nothing before it held.
     bytes: u64,
 }
@@ -122,6 +125,9 @@ pub(super) struct Steps {
     kind: FileKind,
     overlay: Arc<Overlay>,
     list: Vec<Arc<Change>>,
+    /// The changes of one record that found nothing to change when they were last made again. What
+    /// is there now can look as if they had: so the marks of the list are taken from here, too.
+    missed: BTreeSet<u64>,
     done: Vec<Done>,
     undone: Vec<Done>,
     /// The bytes of the steps in both.
@@ -144,6 +150,7 @@ impl Steps {
             file,
             kind,
             list: Vec::new(),
+            missed: BTreeSet::new(),
             done: Vec::new(),
             undone: Vec::new(),
             done_bytes: 0,
@@ -160,6 +167,7 @@ impl Steps {
             file: Arc::clone(&self.file),
             overlay: Arc::clone(&self.overlay),
             list: self.list.clone(),
+            missed: self.missed.clone(),
             done: Vec::new(),
             undone: Vec::new(),
             done_bytes: 0,
@@ -199,7 +207,10 @@ impl Steps {
             start: None,
         };
         let maker = self.maker(&self.overlay.state, u64::MAX, (&*file, tail), cancel);
-        resting(&maker, &self.list, &wanted)
+        let mut rests = resting(&maker, &self.list, &wanted)?;
+        let missed = wanted.iter().filter(|one| self.missed.contains(&one.seq));
+        rests.extend(missed.map(|one| one.seq));
+        Ok(rests)
     }
 
     pub fn can_undo(&self) -> bool {
@@ -312,6 +323,7 @@ impl Steps {
         let done = Done {
             entries: Entries::Added(Arc::new(made.change)),
             difference: Arc::new(made.difference),
+            turned: Box::default(),
             bytes,
         };
         let mut ready = self.ready(state, Doing::New(done), Some(tail), self.done_bytes + bytes);
@@ -352,6 +364,7 @@ impl Steps {
         let done = Done {
             entries: Entries::Added(Arc::new(change)),
             difference: Arc::new(difference),
+            turned: Box::default(),
             bytes,
         };
         let mut ready = self.ready(state, Doing::New(done), Some(tail), self.done_bytes + bytes);
@@ -403,12 +416,15 @@ impl Steps {
         if self.list.is_empty() {
             return self.nothing();
         }
+        let turned: Box<[u64]> = self.missed.iter().copied().collect();
         let bytes = (size_of_val(&*self.list) + size_of::<Difference>() + 2 * ALLOCATED_BYTES)
             as u64
+            + allocated(size_of_val(&*turned))
             + self.overlay.state.bytes();
         let done = Done {
             entries: Entries::Taken(self.list.as_slice().into()),
             difference: Arc::new(Difference::Everything(self.overlay.state.clone())),
+            turned,
             bytes,
         };
         let steps = self.done_bytes + bytes;
@@ -475,6 +491,7 @@ impl Steps {
             }
             shared.extend(texts_of(change));
         }
+        let turned = RefCell::new(BTreeSet::new());
         let again = |mut state: State, changes: &[&Arc<Change>], only: Option<Span>| {
             for change in changes {
                 if cancel.is_cancelled() {
@@ -488,6 +505,15 @@ impl Steps {
                     Some(bulk) => on_new_records(&maker, bulk, only).map(Some),
                     None => maker.again(change),
                 };
+                // A record that is deleted already is what a deletion wants.
+                let is_missed = matches!(
+                    made,
+                    Err(Refused::IsDeleted
+                        | Refused::File(Error::ContainerGone | Error::BadId { .. }))
+                ) && !matches!(change.does, Does::Delete { .. });
+                if is_missed != self.missed.contains(&change.seq) {
+                    turned.borrow_mut().insert(change.seq);
+                }
                 match made {
                     Ok(Some(difference)) => state = state.with(&difference, false),
                     Ok(None) => {}
@@ -524,10 +550,16 @@ impl Steps {
             .filter(|change| is_taken(change))
             .cloned()
             .collect();
-        let bytes = size_of_val(&*taken) as u64 + difference_bytes(&difference, &shared);
+        let gone = taken.iter().map(|change| change.seq);
+        let gone = gone.filter(|seq| self.missed.contains(seq));
+        let turned: Box<[u64]> = turned.into_inner().into_iter().chain(gone).collect();
+        let bytes = size_of_val(&*taken) as u64
+            + allocated(size_of_val(&*turned))
+            + difference_bytes(&difference, &shared);
         let done = Done {
             entries: Entries::Taken(taken),
             difference: Arc::new(difference),
+            turned,
             bytes,
         };
         let state = before.with(&done.difference, false);
@@ -684,7 +716,7 @@ impl Steps {
                     self.next_seq += 1;
                     self.next_sequence += u64::from(change.makes().is_some());
                 }
-                self.enter(&done.entries, false);
+                self.enter(&done, false);
                 let difference = Arc::clone(&done.difference);
                 self.done.push(done);
                 difference
@@ -695,7 +727,7 @@ impl Steps {
                 };
                 self.done_bytes -= step.bytes;
                 self.undone_bytes += step.bytes;
-                self.enter(&step.entries, true);
+                self.enter(&step, true);
                 let difference = Arc::clone(&step.difference);
                 self.undone.push(step);
                 difference
@@ -706,7 +738,7 @@ impl Steps {
                 };
                 self.undone_bytes -= step.bytes;
                 self.done_bytes += step.bytes;
-                self.enter(&step.entries, false);
+                self.enter(&step, false);
                 let difference = Arc::clone(&step.difference);
                 self.done.push(step);
                 difference
@@ -720,8 +752,14 @@ impl Steps {
         applied
     }
 
-    fn enter(&mut self, entries: &Entries, is_back: bool) {
-        match (entries, is_back) {
+    fn enter(&mut self, step: &Done, is_back: bool) {
+        // Each goes to the other side, in both directions.
+        for seq in &step.turned {
+            if !self.missed.remove(seq) {
+                self.missed.insert(*seq);
+            }
+        }
+        match (&step.entries, is_back) {
             (Entries::Added(change), false) => self.list.push(Arc::clone(change)),
             // No other change was made after it: that one was undone before.
             (Entries::Added(change), true) => {
