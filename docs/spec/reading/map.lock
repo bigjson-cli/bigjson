@@ -27,6 +27,7 @@ dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.note 8b6f31f760abc56c
 dataview#mountDataView c8c4c1cb4f8e5c13
 drawers#makeDrawers df05d352488b755f
+editing#mountEditing 536891ca45fb57fd
 filelist#mountFileList 5d552bf08e99b90b
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
@@ -86,7 +87,7 @@ render#gutter 1b3fb27a85e95ba7
 render#numberText fe6ca5c6fcb25a85
 render#remarks a11f7b26632d02f9
 render#renderLine 86d33b63f8107634
-rowactions#mountRowActions 9003615fdf7e8120
+rowactions#mountRowActions a43055f4e416b4f6
 rowactions#reveal 1240a3e67d7f8e42
 rowkey#placeBehind f2e97f10056eb898
 savestate#viewOf c652d9bb56dc16e7
