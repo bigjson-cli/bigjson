@@ -24,14 +24,16 @@ home, the other systems in Docker.
 | Command | What it does |
 |---|---|
 | `./local.sh build` | The page and the program for this computer |
-| `./local.sh test` | Every test on this computer: Rust, page, browser |
+| `./local.sh build-all` | The programs for macOS, Linux and Windows, without a test |
+| `./local.sh test` | The tests on this computer: Rust, page, browser |
 | `./local.sh linux` | Docker: both Linux programs, and the Rust tests for this computer's kind of chip |
 | `./local.sh windows` | Docker: `bigjson.exe`, without a test: Docker on a Mac runs no Windows |
 | `./local.sh mac-intel` | The program for Macs with an Intel chip, on a Mac |
-| `./local.sh all` | All of it |
+| `./local.sh all` | `build-all`, and the tests of `test` and `linux` |
+| `./local.sh clean` | Deletes what the builds leave behind: `target/`, `web/dist/`, `web/node_modules/` and what Docker keeps for bigjson. The programs in `dist/` stay |
 
 The programs land in `dist/<system>/`. You need [rustup](https://rustup.rs), Node 22.12 or later, and
-for `linux` and `windows` a running Docker with about 20 GB of free disk. The programs that npm ships
+for Linux and Windows a running Docker with about 20 GB of free disk. The programs that npm ships
 come from `.github/workflows/release.yml`, not from here.
 
 ## For contributors
