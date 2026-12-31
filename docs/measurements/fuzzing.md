@@ -1,5 +1,56 @@
 # Fuzzing
 
+No find is open. The hours below were not run on the final commit: the newest hour for `scan`, `document`, `raw_edit`, `conditions`, `queries`, `query_run` and `schema` is of 85f85c2219ef. After it `changes`, `save` and `query_run` ran for half an hour each, on the commits that are named.
+
+## Half an hour for `changes` and `save`, after the last mend
+
+- Day: 2026-12-31
+- Commit: 81f5b97c054e
+- Machine: 4 cores, beside other tests
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, at most 10 s and 2048 MB for each input
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| changes | 30.0 | 246316 | 136 | 12453 | 12506 | under 1 s | 173 MB | no find |
+| save | 30.0 | 502145 | 278 | 11797 | 11839 | under 1 s | 231 MB | no find |
+
+Both ran side by side. They started from the seeds, the kept inputs and the corpus of the runs before. Those were:
+
+- On 3de60f0e, 30 minutes each: `save` 557,522 runs, `changes` 282,180 runs, no find.
+- On bbc4f7e3, 10 minutes each: `save` 192,968 runs, `changes` 97,120 runs, no find.
+- Then `changes` had one find: a deletion was marked as left out although it was carried out. It is mended in 81f5b97c.
+
+## Half an hour for `query_run`
+
+- Day: 2026-12-31
+- Commit: b7ac0df96b82
+- Machine: Intel(R) Xeon(R) Processor @ 2.60GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, inputs up to 4096 bytes, at most 30 s and 2048 MB for each, because its kept input of 24 doublings takes about 9 s in this build and under 2 s in the normal one
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| query_run | 30.1 | 2203177 | 1221 | 11065 | 15771 | 15 s | 297 MB | no find |
+
+## An hour for each of the other seven targets
+
+- Commit: 85f85c2219ef
+- Machines: three, each with 4 cores, 15.7 GiB of memory, linux 6.18.44 x86_64. Two have an Intel(R) Xeon(R) Processor @ 2.10GHz, one @ 2.80GHz
+- Fuzzer: cargo-fuzz 0.13.2 with nightly-2026-12-26, no sanitizer, at most 2048 MB for each input
+
+| Target | Minutes | Runs | Runs a second | Coverage at the start | Coverage at the end | Slowest input | Peak memory | Result |
+|---|---|---|---|---|---|---|---|---|
+| scan | 60.0 | 172052514 | 47779 | 1012 | 1619 | under 1 s | 32 MB | no find |
+| document | 60.0 | 33409334 | 9277 | 1278 | 1964 | under 1 s | 34 MB | no find |
+| raw_edit | 60.0 | 23145043 | 6427 | 2826 | 3115 | under 1 s | 36 MB | no find |
+| conditions | 60.0 | 2621162 | 727 | 7887 | 13069 | under 1 s | 85 MB | no find |
+| queries | 60.0 | 4835536 | 1342 | 9381 | 13761 | 1 s | 122 MB | no find |
+| query_run | 60.1 | 3316139 | 920 | 11066 | 15978 | 16 s | 283 MB | no find |
+| schema | 60.1 | 1262894 | 350 | 7329 | 10582 | 4 s | 59 MB | no find |
+
+An hour for each, no find. Three targets ran side by side on each machine. **This was not the final commit**: the program has changed since.
+
+## Twenty minutes for `changes`, `save` and `schema`
+
 - Day: 2026-12-30
 - Commit: 46db162c790a
 - Machine: Intel(R) Xeon(R) Processor @ 2.10GHz, cores: 4, memory: 15.7 GiB, system: linux 6.18.44 x86_64

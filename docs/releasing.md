@@ -56,7 +56,19 @@ The coordinator first does [its part](#for-the-coordinator) and gives you the fu
 
 How long the builds took on 2026-12-30: Linux 18 to 21 minutes, the Mac with an Apple chip 21 to 25, Windows 25 to 37, the Mac with an Intel chip 44 to 55. They run side by side.
 
-**How far the runs have come (2026-12-30).** With the simple view, on dd14f655, both Linux and both Mac builds passed all their tests. On Windows one test failed, which was in too much of a hurry; on be062685, before the simple view, Windows had passed. No run has been green to its end yet: on be062685 the check of the packages stopped at its row `no network`. That is mended since, and no run has shown it yet.
+**How far the runs have come (2026-12-31).** The [test build of a18cd9a6](https://github.com/bigjson-cli/bigjson/actions/runs/52883369018) was green on all five systems at the first attempt, in 59 minutes:
+
+| System | Rust tests passed | Failed | Ignored | Minutes of the job |
+|---|---|---|---|---|
+| linux-x64 | 3,518 | 0 | 3 | 26 |
+| linux-arm64 | 3,518 | 0 | 3 | 23 |
+| win32-x64 | 3,290 | 0 | 3 | 25 |
+| darwin-x64 | 3,461 | 0 | 3 | 46 |
+| darwin-arm64 | 3,461 | 0 | 3 | 25 |
+
+In `assemble` every row was `ok`, `no network` too, but for `documents`, which said `look`. The largest package has 7,312,980 bytes. The start test was green on all five. `publish` was skipped. The job checks out one commit only, so `documents` cannot tell the age of a table of an earlier commit: it will say `look` in the build of the release, too, and that stops nothing.
+
+The [test build of b7ac0df9](https://github.com/nullseal/bigjson/actions/runs/52875598453) before it was green at its second attempt, because GitHub had no Mac with an Apple chip free at the first.
 
 ### 7. Look at the result (3 minutes)
 
