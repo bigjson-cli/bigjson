@@ -10,8 +10,8 @@ export type CheckSpec = Omit<Extract<ViewSpec, { mode: 'schema' }>, 'mode' | 'wi
 export interface Search {
   /** As it was typed. Blanks are looked for too, unless there is nothing else. */
   readonly search: string;
-  /** The one field that it looks in. `null`: everywhere. */
-  readonly searchIn: SearchIn | null;
+  /** The one field that it looks in. Absent or `null`: everywhere. */
+  readonly searchIn?: SearchIn | null;
 }
 
 export interface Wanted extends Search {
@@ -21,13 +21,13 @@ export interface Wanted extends Search {
   readonly check: CheckSpec | null;
 }
 
-export const NOTHING: Wanted = { search: '', searchIn: null, filter: '', check: null };
+export const NOTHING: Wanted = { search: '', filter: '', check: null };
 
 /** Blanks alone are no search, whatever field they are for. */
 export const isSameSearch = (one: Search, other: Search): boolean =>
   one.search.trim() === '' && other.search.trim() === ''
     ? true
-    : one.search === other.search && isSameField(one.searchIn, other.searchIn);
+    : one.search === other.search && isSameField(one.searchIn ?? null, other.searchIn ?? null);
 
 /** The records that pass all of it. `null`: every record. */
 export function specOf({ search, searchIn, filter, check }: Wanted): ViewSpec | null {

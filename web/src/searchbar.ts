@@ -39,6 +39,9 @@ export function isObject(place: Place | null): boolean {
 const isSearchWaiting = ({ search, searchIn, filter }: Place): boolean =>
   !isSameSearch({ search, searchIn }, { search: filter?.search ?? '', searchIn: filter?.searchIn ?? null });
 
+/** What a control says that looks in one field, by its name: see `nameOf`. */
+export const searchInWords = (name: string): Text => viewBar.searchIn(shownText(name, SHOWN_NAME));
+
 /** What was looked for, and in which field, for whoever says which records something is about. */
 export function searchSaid(search: string, field: SearchIn | null | undefined, length: number): Text {
   const text = shownText(search, length);
@@ -190,7 +193,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
     } else {
       say(fieldName, data(shownText(name, SHOWN_NAME)));
       sayAs(fieldName, 'title', data(name));
-      const words = viewBar.searchIn(shownText(name, SHOWN_NAME));
+      const words = searchInWords(name);
       sayAs(input, 'placeholder', words);
       sayAs(input, 'aria-description', words);
     }

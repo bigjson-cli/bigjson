@@ -18,7 +18,8 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 |---|---|
 | Search | Plain text, in any letter case. Its text without a search is `Search the records` |
 | Count, in the search field | `N match · P%`, or `N do not fit · P%` and `N fit · P%` in a schema check. Empty while nothing narrows the list. While it counts: `N so far` |
-| `×` in the search field | Empties the search |
+| The field, before the text | `colour ×`: the search looks in this field only. Its `×` looks everywhere again |
+| `×` in the search field | Empties the search, and keeps the field |
 | `Filter` | Opens the filter popup. It has the accent while a filter is applied |
 | `Schema` | Turns the schema check on and off. It has the accent while it is on. The button comes with the schema check in Release 3 and is not shown before |
 | Three dots, `More` | Opens the menu, see section 6 |
@@ -28,6 +29,8 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 - It searches the text of the record: names, values and numbers. In an object it finds a member by its key or by its value (the owner), and its text without a search is `Search the keys and values`.
 - It starts 300ms after the last key. `Enter` starts it at once and goes to the records.
 - What is found is marked, in an object also in the key. When a row is cut before it, the right of the row shows the first place: its path, and the value with the mark. The text there takes 45% of the row at most.
+- **In one field (the owner).** The first button of a row looks for a text in the field of that value only: `Search in colour`. The field stands in the search before the text, until its `×`, or `Backspace` or `Esc` in the empty search, takes it away. An item stands for its list, and a field of an item for that field of all items. In an object the line of a key is that key alone. Only the value of the field is marked.
+- **[filled in]** The field belongs to the search and is shared as it is. A session keeps it with the text, and not without one.
 - It is not part of the filter, and the filter popup does not show it.
 - **[filled in]** In a large file the count climbs while the file is read, as it does for a filter today. A new key stops the search before it.
 - **[filled in]** The program gets the search as a condition of its own: a text search that ignores the case, joined to the filter with `and`. It looks in the text as it is written, and in the same text with every escape of JSON read. So `é` finds `\u00e9`, and what stands on the screen is found as it stands there.
@@ -123,7 +126,8 @@ Both stand side by side where there is room, else one below the other. The reaso
 | `/` | global | Go to the search, and select its text |
 | `F` | global | Open the filter popup |
 | `Enter` | search | Go to the records |
-| `Esc` | search | Empty it; when it is empty, go to the records |
+| `Esc` | search | Empty it; when it is empty, take its field away, and without one go to the records |
+| `Backspace` | the empty search | Take its field away |
 | `↑` `↓`, `Esc` | menu | Move, close |
 | `↑` `↓` | files | Move, on the names or on the boxes |
 | `Enter`, `Space` | the name of a file | View only this file; add it or take it out |

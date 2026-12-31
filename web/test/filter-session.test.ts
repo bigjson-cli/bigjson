@@ -1381,7 +1381,7 @@ describe('a search', () => {
   });
 
   describe('in one field', () => {
-    const searchIn = { path: 'is' };
+    const searchIn = { path: '.is' }; // a word of the language, as a name
     /** What each `view.open` looks for, and where. */
     const links = ({ backend }: Shown) =>
       backend.requests('view.open').map(({ spec }) => {

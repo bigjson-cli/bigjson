@@ -64,7 +64,7 @@ import type {
   ViewRecord,
 } from './protocol/index.ts';
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
-import { type InScope, Scope, SEARCH_MAX } from './scope.ts';
+import { type InScope, Scope } from './scope.ts';
 import { isSameField } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';
@@ -2040,7 +2040,7 @@ export class Session {
     // It ends the search too. After a key in it this view would not be here.
     if (held) {
       place.search = wanted.search;
-      place.searchIn = wanted.searchIn;
+      place.searchIn = wanted.searchIn ?? null;
       place.draft = '';
       place.refused = null;
     }
@@ -2254,7 +2254,7 @@ export class Session {
   /** The server has no search with this text. What came with it is applied with the one of before. */
   #searchRefused(place: TabPlace, wanted: Wanted, message: string): void {
     const { opening, filter } = place;
-    const { search, searchIn } = wanted;
+    const { search, searchIn = null } = wanted;
     place.scope.refusedSearch = { search, searchIn, message };
     place.opening = null;
     this.#act(() => {
@@ -2274,10 +2274,8 @@ export class Session {
   /** Says why the search in the field is not applied. */
   #tellSearch(place: TabPlace): void {
     if (place !== this.#place || place.canSearch(place)) return;
-    const { search, searchIn, scope } = place;
-    // Of a field it is not only the length that can be wrong.
-    const why = searchIn && search.length <= SEARCH_MAX ? scope.refusedSearch : null;
-    this.tell(why ? told(why.message) : viewBar.searchTooLong);
+    const { fieldFault } = place;
+    this.tell(fieldFault === null ? viewBar.searchTooLong : told(fieldFault));
   }
 
   /** A window or a search of a place has failed. */

@@ -105,10 +105,15 @@ export class InScope {
     ];
     return all.find((one) => this.canSearch(one)) ?? { search: '', searchIn: null };
   }
-  canSearch({ search, searchIn }: Search): boolean {
+  canSearch({ search, searchIn = null }: Search): boolean {
     const { refusedSearch: no } = this.scope;
-    const isRefused = no?.search === search && isSameField(no.searchIn, searchIn);
+    const isRefused = no?.search === search && isSameField(no.searchIn ?? null, searchIn);
     return search.length <= SEARCH_MAX && !isRefused;
+  }
+  /** What the server has said of a search in a field. `null`: it is only the length that is wrong. */
+  get fieldFault(): string | null {
+    const { search, searchIn, refusedSearch } = this.scope;
+    return searchIn && search.length <= SEARCH_MAX ? (refusedSearch?.message ?? null) : null;
   }
 
   get pause(): Pause | null {

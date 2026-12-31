@@ -4,13 +4,12 @@ import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon, sayAs } from './dom.ts';
 import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
-import { shownText } from './format.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, SearchIn, Stub, ValuePath } from './protocol/index.ts';
-import { focusSearch } from './searchbar.ts';
+import { focusSearch, searchInWords } from './searchbar.ts';
 import { fieldOf, nameOf } from './searchfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -27,8 +26,6 @@ import type { Opened, Windows } from './windows.ts';
 const COVERED = 126;
 /** So many pixels beside the actions belong to the scrollbar. */
 const BESIDE = 18;
-/** So much of the name of a field is in the words of a button. */
-const SHOWN_FIELD = 200;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -342,7 +339,7 @@ export function mountRowActions(session: Session): void {
     const isDeleted = isMarkedDeleted(target);
     search.hidden = isDeleted;
     const field = target && fieldNow(target);
-    const words = field ? viewBar.searchIn(shownText(nameOf(field), SHOWN_FIELD)) : viewBar.searchRecord;
+    const words = field ? searchInWords(nameOf(field)) : viewBar.searchRecord;
     for (const name of ['aria-label', 'title'] as const) sayAs(search, name, words);
     filter.hidden = isDeleted;
     edit.hidden = isDeleted;

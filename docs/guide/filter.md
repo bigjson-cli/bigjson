@@ -12,10 +12,19 @@ One search and one filter count for all [files in view](files.md#one-some-or-all
 
 The field **Search the records**, above the records, finds a text anywhere in a record: in names, values and numbers, in any letter case. The key `/` goes there.
 
-- The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc clears the field, and when it is empty, goes to the records.
+- The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc empties it, and when it is empty, goes to the records.
 - The field counts what is found, such as `28 match · 2.8%`, or `so far` while bigjson still reads.
 - What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
 - In an object the field is **Search the keys and values**: it finds a key by its name or by what is in its value, and marks both. A filter can test the key alone: `$key startswith "user_"`.
+
+### Search in one field
+
+Point at a record, click on a value, and press the first button at the right of the line: **Search in colour**. The field stands before the text in the search, and only its values are searched and marked. A text that is there already is looked for in the field at once.
+
+- An item of a list stands for the whole list, such as `tags`. A field inside an item stands for that field in every item, such as `items[*].title`.
+- On the line of a whole record the button is **Search** and goes to the search without a field. In an object the line of a key searches the value of that key alone.
+- The **×** beside the field, **Search everything**, looks for the text everywhere again. So does Esc or Backspace when the search is empty.
+- A session keeps the field together with the text.
 
 The status bar shows the matches as they are counted. **Stop** there stops the count and the search; **Continue**, or more scrolling, starts the search again from the same place.
 

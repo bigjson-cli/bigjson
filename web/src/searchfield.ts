@@ -125,7 +125,7 @@ export class Field {
       } else if (kind === 'name' && at.parent && this.#leadsTo(at)) {
         parts.length = before.get(at.parent) ?? parts.length;
         before.set(at.parent, parts.length);
-      } else if (at.depth === depth && VALUES.has(kind) && this.has(at)) {
+      } else if (at.depth === depth && VALUE_TOKENS.has(kind) && this.has(at)) {
         const part = { start, end };
         parts.push(part);
         if (kind === 'open') opened = part;
@@ -136,4 +136,4 @@ export class Field {
   }
 }
 
-const VALUES: ReadonlySet<string> = new Set(['open', 'string', 'number', 'bool', 'null']);
+const VALUE_TOKENS: ReadonlySet<string> = new Set(['open', 'string', 'number', 'bool', 'null']);
