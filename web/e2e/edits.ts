@@ -66,7 +66,11 @@ export async function chooseOfLine(page: Page, name: string): Promise<void> {
 /** An entry of the menu `More` of a line, with the pointer. */
 export async function clickOfLine(page: Page, line: Locator, name: string): Promise<void> {
   // At its bracket or its name, which does nothing. Only the first line of a record has a number.
-  await line.locator('.code').click({ position: { x: 2, y: 8 } });
+  // Left of them can be a vertical line, which collapses what it belongs to.
+  await line
+    .locator('.code > :is(.k, .p)')
+    .first()
+    .click({ position: { x: 2, y: 8 } });
   await page
     .getByRole('group', { name: records.lineActions })
     .getByRole('button', { name: common.more })
