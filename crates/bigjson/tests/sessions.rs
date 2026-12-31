@@ -1229,6 +1229,9 @@ fn closing_a_file_takes_it_out() {
 #[test]
 fn many_files_are_closed_together() {
     const MANY: usize = 300;
+    // As the page does it: a tab may have 256 requests that wait, and a busy machine works
+    // them off later than they come.
+    const CLOSED_TOGETHER: usize = 100;
     for no_deleting in [false, true] {
         let place = Place::new();
         for number in 3..MANY {
@@ -1254,11 +1257,16 @@ fn many_files_are_closed_together() {
                 .count()
         };
 
+        // Held while the files are closed: a slow machine would tell a list now and then.
+        let list_gate = Gate::new();
+        list_gate.open();
         let hooks = Hooks {
             no_deleting,
+            list_gate: Some(list_gate.clone()),
             ..Hooks::default()
         };
         let (server, clock) = with_clock(place, &["--yes", "--from-dir", "d"], hooks);
+        let _open = OpenAtEnd(list_gate.clone());
         let (mut tab, hello) = server.greeted_tab();
         // Somebody else made it, so the copies wait for a word.
         let held: Vec<&str> = hello["session"]["missing"]
@@ -1278,17 +1286,24 @@ fn many_files_are_closed_together() {
             session_writes(server.running()),
             lists_told(server.running()),
         );
-        let ids: Vec<u64> = files
-            .iter()
-            .map(|file| tab.send("file.close", json!({ "file": file["id"] })))
-            .collect();
-        for id in ids {
-            assert_eq!(tab.answer(id).get("ev"), None);
+        list_gate.close();
+        for files in files.chunks(CLOSED_TOGETHER) {
+            let ids: Vec<u64> = files
+                .iter()
+                .map(|file| tab.send("file.close", json!({ "file": file["id"] })))
+                .collect();
+            for id in ids {
+                let answer = tab.answer(id);
+                assert!(answer.get("ev").is_none(), "{answer}");
+            }
         }
         turn(&clock, SESSION_WRITE_DELAY);
         wait_writes(&server, writes + 1);
-        let lists = lists_told(server.running()) - lists;
-        assert!((1..10).contains(&lists), "{lists} lists");
+        list_gate.open();
+        let told = || lists_told(server.running()) - lists;
+        wait_until("a list", || told() > 0);
+        // One can have been on its way before the first was closed.
+        assert!((1..=2).contains(&told()), "{} lists", told());
         tab.settle();
         assert!(!tab.names().contains(&"\"session.updated\"".to_owned()));
         if !no_deleting {
@@ -2225,7 +2240,9 @@ fn lists_with_stages_leave_the_choice() {
     let lists = vec!["[1]"; LISTS].join(",");
     let path = place.write("a.json", format!("[{lists}]"));
     let server = place.start(&["--session", "a", "a.json"]);
-    let (mut tab, hello) = server.greeted_tab();
+    // Before its index has come there, a list that nobody has seen is not found.
+    let hello = indexed(&server);
+    let mut tab = server.tab();
     let file = &hello["files"][0]["id"];
     let mut view = view_with(&[&path], "s", "a == 1");
     let mut places = Vec::new();
@@ -2276,7 +2293,9 @@ fn the_choice_outlives_the_file_on_the_screen() {
 fn trees_are_kept_without_being_named() {
     let (place, [a, b, _]) = three_files();
     let server = place.start(&THREE);
-    let (mut tab, hello) = server.greeted_tab();
+    // Before its index has come there, a list that nobody has seen is not found.
+    let hello = indexed(&server);
+    let mut tab = server.tab();
     let lists = [
         (0, &a, json!([])),
         (0, &a, json!(["1"])),

@@ -4,7 +4,6 @@
 
 use std::env;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -125,8 +124,14 @@ fn a_browser_may_have_the_huge_pages_that_the_program_does_without() {
     }
     let folder = TempDir::new().expect("a temporary folder");
     let (opener, answer) = (folder.path().join("xdg-open"), folder.path().join("answer"));
-    fs::write(&opener, OPENER).expect("the opener is written");
-    fs::set_permissions(&opener, fs::Permissions::from_mode(0o755)).expect("it can be run");
+    // Another process writes it: a file that is open for writing cannot be started, and a
+    // program that another test starts at this moment would get hold of it.
+    let written = Command::new("sh")
+        .args(["-c", r#"printf %s "$1" > "$2" && chmod +x "$2""#, "sh"])
+        .arg(OPENER)
+        .arg(&opener)
+        .status();
+    assert!(written.expect("sh is there").success());
     let program = Command::new(env!("CARGO_BIN_EXE_bigjson"))
         .args(["--port", "0"])
         // No other opener can be found.

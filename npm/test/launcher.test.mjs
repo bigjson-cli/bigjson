@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -110,6 +111,42 @@ setTimeout(() => process.exit(8), 5000);
 		assert.equal(result.stdout, `ready\ngot ${signal}\n`);
 		assert.equal(result.code, 7);
 	}
+});
+
+// On a busy machine the program can be ready before the launcher goes on after the start.
+test("passes on a signal that comes with the start", unix, async (t) => {
+	const script = `
+process.on("SIGTERM", () => {
+	process.stdout.write("got SIGTERM\\n");
+	process.exit(7);
+});
+process.stdout.write("ready\\n");
+setTimeout(() => process.exit(8), 5000);
+`;
+	const { file, env } = await installed(t, script);
+	const sent = path.join(path.dirname(file), "sent");
+	const preload = path.join(path.dirname(file), "preload.cjs");
+	// The launcher stands still in its call of `spawn` until the signal was sent.
+	const held = `
+const { existsSync } = require("node:fs");
+const processes = require("node:child_process");
+const { spawn } = processes;
+processes.spawn = (...all) => {
+	const child = spawn(...all);
+	const until = Date.now() + 10_000;
+	while (!existsSync(${JSON.stringify(sent)}) && Date.now() < until);
+	return child;
+};
+`;
+	await writeFile(preload, held);
+	env.NODE_OPTIONS = `--require ${JSON.stringify(preload)}`;
+	const send = (child) => {
+		child.kill("SIGTERM");
+		writeFileSync(sent, "");
+	};
+	const result = await run({ file, env }, [], send, true);
+	assert.equal(result.stdout, "ready\ngot SIGTERM\n");
+	assert.equal(result.code, 7);
 });
 
 // `script` of util-linux runs a command at a terminal of its own.

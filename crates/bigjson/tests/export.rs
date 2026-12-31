@@ -1336,6 +1336,9 @@ fn a_file_that_changes_while_a_query_is_exported() {
             None => tab.view(&file),
         };
         let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        // The threads of the view wait there, too. With its file the export has begun, and knows
+        // where the records end.
+        wait_until("the export", || unfinished(&server.path("out")) == 1);
         wait_until("the threads", || gate.waiting() > 0);
         let grown = fs::OpenOptions::new().append(true).open(&source);
         let mut grown = grown.expect("the file");
@@ -1353,6 +1356,7 @@ fn a_file_that_changes_while_a_query_is_exported() {
             None => tab.view(&file),
         };
         let id = tab.send("export", with(to(&of_all, "jsonl", "out/a.jsonl"), query));
+        wait_until("the export", || unfinished(&server.path("out")) == 1);
         wait_until("the threads", || gate.waiting() > 0);
         fs::write(&source, "{\"n\":7}\n").expect("it is shorter");
         gate.open();

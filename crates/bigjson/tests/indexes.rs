@@ -17,7 +17,7 @@ use support::indexes::{
     indexes_that, listed, logs, logs_from, of, on_the_disk, pass_threads, ready, states, with_logs,
 };
 use support::server::{OpenAtEnd, OpenPassesAtEnd, Place, Server, numbered_lines, wait_until};
-use support::session::{indexed, only, state};
+use support::session::{hello_that, indexed, only, state};
 use support::tab::{Tab, each, window};
 
 fn root() -> Value {
@@ -753,6 +753,14 @@ fn append(server: &Server, text: &str) {
     file.write_all(text.as_bytes()).expect("it is written");
 }
 
+/// Waits until the server knows so many lines. A long text can be seen before all of it is
+/// written, and until the rest is seen every count is about the first part.
+fn wait_lines(tab: &mut Tab, lines: u64) {
+    hello_that(tab, "all lines", |hello| {
+        hello["files"][0]["records"] == lines
+    });
+}
+
 /// Writes over the file, which stays the same one for the system.
 fn overwrite(server: &Server, name: &str, text: &str) {
     let file = OpenOptions::new().write(true).open(server.path(name));
@@ -976,6 +984,7 @@ fn a_file_that_grows_large_enough_gets_its_index() {
     updated(&mut tab, "the index", |event| {
         event["refused"].is_null() && states(event) == pairs(&[("level", "ready")])
     });
+    wait_lines(&mut tab, 4 * LOGS_PER_CHUNK);
     let (count, share) = errors(&mut tab, &file);
     assert_eq!(count, errors_in(4 * LOGS_PER_CHUNK));
     // On a slow machine the state is saved before all new lines are known, and theirs is the
@@ -1293,7 +1302,11 @@ fn damage_that_is_met_during_growth_is_repaired() {
     }
     wait_until("the damage", || chunks() == Some(2));
     gate.open();
-    assert_eq!(tab.counted(&view)["matched"], errors_in(4 * LOGS_PER_CHUNK));
+    // A long text can be seen before all of it is written.
+    let count = tab.count_that(&view, "the count of all lines", |count| {
+        count["done"] == true && count["checked"] == 4 * LOGS_PER_CHUNK + 1
+    });
+    assert_eq!(count["matched"], errors_in(4 * LOGS_PER_CHUNK));
     wait_until("the repair", || chunks() == Some(3));
     ready(&mut tab, &file, &root());
 }
@@ -1320,6 +1333,7 @@ fn an_index_whose_file_is_deleted_is_built_again() {
             let files = field_files(&only(&server.place));
             files.iter().any(|(path, _)| is_this(path)) && chunks() >= Some(3)
         });
+        wait_lines(&mut tab, 6 * LOGS_PER_CHUNK);
         ready(&mut tab, &file, &root());
         assert_eq!(errors(&mut tab, &file).0, errors_in(6 * LOGS_PER_CHUNK));
     }
