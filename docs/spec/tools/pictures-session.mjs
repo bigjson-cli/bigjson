@@ -200,6 +200,8 @@ const has = (...names) => wanted.length === 0 || names.some((name) => wanted.inc
 /** Waits until the fonts are there and nothing moves, then takes the picture. */
 async function take(page, name) {
   if (!has(name)) return;
+  // No row is under the pointer: it rests on the empty part of the bar at the bottom.
+  await page.mouse.move(640, 790);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() =>
     Promise.all(
@@ -333,6 +335,8 @@ async function opened() {
     .locator('.banner.connection')
     .filter({ hasText: 'bigjson has stopped' })
     .waitFor({ timeout: 60_000 });
+  // No ring around the button that opened the menu before.
+  await page.evaluate(() => document.activeElement?.blur());
   await take(page, 'ended');
   await page.context().close();
 }
