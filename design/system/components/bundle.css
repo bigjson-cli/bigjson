@@ -532,9 +532,10 @@ kbd {
   left: calc(100% + var(--level) * 2ch - 0.5ch);
   display: none;
   place-items: center;
+  place-content: center;
   width: 2ch;
   height: var(--line);
-  color: var(--text-muted);
+  color: var(--text);
   cursor: default;
   user-select: text;
   -webkit-user-select: text;
@@ -542,14 +543,15 @@ kbd {
 .collapse > i {
   display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius-small);
-  background: var(--bg-active);
-  box-shadow: 0 0 0 1px var(--border-strong);
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-float);
 }
-.collapse:hover {
-  color: var(--text);
+.collapse > i:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .collapse .i {
   width: 12px;
@@ -561,7 +563,7 @@ kbd {
     display: grid;
   }
   .guide.strong {
-    border-color: var(--border-field);
+    border-color: var(--text-faint);
   }
 }
 .k-compact .code {

@@ -120,17 +120,18 @@
   bottom: auto;
   height: 3px;
 }
-/* The arrow on the line under the pointer, which collapses what the line belongs to: see guides.ts. As wide as a level, so that
-   it never lies over the text. */
+/* The arrow on the line under the pointer, which collapses what the line belongs to: see
+   guides.ts. The place for the pointer is as wide as a level, so it is never over the text. */
 .collapse {
   position: absolute;
   z-index: 1;
   left: calc(100% + var(--level) * 2ch - 0.5ch);
   display: none;
   place-items: center;
+  place-content: center;
   width: 2ch;
   height: var(--line);
-  color: var(--text-muted);
+  color: var(--text);
   cursor: default;
   user-select: text;
   -webkit-user-select: text;
@@ -138,14 +139,15 @@
 .collapse > i {
   display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
-  background: var(--bg-active);
-  box-shadow: 0 0 0 1px var(--border-strong);
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg-float);
 }
-.collapse:hover {
-  color: var(--text);
+.collapse > i:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 .collapse .i {
   width: 12px;
@@ -158,7 +160,7 @@
     display: grid;
   }
   .guide.strong {
-    border-color: var(--border-field);
+    border-color: var(--text-faint);
   }
 }
 .k-compact .code {
