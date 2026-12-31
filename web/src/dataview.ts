@@ -971,6 +971,23 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
   }
 
+  /** This series of clicks has collapsed something at a vertical line. */
+  let hasCollapsed = false;
+  // Other rows are under the pointer then, and the rest of a double click was not meant for them:
+  // it would open their editor. A new series begins with `detail` 1.
+  for (const type of ['mousedown', 'click', 'dblclick'] as const) {
+    host.addEventListener(
+      type,
+      (event) => {
+        if (event.detail <= 1) hasCollapsed = false;
+        if (!hasCollapsed) return;
+        event.preventDefault(); // it would select a word
+        event.stopImmediatePropagation(); // `rowactions.ts` listens, too
+      },
+      true,
+    );
+  }
+
   host.addEventListener('click', (event) => {
     const target = event.target as Element;
     const line = isOff() ? null : scroller.lineAt(target);
@@ -981,8 +998,11 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       if (host.contains(document.activeElement)) host.focus();
       const hit = guides.hit(target);
       if (!hit) act(line, action, event.altKey);
-      // The second click of two is about the same line, and another one can be under the pointer now.
-      else if (event.detail <= 1) collapse(hit.parent, hit.y);
+      // The first click of two can have expanded what stands here now.
+      else if (event.detail <= 1) {
+        collapse(hit.parent, hit.y);
+        hasCollapsed = true;
+      }
     } else if (getSelection()?.isCollapsed ?? true) {
       scroller.select(line);
     }

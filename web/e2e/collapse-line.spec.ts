@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import { data } from '../src/text.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
-import { bar } from './edits.ts';
+import { bar, field } from './edits.ts';
 import { expect, openPage, record, rows, screen, test, toggleLook, wheel } from './page.ts';
 
 const LINE = 22;
@@ -166,6 +166,68 @@ test('a double click collapses one parent, and not what comes under the pointer'
   await expect(arrow(page)).toHaveAttribute('title', records.collapse(data('more')));
   await expect(row(page, '"d"')).toBeVisible();
   await expect(current(page)).toContainText('"tags"');
+});
+
+test.describe('a double click on the arrow does no more than one click', () => {
+  /** Expands the first record fully, and clicks twice, or more, on a line of a row. */
+  async function clicks(page: Page, of: Locator, level: number, times = 2): Promise<void> {
+    await record(page, '1')
+      .locator('.gut .fold')
+      .click({ modifiers: ['Alt'] });
+    const { x, y } = await hoverLine(page, of, level);
+    await expect(arrow(page)).toBeVisible();
+    await page.mouse.click(x, y, { clickCount: times });
+    await screen(page);
+  }
+  /** Nothing is edited, changed or selected. */
+  async function isQuiet(page: Page): Promise<void> {
+    await expect(field(page)).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(page.locator('#viewport .picked')).toHaveCount(0);
+    expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
+    await expect(page.locator('#viewport')).toBeFocused();
+  }
+  const five = '{"a":1,"b":2,"c":3}\n"made up text"\n12345678\n"other text"\n"more text"\n';
+
+  for (const times of [2, 3]) {
+    test(`when another record comes under the pointer, ${times} clicks`, async ({ page, run }, testInfo) => {
+      const path = join(testInfo.outputPath('.'), 'five.jsonl');
+      writeFileSync(path, five);
+      await openPage(page, await run({ files: [path] }));
+      await clicks(page, row(page, '"c"'), 0, times);
+      await expect(record(page, '1')).toHaveClass(/k-compact.*current/);
+      await isQuiet(page);
+      // The next double click is a new one, and edits as ever, also at this very place.
+      await record(page, '4').locator('.s').dblclick();
+      await expect(field(page)).toBeFocused();
+    });
+  }
+
+  test('when another item comes under the pointer', async ({ page, run }, testInfo) => {
+    const path = join(testInfo.outputPath('.'), 'items.jsonl');
+    writeFileSync(path, '{"l":[[1,2,3,4],"one","two","three","four","five"]}\n');
+    await openPage(page, await run({ files: [path] }));
+    await clicks(page, rows(page).nth(6), 2);
+    await expect(current(page)).toContainText('[…]');
+    await expect(rows(page).nth(6)).toContainText('"four"');
+    await isQuiet(page);
+  });
+
+  test('when the arrow of a row comes under the pointer', async ({ page, run }, testInfo) => {
+    const path = join(testInfo.outputPath('.'), 'arrows.jsonl');
+    const inner = { x: 1 };
+    writeFileSync(path, `${JSON.stringify({ tags: [1, 2, 3], more: { a: inner, b: inner, c: inner } })}\n`);
+    await openPage(page, await run({ files: [path] }));
+    // Two levels, so that the objects in `more` are collapsed.
+    await record(page, '1').locator('.gut .fold').click();
+    const { x, y } = await hoverLine(page, rows(page).nth(4), 1);
+    await page.mouse.dblclick(x, y);
+    await screen(page);
+    await expect(current(page)).toContainText('"tags"');
+    await expect(rows(page).nth(4)).toContainText('"b"');
+    await expect(rows(page).nth(4)).toHaveClass(/k-folded/);
+    await isQuiet(page);
+  });
 });
 
 test('a record with enough above it stands under the pointer', async ({ page, run }, testInfo) => {
