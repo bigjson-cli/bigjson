@@ -7,7 +7,7 @@ use super::*;
 use crate::browse::Access;
 use crate::folders::Folders;
 use crate::protocol::{
-    FileKind, PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionStage,
+    FileKind, PathStep, RecordId, SchemaShow, SearchIn, SessionAnchor, SessionCheck, SessionStage,
     SessionWanted, StageId, ViewKind,
 };
 use crate::saved_sessions::{Origin, SavedSessions};
@@ -903,6 +903,49 @@ fn a_search_that_is_too_long_is_not_saved() {
         assert!(choice(&current).1.is_some() == stays);
         let kept = places(&current)[0].search.clone();
         assert!(kept == Some(search).filter(|search| search.len() <= prefs::FILTER_MAX_BYTES));
+    }
+    files.stop();
+}
+
+/// Where a search looks: a page would send one that no view takes back for ever.
+#[test]
+fn a_place_keeps_only_a_sound_value_to_search() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("a.json");
+    fs::write(&path, "[1,2]").expect("a file");
+    let runtime = runtime().expect("a runtime");
+    let _entered = runtime.enter();
+    let (files, current) = with_session(&folder);
+    let file = files.open(&path, None).expect("it opens");
+    let shown = shown_path(file.path());
+    let long = |more: usize| "x".repeat(prefs::FILTER_MAX_BYTES + more);
+    for (search, field, stays) in [
+        (Some("a"), long(0), true),
+        (Some("a"), long(1), false),
+        (None, "b".to_owned(), false),
+    ] {
+        let tab = files.hub().add_tab().expect("it runs");
+        let asked = Asked {
+            files: &files,
+            work: files.work(),
+            tab: &tab,
+            cancel: &Cancel::new(),
+            number: files.number_of_view(),
+        };
+        let place = SessionPlace {
+            search: search.map(str::to_owned),
+            search_in: Some(SearchIn::Path(field)),
+            ..place_in(&shown, "")
+        };
+        let request = SessionSave {
+            session: None,
+            view: view(vec![place]),
+        };
+        assert_eq!(runtime.block_on(keep_view(asked, request)), Ok(()));
+        let kept = &places(&current)[0];
+        assert_eq!(kept.search.as_deref(), search);
+        // Not with the text in the message.
+        assert!(kept.search_in.is_some() == stays);
     }
     files.stop();
 }
