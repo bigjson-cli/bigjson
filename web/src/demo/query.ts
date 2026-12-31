@@ -1055,7 +1055,7 @@ function stepsOfPath(path: string): FieldStep[] {
   });
 }
 
-/** The same steps as a path again. */
+/** The same steps as a path again, without the dot of the record before a bracket. */
 const pathOfSteps = (steps: readonly FieldStep[]): string =>
   steps.reduce<string>(
     (path, step) => (step === EACH ? `${path}[]` : behindPath(path, pathText([step]))),
@@ -1395,7 +1395,7 @@ function fieldsFrom(at: Cursor, root: string): Reached[] {
     const rest = behindWay(steps, way);
     // Inside of a call only the members of the items are offered.
     if (!rest || rest.length === 0 || (way.length > 0 && rest[0] === EACH)) continue;
-    const path = way.length > 0 ? pathOfSteps(rest) : field.path;
+    const path = pathOfSteps(rest);
     if (!found.has(path)) found.set(path, { path, first: rest[0] as FieldStep, steps: rest, field });
   }
   return [...found.values()];

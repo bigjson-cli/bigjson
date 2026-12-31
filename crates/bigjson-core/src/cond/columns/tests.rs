@@ -213,6 +213,15 @@ fn a_path_is_read_as_the_field_list_writes_it() {
         ("a.\"b c\".\"\"", vec![key("a"), key("b c"), key("")]),
         ("date-time", vec![key("date-time")]),
         (".", vec![]),
+        // A path does not begin with a bracket: the dot is the record itself.
+        (".[]", vec![FieldStep::Each]),
+        (".[].id", vec![FieldStep::Each, key("id")]),
+        (
+            ".[][].\"b c\"",
+            vec![FieldStep::Each, FieldStep::Each, key("b c")],
+        ),
+        (".[0].and", vec![FieldStep::Position(0), key("and")]),
+        (".[-1]", vec![FieldStep::Position(-1)]),
     ] {
         let read = field_path(text).unwrap_or_else(|error| panic!("{text}: {error}"));
         assert_eq!(read, FieldPath(path), "{text}");

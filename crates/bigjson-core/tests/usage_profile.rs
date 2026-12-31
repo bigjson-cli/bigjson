@@ -121,7 +121,7 @@ fn profile_an_object() {
         .iter()
         .map(|field| field.path.to_string())
         .collect();
-    assert_eq!(paths, ["[].id"]);
+    assert_eq!(paths, [".[].id"]);
 }
 
 /// Of the records of a file as they look now.

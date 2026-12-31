@@ -43,8 +43,8 @@ function indexOf(indexes: ContainerIndexes, path: string): FieldIndexInfo | unde
 function listOf(path: string): string | null {
   const at = path.indexOf('[');
   const list = path.slice(0, at);
-  // Not a bracket in a quoted name.
-  return at > 0 && list.split('"').length % 2 === 1 ? list : null;
+  // Not a bracket in a quoted name, nor one of the record itself: `.[].id`.
+  return at > 0 && list !== '.' && list.split('"').length % 2 === 1 ? list : null;
 }
 
 /** Those of `fields` that no index of the container serves. */
@@ -159,7 +159,7 @@ export function indexPanel(session: Session): IndexPanel {
 export function indexEntry(session: Session, path: string): HTMLElement | null {
   const { indexes, saved } = session;
   // `.` is the record itself, and a path that starts with a position names no field.
-  if (!saved || !indexes || indexes.refused || path === '.' || path.startsWith('[')) return null;
+  if (!saved || !indexes || indexes.refused || path === '.' || path.startsWith('.[')) return null;
   const index = indexOf(indexes, path);
   if (index?.state === 'ready') return h('p.form-note.idx-entry', {}, texts.indexed);
   if (index?.state === 'building') {

@@ -80,7 +80,8 @@ pub enum FieldStep {
 ///
 /// `Display` writes the canonical text: `user.email`, `items[].price`,
 /// `items[0]`, `."user-agent"`, `.` for the record itself. A name that is not a
-/// word is quoted. A keyword at the start gets a dot: `.and`. The profile, the
+/// word is quoted. A keyword at the start gets a dot: `.and`. So does a bracket
+/// there, because a path does not begin with one: `.[].price`. The profile, the
 /// completions and the messages all use this one form.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FieldPath(pub Vec<FieldStep>);
@@ -111,6 +112,9 @@ impl fmt::Display for FieldPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0.is_empty() {
             return f.write_str(".");
+        }
+        if !matches!(self.0[0], FieldStep::Key(_)) {
+            f.write_str(".")?;
         }
         for (at, step) in self.0.iter().enumerate() {
             match step {
