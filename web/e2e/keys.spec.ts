@@ -41,6 +41,8 @@ import { generate, type Program } from './program.ts';
 const LISTED = [
   '/',
   'Enter',
+  'Esc',
+  'Backspace',
   'F',
   /Enter$/,
   'Tab',
