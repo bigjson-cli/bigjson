@@ -30,7 +30,7 @@ export::command::settings_of 8208be54fd7f0425
 filelist#wordsOf f596df7b2df8d41e
 files#TabFile.putBack b1b5e16daba2f2ed
 files#TabPlace.constructor 01a80022bbc93b6c
-files::conditions::Limits::check 0e78bfbf46b7821c
+files::conditions::Limits::check 3de81fe831b151fa
 files::conditions::Room::place 890e0635dddcd954
 files::guess::filter_bytes 762a1d0d71df6306
 files::hub::Hub::file a0673fc13dfa952d
