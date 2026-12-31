@@ -701,6 +701,28 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     expect(place(shown)).toBeCloseTo(at(28, 300), 6);
   });
 
+  it('while a filter brings its records, the thumb stays where it is', async () => {
+    const shown = await show({ samples: [small(300)] });
+    await goTo(shown, { number: 150 });
+    const before = place(shown);
+    const seen: number[] = [];
+    shown.session.on('frame', () => seen.push(place(shown)));
+    shown.backend.reply = (message) =>
+      message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    await shown.session.setFilter('n > 0');
+    await until(() => shown.place().count?.done === true, 'the count');
+    await settled(shown);
+    expect(shown.place().windows?.all).toBeNull();
+    expect(seen.length).toBeGreaterThan(0);
+    shown.backend.release();
+    await until(() => shown.place().windows?.all !== null, 'the others');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(before, 6);
+    // Until the matches are counted it is the place in the bytes, which are the same for each record.
+    for (const one of seen.filter((one) => !Number.isNaN(one)))
+      expect(Math.abs(one - before)).toBeLessThan(0.05);
+  });
+
   it('when they cannot be read, what is here has to do', async () => {
     let isBroken = true;
     const shown = await showView({ samples: [small(300)] }, {}, (backend) => {
@@ -910,6 +932,23 @@ describe('the thumb goes with the user, however wrong an estimate was', () => {
     pointerOn(shown).press(HEIGHT - 2);
     await settled(shown);
     expect(Math.abs(place(shown) - truth())).toBeLessThan(0.002);
+  }, 30_000);
+
+  it('another height of the window sets the true place', async () => {
+    const texts = [...Array(3).fill(THIN), ...Array(37).fill(DENSE)];
+    const shown = await expanded(texts);
+    for (let i = 0; i < 12; i++) await wheel(shown, 15);
+    const all = texts.reduce((sum, text) => sum + linesIn(text), 0);
+    const truth = (view: number) => {
+      const number = shown.view.top?.record.number as number;
+      const above = texts.slice(0, number - 1).reduce((sum, text) => sum + linesIn(text), 0);
+      return (above + shown.anchor().line) / (all - view);
+    };
+    expect(place(shown) - truth(VIEW)).toBeGreaterThan(0.01);
+    shown.resize({ height: 24 * LINE });
+    await settle();
+    expect(Math.abs(place(shown) - truth(24))).toBeLessThan(0.002);
+    shown.resize({ height: HEIGHT });
   }, 30_000);
 
   it('records that are new in the list count at once', async () => {

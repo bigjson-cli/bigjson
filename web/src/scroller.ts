@@ -321,8 +321,11 @@ export class Scroller {
   #isComing = false;
   /** The last frame that showed the true place, or one that follows from it, and the row at its top. */
   #drawn: Drawn | null = null;
-  /** The user has not scrolled since a jump, a fold or something else that sets the true place. */
-  #isSettling = true;
+  /**
+   * What the user has done last. `set`: a jump, a fold or something else that sets the true place.
+   * `share`: gone to a share, which the thumb shows from then on. `scrolled`: a step of the way.
+   */
+  #last: 'set' | 'share' | 'scrolled' = 'set';
   /** The part of the list that was on the screen last. `null`: nothing was drawn of it. */
   #share: number | null = null;
   /** Where the thumb stood when a count changed under it: see `#shown`. `null`: it is at the true place. */
@@ -711,7 +714,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#goInto = null;
     this.#toEnd = false;
-    this.#isSettling = false;
+    this.#last = 'scrolled';
     this.#wheel += pixels;
     this.#dir = pixels > 0 ? 1 : -1;
     this.schedule();
@@ -872,7 +875,7 @@ export class Scroller {
       this.#walk(part * this.#heightOf(lines[line] as Line));
       // Texts of others can come before the next frame: the thumb is where one has gone all the same.
       this.#drawn = { count, state: this.#stateOf(count), id, index: line, part };
-      this.#isSettling = false;
+      this.#last = 'share';
       // Records are on their way, and the place is another one when they are here.
       if (this.#isComing) this.#goInto = () => void this.goToShare(fraction, null);
     } else this.#goInto = () => void this.goToShare(fraction, id);
@@ -1319,8 +1322,10 @@ export class Scroller {
       const state = this.#stateOf(count);
       const drawn = this.#drawn;
       if (drawn && (drawn.count !== count || drawn.state !== state)) {
-        const isSame = drawn.state === state && count.hasSameRows(drawn.count);
-        if (isSame && !this.#isSettling) this.#bendAt(drawn, count, lastTop);
+        const list = drawn.state === state ? count.after(drawn.count) : 'other';
+        const isBetter =
+          list === 'same' ? this.#last !== 'set' : list === 'more' && this.#last === 'scrolled';
+        if (isBetter) this.#bendAt(drawn, count, lastTop);
         else this.#straighten();
       }
       const hidden = -first.y / first.height;
@@ -1351,7 +1356,7 @@ export class Scroller {
   #straighten(): void {
     this.#bend = null;
     this.#drawn = null;
-    this.#isSettling = true;
+    this.#last = 'set';
   }
 
   /** Another text when the place of a row can be another one, and not only an estimate is better. */
@@ -1362,9 +1367,9 @@ export class Scroller {
   }
 
   /**
-   * For one case only: the same records, nothing folded or edited, and the sizes of some are known
-   * better now, while the user scrolls. The thumb does not move for that: it stays where it was for
-   * the row that was at the top, and the error melts away on the rest of the way.
+   * For one case only: nothing is folded or edited, no record is gone, and while the user scrolls the
+   * sizes of some are known better, or the file has grown. The thumb does not move for that: it stays
+   * where it was for the row that was at the top, and the error melts away on the rest of the way.
    */
   #bendAt(
     { id, index, part }: { id: RecordId; index: number; part: number },

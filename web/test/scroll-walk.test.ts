@@ -83,6 +83,27 @@ async function placeByGoTo(shown: Shown, heightOf: (row: HTMLElement) => number)
   return place(shown);
 }
 
+const recordsOf = ({ session }: Shown) =>
+  session.inView.flatMap(({ info, place }) =>
+    (place.windows?.all ?? []).map(({ id }) => ({ file: info.id, id })),
+  );
+function isAtFirstLine(shown: Shown): boolean {
+  const { id, file = recordsOf(shown)[0]?.file } = shown.line(0);
+  const first = recordsOf(shown)[0];
+  return first?.id === id && first.file === file && shown.anchor().line === 0 && shown.anchor().px === 0;
+}
+/** How much of the last line of the list is in sight: nothing is drawn below it, so it is the last row. */
+function lastLineShown(shown: Shown): 'none' | 'part' | 'whole' {
+  const row = shown.line(shown.rows().length - 1);
+  const last = recordsOf(shown).at(-1);
+  if (!last || row.id !== last.id || (row.file ?? last.file) !== last.file || row.path.length > 0)
+    return 'none';
+  const { height } = (shown.rows().at(-1) as HTMLElement).getBoundingClientRect();
+  const y = shown.y(row);
+  if (y >= shown.host.clientHeight) return 'none';
+  return y + height <= shown.host.clientHeight ? 'whole' : 'part';
+}
+
 const seeds = Array.from({ length: RUNS }, (_, n) => FIRST + n);
 it.each(seeds)(
   'the thumb is at the true place after each step: seed %i',
@@ -111,9 +132,17 @@ it.each(seeds)(
       await allCome(shown);
       // In an object, and in bytes, there is another rule. At the end the thumb says that it is there.
       const before = place(shown);
-      if (before === 0 || before === 1) return;
+      if (shown.thumb().isHidden) return;
+      if (lastLineShown(shown) === 'whole') {
+        expect(before, told()).toBe(1);
+        return;
+      }
+      if (isAtFirstLine(shown)) {
+        expect(before, told()).toBe(0);
+        return;
+      }
       const after = await placeByGoTo(shown, heightOf);
-      if (after !== null && after !== 1)
+      if (after !== null && lastLineShown(shown) === 'none')
         expect(Math.abs(after - before), `${told()}: ${before}, right is ${after}`).toBeLessThan(0.005);
     };
     const choose = (files: FileTab[]) =>

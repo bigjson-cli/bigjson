@@ -340,3 +340,35 @@ test('all records expanded: each turn of the wheel moves the thumb its way, with
     expect(up).toBeGreaterThan(before - 1);
   }
 });
+
+test('a line that is added while one scrolls down does not throw the thumb back', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('grows.jsonl');
+  // The first hundred say little of the lines of the others.
+  const msg = Array.from({ length: 40 }, (_, n) => `${n} `.padEnd(140, 'x'));
+  const stats = Array.from({ length: 300 }, (_, n) => ({ a: n, b: n }));
+  const line = (n: number) => `${JSON.stringify(n < 100 ? { n, msg } : { n, stats })}\n`;
+  writeFileSync(path, Array.from({ length: 200 }, (_, n) => line(n)).join(''));
+  await openPage(page, await run({ files: [path] }));
+  await expandAll(page);
+  let before = await thumb(page);
+  const places = [before];
+  for (let added = 0; added < 12; added++) {
+    for (let turn = 0; turn < 8; turn++) {
+      await wheel(page, 68 * 22);
+      await screen(page);
+      places.push(await thumb(page));
+    }
+    appendFileSync(path, '{"n":1}\n');
+    await expect(page.locator('#st-records')).toHaveText(`${201 + added} records`);
+    await screen(page);
+    places.push(await thumb(page));
+  }
+  for (const place of places.slice(1)) {
+    expect(place, places.map((one) => one.toFixed(1)).join(' ')).toBeGreaterThanOrEqual(before - 0.01);
+    before = place;
+  }
+  expect(before).toBeGreaterThan(20);
+});

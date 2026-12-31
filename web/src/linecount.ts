@@ -51,16 +51,22 @@ export class LineCount {
   /** How many records it has. Those that are not here have a line each. */
   readonly records: number;
 
-  /** The same records in the same order, however many lines they have. */
-  hasSameRows({ stretches }: LineCount): boolean {
+  /**
+   * How this list goes on from an older count of it, however many lines the records have. `same`: it
+   * has the same records. `more`: none of them is gone, and others have come below the first one, as
+   * when a file grows. `other`: it is another list.
+   */
+  after({ stretches: old }: LineCount): 'same' | 'more' | 'other' {
     const own = this.stretches;
-    return (
-      own.length === stretches.length &&
-      own.every(({ id, lines }, at) => {
-        const other = stretches[at] as Stretch;
-        return id === other.id && (id !== null || lines === other.lines);
-      })
-    );
+    const isSame = ({ id, lines }: Stretch, at: number) =>
+      id === old[at]?.id && (id !== null || lines === old[at]?.lines);
+    if (own.length === old.length && own.every(isSame)) return 'same';
+    if (!own[0] || !isSame(own[0], 0)) return 'other';
+    // What was missing can have become records, so only those count that were here.
+    const ids = old.flatMap(({ id }) => id ?? []);
+    let next = 0;
+    for (const { id } of own) if (id !== null && id === ids[next]) next += 1;
+    return next === ids.length ? 'more' : 'other';
   }
 
   has(id: RecordId): boolean {
