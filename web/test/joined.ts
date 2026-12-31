@@ -136,6 +136,8 @@ export class FakeSource implements Source {
   });
   size = (): number => 1;
   readonly isAnyOpen = false;
+  readonly hasMore = false;
+  readonly foldings = 0;
 
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.seeks += 1;

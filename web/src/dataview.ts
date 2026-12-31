@@ -67,12 +67,18 @@ class Rows implements Source {
   /** The oldest first. */
   readonly #entries = new Map<RecordId, Entry>();
   #lineCount = 0;
-  /** How many lines expanded records take that are not in `#entries`. */
-  readonly #sizes = new WeakMap<ViewRecord, { from: Opened | null; change: string; size: number }>();
+  /** How many lines expanded records take, and from what that was found. */
+  readonly #sizes = new WeakMap<ViewRecord, Size>();
+  /**
+   * The bytes and the lines of the expanded records whose text was read, also of those that the page
+   * has forgotten since. From them comes the estimate for the others: see `#rate`.
+   */
+  readonly #known = new Map<RecordId, { bytes: number; lines: number; change: string }>();
+  /** The lines of a byte in `#known`; before one is known, in the starts that were read for this count. */
+  #rate = { bytes: 0, lines: 0, isKnown: false };
   /** The characters that may still be read for the count that is being made. */
   #left = 0;
-  /** What was read for it: how many lines so many bytes have. */
-  #read = { bytes: 0, lines: 0 };
+  hasMore = false;
   #changes = 0;
   #digits = 3;
   /** The id that its lines have. With several files in view it names the file, too. */
@@ -273,11 +279,10 @@ class Rows implements Source {
   }
 
   listed(total: number): Listed {
-    this.#left = COUNTED_AT_ONCE;
-    this.#read = { bytes: 0, lines: 0 };
     const { windows } = this;
     if (windows.isEmpty && this.has(NO_RECORD)) return { rows: [NO_RECORD], isWhole: true };
     windows.complete();
+    this.#learn();
     const { records } = windows;
     const [first, last] = [records[0], records.at(-1)];
     if (!first || !last) return { rows: total > 0 ? [total] : [], isWhole: false };
@@ -305,36 +310,107 @@ class Rows implements Source {
     const beside = (editor ? 1 : 0) + (this.#errorAfter(id) ? 1 : 0);
     if (id === NO_RECORD || editor === 'instead') return Math.max(1, beside);
     const record = this.windows.record(id);
+    if (!record || !this.#place.folds.isOpen(id, [])) return 1 + beside;
+    return (this.#sizeRead(id, record, beside) ?? this.#sizeAbout(id, record)) + beside;
+  }
+
+  #changeOf(id: RecordId): string {
     const { folds } = this.#place;
-    if (!record || !folds.isOpen(id, [])) return 1 + beside;
+    return `${folds.changeOf(id)} ${folds.depth}`;
+  }
+
+  /** The lines of an expanded record whose text is here. `null`: it is not, or the next count has to read it. */
+  #sizeRead(id: RecordId, record: ViewRecord, beside: number): number | null {
     const opened = this.windows.openedNow(id);
-    const isRead = opened !== null && opened.state !== 'pending';
+    if (opened === null || opened.state === 'pending') return null;
     const entry = this.#entries.get(id);
-    if (isRead && entry?.checked === this.#changes) return entry.lines.length;
-    const known = this.#sizes.get(record);
-    const change = `${folds.changeOf(id)} ${folds.depth}`;
+    const change = this.#changeOf(id);
+    let lines = entry?.checked === this.#changes ? entry.lines.length - beside : null;
     // The text of a record that was not cut is its own.
     const from = record.cut ? opened : null;
-    if (known?.from === from && known.change === change) return known.size + beside;
+    lines ??= this.#sizeKept(id, record, from, change);
+    if (lines === null) {
+      if (this.#left <= 0) {
+        this.hasMore = true;
+        return null;
+      }
+      this.#left -= opened.state === 'text' ? opened.text.length : record.text.length;
+      lines = this.#sizeOf(id, record, opened, from, change);
+    }
+    // One of which only a part is shown says nothing of the others.
+    if (opened.state === 'text' && !opened.cut) this.#known.set(id, { bytes: opened.bytes, lines, change });
+    return lines;
+  }
+
+  /** An estimate for an expanded record that was not read. */
+  #sizeAbout(id: RecordId, record: ViewRecord): number {
     const bytes = record.bytes ?? record.text.length;
-    const read = this.#read;
-    if (this.#left <= 0) return Math.max(2, Math.round((bytes * read.lines) / read.bytes)) + beside;
-    this.#left -= isRead && opened.state === 'text' ? opened.text.length : record.text.length;
-    let isSure = true;
-    const lines = buildLines({
-      ...{ id, record, folds, children: null, isMember: this.windows.view.kind === 'object' },
+    const { isKnown } = this.#rate;
+    const isWhole = record.bytes === null || record.bytes <= this.#openWhole;
+    const byRate = () => Math.max(2, Math.round((bytes * this.#rate.lines) / Math.max(1, this.#rate.bytes)));
+    if (isKnown && isWhole) return byRate();
+    const change = this.#changeOf(id);
+    const start = { state: 'text' as const, ...startOf(record), cut: true };
+    let lines = this.#sizeKept(id, record, 'start', change);
+    if (lines === null) {
+      if (this.#left <= 0 && this.#rate.bytes > 0) return byRate();
+      this.#left -= record.text.length;
+      lines = this.#sizeOf(id, record, start, 'start', change);
+    }
+    const size = Math.max(2, Math.round(lines * partsOf(record, this.#openWhole)));
+    if (!isKnown && isWhole) {
+      this.#rate.bytes += bytes;
+      this.#rate.lines += size;
+    }
+    return size;
+  }
+
+  #sizeKept(id: RecordId, record: ViewRecord, from: Size['from'], change: string): number | null {
+    const kept = this.#sizes.get(record);
+    if (kept?.from !== from || kept.change !== change) return null;
+    return kept.inside.every(({ path, opened }) => this.windows.openedNow(id, path) === opened)
+      ? kept.lines
+      : null;
+  }
+
+  #sizeOf(id: RecordId, record: ViewRecord, root: Opened, from: Size['from'], change: string): number {
+    const inside: { path: LineRef['path']; opened: Opened | null }[] = [];
+    const { length } = buildLines({
+      ...{ id, record, folds: this.#place.folds, children: null },
+      isMember: this.windows.view.kind === 'object',
       openWhole: this.#openWhole,
       opened: (path) => {
-        if (path.length === 0) return isRead ? opened : { state: 'text', ...startOf(record), cut: true };
-        isSure = false;
-        return this.windows.openedNow(id, path) ?? { state: 'pending' };
+        if (path.length === 0) return root;
+        const opened = this.windows.openedNow(id, path);
+        inside.push({ path, opened });
+        return opened ?? { state: 'pending' };
       },
-    }).length;
-    const size = isRead ? lines : Math.round(lines * partsOf(record, this.#openWhole));
-    if (isSure) this.#sizes.set(record, { from, change, size });
-    read.bytes += Math.max(1, bytes);
-    read.lines += size;
-    return size + beside;
+    });
+    this.#sizes.set(record, { from, change, inside, lines: length });
+    return length;
+  }
+
+  /** Reads what is new for the count, and finds the rate for the rest. */
+  #learn(): void {
+    this.#left = COUNTED_AT_ONCE;
+    this.hasMore = false;
+    const { folds } = this.#place;
+    for (const record of this.windows.records) if (folds.isOpen(record.id, [])) this.size(record.id);
+    const rate = { bytes: 0, lines: 0, isKnown: false };
+    for (const [id, { bytes, lines, change }] of this.#known) {
+      if (change !== this.#changeOf(id) || !folds.isOpen(id, [])) {
+        this.#known.delete(id);
+        continue;
+      }
+      rate.bytes += bytes;
+      rate.lines += lines;
+      rate.isKnown = true;
+    }
+    this.#rate = rate;
+  }
+
+  get foldings(): number {
+    return this.#place.folds.changes;
   }
 
   get #openWhole(): number {
@@ -424,6 +500,17 @@ class Rows implements Source {
     }
     return this.#digits;
   }
+}
+
+/** What was found to be the size of an expanded record. */
+interface Size {
+  readonly lines: number;
+  /** The text that was asked for; `null`: the record has all of its own; `start`: only of its start. */
+  readonly from: Opened | null | 'start';
+  /** The folds then. */
+  readonly change: string;
+  /** What was opened in it. */
+  readonly inside: readonly { path: LineRef['path']; opened: Opened | null }[];
 }
 
 const startOf = ({ text, bytes }: ViewRecord) => ({ text, bytes: bytes ?? text.length });

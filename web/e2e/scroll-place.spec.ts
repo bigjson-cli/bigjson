@@ -254,3 +254,40 @@ test('added lines do not throw the thumb, not for one frame', async ({ page, run
   const places = seen.slice(from - 1);
   expect(Math.max(...places) - Math.min(...places), places.join(' ')).toBeLessThan(3);
 });
+
+test('all records expanded: each turn of the wheel moves the thumb its way, without a leap', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('notes.jsonl');
+  const notes = Array.from({ length: 60 }, (_, n) => `${n} `.padEnd(170, 'x'));
+  const values = Array.from({ length: 1_500 }, (_, n) => 100_000 + n);
+  const record = `${JSON.stringify({ n: 1, notes, values })}\n`;
+  writeFileSync(path, record.repeat(300));
+  await openPage(page, await run({ files: [path] }));
+  await page.locator('#view-menu').click();
+  await page.getByRole('menuitemradio', { name: 'All' }).click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => rows(page).count()).toBeGreaterThan(20);
+  const number = async () =>
+    Number(/[\d,]+/.exec((await position(page).textContent()) ?? '')?.[0].replace(',', ''));
+  for (const pixels of [230 * 22, 545 * 22]) {
+    await goTo(page, 'first');
+    await expect.poll(() => thumb(page)).toBe(0);
+    let before = 0;
+    for (let turn = 0; turn < 40; turn++) {
+      await wheel(page, pixels);
+      await screen(page);
+      const [now, record] = [await thumb(page), await number()];
+      expect(now).toBeGreaterThan(before);
+      expect(now - before).toBeLessThan(5);
+      if (record > 10) expect(Math.abs(now - (100 * (record - 0.5)) / 300)).toBeLessThan(3);
+      before = now;
+    }
+    await wheel(page, -22);
+    await screen(page);
+    const up = await thumb(page);
+    expect(up).toBeLessThan(before);
+    expect(up).toBeGreaterThan(before - 1);
+  }
+});

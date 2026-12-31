@@ -32,6 +32,11 @@ export class FoldState {
     return this.#ofOne.get(id) ?? this.#ofAll;
   }
 
+  /** Another number after each change of any record. */
+  get changes(): number {
+    return this.#changes;
+  }
+
   #note(id: RecordId): void {
     this.#changes += 1;
     this.#ofOne.set(id, this.#changes);

@@ -154,6 +154,8 @@ class FailedRow implements Source {
   listed = (): Listed => ({ rows: [''], isWhole: true });
   size = (): number => this.#lines.length;
   readonly isAnyOpen = false;
+  readonly hasMore = false;
+  readonly foldings = 0;
   seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
   stopSeek(): void {}
   moved(): void {}
@@ -714,6 +716,12 @@ export class Joined implements Source {
   size(key: RowKey): number {
     const { source, id } = this.#of(key);
     return gapOf(id) || id === UNREAD ? 1 : (source?.size(id) ?? 1);
+  }
+  get hasMore(): boolean {
+    return this.#open.some(({ hasMore }) => hasMore);
+  }
+  get foldings(): number {
+    return this.#open.reduce((sum, { foldings }) => sum + foldings, 0);
   }
   get isAnyOpen(): boolean {
     return this.#open.some(({ isAnyOpen }) => isAnyOpen);

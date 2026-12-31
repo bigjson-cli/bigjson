@@ -65,6 +65,8 @@ class Rows implements Source {
   }
   size = (id: RecordId) => this.lines(id).length;
   readonly isAnyOpen = false;
+  readonly hasMore = false;
+  readonly foldings = 0;
   seek(from: WindowFrom, dir: Direction, found: (id: RecordId | null) => void): void {
     this.windows.seek(from, dir, (record) => found(record?.id ?? null));
   }

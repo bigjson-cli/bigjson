@@ -632,24 +632,6 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     expect(place(shown)).toBeCloseTo(before, 6);
   });
 
-  it('a text that comes with more lines than were estimated does not move the thumb up', async () => {
-    // Its start is one long text, and says nothing of the lines behind it.
-    const text = (n: number) => `{"n":${n},"text":"${'x'.repeat(n < 10 ? 10 : 6_000)}","rows":${numbers}}`;
-    const numbers = JSON.stringify(Array.from({ length: 150 }, (_, n) => n));
-    const shown = await show({ samples: [fileOf(Array.from({ length: 30 }, (_, n) => text(n)))] });
-    shown.session.foldAll(true, 2);
-    await settled(shown);
-    let before = place(shown);
-    for (let i = 0; i < 400 && place(shown) < 1; i++) {
-      shown.wheel(15 * LINE);
-      await until(() => !shown.host.querySelector('.k-waiting'), 'the text');
-      await settled(shown);
-      expect(place(shown)).toBeGreaterThanOrEqual(before);
-      before = place(shown);
-    }
-    expect(place(shown)).toBe(1);
-  }, 30_000);
-
   it('a short list counts lines while its other records are on their way', async () => {
     const shown = await showView({ samples: [uneven(300, 900)] }, {}, (backend) => {
       backend.reply = (message) =>
@@ -667,4 +649,197 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
     await settled(shown);
     expect(place(shown)).toBeCloseTo(0.9, 6);
   });
+});
+
+describe('the thumb goes with the user, however wrong an estimate was', () => {
+  const list = (count: number, make: (n: number) => string) =>
+    JSON.stringify(Array.from({ length: count }, (_, n) => make(n)));
+  const values = (count: number) => JSON.stringify(Array.from({ length: count }, (_, n) => 100_000 + n));
+  /** 18 KB: long texts first, and most of the lines behind them. */
+  const NOTES = `{"n":1,"notes":${list(60, (n) => `${n} `.padEnd(170, 'x'))},"values":${values(1_500)}}`;
+  const COMMENTS = `{"n":1,"comments":${list(16, (n) => `${n} `.padEnd(170, 'x'))},"values":${values(1_200)}}`;
+  const DENSE = `{"n":1,"values":${values(1_500)}}`;
+  const THIN = list(40, (n) => `${n} `.padEnd(170, 'x'));
+
+  interface Step {
+    /** How far the thumb has gone, how far the view has, and how far the two are apart now. */
+    readonly thumb: number;
+    readonly view: number;
+    readonly off: number;
+    readonly record: number;
+  }
+  /** Turns the wheel until the end. `linesOf`: how many lines each record really has. */
+  async function goDown(
+    shown: Shown,
+    lines: number | (() => number),
+    linesOf: (n: number) => number,
+    count: number,
+  ) {
+    const above = [0];
+    for (let n = 0; n < count; n++) above.push((above[n] as number) + linesOf(n));
+    const truth = () => {
+      const number = shown.view.top?.record.number as number;
+      return ((above[number - 1] as number) + shown.anchor().line) / ((above[count] as number) - VIEW);
+    };
+    const steps: Step[] = [];
+    let [bar, view] = [place(shown), truth()];
+    for (let i = 0; i < 3_000 && place(shown) < 1; i++) {
+      shown.wheel((typeof lines === 'number' ? lines : lines()) * LINE);
+      await settled(shown);
+      const now = [place(shown), truth()] as const;
+      const record = shown.view.top?.record.number as number;
+      steps.push({ thumb: now[0] - bar, view: now[1] - view, off: Math.abs(now[0] - now[1]), record });
+      [bar, view] = now;
+    }
+    expect(place(shown)).toBe(1);
+    return steps;
+  }
+  async function expanded(texts: string[]): Promise<Shown> {
+    const shown = await show({ samples: [fileOf(texts)] });
+    await until(() => Boolean(shown.place().windows?.all), 'all of them');
+    shown.session.foldAll(true, 9);
+    await settled(shown);
+    return shown;
+  }
+  /** `{`, `n`, two lists with their brackets, `}`. */
+  const linesIn = (text: string) => (JSON.stringify(JSON.parse(text), null, 1).match(/\n/g)?.length ?? 0) + 1;
+
+  it.each([
+    ['notes and values', NOTES, 230],
+    ['notes and values, fast', NOTES, 545],
+    ['comments and values', COMMENTS, 230],
+    ['comments and values, fast', COMMENTS, 1_900],
+  ])(
+    'in equal records, all expanded: %s',
+    async (_, text, lines) => {
+      const count = 40;
+      const shown = await expanded(Array(count).fill(text));
+      const steps = await goDown(shown, lines, () => linesIn(text), count);
+      for (const { thumb, view, off, record } of steps) {
+        expect(thumb).toBeGreaterThan(0);
+        expect(thumb).toBeLessThan(3 * view + 0.01);
+        if (record > 10) expect(off).toBeLessThan(0.04);
+      }
+    },
+    60_000,
+  );
+
+  it('one line up moves it by less than a point', async () => {
+    const shown = await expanded(Array(60).fill(NOTES));
+    for (let i = 0; i < 12; i++) await wheel(shown, 545);
+    const before = place(shown);
+    await wheel(shown, -1);
+    expect(place(shown)).toBeLessThan(before);
+    expect(place(shown)).toBeGreaterThan(before - 0.01);
+    for (let i = 0; i < 200 && place(shown) > 0; i++) {
+      const last = place(shown);
+      await wheel(shown, -545);
+      expect(place(shown)).toBeLessThan(last);
+    }
+    expect(place(shown)).toBe(0);
+  }, 60_000);
+
+  it('when half of the records are collapsed', async () => {
+    const shown = await expanded(Array(60).fill(NOTES));
+    const { folds, windows } = shown.place();
+    shown.view.update(() => {
+      windows?.all?.forEach(({ id }, n) => {
+        if (n % 2) folds.setOpen(id, [], false);
+      });
+    });
+    await settled(shown);
+    const steps = await goDown(shown, 300, (n) => (n % 2 ? 1 : linesIn(NOTES)), 60);
+    for (const { thumb, view, off, record } of steps) {
+      expect(thumb).toBeGreaterThan(0);
+      expect(thumb).toBeLessThan(3 * view + 0.01);
+      if (record > 20) expect(off).toBeLessThan(0.05);
+    }
+  }, 60_000);
+
+  it.each([
+    ['many lines behind few', (n: number) => (n < 15 ? THIN : DENSE)],
+    ['few lines behind many', (n: number) => (n < 4 ? DENSE : THIN)],
+  ])(
+    'when the first records are quite unlike the rest: %s',
+    async (_, textOf) => {
+      const shown = await expanded(Array.from({ length: 40 }, (_, n) => textOf(n)));
+      // Slowly over the short ones, so that each is read when one comes to it.
+      const next = () => (textOf((shown.view.top?.record.number as number) - 1) === THIN ? 15 : 300);
+      const steps = await goDown(shown, next, (n) => linesIn(textOf(n)), 40);
+      expect(steps.length).toBeGreaterThan(60);
+      // A quick turn passes several records before their text is here, and the thumb goes with it.
+      for (const { thumb, view } of steps) {
+        expect(thumb).toBeGreaterThan(0);
+        expect(thumb).toBeLessThan(4 * view + 0.03);
+      }
+    },
+    60_000,
+  );
+
+  it('texts that are here are all counted, over some frames', async () => {
+    // Below 4 KiB a record has its whole text at once. Together they are far more than one count reads.
+    const dense = `{"values":${values(400)}}`;
+    const thin = `{"values":${list(3, () => 'x'.repeat(900))}}`;
+    const textOf = (n: number) => (n < 150 ? dense : thin);
+    const shown = await expanded(Array.from({ length: 300 }, (_, n) => textOf(n)));
+    await new Promise((resolve) => setTimeout(resolve)); // nothing is on its way any more
+    await settled(shown);
+    await goTo(shown, { fraction: 0.5 });
+    const all = 150 * linesIn(dense) + 150 * linesIn(thin);
+    const number = shown.view.top?.record.number as number;
+    const above = Math.min(150, number - 1) * linesIn(dense) + Math.max(0, number - 151) * linesIn(thin);
+    expect(at(above + shown.anchor().line, all)).toBeCloseTo(0.5, 3);
+  }, 30_000);
+
+  it('a press on the bar goes from the true place', async () => {
+    const texts = [...Array(3).fill(THIN), ...Array(37).fill(DENSE)];
+    const shown = await expanded(texts);
+    for (let i = 0; i < 12; i++) await wheel(shown, 15);
+    const all = texts.reduce((sum, text) => sum + linesIn(text), 0);
+    const truth = () => {
+      const number = shown.view.top?.record.number as number;
+      const above = texts.slice(0, number - 1).reduce((sum, text) => sum + linesIn(text), 0);
+      return at(above + shown.anchor().line, all);
+    };
+    expect(place(shown) - truth()).toBeGreaterThan(0.01);
+    pointerOn(shown).press(HEIGHT - 2);
+    await settled(shown);
+    expect(Math.abs(place(shown) - truth())).toBeLessThan(0.002);
+  }, 30_000);
+
+  it('records that are new in the list count at once', async () => {
+    const shown = await show({ samples: [small(60)] });
+    await goTo(shown, { fraction: 0.5 });
+    const file = shown.session.files[0]?.info.id as number;
+    const after = shown.place().windows?.all?.at(-1)?.id as string;
+    for (let n = 0; n < 20; n++) {
+      const change = { kind: 'insert' as const, container: [], after, text: '1' };
+      await shown.client.request('change.add', { file, change });
+    }
+    await until(() => shown.place().windows?.all?.length === 80, 'the new ones');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(20 / 60, 6);
+  });
+
+  it('a text that comes moves nothing, and a jump goes to the true place', async () => {
+    const shown = await expanded([...Array(5).fill(THIN), ...Array(40).fill(DENSE)]);
+    shown.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await wheel(shown, 25);
+    expect(shown.host.querySelector('.k-waiting')).not.toBeNull();
+    const before = place(shown);
+    shown.backend.release();
+    await until(() => !shown.host.querySelector('.k-waiting'), 'the text');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(before, 6);
+    await goTo(shown, { fraction: 0.4 });
+    expect(place(shown)).toBeCloseTo(0.4, 6);
+    const { press, move, release } = pointerOn(shown);
+    const room = HEIGHT - shown.thumb().height;
+    press(shown.thumb().top + 5);
+    move(5 + 0.7 * room);
+    await settled(shown);
+    release();
+    await settled(shown);
+    expect(placeOnBar(shown)).toBeCloseTo(0.7, 6);
+  }, 30_000);
 });
