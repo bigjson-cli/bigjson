@@ -485,9 +485,10 @@ fn a_file_tells_its_indexes() {
 
 #[test]
 fn stopping_and_deleting() {
-    const CHUNKS: u64 = 10;
+    // Some are left over when each thread has one, and the last one, which nobody waits for.
+    let chunks = pass_threads() as u64 + 8;
     let (hooks, gate) = gated();
-    let (server, mut tab, file) = with_logs(&logs(CHUNKS), hooks);
+    let (server, mut tab, file) = with_logs(&logs(chunks), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
     let id = file["id"].as_u64().expect("a number");
     // Nothing is there yet.
@@ -499,14 +500,16 @@ fn stopping_and_deleting() {
     tab.view(&file);
     tab.ask("index.create", fields(&file, &root(), &["level", "ts"]));
     gate.let_through(4);
-    let chunks = |field: &str| indexed_chunks(server.running(), id, field);
+    let built = |field: &str| indexed_chunks(server.running(), id, field);
     wait_until("four chunks", || {
-        chunks("level") == Some(4) && chunks("ts") == Some(4)
+        built("level") == Some(4) && built("ts") == Some(4)
     });
     tab.ask("index.stop", of(&file, &root()));
     // The last event says how much is there.
+    let share = 4.0 / chunks as f64;
+    let is_share = |told: &Value| (told.as_f64().expect("a share") - share).abs() < 0.001;
     let stopped = updated(&mut tab, "the stop", |event| {
-        event["fields"][0]["state"] == "stopped" && event["fields"][0]["share"] == 0.4
+        event["fields"][0]["state"] == "stopped" && is_share(&event["fields"][0]["share"])
     });
     let both = [("level", "stopped"), ("ts", "stopped")];
     assert_eq!(states(&stopped), pairs(&both));
@@ -516,9 +519,9 @@ fn stopping_and_deleting() {
     gate.open();
     let view = tab.filter(&file, "level == \"error\"");
     let count = tab.counted(&view);
-    assert_eq!(count["matched"], errors_in(CHUNKS * LOGS_PER_CHUNK));
-    assert_eq!(count["fromIndex"], 0.4);
-    assert_eq!(gate.read() - read, 6);
+    assert_eq!(count["matched"], errors_in(chunks * LOGS_PER_CHUNK));
+    assert!(is_share(&count["fromIndex"]), "{count}");
+    assert_eq!((gate.read() - read) as u64, chunks - 4);
 
     // One goes on, and reads only what is missing.
     let read = gate.read();
@@ -526,7 +529,7 @@ fn stopping_and_deleting() {
     indexes_that(&mut tab, &file, &root(), "one index", |indexes| {
         states(indexes) == pairs(&[("level", "stopped"), ("ts", "ready")])
     });
-    assert_eq!(gate.read() - read, 5);
+    assert_eq!((gate.read() - read) as u64, chunks - 5);
 
     // One that is ready stays as it is.
     let read = gate.read();
@@ -569,12 +572,12 @@ fn stopping_and_deleting() {
 }
 
 /// The two are built together from then on: what is there is passed over, and the rest is
-/// read once.
+/// read once, but for what the threads of the first build still hold when they are stopped.
 #[test]
 fn a_later_field_joins_the_build() {
-    const CHUNKS: usize = 30;
+    let chunks = 2 * pass_threads() + 24;
     let (hooks, gate) = gated();
-    let (server, mut tab, file) = with_logs(&logs(CHUNKS as u64), hooks);
+    let (server, mut tab, file) = with_logs(&logs(chunks as u64), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
     let id = file["id"].as_u64().expect("a number");
     tab.ask("index.create", fields(&file, &root(), &["level"]));
@@ -599,15 +602,18 @@ fn a_later_field_joins_the_build() {
     gate.open();
     ready(&mut tab, &file, &root());
     // The last chunk is never kept, so no build reads it.
-    let joined = 3 + (CHUNKS - 1);
-    assert_eq!(gate.read(), joined);
+    let joined = 3 + (chunks - 1);
+    // Of a chunk that such a thread holds, the new field is read alone, and then the first one.
+    let most = joined + pass_threads();
+    assert!((joined..=most).contains(&gate.read()), "{}", gate.read());
 }
 
 #[test]
 fn a_build_leaves_room_for_filters() {
-    const CHUNKS: u64 = 40;
+    // As many as the threads have in work can go before the window.
+    let half = pass_threads() as u64 + 18;
     let (hooks, gate) = gated();
-    let (_server, mut tab, file) = with_logs(&logs(CHUNKS), hooks);
+    let (_server, mut tab, file) = with_logs(&logs(2 * half), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
     tab.ask("index.create", fields(&file, &root(), &["level"]));
     wait_until("the build", || gate.waiting() == pass_threads());
@@ -621,7 +627,7 @@ fn a_build_leaves_room_for_filters() {
         if let Some(at) = tab.waiting.iter().position(is_done) {
             break tab.waiting.remove(at).expect("it was just there");
         }
-        assert!(let_through < CHUNKS / 2, "the window waits for the build");
+        assert!(let_through < half, "the window waits for the build");
         gate.let_through(1);
         let_through += 1;
         wait_until("a chunk", || gate.read() as u64 == let_through);
@@ -630,7 +636,7 @@ fn a_build_leaves_room_for_filters() {
     let list = listed(&mut tab, &file, &root());
     assert_eq!(states(&list), pairs(&[("level", "building")]));
     gate.open();
-    assert_eq!(tab.counted(&view)["matched"], CHUNKS * LOGS_PER_CHUNK);
+    assert_eq!(tab.counted(&view)["matched"], 2 * half * LOGS_PER_CHUNK);
     ready(&mut tab, &file, &root());
 }
 
@@ -862,9 +868,10 @@ fn a_log_that_stops_growing_uses_its_index() {
     assert_eq!(matched, errors_in(whole));
     assert!(from_index < 0.5, "{from_index}");
 
-    // Nothing happens any more but that the time goes on.
-    clock.advance(SESSION_INDEX_SAVE_INTERVAL);
+    // Nothing happens any more but that the time goes on. The save before this one can still
+    // be under way, and then the time begins at its end.
     wait_until("the new part of the index", || {
+        clock.advance(SESSION_INDEX_SAVE_INTERVAL);
         indexed_chunks(server.running(), id, "level") == Some(7)
     });
     // Another filter: what the one above has found is still known.
@@ -1749,8 +1756,10 @@ fn rebuilding_reads_the_file_again() {
 
 #[test]
 fn rebuilding_during_a_build() {
+    // Behind the two that are read, one for each thread, and the last one, which is never kept.
+    let chunks = pass_threads() as u64 + 4;
     let (hooks, gate) = gated();
-    let (server, mut tab, file) = with_logs(&logs(6), hooks);
+    let (server, mut tab, file) = with_logs(&logs(chunks), hooks);
     let _opened = OpenPassesAtEnd(gate.clone());
     tab.ask("index.create", fields(&file, &root(), &["level", "ts"]));
     gate.let_through(2);
@@ -1765,7 +1774,8 @@ fn rebuilding_during_a_build() {
     gate.open();
     let list = ready(&mut tab, &file, &root());
     assert_eq!(states(&list), pairs(&[("level", "ready"), ("ts", "ready")]));
-    assert_eq!(gate.read() - read, 5, "not all of it was read again");
+    let again = (gate.read() - read) as u64;
+    assert_eq!(again, chunks - 1, "not all of it was read again");
     let names = |folder: &Path| -> Vec<String> {
         let files = field_files(folder).into_iter();
         let names = files.map(|(path, _)| path.file_name().expect("a name").to_owned());
@@ -1781,7 +1791,10 @@ fn rebuilding_during_a_build() {
         list["fields"][0]["bytes"].as_u64().map(|bytes| bytes > 0),
         Some(true)
     );
-    assert_eq!(errors(&mut tab, &file).0, errors_in(6 * LOGS_PER_CHUNK));
+    assert_eq!(
+        errors(&mut tab, &file).0,
+        errors_in(chunks * LOGS_PER_CHUNK)
+    );
 }
 
 /// A new file can be made in the folder, so it seems that the old ones can be deleted. Only
