@@ -265,8 +265,9 @@ fn the_files_come_in_their_order() {
 fn many_small_files() {
     let lines = numbered_lines(5);
     let mut page = Page::new(&[lines.as_bytes(); TALLY_FILES_MAX]);
-    let one = page.open("n > 2");
+    // Before it is asked for: the first event can come before its answer was read.
     let begun = Instant::now();
+    let one = page.open("n > 2");
     let told = page.told(one);
     let most = 1 + begun.elapsed().as_millis() / 100;
     assert!(told.events as u128 <= most, "{} in {most}", told.events);
