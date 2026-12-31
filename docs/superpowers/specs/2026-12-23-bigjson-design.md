@@ -119,7 +119,7 @@ Not in version 1: use by several people or over the internet; compressed files; 
 6. **Name.** The tool and its command are called `bigjson`.
 7. **Limits.** The five limits of version 1 on the first page.
 8. **Phases.** Delivery in phases, each a usable release (section 19).
-9. **Repository.** `nullseal/bigjson` on GitHub. It is private today.
+9. **Repository.** `bigjson-cli/bigjson` on GitHub. It is public.
 10. **Sessions and indexes.** Named sessions that remember files, their filters, places and indexes, in the user's data folder or in a folder that the user gives. Indexes on fields that the user picks. Both are managed in the page. Asked for after the approval; sections 8a and 14a.
 
 ## 3. Waiting for the owner

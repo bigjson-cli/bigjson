@@ -1,6 +1,8 @@
 # bigjson: hand-off
 
-Written 2026-12-30 (UTC). Repository `nullseal/bigjson`.
+Written 2026-12-30 (UTC). Repository `bigjson-cli/bigjson`.
+
+The repository is here since 2026-12-31 (UTC). The pull requests up to 244 are in the old one, `nullseal/bigjson`.
 
 ## Where things stand
 

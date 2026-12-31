@@ -199,5 +199,5 @@ test("names the platforms when none fits", async (t) => {
 	for (const platform of platforms) {
 		assert.ok(result.stderr.includes(platform), `${platform} in: ${result.stderr}`);
 	}
-	assert.ok(result.stderr.includes("https://github.com/nullseal/bigjson/issues"), result.stderr);
+	assert.ok(result.stderr.includes("https://github.com/bigjson-cli/bigjson/issues"), result.stderr);
 });

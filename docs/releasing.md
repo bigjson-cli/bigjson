@@ -117,7 +117,7 @@ Once, for each of the six packages, on npm: the package → **Settings → Trust
 
 | Field | Value |
 |---|---|
-| Organization or user | `nullseal` |
+| Organization or user | `bigjson-cli` |
 | Repository | `bigjson` |
 | Workflow filename | `release.yml` |
 | Environment name | `npm` |

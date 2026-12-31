@@ -11,7 +11,7 @@ const { constants } = require("node:os");
 const path = require("node:path");
 const texts = require("./texts.js");
 
-const ISSUES = "https://github.com/nullseal/bigjson/issues";
+const ISSUES = "https://github.com/bigjson-cli/bigjson/issues";
 
 function fail(message) {
 	process.stderr.write(`${message}\n`);
