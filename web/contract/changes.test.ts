@@ -1,7 +1,7 @@
 // The same changes, steps and refusals to the demo server and to the real program (design
 // spec, sections 10 to 12). The program reads the files of the demo, byte for byte, so ids,
 // places and sizes are equal, too.
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -162,7 +162,8 @@ async function onBoth<T>(
   run: (sides: readonly [Side, Side]) => Promise<T>,
   options: Omit<DemoOptions, 'samples'> = {},
 ): Promise<T> {
-  const parent = await mkdtemp(join(tmpdir(), 'bigjson-changes-'));
+  // The program says where a link leads to, and the temporary folder of a Mac lies behind one.
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'bigjson-changes-')));
   // It has the name of the one in the demo, which some sentences say.
   const folder = join(parent, 'data', '/');
   const servers: Server[] = [];

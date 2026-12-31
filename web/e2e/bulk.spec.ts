@@ -19,6 +19,7 @@ import {
   openPage,
   record,
   rows,
+  slowCondition,
   test,
 } from './page.ts';
 import { generate } from './program.ts';
@@ -130,6 +131,8 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
   await openPage(other, program);
   await applyFilter(other, 'level == "error"');
   const errors = await matches(other);
+  // The count can be there before the rows of the filter.
+  await expect(rows(other).first()).toContainText('"level":"error"');
   const first = (await rows(other).first().locator('.num').textContent()) ?? '';
   const socket = await connect(other, program);
   const { view } = await socket.got('view.open', {
@@ -140,8 +143,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
   });
   const ids = records.map(({ id }) => id);
 
-  // Each time another record is edited, until one edit has come before the count was done. No path
-  // fits the pattern; with it the count takes some tenths of a second.
+  // Each time another record is edited, until one edit has come before the count was done.
   let round = 0;
   await expect(async () => {
     const id = ids[round];
@@ -156,7 +158,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
         resolve(socket.got('change.add', { file: 1, change }));
       };
     });
-    await applyFilter(page, `path matches /a.*(b|c).*z{2}${round}/ or level == "error"`);
+    await applyFilter(page, `${slowCondition(40 + round)} or level == "error"`);
     await isMade;
     await counted(page, errors - round);
     await counted(other, errors - round);

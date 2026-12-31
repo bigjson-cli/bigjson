@@ -56,6 +56,7 @@ import {
   rows,
   screen,
   sessionButton,
+  slowCondition,
   test,
 } from './page.ts';
 import { generate, large } from './program.ts';
@@ -1945,7 +1946,8 @@ const INDEXES: Action[] = [
     async (hands) => {
       const { page, tab, press } = hands;
       // The first record matches at once, and all others take long.
-      await applyKeys(hands, '$line == 1 or $raw matches /(\\w+\\W+){60}\\d{9}/', '/(\\w+\\W+){60}\\d{9}/');
+      const slow = slowCondition(60);
+      await applyKeys(hands, `$line == 1 or ${slow}`, slow.slice(slow.lastIndexOf('/(')));
       await expect(count(page)).toHaveText(/^Counting… \d+%/);
       await tab(page.locator('#st-cancel'));
       await press('Enter');

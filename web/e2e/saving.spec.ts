@@ -18,6 +18,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as bulkEdit from '../src/texts/bulk_edit.ts';
@@ -705,9 +706,12 @@ test('dialogs with a preview over a save', async ({ page, context, run }, testIn
   expect(readFileSync(path, 'utf8')).toBe(now.join('').replaceAll('"error"', '"seen"'));
 });
 
-/** Slow, so that an export of a large file with it still runs when that is saved. */
-const SLOW =
-  '$.map(r => ({level: r.level, n: JSON.stringify(r).split("").map(c => c.toUpperCase()).length}))';
+/**
+ * Slow, so that an export of a large file with it still runs when that is saved. All cores share the
+ * work, so it grows with their number.
+ */
+const LETTERS = `JSON.stringify(r).padStart(${100 * availableParallelism()}).split("")`;
+const SLOW = `$.map(r => ({level: r.level, n: ${LETTERS}.map(c => c.toUpperCase()).length}))`;
 
 test('an export and a save', async ({ page, context, run }, testInfo) => {
   test.setTimeout(300_000);
