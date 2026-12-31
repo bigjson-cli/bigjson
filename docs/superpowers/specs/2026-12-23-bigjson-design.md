@@ -45,7 +45,7 @@ Smaller limits are in [section 20](#20-limits).
 - Patterns follow Rust's rules (no look-around, no back-references), and filters can calculate.
 - Very large records open in parts.
 - Settings and filter history are kept between runs.
-- Percentages count bytes, not records.
+- Percentages count bytes, not records. In a list of at most 400 records, or matches, the place counts the lines as they are expanded now.
 - A single JSON document cannot be scrolled past the part read so far.
 
 **Phases** (approved; 0.2x was asked for by the owner later)
@@ -215,7 +215,7 @@ The fonts of the page are from outside: Poppins (`@fontsource/poppins` 6.0.0) an
 - **Record id.** The byte offset of the record's first byte in the file as it was opened. For a line that is the first byte of the line; for an array item, the first byte of the value; for an object member, the opening quote of its key. It is known anywhere in the file without an index, and does not change until Save.
 - **Ids of inserted records.** `<id>+<n>`: the id of the record it follows, plus a sequence number `n` counted per file. **Decision:** `<id>` is always a record of the file. A record inserted after another inserted record uses the same `<id>`, and the overlay keeps the order. A record inserted at the start is `start+<n>`. Ids travel as text and the UI never computes with them. Between two answers of the server, the order in the answer is the only order.
 - **Record number.** Exact once the index has reached the record. Until then the UI shows an estimate marked `≈`: byte offset divided by the average record size so far. An inserted record has no number until Save; the UI shows `new`.
-- **Scrollbar.** The server sends with every record its byte offset in the file as it was opened (`at`). The thumb position is that offset within the container's byte span; until the container's end is known, the end of the file is used. An inserted record has the offset of the record it follows, and 0 at the start. So the scrollbar works before indexing or counting ends, and a filter never moves it.
+- **Scrollbar.** The server sends with every record its byte offset in the file as it was opened (`at`). The thumb position is that offset within the container's byte span; until the container's end is known, the end of the file is used. An inserted record has the offset of the record it follows, and 0 at the start. So the scrollbar works before indexing or counting ends, and in a list that stays long a filter never moves it. In a list of at most 400 records, or matches once these are counted, the thumb stands for the place in the lines instead: see "Scrollbar" in the UI reference.
 - **Duplicate keys.** Both members are shown. A path always names the last one, as in the filter. **Decision:** inside a record, a member that a path does not name can be changed only by editing the whole record, which works up to 1 MiB. In a larger record it cannot be changed. In an object that is itself the container on screen, each member is a record with its own id and can be edited directly. In the UI, line keys get an occurrence number, because two lines would otherwise have the same key.
 - **Duplicate keys in a very large object. Decision:** in an object whose text is larger than 64 MiB, a path names the first member with that name. The text of an object is everything from `{` to `}`, both included. Finding the last one would mean reading the whole object before a zoom opens. No filter reads such an object, because a record above 64 MiB is not tested, so a path and a filter never disagree about a record that both can read. The rule depends only on the bytes of the file, never on how far an index is.
 - **What a path cannot reach.** A path can name only one of the members with a duplicated name, so opening a stub or zooming into the other one leads to the member that the path names.
@@ -1375,7 +1375,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Filter colors, errors, completions | In the page | From the server. New text stays uncolored until the answer comes; answers to older text are dropped. |
 | Label "Preview · sample data" and "Preview only" notes | Shown | Gone |
 | Single JSON document | Can be scrolled anywhere | Not past its indexed part |
-| Percentages (thumb, "Go to 60%") | Share of records | Share of bytes |
+| Percentages (thumb, "Go to 60%") | Share of records | Share of bytes; in a list of at most 400 records, share of lines |
 | Field sample | First 20,000 records plus 20,000 spread out | 200 places with 100 records each |
 | Shares from a sample that holds every record | Marked `≈` like all others | Exact, shown without `≈` |
 | Density marks | 400 parts | 1,024 parts |
