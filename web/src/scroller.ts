@@ -1284,7 +1284,6 @@ export class Scroller {
     const records = count?.records ?? null;
     if (records !== this.#records) this.#straighten();
     this.#records = records;
-    this.#records = records;
     let share: number;
     if (count) {
       const lastTop = Math.max(1e-9, this.#lastTop(count));
