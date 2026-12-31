@@ -437,7 +437,7 @@ export function mountRowActions(session: Session): void {
     // The value of the line or the picked one, as `Enter` does. Of a list that is too large for its
     // record it says to zoom in.
     const edit = {
-      ...item(editing.edit, true, () => rows.edit(line, path)),
+      ...item(editing.edit, true, () => rows.edit(line, path, true)),
       // not a text: the name of a key
       hint: isSaving ? editing.saveFirst : data('Enter'),
     };

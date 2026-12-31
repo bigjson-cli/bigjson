@@ -346,7 +346,7 @@ it('`Edit` is the first of what changes a record, and does what `Enter` does', a
   button(common.more).click(); // closes it
   pick(['n']);
   entry(editing.edit).click();
-  expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), ['n']);
+  expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), ['n'], true);
 });
 
 it('filter by a broken line', async () => {
@@ -1000,12 +1000,13 @@ describe('a menu that was open while another tab', () => {
     [editing.insertAbove, 0],
     [editing.insertBelow, 1],
     [editing.editRecord, 1],
+    [editing.edit, 1],
   ] as const;
   const pageAfter = async (row: number, label: string, op: 'file.reload' | 'change.add') => {
     const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
     const { session, items, backend } = page;
     await page.openMenu(row);
-    const entry = items().find(({ textContent }) => textContent === label);
+    const entry = items().find((item) => wordOf(item) === label);
     const { windows } = session.place ?? {};
     const other = connect(backend.server);
     if (op === 'file.reload') {
@@ -1023,6 +1024,23 @@ describe('a menu that was open while another tab', () => {
   it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
     const { session, notices } = await pageAfter(row, label, 'file.reload');
     expect([session.place?.editor, notices]).toEqual([null, [editing.menuOutdated]]);
+  });
+  it('has deleted a record above and saved: a value opens no field for another record', async () => {
+    const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
+    const { session, items, backend } = page;
+    await page.openMenu(1, ['n']);
+    const entry = items().find((item) => wordOf(item) === editing.edit);
+    const { windows } = session.place ?? {};
+    const other = connect(backend.server);
+    await other.ask('change.add', { file: 1, change: { kind: 'delete', container: [], id: page.id(0) } });
+    await other.ask('save', { file: 1 });
+    await until(() => session.place?.windows !== windows && !!session.place?.windows, 'the view');
+    await settle();
+    entry?.click();
+    await settle();
+    other.transport.close();
+    expect(document.querySelector('.value-input')).toBeNull();
+    expect(page.notices).toEqual([editing.menuOutdated]);
   });
   it('had the file read again opens no field for a new name', async () => {
     const page = await withMenu(fileOf(['{"n":1}', '{"n":2}']));
