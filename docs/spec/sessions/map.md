@@ -811,11 +811,13 @@ SessionView.places | list of SessionPlace | the lists that were looked at, the n
 SessionView.chosen | list of strings | the files in view
 SessionView.wanted | SessionWanted | search and filter of the files that are lists; the page leaves it and `chosen` out while a file that is one object is on the screen with a filter of its own and the lists have neither
 SessionPlace.filter | string | the filter of the list
-SessionPlace.search | string | the search of a list inside of a file; the page names none for a whole file
+SessionPlace.search | string | the search of a list inside of a file, or of a file that is one object; the page names none for a file that is a list
+SessionPlace.searchIn | SearchIn | the one field in which it looks; only beside a search
 SessionPlace.query | string | the query of the last export of the list
 SessionPlace.stages | list of SessionStage | its tree of stages
 SessionPlace.stage | number | the stage that waits until the list is shown; `filter` is the one below it
 SessionWanted.search | string | the search that is applied
+SessionWanted.searchIn | SearchIn | the one field in which it looks; only beside a search
 SessionWanted.filter | string | the filter
 state.format | number | 1
 state.name | string | the name

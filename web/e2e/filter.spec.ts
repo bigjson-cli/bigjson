@@ -542,7 +542,8 @@ test('a bulk change of what a search found in an object changes these members al
   // 100 of them by the key: 1000 to 1099. The gold ones by the value.
   const set = async (text: string, found: number, name: string) => {
     await search(page, text);
-    expect(await matches(page)).toBe(found);
+    // Empty until it is that of this search. The status bar can still have the one of before.
+    await expect(page.locator('#search-count')).toHaveText(new RegExp(`^${found} match`));
     await openBulkChange(page, bulkEdit.setField);
     const box = dialog(page, bulkEdit.setTitle);
     await expect(box.locator('.where-line')).toHaveText([viewBar.wasSearched(text)]);
