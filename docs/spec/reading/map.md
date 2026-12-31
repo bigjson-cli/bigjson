@@ -73,12 +73,12 @@ g8 * internal | the tab has fewer than 4096 views | - | text files.too_many_view
 
 ### A-2 none
 actor: system
-when: fewer than two screens of records are left the way the user goes, or a place is looked for
+when: fewer than two screens of records are left the way the user goes, a place is looked for, or only a few records are missing until a short list is in the page as a whole
 api: view.window
 perm: any
 who: the tab
 screen: the records
-fn: windows#Windows.look; windows#Windows.seek; windows#Windows.#ask; session::windows::answer; session::windows::every_record
+fn: windows#Windows.look; windows#Windows.#completeShort; windows#Windows.seek; windows#Windows.#ask; session::windows::answer; session::windows::every_record
 look: the records; while they are waited for, a note above or below them
 g1 * page | the connection is open, and the last request that way has not failed since the user has moved | - | text - | fn windows#Windows.#fetch
 g2 * not_open | the view is open | ViewWindow.view | text files.list_not_open | fn files::hub::Hub::view
@@ -161,7 +161,7 @@ api: view.window
 perm: any
 who: any tab
 screen: the place in the status bar, or the key G; the text "1204331, 60%, first or last" stands in the empty field
-fn: statusbar#mountStatusBar; statusbar#parseTarget; session#Session.goTo; dataview#mountDataView; scroller#Scroller.jump; session::windows::answer
+fn: statusbar#mountStatusBar; statusbar#parseTarget; session#Session.goTo; dataview#mountDataView; scroller#Scroller.goToShare; scroller#Scroller.jump; session::windows::answer
 look: the record at the top; one near the end stands further down, below the first row, whose number the status bar has
 g1 * page | a file is on the screen | - | text - | fn statusbar#mountStatusBar
 g2 * page | what is typed is a whole number, a percentage up to 100%, `first` or `last` | - | text status_bar.go_bad | fn statusbar#parseTarget
@@ -402,8 +402,8 @@ R-28 | after 150 ms of waiting for another place the rows get pale, take no clic
 R-29 | keys that are pressed before that, while a jump by a key is on its way, are done when it has ended | fn scroller#Scroller.hold; dataview#mountDataView | at A-8
 R-30 | in a JSON Lines file every place can be reached while it is still read; in a document, and in a list inside a file, only what the index has reached: a percentage or a drag behind it leads to the last record that is there | fn dataview#Rows.isPartly; dataview#mountDataView | at A-2; A-8
 R-31 | the index goes on first where the user looks | fn session::requests::Context::hint; session::windows::rows_from | at A-2
-R-32 | the thumb of the scrollbar stands for the place in the bytes, not for the number of the record; there is none when all records are on the screen | fn dataview#Rows.fraction; scroller#Scroller.#updateBar; scrollbar#Scrollbar.update | at A-2
-R-33 | dragging the thumb shows "Record {number} · {share}" beside it; a press above or below it moves one page | fn scrollbar#Scrollbar.#press; dataview#mountDataView | at A-2
+R-32 | when all records of the list are in the page, the thumb of the scrollbar and the percentage of the status bar stand for the place in the lines as they are expanded now: 0% at the first line, 100% with the last line on the screen, and no marks of matches beside them; in every other list they stand for the place in the bytes; never for the number of the record; there is no thumb when all lines are on the screen | fn windows#Windows.all; dataview#Rows.all; dataview#Rows.size; dataview#Rows.fraction; scroller#Scroller.#lineCount; scroller#Scroller.#updateBar; scrollbar#Scrollbar.update | at A-2
+R-33 | dragging the thumb shows "Record {number} · {share}" beside it and leads to the line at that place, also inside of an expanded record, as a percentage in `Go to record` does; a press above or below it moves one page | fn scrollbar#Scrollbar.#press; dataview#mountDataView; scroller#Scroller.goToShare; scroller#Scroller.#enter | at A-2; A-8
 R-34 | the records are scrolled with a wheel or a touchpad, a finger, the scrollbar and the keys | fn scroller#Scroller.constructor; scroller#Scroller.#wheeled; touch#Touch.#move | at A-2
 R-35 | `Go to record` takes numbers with commas, spaces and `_`; 100% is the same as `last`; a number behind the last record leads to the last one, and 0 to the first | fn statusbar#parseTarget; windows#Windows.#searched | at A-8
 R-36 | a number and `first` also make the record the current line; a percentage and `last` leave the current line where it is | fn dataview#mountDataView; scroller#Scroller.jump | at A-8
@@ -446,7 +446,7 @@ R-72 | a thin line stands between the last row of a file and the first row of th
 R-73 | with several files in view the status bar has "{file:data} · record {number:number}" for the row under the pointer, else for the first row on the screen; "{file:data} · Record ≈{number:number} · {share:percent}" while the number is estimated, and only the name of the file when that row is no record | fn statusbar#mountStatusBar | at A-17; A-19; A-20
 R-74 | it has the sums of records and sizes, the kind only when all files have the same, and "indexed" only when all of them are | fn statusbar#mountStatusBar | at A-17; A-18; A-19; A-20
 R-75 | the top bar and the title of the tab have "{files:number} files", or "All {files:number} files" when all lists are in view; the hint in the top bar has the names; with one file they have its name, and the top bar its folder and kind, too | fn topbar#namesOf; topbar#mountTopbar | at A-16; A-17; A-18; A-19; A-20
-R-76 | the scrollbar of several files stands for the bytes of all of them, one file after the other | fn joined#Joined.#measure; joined#Joined.fraction | at A-2
+R-76 | the scrollbar of several files stands for the lines of all of them, one file after the other, when all their records are in the page, else for the bytes of all of them | fn joined#Joined.all; joined#Joined.size; joined#Joined.#measure; joined#Joined.fraction | at A-2
 R-77 | with several files in view a number of `Go to record` is one of the file of the first row, and percentages, `first` and `last` are about all of them; below the field stands "A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files", with the number of the records of that file that are read so far, 0 at first | fn dataview#mountDataView; joined#Joined.countIn; statusbar#mountStatusBar | at A-8
 R-78 | when files are added to the view or taken out and several are in view then, the first row on the screen stays where it is; when its file is no longer in view, the list goes on at the first record of the next file behind it, else at the end | fn dataview#mountDataView; onelist#OneList.placeFor; rowkey#placeBehind | at A-17; A-18; A-19; A-20
 R-79 | of the files in view, only those near the screen are opened: up to 8 further ones the way the user goes, and 24 stay open | fn joined#Joined.#fetchAhead; onelist#OneList.#trim | at A-1

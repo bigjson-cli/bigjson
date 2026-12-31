@@ -280,12 +280,15 @@ After any change, the current line follows to the same line or its nearest ances
 
 ### Scrollbar
 
-- The thumb shows the **place in the file**, not among the matches: (top record id + line ÷ lines of that record) ÷ total records. At the end of the file it is at the bottom. A filter never moves it.
-- Thumb height: track height × (records on screen ÷ total), at least 28px.
+- The place is counted in one of two ways, never in both at once. The status bar shows the same number.
+  - **Lines**, when all records of the list are at hand in the page (a short list, or what a filter leaves when that is short): lines above the view ÷ (all lines − lines of one screen). 0 at the first line, 1 when the last line is on the screen. A collapsed record is one line, however large it is; with `Wrap` a line counts as one, whatever its height; the JSON editor counts as the lines whose room it takes. Expanding and collapsing change the place at once. Of an expanded record whose text is not read yet, the lines are estimated from its start.
+  - **Bytes** in every other list: (start of the top record + its bytes × line ÷ lines of that record) ÷ bytes of the list. The number of records is not known while a large file is indexed, and the server looks a place up by its bytes. At the end of the list the thumb is at the bottom. A filter does not move it.
+  - Several files in view: lines when all of them are at hand, else the bytes of all files, one after the other.
+- Thumb height: track height × the part of the lines, or of the bytes, that is on the screen, at least 28px.
 - Hidden when everything fits (at the very start, with the last record drawn).
-- Drag: a tip beside the thumb reads `Record N · P%`. The view follows while dragging to the first visible record at or after that place; dragging to the very bottom goes to the end. The thumb stays under the pointer until release.
+- Drag: a tip beside the thumb reads `Record N · P%`. The view follows while dragging to the line at that place, also inside of an expanded record; between two records of a list in bytes to the first visible record after it. Dragging to the very bottom goes to the end. The thumb stays under the pointer until release, and where it was let go after it. A percentage in **Go to** leads to the same place.
 - Press on the track outside the thumb: one page up or down.
-- **Density marks**: only when a count exists (filter applied, or schema mode) and has reported. The file is cut into 400 equal parts; each part with hits gets a 3px accent tick, opacity = the larger of 0.12 and 0.55 × hits ÷ most hits in any part.
+- **Density marks**: only when a count exists (filter applied, or schema mode) and has reported, and only while the place is counted in bytes: they are places in the bytes. The file is cut into 400 equal parts; each part with hits gets a 3px accent tick, opacity = the larger of 0.12 and 0.55 × hits ÷ most hits in any part.
 
 ### Line kinds, collapse and expand, depth
 
