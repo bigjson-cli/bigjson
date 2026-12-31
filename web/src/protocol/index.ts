@@ -1880,11 +1880,12 @@ export type StageFilter = { text: string,
 rest?: boolean, 
 /**
  * `text` is no condition but the search of the page: it is looked for in the whole record,
- * in any letter case. Absent means no.
+ * in an object also in its key, in any letter case. Absent means no.
  */
 search?: boolean, 
 /**
- * Only with `search`: the one value in which it looks. Absent: the whole record.
+ * Only with `search`: the one value in which it looks. Absent: the whole record, in an
+ * object also its key.
  */
 in?: SearchIn, };
 
