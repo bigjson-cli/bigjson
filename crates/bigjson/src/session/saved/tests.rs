@@ -88,6 +88,7 @@ fn place_in(file: &str, name: &str) -> SessionPlace {
         stage: None,
         check: None,
         search: None,
+        search_in: None,
     }
 }
 
@@ -820,6 +821,7 @@ fn choice(current: &Current) -> (Vec<String>, Option<Box<SessionWanted>>) {
 fn wanted(search: &str, filter: &str) -> Option<Box<SessionWanted>> {
     Some(Box::new(SessionWanted {
         search: search.to_owned(),
+        search_in: None,
         filter: filter.to_owned(),
     }))
 }

@@ -2450,6 +2450,7 @@ mod tests {
             stage: Some(StageId(2)),
             check: None,
             search: None,
+            search_in: None,
         }
     }
 

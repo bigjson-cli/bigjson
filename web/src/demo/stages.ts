@@ -4,6 +4,7 @@ import type {
   ContainerPath,
   FileId,
   OpenFile,
+  SearchIn,
   SessionPlace,
   SessionStage,
   SessionView,
@@ -17,6 +18,7 @@ import { belowOf, counterpartOf, wayTo } from '../stages.ts';
 import type { Text } from '../text.ts';
 import * as filters from '../texts/filters.ts';
 import * as texts from '../texts/stages.ts';
+import * as terminal from '../texts/terminal.ts';
 import { type Condition, compile } from './evaluate.ts';
 import { Refusal } from './handler.ts';
 import {
@@ -28,9 +30,9 @@ import {
   STAGES,
   TESTED_BYTES,
 } from './limits.ts';
-import { type Node, PLAIN_PATTERN_BYTES, parse, QueryError, tokenize } from './query.ts';
+import { EACH, type Node, PLAIN_PATTERN_BYTES, parse, QueryError, type Step, tokenize } from './query.ts';
 import type { DemoFile, DemoServer } from './server.ts';
-import { utf8Length } from './text.ts';
+import { childrenOf, nameOf, utf8Length } from './text.ts';
 
 // ------------------------------------------------------------------ the trees
 
@@ -296,10 +298,19 @@ function read(text: string, before = 0, link?: number): { condition: Condition; 
   }
 }
 
+/** The path or the key of a search in one value. */
+export const textOfPlace = (place: SearchIn): string => ('path' in place ? place.path : place.key);
+
 /** The limits of a chain, whatever is asked of it. */
 export function checkChain(within: readonly StageFilter[]): void {
+  if (within.some((link) => link.in && !link.search)) {
+    // not a text: no page of ours asks for it
+    throw new Refusal('bad_request', terminal.messageUnreadable('a filter has no `in`'));
+  }
   if (within.length > STAGE_DEPTH) throw refused(TOO_DEEP);
-  if (within.reduce((sum, link) => sum + utf8Length(link.text), 0) > STAGE_TEXTS_BYTES) {
+  const bytes = (link: StageFilter) =>
+    utf8Length(link.text) + utf8Length(link.in ? textOfPlace(link.in) : '');
+  if (within.reduce((sum, link) => sum + bytes(link), 0) > STAGE_TEXTS_BYTES) {
     throw new Refusal('filter', texts.filtersTooLongTogether);
   }
 }
@@ -350,8 +361,38 @@ function finderOf(text: string): (whole: string) => boolean {
   };
 }
 
-/** The search of the page: in the text as it is written, and with its escapes read, in any letter case. */
-function searchFor(text: string, link: number | undefined): Condition {
+/** As `field_path` in the core: the steps of a lone path. Throws a `Refusal`. */
+function stepsOf(path: string, link: number | undefined): Step[] {
+  let node: Node | null = null;
+  try {
+    node = parse(path);
+  } catch (error) {
+    if (!(error instanceof QueryError)) throw error;
+  }
+  if (node?.type === 'truthy') node = node.item;
+  if (node?.type === 'path' && !node.base) return node.steps;
+  throw new Refusal('filter', filters.expectedFieldPath, { start: 0, end: path.length }, link);
+}
+
+/** What a path leads to in a valid JSON text, as it is written there. */
+function writtenAt(json: string, steps: readonly Step[]): string[] {
+  const [step, ...rest] = steps;
+  const text = json.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  if (step === undefined) return [text];
+  const isName = typeof step === 'string';
+  const children = text.startsWith(isName ? '{' : '[') ? (childrenOf(text) ?? []) : [];
+  const found = isName
+    ? children.findLast(({ name = '' }) => nameOf(name) === step)
+    : typeof step === 'number' && children.at(step);
+  const all = step === EACH ? children : found ? [found] : [];
+  return all.flatMap(({ valueStart, end }) => writtenAt(text.slice(valueStart, end), rest));
+}
+
+/**
+ * The search of the page: in the text as it is written, and with its escapes read, in any letter
+ * case. In the key of a member as well, unless it looks in one value.
+ */
+function searchFor({ text, in: place }: StageFilter, link: number | undefined): Condition {
   // The program looks for it with a regular expression, in which each of these has a `\`. It
   // refuses fewer letters than this, for what they take in both cases; the demo takes them.
   const signs = text.match(/[\\.+*?()|[\]{}^$#&~-]/g)?.length ?? 0;
@@ -359,11 +400,23 @@ function searchFor(text: string, link: number | undefined): Condition {
     throw new Refusal('regex', filters.patternTooLarge, { start: 0, end: 0 }, link);
   }
   const isIn = finderOf(text);
+  const isSeen = (raw: string) => isIn(raw) || (raw.includes('\\') && isIn(withEscapesRead(raw)));
+  const highlights: Condition['highlights'] = [{ kind: 'text', text, ignoreCase: true }];
+  if (!place) {
+    return {
+      highlights,
+      test: ({ state, raw, key }) => {
+        if (key !== undefined && isIn(key)) return true;
+        return state === 'large' ? null : isSeen(raw);
+      },
+    };
+  }
+  const steps = 'path' in place ? stepsOf(place.path, link) : [];
   return {
-    highlights: [{ kind: 'text', text, ignoreCase: true }],
-    test: ({ state, raw }) => {
-      if (state === 'large') return null;
-      return isIn(raw) || (raw.includes('\\') && isIn(withEscapesRead(raw)));
+    highlights,
+    test: ({ state, raw, key }) => {
+      if ('key' in place && key !== place.key) return false;
+      return state === 'valid' ? writtenAt(raw, steps).some(isSeen) : null;
     },
   };
 }
@@ -379,7 +432,7 @@ export function conditionOf(text: string, within: readonly StageFilter[]): Condi
   });
   let patterns = 0;
   const conditions = links.map(({ link, at }) => {
-    if (link.search) return { ...searchFor(link.text, at), isRest: false, isSearch: true };
+    if (link.search) return { ...searchFor(link, at), isRest: false, isSearch: true };
     const { condition, ...counted } = read(link.text, patterns, at);
     ({ patterns } = counted);
     return { ...condition, isRest: isRest(link), isSearch: false };

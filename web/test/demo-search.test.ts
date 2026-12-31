@@ -10,6 +10,7 @@ import { utf8Length } from '../src/demo/text.ts';
 import type { Highlight, StageFilter } from '../src/protocol/index.ts';
 import * as files from '../src/texts/files.ts';
 import * as filters from '../src/texts/filters.ts';
+import * as stages from '../src/texts/stages.ts';
 import * as terminal from '../src/texts/terminal.ts';
 import { until } from './backend.ts';
 import { connect, type TestTab } from './connect.ts';
@@ -17,8 +18,8 @@ import { randomFrom } from './queries/filters.ts';
 import { fileOf } from './view.ts';
 
 const search = (text: string): StageFilter => ({ text, search: true });
-const tested = (raw: string): Tested => {
-  const facts = { line: 1, bytes: utf8Length(raw), raw, key: 'a name' };
+const tested = (raw: string, key: string | undefined = 'a name'): Tested => {
+  const facts = { line: 1, bytes: utf8Length(raw), raw, key };
   try {
     return { ...facts, state: 'valid', value: JSON.parse(raw) as unknown };
   } catch {
@@ -77,9 +78,11 @@ describe('the demo searches as the program', () => {
     // Records that are not valid.
     ['panic', 'Panic: at main.rs', true],
     ['é', String.raw`{"a":"\u00e9`, true],
-    ['e', '', false],
-    // A name of a member stands around the record and not in it.
-    ['a name', '1', false],
+    ['q', '', false],
+    // The name of a member, and nothing that begins there and ends in the value.
+    ['A Name', '1', true],
+    ['name1', '1', false],
+    ['"a name"', '1', false],
     // Only escapes are read, and the quotes of a text stay.
     ['"a\nb"', String.raw`"a\nb"`, true],
     ['\\u12\n', String.raw`\u12\n`, true],
@@ -124,8 +127,8 @@ describe('the demo searches as the program', () => {
       for (const raw of [`{"a":"${value}"}`, `{"b":"${value}","a":1}`, `{"${value}":[]}`, `{"a":"${value}`]) {
         const expected = asOne.test(tested(raw));
         if (expected) found += 1;
-        expect([text, raw, both.test(tested(raw))]).toEqual([text, raw, expected]);
-        expect([text, raw, turned.test(tested(raw))]).toEqual([text, raw, expected]);
+        expect([text, raw, both.test(tested(raw, ''))]).toEqual([text, raw, expected]);
+        expect([text, raw, turned.test(tested(raw, ''))]).toEqual([text, raw, expected]);
       }
     }
     expect(found).toBeGreaterThan(300);
@@ -136,6 +139,13 @@ describe('the demo searches as the program', () => {
     expect(conditionFor([search('x')]).test(large)).toBeNull();
     expect(conditionFor([search('x')], '$line == 1').test(large)).toBeNull();
     expect(conditionFor([search('x')], '$line == 2').test(large)).toBe(false);
+  });
+
+  it('knows the key of a member that is too large', () => {
+    const large: Tested = { state: 'large', line: 1, bytes: TESTED_BYTES + 1, raw: 'x', key: 'Orders' };
+    expect(conditionFor([search('order')]).test(large)).toBe(true);
+    expect(conditionFor([search('order')], 'a == 1').test(large)).toBeNull();
+    expect(conditionFor([search('x')]).test(large)).toBeNull();
   });
 
   it('gives the marks of both, those of the search first', () => {
@@ -189,6 +199,120 @@ describe('the demo searches as the program', () => {
     );
     expect(() => conditionOf('', Array(STAGE_DEPTH + 1).fill(search('x')))).toThrow(
       expect.objectContaining({ code: 'stage_refused' }),
+    );
+  });
+});
+
+// The tables are those of `tests/search_in.rs` in the core.
+describe('a search in one value', () => {
+  const at = (path: string, text: string): StageFilter => ({ text, search: true, in: { path } });
+  const ofKey = (key: string, text: string): StageFilter => ({ text, search: true, in: { key } });
+
+  it.each<[string, string, string, boolean]>([
+    ['colour', 'RED', '{"colour":"dark red"}', true],
+    ['colour', 'red', '{"colour":"blue","title":"red"}', false],
+    // Its own name does not count, and a longer one is another field.
+    ['colour', 'colour', '{"colour":"red"}', false],
+    ['colour', 'red', '{"colours":"red"}', false],
+    ['stock.berlin', '12', '{"stock":{"berlin":5123,"rome":7}}', true],
+    ['stock.berlin', '7', '{"stock":{"berlin":5123,"rome":7}}', false],
+    ['."a.b"', 'x', '{"a.b":"x"}', true],
+    ['tags[0]', 'x', '{"tags":["x","y"]}', true],
+    ['tags[0]', 'y', '{"tags":["x","y"]}', false],
+    ['tags[-1]', 'y', '{"tags":["x","y"]}', true],
+    ['tags[2]', 'y', '{"tags":["x","y"]}', false],
+    // Any item.
+    ['items[*].title', 'cup', '{"items":[{"title":"a"},{"title":"Cup"}]}', true],
+    ['items[*].title', 'cup', '{"items":[{"title":"a"},{"name":"cup"}]}', false],
+    ['items[*].title', 'cup', '{"items":[]}', false],
+    ['items[*]', 'title', '{"items":[{"title":"a"}]}', true],
+    ['a[*][*]', '2', '{"a":[1,[3,2]]}', true],
+    ['a[*]', 'x', '{"a":{"b":"x"}}', false],
+    // No match goes from one item into the next.
+    ['items[*]', '1,2', '{"items":[1,2]}', false],
+    ['items', '1,2', '{"items":[1,2]}', true],
+    // A list and an object as a whole, with the names inside.
+    ['a', 'BERLIN', '{"a":{"berlin":1}}', true],
+    ['a', 'two', '{"a":["one",["two"]]}', true],
+    ['a', '"b": 1', '{"a":{"b": 1}}', true],
+    // Every other value, as it is written.
+    ['a', '1.50', '{"a":1.50}', true],
+    ['a', '1E3', '{"a" : 1e3 }', true],
+    ['a', '1e3 ', '{"a" : 1e3 }', false],
+    ['a', 'nul', '{"a":null}', true],
+    ['a', '"red"', '{"a":"red"}', true],
+    // No value.
+    ['a', 'null', '{"b":null}', false],
+    ['a.b', 'x', '{"a":"x"}', false],
+    ['a', 'x', '"x"', false],
+    ['__proto__', 'x', '{"a":"x"}', false],
+    // The record itself.
+    ['.', 'x', ' "x"', true],
+    ['.[1]', 'x', '["a","x"]', true],
+    // The last one of a name counts, as in a filter.
+    ['a', 'old', '{"a":"old","a":"new"}', false],
+    ['a', 'new', '{"a":"old","a":"new"}', true],
+    // Blanks count.
+    ['a', ' x', '{"a":"yx"}', false],
+    // The escapes count both ways.
+    ['a', 'É', String.raw`{"a":"caf\u00e9"}`, true],
+    ['a', String.raw`\U00E9`, String.raw`{"a":"caf\u00e9"}`, true],
+    ['a', 'a\nb', String.raw`{"a":"a\nb"}`, true],
+    ['a', 'é', String.raw`{"a":{"\u00e9":1}}`, true],
+    ['a', 'é', String.raw`{"a":"x","b":"\u00e9"}`, false],
+    ['é', 'x', String.raw`{"\u00e9":"x"}`, true],
+  ])('at %s: %j in %s', (path, text, raw, isFound) => {
+    expect(conditionFor([at(path, text)]).test(tested(raw))).toBe(isFound);
+  });
+
+  it('is one member by its key', () => {
+    const finds = (key: string, text: string, name: string | undefined, raw: string) =>
+      conditionFor([ofKey(key, text)]).test({ ...tested(raw), key: name });
+    expect(finds('meta', 'red', 'meta', '{"a":"Red"}')).toBe(true);
+    expect(finds('meta', 'red', 'other', '{"a":"red"}')).toBe(false);
+    expect(finds('meta', 'meta', 'meta', '1')).toBe(false);
+    expect(finds('a.b', 'x', 'a.b', '"x"')).toBe(true);
+    expect(finds('', 'x', '', '"x"')).toBe(true);
+    // An item of a list has no key.
+    expect(finds('meta', 'x', undefined, '"x"')).toBe(false);
+  });
+
+  it('says nothing of a record that is broken or too large', () => {
+    const large: Tested = { state: 'large', line: 1, bytes: TESTED_BYTES + 1, raw: 'x', key: 'k' };
+    for (const link of [at('a', 'red'), ofKey('k', 'red')]) {
+      expect(conditionFor([link]).test(large)).toBeNull();
+      expect(conditionFor([link], '$line == 2').test(large)).toBe(false);
+      expect(conditionFor([link]).test(tested('{"a":"red"', 'k'))).not.toBe(true);
+    }
+    expect(conditionFor([ofKey('other', 'red')]).test(large)).toBe(false);
+  });
+
+  it('stands beside other links, and has the marks of a search', () => {
+    const condition = conditionFor([at('a', 'RED'), search('blue')], 'n == 5');
+    expect(condition.test(tested('{"a":"red","b":"blue","n":5}'))).toBe(true);
+    expect(condition.test(tested('{"a":"blue","b":"red","n":5}'))).toBe(false);
+    expect(condition.highlights).toEqual([mark('RED', true), mark('blue', true)]);
+  });
+
+  it('is refused when its path cannot be read, or when it is no search', () => {
+    for (const path of ['', ' ', 'a ==', 'a == 1', '"x"', '$key', '$record.a', 'len(a)', '(a)']) {
+      expect(() => conditionOf('', [{ text: 'n == 5' }, at(path, 'x')])).toThrow(
+        expect.objectContaining({
+          ...{ code: 'filter', message: filters.expectedFieldPath, link: 1 },
+          span: { start: 0, end: path.length },
+        }),
+      );
+    }
+    expect(() => conditionOf('', [{ text: 'a', in: { path: 'a' } }])).toThrow(
+      expect.objectContaining({ code: 'bad_request' }),
+    );
+    // Blanks alone are no search, wherever they look.
+    expect(conditionOf('', [at('a ==', ' ')])).toBeNull();
+    // Its path counts as a text.
+    const most = 1024 * 1024;
+    expect(conditionOf('', [ofKey('k'.repeat(most - 1), 'x')])).not.toBeNull();
+    expect(() => conditionOf('', [ofKey('k'.repeat(most), 'x')])).toThrow(
+      expect.objectContaining({ code: 'filter', message: stages.filtersTooLongTogether }),
     );
   });
 });
@@ -250,7 +374,8 @@ it('a chain as text has no search', async () => {
 
 it('a bulk change names the search', async () => {
   const tab = start({ samples: [lines('{"m":"one"}', '{"m":"two"}')] });
-  const within = [search('One')];
+  const path = `m${' '.repeat(500)}`;
+  const within = [search('One'), { ...search('o'), in: { path } }];
   const sent = [search(' '), ...within];
   const { view } = await tab.ask('view.open', {
     ...{ file: 1, container: [], spec: { mode: 'filter', text: '', within: sent } },
@@ -259,7 +384,8 @@ it('a bulk change names the search', async () => {
   const change = { kind: 'bulk', view: view.id, action: { op: 'remove', path: 'm' } } as const;
   await tab.ask('change.add', { file: 1, change });
   const { changes } = await tab.ask('change.list', { file: 1 });
-  expect(changes).toMatchObject([{ where: { mode: 'filter', text: '', within }, count: 1 }]);
+  const shown = [within[0], { ...search('o'), in: { path: `${path.slice(0, 400)}…` } }];
+  expect(changes).toMatchObject([{ where: { mode: 'filter', text: '', within: shown }, count: 1 }]);
 });
 
 describe('analyze', () => {

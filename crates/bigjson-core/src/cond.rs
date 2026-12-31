@@ -46,7 +46,7 @@ use crate::profile::Profile;
 use crate::truth::Truth;
 use outside::{Core, Outside};
 
-pub use chain::{ChainError, Link, compile_chain, joined_text};
+pub use chain::{ChainError, Link, SearchIn, compile_chain, joined_text};
 pub use columns::{ChunkColumns, Decided, Plan, field_path};
 pub(crate) use complete::{
     About, KnownName, Shape, Surroundings, complete_within, quoted, share_text, type_name,

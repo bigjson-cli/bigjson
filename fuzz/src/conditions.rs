@@ -98,11 +98,13 @@ pub fn conditions_with(data: &[u8], fault: Option<Conditions>) {
                 text,
                 is_rest: true,
                 is_search: false,
+                search_in: None,
             },
             None => Link {
                 text,
                 is_rest: false,
                 is_search: false,
+                search_in: None,
             },
         })
         .collect();

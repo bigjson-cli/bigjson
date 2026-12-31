@@ -21,6 +21,7 @@ import type {
   SessionStage,
   Stage,
   StageChange,
+  SearchIn,
   StageFilter,
   StageId,
   StagesAnswer,
@@ -234,6 +235,10 @@ export async function indexes(): Promise<void> {
 export async function stages(): Promise<void> {
   const within: StageFilter[] = [{ text: 'a = 1' }, { text: 'b = 1', rest: true }];
   await call('view.open', { file: 1, container: [], spec: { mode: 'filter', text: '', within } });
+
+  const places: SearchIn[] = [{ path: 'stock.berlin' }, { key: 'meta' }];
+  const searches: StageFilter[] = places.map((place) => ({ text: 'x', search: true, in: place }));
+  await call('view.open', { file: 1, container: [], spec: { mode: 'filter', text: '', within: searches } });
 
   const tree: Stage[] = (await call('stages.get', { file: 1, container: [] })).stages;
   // Absent where there is nothing to say.

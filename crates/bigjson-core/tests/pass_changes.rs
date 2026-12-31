@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, thread};
 
 use bigjson_core::cancel::Cancel;
-use bigjson_core::cond::{Link, compile_chain};
+use bigjson_core::cond::{Link, SearchIn, compile_chain};
 use bigjson_core::container::{Chunk, Container, Direction, End, Place, Record, Walk};
 use bigjson_core::error::{Error, ErrorCode};
 use bigjson_core::jsonl::Lines;
@@ -589,6 +589,7 @@ fn search_for(text: &str) -> Arc<ByCondition> {
         text,
         is_rest: false,
         is_search: true,
+        search_in: None,
     };
     Arc::new(ByCondition(compile_chain(&[link]).expect("it compiles")))
 }
@@ -643,6 +644,39 @@ fn a_search_finds_a_member_by_its_key() {
             ("last", &[], 0, 2),
         ],
     );
+}
+
+/// A member that a search names by its key, before and after a new name.
+#[test]
+fn a_search_in_one_member_follows_the_changes() {
+    let mut world = World::new(&document(
+        r#"{"a": {"x": "red"}, "b": {"x": "red"}, "a": {"y": "RED"}, "c": 1}"#.to_owned(),
+    ));
+    let found = |world: &World, search_in, text| {
+        let link = Link {
+            text,
+            is_rest: false,
+            is_search: true,
+            search_in: Some(search_in),
+        };
+        let test = Arc::new(ByCondition(compile_chain(&[link]).expect("it compiles")));
+        let passes = Passes::new();
+        let _workers = workers(&passes, 2);
+        let view = open_over(&passes, world, &test);
+        wait_until_done(&view);
+        let listed = listed(&view, world);
+        listed.iter().map(|one| one.0).collect::<Vec<_>>()
+    };
+    let (a, b) = (SearchIn::Key("a"), SearchIn::Key("b"));
+    let x = SearchIn::Path("x");
+    // Both members with the name.
+    assert_eq!(found(&world, a, "red"), [0, 2]);
+    assert_eq!(found(&world, b, "red"), [1]);
+    assert_eq!(found(&world, x, "red"), [0, 1]);
+    world.act([Act::Rename(1, "a".to_owned())]);
+    assert_eq!(found(&world, a, "red"), [0, 1, 2]);
+    assert_eq!(found(&world, b, "red"), [0; 0]);
+    assert_eq!(found(&world, x, "red"), [0, 1]);
 }
 
 /// More than 64 records of one chunk are read in one walk.

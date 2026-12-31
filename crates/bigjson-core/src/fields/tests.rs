@@ -15,7 +15,7 @@ use super::part::{Step, lock};
 use super::test_support::*;
 use super::{Room, indexed_field};
 use crate::cancel::Cancel;
-use crate::cond::{Link, compile, compile_chain};
+use crate::cond::{Link, SearchIn, compile, compile_chain};
 use crate::container::{Chunk, Container};
 use crate::error::Error;
 use crate::jsonl::Lines;
@@ -2129,6 +2129,7 @@ fn a_search_finds_keys_beside_an_index() {
         text,
         is_rest: false,
         is_search: false,
+        search_in: None,
     };
     let search = |text| Link {
         is_search: true,
@@ -2148,6 +2149,61 @@ fn a_search_finds_keys_beside_an_index() {
         assert_eq!(expected.matched, matched, "{links:?}");
         assert_eq!(found, expected, "{links:?}");
         assert!(share >= least_share, "{links:?}: {share}");
+    }
+}
+
+/// A column has each value as it is written, so it answers for a search in its field.
+#[test]
+fn a_search_in_one_field() {
+    let colours = [
+        r#""Dark red""#,
+        r#""caf\u00e9""#,
+        r#"["red",{"red":1}]"#,
+        r#"{"a.b":"x\ny"}"#,
+        "null",
+        "1.50",
+    ];
+    let members: Vec<String> = (0..300)
+        .map(|n| match n % 7 {
+            6 => format!(r#""m{n}":{{"title":"red"}}"#),
+            at => format!(r#""m{n}":{{"colour":{},"title":"red"}}"#, colours[at]),
+        })
+        .collect();
+    let text = format!("{{{}}}", members.join(","));
+    let workers = workers(2);
+    let (_containers, root) = document(text.as_bytes(), 1000);
+    let site = Site::new();
+    site.save_state(text.len());
+    let indexes = site.open();
+    workers
+        .build(&indexes, &root, &["colour"])
+        .expect("it builds");
+    for (path, text, matched, least_share) in [
+        ("colour", "RED", 43 + 43, 0.9),
+        ("colour", "É", 43, 0.9),
+        ("colour", r"\u00E9", 43, 0.9),
+        ("colour", "x\ny", 43, 0.9),
+        ("colour", "1.50", 42 + 1, 0.9),
+        ("colour", "nul", 43, 0.9),
+        ("colour", "nowhere", 0, 0.9),
+        ("colour[*]", "red", 43, 0.9),
+        ("colour[1].red", "1", 43, 0.9),
+        ("title", "red", 300, 0.0),
+    ] {
+        let link = Link {
+            text,
+            is_rest: false,
+            is_search: true,
+            search_in: Some(SearchIn::Path(path)),
+        };
+        let filter = |indexes| {
+            let condition = compile_chain(&[link]).expect("it compiles");
+            workers.filter_by(&root, condition, indexes)
+        };
+        let ((expected, _), (found, share)) = (filter(None), filter(Some(&indexes)));
+        assert_eq!(expected.matched, matched, "{link:?}");
+        assert_eq!(found, expected, "{link:?}");
+        assert!(share >= least_share, "{link:?}: {share}");
     }
 }
 
