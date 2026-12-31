@@ -2,9 +2,9 @@
 
 - Day: 2026-12-31
 - Commit: a18cd9a67750
-- Commit of the tables: 86dd1ffe5bf7. Between the two one line of a test changed, and no code of the program. Since then two places of the program have changed, which are not on a measured way (`Job::start_index`, for a file that grows, and how folders are watched, `files/watch.rs`), and tests, so the row `documents` of `node npm/check.mjs` can call the tables old
+- Commit of the tables: cd79ba247279. The program has changed between the two: the search in a file that is one object, in keys and in one field, showing a file in its folder, how folders are watched, and the place of the scroll bar, among other things
 - Machine: 4 cores, 15.7 GiB of memory, linux 6.18.44 x86_64
-- State: **final.** The tests have run on this commit, and `targets.md` and `large-file.md` were taken on the program of the release but for those two places. The runs of `fuzzing.md` are of earlier commits
+- State: `targets.md` and `large-file.md` were taken on cd79ba247279. The checks and the tests below are those of a18cd9a67750 and are not repeated here for the later commit. The runs of `fuzzing.md` are of earlier commits
 
 This page is written by hand. A test stands here only when it was found in its file and seen to pass on the commit above. One of them, `axe finds nothing with several files in view, dark`, failed in one of three runs, see "The checks". All of it is Linux and Chromium. The names of files are short: `core/` is `crates/bigjson-core/`, `bigjson/` is `crates/bigjson/`, `text/` and `text-tools/` are `crates/bigjson-text/` and `crates/bigjson-text-tools/`.
 
@@ -29,8 +29,8 @@ This page is written by hand. A test stands here only when it was found in its f
 
 | Point (design spec, section 19) | Proved by | Result |
 |---|---|---|
-| **1.** Each target of section 18 is measured, and the result is written down, met or not | `cargo xtask measure`, and 100 GB by hand: [targets.md](targets.md), commit 86dd1ffe5bf7, two rows in a second run (the page names them) | Every target that has a row is met with 10 GB. With a file of 100 GB the highest peak while filtering is 67.9 MB of 300 |
-| **2.** The large-file job passes on a 10 GB file | `cargo xtask large`: [large-file.md](large-file.md), commit 86dd1ffe5bf7 | Passed, all steps, with editing and saving; the highest peak is 184 MB of 300 |
+| **1.** Each target of section 18 is measured, and the result is written down, met or not | `cargo xtask measure`, and 100 GB by hand: [targets.md](targets.md), commit cd79ba247279, the rows of the large export and of the two builds in second runs (the page says so) | Every target that has a row is met with 10 GB. With a file of 100 GB the highest peak while filtering is 67.8 MB of 300 |
+| **2.** The large-file job passes on a 10 GB file | `cargo xtask large`: [large-file.md](large-file.md), commit cd79ba247279 | Passed, all steps, with editing and saving; the highest peak is 180 MB of 300 |
 | **3.** Fuzzing runs for 1 hour per target without a crash | `cargo xtask fuzz --minutes 60`: [fuzzing.md](fuzzing.md) | Seven targets for an hour on 85f85c2219ef, no find. `changes` and `save` for an hour on 38dfa83cda12, no find; after that `changes` had one find, which is mended in 81f5b97c054e, and both ran for half an hour on that commit, no find. **These hours were not on the final commit** |
 | **4.** Every action can be done by keyboard … | `everything has a key: the viewer and the filter`, `… files`, `… the files in view`, `… sessions and storage`, `… indexes`, `… exports`, `… editing`, each of which also fails when a step leaves the focus nowhere; `the focus can be seen`, `the focus can be seen while editing`, in `web/e2e/accessibility.spec.ts`; `every shortcut`, `every shortcut of the group Edit` in `web/e2e/keys.spec.ts` | Met in Chromium. Firefox, Safari and a screen reader: the owner, below |
 | … and contrast meets WCAG AA in both themes | `web/test/contrast.test.ts`; `axe finds nothing`, `… with several files in view`, `… while editing`, `… while saving`, `contrast, names and focus of the bar and the popup`, each in both themes, in `web/e2e/accessibility.spec.ts` | Met |
@@ -80,7 +80,7 @@ This page is written by hand. A test stands here only when it was found in its f
 |---|---|---|
 | 1. Every case passes, in the program and in the demo | `every_case_gives_its_result` in `core/tests/queries.rs`; `every_error_case_has_its_message_and_its_place`, `the_columns_of_the_cases` in `core/tests/queries_errors.rs`; `every other case gives its result`, `two cases differ from the program by difference 17`, `every error case has its message and its place` in `web/test/demo-queries.test.ts` | The demo gives another text in two cases, on purpose |
 | 2. Outputs equal those of a JavaScript engine | `every case for JavaScript gives its result there` in `web/test/query-files.test.ts`; `the generated outputs are those of the engine` in `web/test/query-generated.test.ts`; `the_generated_outputs_are_given` in `core/tests/queries.rs`; `the generated outputs are given` in `web/test/demo-queries.test.ts`; `the program writes what JavaScript makes`, `new random queries agree` in `web/contract/queries.test.ts` |  |
-| 3. With three fields at most one and a half times as long, and no more memory | `memory_stays_bounded` in `core/tests/usage_ordered.rs` | The time has no test: `targets.md`, "The export with three fields, by hand". The share is 0.889 at worst. The peak is higher than without a query, 25.5 MB against 13.6, and does not grow with the file |
+| 3. With three fields at most one and a half times as long, and no more memory | `memory_stays_bounded` in `core/tests/usage_ordered.rs` | The time has no test: `targets.md`, "The export with three fields, by hand". The share is 0.861 at worst. The peak is higher than without a query, 20.8 MB against 14.4, and does not grow with the file |
 | 4. The page and the command line write the same bytes | `the_page_and_the_command_write_the_same` in `bigjson/tests/export_command.rs` |  |
 | 5. An independent reader reads CSV and TSV back | `a_table_comes_back`, `the_guard` in `core/tests/usage_table.rs`; `tables are read back` in `web/contract/queries.test.ts` |  |
 | 6. `$.map(r => r)` gives as many lines as the count, less the broken records | `every_record_gives_a_line` in `bigjson/tests/export.rs` |  |
@@ -156,8 +156,8 @@ This page is written by hand. A test stands here only when it was found in its f
 | Point | What is there |
 |---|---|
 | Phase 2x, 3: an indexed filter on 10 GB in less than a second | Two measured tables. A speed is never a test here |
-| Phase 2y, 3: an export with three fields takes at most one and a half times as long | Measured by hand, three pairs: `targets.md`, "The export with three fields, by hand". 0.889 of the time at worst |
-| Memory with a file of 100 GB | Measured by hand, one run: `targets.md`, "A file of 100 GB, by hand". 67.9 MB at most. The way to do it stands in [README.md](README.md) |
+| Phase 2y, 3: an export with three fields takes at most one and a half times as long | Measured by hand, three pairs: `targets.md`, "The export with three fields, by hand". 0.861 of the time at worst |
+| Memory with a file of 100 GB | Measured by hand, one run: `targets.md`, "A file of 100 GB, by hand". 67.8 MB at most. The way to do it stands in [README.md](README.md) |
 
 ## For the owner: what only a person on a real computer can see
 
