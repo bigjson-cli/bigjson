@@ -25,7 +25,7 @@ dataview#Rows.forgetFailure 319c702dd7a19941
 dataview#Rows.fraction 6d3a22adaa2f0cae
 dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.note 8b6f31f760abc56c
-dataview#mountDataView d9da737a180887f5
+dataview#mountDataView b48f7c7712de98f6
 drawers#makeDrawers df05d352488b755f
 filelist#mountFileList 5d552bf08e99b90b
 filelist#recordsAndSize 368bc7417c01b18e
@@ -46,7 +46,7 @@ folds#FoldState.setAll 5411801fe66a61fe
 folds#FoldState.setOpen 78d8e0168218bff0
 folds#FoldState.showInFull 2d85cf76eb11a4b2
 guides#collapseText 336e3dc58a3fd129
-guides#mountGuides 8317382590f9547f
+guides#mountGuides 7bffd973b378378e
 help#mountHelp 506c2f638b118a95
 help#openHelp 90cb720e1b9138bc
 help#shortcuts b0c01b7200136f4c

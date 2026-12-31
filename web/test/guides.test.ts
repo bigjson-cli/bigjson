@@ -34,6 +34,31 @@ function point(index: number, letters: number, more: PointerEventInit = {}): voi
   row(index).dispatchEvent(new PointerEvent('pointermove', { ...init, ...more }));
 }
 
+/** The rows of these records, with every level open. */
+function mount(...shown: ViewRecord[]): void {
+  const folds = new FoldState();
+  folds.setAll(true, 9);
+  const facts = { folds, isMember: false, children: null, openWhole: 99 };
+  const all = shown.map((record) => {
+    const opened = () => ({ state: 'text' as const, text: record.text, bytes: 9, cut: false });
+    return { record, lines: buildLines({ record, opened, ...facts }) };
+  });
+  const lines = all.flatMap((one) => one.lines);
+  const of = (line: Line) => all.find(({ record }) => record.id === line.id);
+  host = document.createElement('div');
+  const flow = document.createElement('div');
+  flow.className = 'flow';
+  flow.append(...lines.map((line) => renderLine(line, of(line)?.record ?? null, false)));
+  host.append(flow);
+  document.body.replaceChildren(host);
+  guides = mountGuides(host, {
+    lineAt: (element) => lines[[...flow.children].indexOf(element)] ?? null,
+    linesOf: (line) => of(line)?.lines ?? [],
+    recordOf: (line) => of(line)?.record ?? null,
+    isOff: () => isOff,
+  });
+}
+
 beforeEach(() => {
   isOff = false;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -42,25 +67,8 @@ beforeEach(() => {
     return { left, top: Math.max(0, at) * HIGH, height: HIGH } as DOMRect;
   });
   vi.spyOn(document, 'elementFromPoint').mockImplementation(() => under);
-  const record = recordOf();
-  const folds = new FoldState();
-  folds.setAll(true, 9);
-  const opened = () => ({ state: 'text' as const, text: record.text, bytes: 9, cut: false });
-  const facts = { isMember: false, children: null, openWhole: 99 };
   // {, "a": {, "b", "c", }, }
-  const lines = buildLines({ record, folds, opened, ...facts });
-  host = document.createElement('div');
-  const flow = document.createElement('div');
-  flow.className = 'flow';
-  flow.append(...lines.map((line) => renderLine(line, record, false)));
-  host.append(flow);
-  document.body.replaceChildren(host);
-  guides = mountGuides(host, {
-    lineAt: (element) => lines[[...flow.children].indexOf(element)] ?? null,
-    linesOf: () => lines,
-    recordOf: () => record,
-    isOff: () => isOff,
-  });
+  mount(recordOf());
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -82,6 +90,31 @@ it('one arrow for all rows, on the line of the parent', () => {
 it('a finger gets none', () => {
   point(2, 2.5, { pointerType: 'touch' });
   expect(arrow()).toBeNull();
+});
+
+it('a tap does not hold the arrow of the mouse', () => {
+  point(2, 2.5);
+  host.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+  under = row(3);
+  guides.refresh();
+  expect(arrow()?.closest('.row')).toBe(row(3));
+});
+
+it('from one inner level to another', () => {
+  mount(recordOf({ text: '{"a":{"b":{"c":1}}}' }));
+  point(3, 2.5);
+  expect(arrow()?.title).toBe('Collapse a');
+  point(3, 4.5);
+  expect(arrow()?.title).toBe('Collapse b');
+  expect(guides.hit(arrow() as Element)?.parent.key).toBe('["a","b"]');
+});
+
+it('from one record to another', () => {
+  mount(recordOf({ number: 1, text: '{"a":1}' }), recordOf({ id: '8', number: 2, text: '{"a":1}' }));
+  point(1, 0.5);
+  expect(arrow()?.title).toBe('Collapse record 1');
+  point(4, 0.5);
+  expect(arrow()?.title).toBe('Collapse record 2');
 });
 
 it('rows that are out of date have none', () => {

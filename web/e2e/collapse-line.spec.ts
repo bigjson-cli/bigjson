@@ -150,6 +150,24 @@ for (const wraps of [false, true]) {
   });
 }
 
+test('a double click collapses one parent, and not what comes under the pointer', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = join(testInfo.outputPath('.'), 'two.jsonl');
+  const two = { tags: ['one', 'two', 'three'], more: { a: 1, b: 2, c: 3, d: 4 } };
+  writeFileSync(path, `${JSON.stringify(two)}\n`);
+  await openPage(page, await run({ files: [path] }));
+  await record(page, '1').locator('.gut .fold').click();
+  const { x, y } = await hoverLine(page, row(page, '"three"'), 1);
+  await page.mouse.dblclick(x, y);
+  await expect(row(page, '"tags"')).toContainText('[…]');
+  // Its line has come under the pointer.
+  await expect(arrow(page)).toHaveAttribute('title', records.collapse(data('more')));
+  await expect(row(page, '"d"')).toBeVisible();
+  await expect(current(page)).toContainText('"tags"');
+});
+
 test('a record with enough above it stands under the pointer', async ({ page, run }, testInfo) => {
   const folder = testInfo.outputPath('.');
   const path = join(folder, 'late.jsonl');

@@ -980,8 +980,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       // The row is drawn anew, and a button in it would take the focus along.
       if (host.contains(document.activeElement)) host.focus();
       const hit = guides.hit(target);
-      if (hit) collapse(hit.parent, hit.y);
-      else act(line, action, event.altKey);
+      if (!hit) act(line, action, event.altKey);
+      // The second click of two is about the same line, and another one can be under the pointer now.
+      else if (event.detail <= 1) collapse(hit.parent, hit.y);
     } else if (getSelection()?.isCollapsed ?? true) {
       scroller.select(line);
     }

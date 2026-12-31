@@ -92,8 +92,8 @@ export function mountGuides(host: HTMLElement, rows: GuideRows): Guides {
     const letter = (last - left) / (2 * (count - 1) + 0.5);
     const level = levelAt(line, (pointer.x - left) / letter);
     // The first line of a long record is looked for once, and not with each frame.
-    const isSame =
-      level !== null && level > 0 && parent?.id === line.id && parent.at === placeAt(line, level);
+    // Not that of a record: all of them have the same place.
+    const isSame = level !== null && level > 0 && parent?.at === placeAt(line, level);
     const found = isSame ? parent : level === null ? null : parentAt(rows.linesOf(line), line, level);
     if (level === null || !found) {
       clear();
