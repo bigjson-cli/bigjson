@@ -372,6 +372,15 @@ describe('an edit', () => {
     expect(page.draft.text).toBe('code == "5"\nand mixed == 5\nand tags contains "5"');
   });
 
+  it('finds the types of a field of the items of a record that is a list', async () => {
+    const records = ['[{"id":"4"},{"id":"5"}]', '[["x"]]'];
+    for (const field of ['.[].id', '.[*].id']) {
+      const page = await popup(`${field} == "a"`, { records });
+      await page.type('5', page.box('value'));
+      expect(page.draft.text).toBe(`${field} == "5"`);
+    }
+  });
+
   it('is one step for a box', async () => {
     const page = await popup('level == "a" and code == "b"');
     await page.type('x', page.box('value'));
