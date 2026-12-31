@@ -109,7 +109,7 @@ When at least two of the open files are lists, the sidebar lists the files under
 | A file with Shift | Every file from the last one that you clicked to this one is added |
 | A file with Ctrl (⌘ on a Mac) | The same as its box |
 
-The title says `2 files`, or `All 5 files`. A file that is one object has no records, so it is viewed on its own, its box is off, and the title does not count it. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back.
+The title says `2 files`, or `All 5 files`. A file that is one object has no records, so it is viewed on its own, its box is off, and the title does not count it. The search and the filter stay when you go to it and back. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back.
 
 Each file says its size, and while a search or a filter narrows the list, how many of its records match and their size, such as `13 match · 4.8 KB`. **All files** has the sums. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field. When a part of the list cannot be read, **Try again** stands there.
 

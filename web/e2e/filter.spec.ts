@@ -385,7 +385,7 @@ function users(path: string, amount = 3_000): string {
   return path;
 }
 
-test('an object is searched, with a search of its own', async ({ page, run }, testInfo) => {
+test('an object is searched, and all files have one search', async ({ page, run }, testInfo) => {
   const path = users(testInfo.outputPath('users.json'));
   await openPage(page, await run({ files: [twoThousand(), orders(), path] }));
   const field = page.locator('#search');
@@ -399,12 +399,14 @@ test('an object is searched, with a search of its own', async ({ page, run }, te
   };
   await open('events.jsonl');
   await expect(field).toHaveAttribute('placeholder', viewBar.search);
-  await search(page, 'checkout');
+  await search(page, 'gold');
   await matches(page);
 
-  // It begins by itself after the last key.
   await open('users.json');
-  await isObject('');
+  await isObject('gold');
+  await expect(found).toHaveText(/^30 match · 1%$/);
+  // It begins by itself after the last key.
+  await search(page, '');
   await expect(page.locator('#search-clear')).toBeHidden();
   await expect(found).toHaveText('');
   await page.locator('#viewport').focus();
@@ -452,9 +454,9 @@ test('an object is searched, with a search of its own', async ({ page, run }, te
   await expect(record(page, '8')).toBeVisible();
   await search(page, 'gold');
 
-  // The lists have theirs, another object too, and a list in it.
+  // Another object has the same, and the lists too. A list in it has its own.
   await open('orders.json');
-  await isObject('');
+  await isObject('gold');
   await page.locator('#zoom-into').click();
   await page.getByRole('menuitem', { name: /^orders/ }).click();
   await expect(page.locator('#crumbs button')).toHaveCount(2);
@@ -462,9 +464,9 @@ test('an object is searched, with a search of its own', async ({ page, run }, te
   await search(page, 'a');
   await matches(page);
   await page.keyboard.press('Backspace');
-  await isObject('');
+  await isObject('gold');
   await open('events.jsonl');
-  await expect(field).toHaveValue('checkout');
+  await expect(field).toHaveValue('gold');
   await expect(found).toContainText('match');
   await open('users.json');
   await isObject('gold');
@@ -532,7 +534,10 @@ test('the search of an object is there after a reload and a restart', async ({ p
   await isThere();
   await expect
     .poll(() => savedSessions(program).get('work')?.view)
-    .toMatchObject({ places: [{ container: [], search: 'gold', filter: '$key < "user_1000"' }] });
+    .toMatchObject({
+      wanted: { search: 'gold', filter: '$key < "user_1000"' },
+      places: [{ container: [], filter: '$key < "user_1000"' }],
+    });
   await page.reload();
   await isThere();
   await program.stop();

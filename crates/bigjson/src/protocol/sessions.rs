@@ -200,14 +200,14 @@ pub struct SessionView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub chosen: Vec<String>,
-    /// What narrows the lists of whole files. Absent: a state of an older bigjson, in which each
-    /// file has a filter of its own.
+    /// What narrows all open files, lists and objects. Absent: a state of an older bigjson, in
+    /// which each file has a filter of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub wanted: Option<Box<SessionWanted>>,
 }
 
-/// Search and filter of the files in view.
+/// Search and filter of all open files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SessionWanted {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -231,8 +231,8 @@ pub struct SessionPlace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub filter: Option<String>,
-    /// The search that is applied. Of a whole file only while each file has one of its own;
-    /// otherwise it is in `wanted`.
+    /// The search that is applied to a list inside of a file. That of whole files is in `wanted`;
+    /// a state of an older bigjson can have one here for a file that is one object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub search: Option<String>,

@@ -9,7 +9,18 @@ import * as inView from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { applied, applyFilter, expect, openPage, record, rows, savedSessions, search, test } from './page.ts';
+import {
+  applied,
+  applyFilter,
+  expect,
+  numbers,
+  openPage,
+  record,
+  rows,
+  savedSessions,
+  search,
+  test,
+} from './page.ts';
 
 const write = (folder: string, name: string, from: number, count: number): string => {
   const path = join(folder, name);
@@ -80,25 +91,132 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(box('c.jsonl')).not.toBeChecked();
   await expect(all.locator('.matches')).toHaveText(/^300 match · /);
 
-  // One object is shown whole, also after the next start, and the lists keep their filter.
+  // One object has the same filter, also after the next start. No key of it matches.
   await row('one.json').locator('.open').click();
-  const isWhole = async () => {
+  const isObject = async () => {
     await expect(page.locator('#file-name')).toHaveText('one.json');
-    await expect(page.locator('#viewport')).toContainText('950');
-    await expect(applied(page)).toBeHidden();
+    await expect(applied(page)).toHaveText('n >= 900');
+    await expect(page.locator('#viewport')).toContainText(viewBar.noMatchIn('one.json'));
+    await expect(page.getByRole('button', { name: viewBar.lookInAll(300) })).toBeVisible();
+    await expect(all.locator('.matches')).toHaveText(/^300 match · /);
   };
-  await isWhole();
+  await isObject();
   await expect
     .poll(() => savedSessions(next).get('work')?.view)
     .toMatchObject({ chosen: [one], wanted: { filter: 'n >= 900' } });
   await next.stop();
   await page.goto((await run({ args })).url);
-  await isWhole();
+  await isObject();
   await row('b.jsonl').locator('.open').click();
+  await expect(applied(page)).toHaveText('n >= 900');
+  await expect(rows(page).first()).toBeVisible();
+  await row('one.json').locator('.open').click();
+  await page.getByRole('button', { name: viewBar.lookInAll(300) }).click();
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
   await expect(applied(page)).toHaveText('n >= 900');
 });
 
-test('a list that another program makes one object is shown whole, and the lists keep their search', async ({
+/** An object with 300 keys, and a list of 30 records. Every third value in both is `gold`. */
+function objectAndList(folder: string): string[] {
+  const plan = (n: number) => ['gold', 'free', 'free'][n % 3];
+  const [object, list] = [join(folder, 'users.json'), join(folder, 'orders.jsonl')];
+  const users = Array.from({ length: 300 }, (_, n) => [`user${n}`, { plan: plan(n), n }]);
+  writeFileSync(object, JSON.stringify(Object.fromEntries(users)));
+  const orders = Array.from(
+    { length: 30 },
+    (_, n) => `${JSON.stringify({ n, plan: plan(n), user0: 'gold' })}\n`,
+  );
+  writeFileSync(list, orders.join(''));
+  return [object, list];
+}
+
+test('a click on another file keeps the search and the filter, also with one object', async ({
+  page,
+  run,
+}, testInfo) => {
+  const args = ['--session', 'work'];
+  const program = await run({ args, files: objectAndList(testInfo.outputPath('.')) });
+  await openPage(page, program);
+  const field = page.locator('#search');
+  const chip = page.locator('#search-in');
+  const found = page.locator('#search-count');
+  const open = (name: string) => page.locator('#files .file .open').filter({ hasText: name }).click();
+  const shows = async (name: string, typed: string, count: RegExp, first: string[]) => {
+    await expect(page.locator('#file-name')).toHaveText(name);
+    await expect(field).toHaveValue(typed);
+    await expect(found).toHaveText(count);
+    // Each file has kept its place.
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('Home');
+    await expect.poll(async () => (await numbers(page)).slice(0, first.length)).toEqual(first);
+  };
+
+  await test.step('a search', async () => {
+    await open('users.json');
+    await search(page, 'gold');
+    await shows('users.json', 'gold', /^100 match/, ['1', '4', '7']);
+    await search(page, '"free"');
+    await shows('users.json', '"free"', /^200 match/, ['2', '3', '5']);
+    await open('orders.jsonl');
+    await shows('orders.jsonl', '"free"', /^20 match/, ['2', '3', '5']);
+    await open('users.json');
+    await shows('users.json', '"free"', /^200 match/, ['2', '3', '5']);
+  });
+
+  await test.step('a filter beside it', async () => {
+    await applyFilter(page, 'n < 9');
+    await shows('users.json', '"free"', /^6 match/, ['2', '3', '5']);
+    await open('orders.jsonl');
+    await expect(applied(page)).toHaveText('n < 9');
+    await shows('orders.jsonl', '"free"', /^6 match/, ['2', '3', '5']);
+    await page.locator('#filter-remove').click();
+    await open('users.json');
+    await expect(applied(page)).toBeHidden();
+    await shows('users.json', '"free"', /^200 match/, ['2', '3', '5']);
+  });
+
+  await test.step('a field, the key of a line and then a field of the values', async () => {
+    await search(page, '');
+    await expect(found).toHaveText('');
+    await page.locator('#viewport').focus();
+    await page.keyboard.press('Home');
+    await record(page, '1').locator('.num').click();
+    await page.getByRole('button', { name: viewBar.searchIn('user0') }).click();
+    await page.keyboard.type('gold');
+    await shows('users.json', 'gold', /^1 match/, ['1']);
+    await open('orders.jsonl');
+    await expect(chip).toHaveText('user0');
+    await shows('orders.jsonl', 'gold', /^30 match/, ['1', '2', '3']);
+    await expect(record(page, '2').locator('mark')).toHaveText(['gold']);
+    await open('users.json');
+    await expect(chip).toHaveText('user0');
+    await shows('users.json', 'gold', /^1 match/, ['1']);
+  });
+
+  await test.step('after a reload and a new start, with the object on the screen', async () => {
+    await applyFilter(page, '$key != "x"');
+    await expect
+      .poll(() => savedSessions(program).get('work')?.view)
+      .toMatchObject({
+        chosen: [expect.stringContaining('users.json')],
+        wanted: { search: 'gold', searchIn: { key: 'user0' }, filter: '$key != "x"' },
+      });
+    const isThere = async () => {
+      await expect(applied(page)).toHaveText('$key != "x"');
+      await expect(chip).toHaveText('user0');
+      await shows('users.json', 'gold', /^1 match/, ['1']);
+    };
+    await page.reload();
+    await isThere();
+    await program.stop();
+    await page.goto((await run({ args })).url);
+    await isThere();
+    await open('orders.jsonl');
+    await shows('orders.jsonl', 'gold', /^30 match/, ['1', '2', '3']);
+  });
+});
+
+test('a list that another program makes one object keeps the search, and so does the list again', async ({
   page,
   run,
 }, testInfo) => {
@@ -117,11 +235,9 @@ test('a list that another program makes one object is shown whole, and the lists
   writeFileSync(path, '{"x":"red","b":"blue","c":3}');
   await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
   await expect(field).toHaveAttribute('placeholder', viewBar.searchInObject);
-  await expect(field).toHaveValue('');
-  await expect(rows(page)).toHaveCount(3);
-  await search(page, 'blue');
+  await expect(field).toHaveValue('red');
   await expect(rows(page)).toHaveCount(1);
-  // A list again: it has the search of the lists, and not that of the object.
+  await expect(page.locator('#viewport')).toContainText('"x"');
   writeFileSync(path, '[{"t":"red"},{"t":"blue"},{"t":"red"}]');
   await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
   await expect(field).toHaveAttribute('placeholder', viewBar.search);

@@ -6,7 +6,7 @@ const applied = (text: string, unindexed: string[] = []) => ({ text, highlights:
 
 it('search and filter stay when another file is in view', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
+  const [orders, users] = [new InScope(view), new InScope(view)];
   orders.search = 'Ann';
   orders.draft = 'level ==';
   orders.refused = { message: 'A value is missing' };
@@ -22,7 +22,7 @@ it('search and filter stay when another file is in view', () => {
 
 it('a list inside a file has its own, and the files keep theirs', () => {
   const view = new Scope();
-  const [file, inside, other] = [view, null, null].map((shared) => new InScope(() => shared));
+  const [file, inside, other] = [view, undefined, undefined].map((scope) => new InScope(scope));
   if (!file || !inside || !other) throw new Error('three places');
   file.search = 'Ann';
   expect(inside.search).toBe('');
@@ -32,21 +32,25 @@ it('a list inside a file has its own, and the files keep theirs', () => {
   expect([other.search, other.filter]).toEqual(['', null]);
 });
 
-it('a file that becomes one object leaves the others, and comes back to them', () => {
+it('it is known whether another file has a view of what is applied', () => {
   const view = new Scope();
-  let holds = 'list';
-  const file = new InScope(() => (holds === 'list' ? view : null));
-  file.filter = applied('a == 1', ['a']);
-  holds = 'object';
-  expect([file.filter, view.filter?.text]).toEqual([null, 'a == 1']);
-  file.filter = applied('b == 1');
-  holds = 'list';
-  expect(file.filter).toEqual(applied('a == 1'));
+  const [orders, users] = [new InScope(view), new InScope(view)];
+  const known = () => [orders.isShownElsewhere, users.isShownElsewhere];
+  expect(known()).toEqual([false, false]);
+  orders.filter = applied('a == 1');
+  expect(known()).toEqual([false, true]);
+  users.filter = applied('a == 1', ['a']);
+  expect(known()).toEqual([true, true]);
+  // Of another one nobody knows it, nor of one that a session brings.
+  users.filter = applied('b == 1');
+  expect(known()).toEqual([true, false]);
+  view.restore({ filter: 'b == 1' });
+  expect(known()).toEqual([false, false]);
 });
 
 it('the fields without an index are those of each file', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
+  const [orders, users] = [new InScope(view), new InScope(view)];
   orders.filter = applied('a == 1 and b == 2', ['a', 'b']);
   // Its own view has not answered yet.
   expect(users.filter?.unindexed).toEqual([]);
@@ -58,7 +62,7 @@ it('the fields without an index are those of each file', () => {
 });
 
 it('the same filter is the same object, so that nobody draws it again', () => {
-  const [orders, users] = [new Scope()].flatMap((view) => [new InScope(() => view), new InScope(() => view)]);
+  const [orders, users] = [new Scope()].flatMap((view) => [new InScope(view), new InScope(view)]);
   if (!orders || !users) throw new Error('two places');
   orders.filter = applied('a == 1', ['a']);
   expect(orders.filter).toBe(orders.filter);
@@ -67,7 +71,7 @@ it('the same filter is the same object, so that nobody draws it again', () => {
 
 it('a search beside the same filter is another filter', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
+  const [orders, users] = [new InScope(view), new InScope(view)];
   orders.filter = applied('a == 1', ['a']);
   users.filter = { ...applied('a == 1', ['a']), search: 'Ann' };
   expect(orders.filter).toEqual({ ...applied('a == 1'), search: 'Ann' });
@@ -75,7 +79,7 @@ it('a search beside the same filter is another filter', () => {
 
 it('who has applied something new is told, and nobody for the same again', () => {
   const view = new Scope();
-  const [orders, users] = [new InScope(() => view), new InScope(() => view)];
+  const [orders, users] = [new InScope(view), new InScope(view)];
   const told: InScope[] = [];
   view.onApplied = (by) => told.push(by);
   orders.filter = applied('a == 1');
@@ -88,7 +92,7 @@ it('who has applied something new is told, and nobody for the same again', () =>
 
 it('another session begins with nothing', () => {
   const view = new Scope();
-  const orders = new InScope(() => view);
+  const orders = new InScope(view);
   let ended = false;
   const timer = setTimeout(() => {}, 1e6);
   orders.pause = { timer, isOpen: Promise.resolve(false), end: () => (ended = true) };
@@ -107,19 +111,18 @@ it('another session begins with nothing', () => {
 describe('the field of the search', () => {
   const searchIn = { path: 'colour' };
 
-  it('is that of the files in view, and an object has its own', () => {
+  it('is that of all files, and a list inside of one has its own', () => {
     const view = new Scope();
-    const [orders, users, object] = [view, view, null].map((shared) => new InScope(() => shared));
-    if (!orders || !users || !object) throw new Error('three places');
+    const [orders, users, inside] = [new InScope(view), new InScope(view), new InScope()];
     orders.searchIn = searchIn;
-    expect([users.searchIn, object.searchIn]).toEqual([searchIn, null]);
-    object.searchIn = { key: 'archive' };
+    expect([users.searchIn, inside.searchIn]).toEqual([searchIn, null]);
+    inside.searchIn = { key: 'archive' };
     expect(orders.searchIn).toEqual(searchIn);
   });
 
   it('makes the same text another search', () => {
     const view = new Scope();
-    const one = new InScope(() => view);
+    const one = new InScope(view);
     one.filter = { ...applied(''), search: 'red' };
     one.filter = { ...applied(''), search: 'red', searchIn };
     expect(one.filter).toEqual({ ...applied(''), search: 'red', searchIn });
@@ -137,14 +140,24 @@ describe('the field of the search', () => {
   });
 
   it('is left with the text when the program has refused the two', () => {
-    const one = new InScope(() => null);
+    const one = new InScope();
     one.filter = { ...applied(''), search: 'red' };
     Object.assign(one, { search: 'blue', searchIn });
     expect(one.nextSearch).toEqual({ search: 'blue', searchIn });
-    one.scope.refusedSearch = { search: 'blue', searchIn, message: 'no' };
+    one.refusedSearch = { search: 'blue', searchIn, message: 'no' };
     expect(one.nextSearch).toEqual({ search: 'red', searchIn: null });
     // The text alone was not refused, and nor was another field.
     one.searchIn = null;
     expect(one.nextSearch).toEqual({ search: 'blue', searchIn: null });
+  });
+
+  it('that is refused in one file is asked for in the others, and stays when it is applied there', () => {
+    const view = new Scope();
+    const [orders, users] = [new InScope(view), new InScope(view)];
+    Object.assign(view, { search: 'blue', searchIn });
+    orders.refusedSearch = { search: 'blue', searchIn, message: 'no' };
+    expect([orders.nextSearch.search, users.nextSearch.search]).toEqual(['', 'blue']);
+    users.filter = { ...applied(''), search: 'blue', searchIn };
+    expect(orders.nextSearch).toEqual({ search: 'blue', searchIn });
   });
 });

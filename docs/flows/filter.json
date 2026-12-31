@@ -3,7 +3,7 @@
   "name": "Search and filter",
   "root": "start",
   "nodes": [
-    {"id": "start", "name": "List or one object?", "types": ["filter", "file"], "actor": "system", "decision": true, "detail": "An object has a search and a filter of its own", "no_shot": "decided by the program, nothing is on the screen"},
+    {"id": "start", "name": "List or one object?", "types": ["filter", "file"], "actor": "system", "decision": true, "detail": "Both have the same search and filter", "no_shot": "decided by the program, nothing is on the screen"},
     {"id": "all", "name": "@filter_bar.all_records", "types": ["filter", "file"], "actor": "person", "detail": "Nothing narrows the list", "transitions": ["filter:A-1", "filter:A-3", "filter:A-12", "filter:A-14", "filter:A-23"], "picture": "filter-all.jpg"},
     {"id": "object", "name": "One object", "types": ["filter", "file"], "actor": "person", "detail": "Search and filter test its keys and values", "transitions": ["filter:A-1", "filter:A-3"], "picture": "filter-object.png"},
     {"id": "one-field", "name": "A search in one field", "types": ["filter"], "actor": "person", "detail": "The button of a row has put its field there", "transitions": ["filter:A-1", "filter:A-25", "filter:A-26"], "picture": "filter-one-field.jpg"},
@@ -26,7 +26,7 @@
     {"id": "fault", "name": "@files.fault", "types": ["filter"], "actor": "system", "detail": "In the place of the records", "transitions": ["filter:A-20", "filter:A-21"], "no_shot": "needs a fault of the program"},
     {"id": "found", "name": "Records match?", "types": ["filter"], "actor": "system", "decision": true, "detail": "Every record was counted", "transitions": ["filter:A-21"], "no_shot": "decided by the program, nothing is on the screen"},
     {"id": "filtered", "name": "Matches", "types": ["filter", "export"], "actor": "person", "detail": "Search and filter together, with their count", "transitions": ["filter:A-1", "filter:A-2", "filter:A-6", "filter:A-19", "filter:A-21"], "picture": "filter-filtered.jpg"},
-    {"id": "several", "name": "Several files", "types": ["filter", "file"], "actor": "system", "detail": "One search and one filter for all lists", "transitions": ["filter:A-18", "filter:A-22"], "picture": "filter-several.jpg"},
+    {"id": "several", "name": "Several files", "types": ["filter", "file"], "actor": "system", "detail": "One search and one filter for all files", "transitions": ["filter:A-18", "filter:A-22"], "picture": "filter-several.jpg"},
     {"id": "uncounted", "name": "@files_in_view.not_counted", "types": ["filter", "file"], "actor": "system", "detail": "The file changed, the others count", "transitions": ["filter:A-22"], "picture": "filter-uncounted.jpg"},
     {"id": "nothing", "name": "No record matches", "types": ["filter", "file"], "actor": "person", "detail": "Other files may have matches", "transitions": ["filter:A-17", "filter:A-18"], "picture": "filter-nothing.png"}
   ],

@@ -13,7 +13,7 @@ command line | no option of its own
 
 ## objects
 file | open for all tabs; which files are in view, the place and what is expanded belong to the tab
-filter | one search and one filter for all open files that are lists, also those that are not in view; one of its own for each list inside a file and for a file that is one object
+filter | one search and one filter for all open files, also those that are not in view and one that is one object; one of its own for each list inside a file
 session | keeps the files in view and the place in each list (sessions A-5); what is expanded is not in it
 preferences | theme, `Colors`, `Wrap long lines` and the depth of `Expand levels` are stored for the user (storage A-6; A-7; A-8)
 pending changes | the rows show the records as they look with them
@@ -483,7 +483,7 @@ R-106 | a finger gets no such arrow; it is no stop for Tab, and a screen reader 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
 E-2 | another place, list or choice of files is on the screen | the open session remembers it (sessions A-5) | fn session#Session.#noteScreen; savestate#viewOf | at A-2; A-8; A-10; A-12; A-16; A-17; A-18; A-19; A-20
-E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, unless what is in view has changed meanwhile, a list inside a file is on the screen, or a page has saved its view without it and was loaded again (sessions E-16) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
+E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, unless what is in view has changed meanwhile, a list inside a file or a file that is one object is on the screen, or a page has saved its view without it and was loaded again (sessions E-16) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
 E-4 | several files are in view | no record can be changed: `Enter`, a double click and `Restore` say "Show one file to edit its records", and the entries of the menus that change records, `Edit` among them, and `Export…` are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
 E-5 | a file is opened in this tab | it is in view alone; one that another tab opens is only listed (opening) | fn session#Session.openFiles; chosen#listChanged | at A-1
 E-6 | a file in view beside others is read again and is one object then, by `Reopen as JSON` or because it has changed | in the tab that asked it is shown alone, and a click on its name leads back to the others; in another tab the others stay in view without it; it can be ticked again when it is a list again (opening A-14) | fn session#Session.#reloaded; session#Session.#takeFiles; session#Session.#stayInView; chosen#viewOnly; chosen#listChanged | at A-17; A-19
