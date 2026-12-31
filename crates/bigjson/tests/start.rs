@@ -399,7 +399,7 @@ fn sources_go_into_the_session() {
         place.write(&format!("d/{number}.json"), "1");
     }
     let place = Arc::new(place);
-    let args = ["--session", "a", "--from-dir", "d"];
+    let args = ["--port", "0", "--session", "a", "--from-dir", "d"];
     let program = Program::start(Arc::clone(&place), &args);
     assert_eq!(program.end().0, Some(2));
     assert!(!place.folders().sessions.exists(), "a session was made");
@@ -508,7 +508,7 @@ fn a_busy_session_ends_the_program() {
     assert!(out.ends_with(&elsewhere), "{out}");
     // Its end gives it back.
     let _place = server.stop();
-    let program = Program::start(Place::new(), &args);
+    let program = Program::start(Place::new(), &[&["--port", "0"], &args[..]].concat());
     assert_eq!(program.greeted_tab().1["session"]["name"], "a b");
 }
 
@@ -584,7 +584,7 @@ fn the_cache_options_leave_sessions_alone() {
     // Alone, it ends the program. With a session, it does not.
     let (code, _, errors) = Program::start(Arc::clone(&place), &["--clear-cache"]).end();
     assert_eq!((code, errors.as_str()), (Some(0), ""));
-    let args = ["--clear-cache", "--session", "a"];
+    let args = ["--port", "0", "--clear-cache", "--session", "a"];
     let program = Program::start(Arc::clone(&place), &args);
     assert_eq!(open(&program.greeted_tab().1), ["a.jsonl"]);
     drop(program);
