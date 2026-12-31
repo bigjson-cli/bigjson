@@ -4,7 +4,7 @@
 import type { Editor } from './changes.ts';
 import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './dom.ts';
-import { inFile, type LineRef, type Place } from './files.ts';
+import { type AppliedFilter, inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
@@ -54,6 +54,10 @@ interface Entry {
   /** The change after which this was last found to be right. */
   checked: number;
 }
+
+/** Another text for each filter and search, and for each field that a search looks in. */
+const nameOf = (filter: AppliedFilter | null): string =>
+  filter ? JSON.stringify([filter.text, filter.search, filter.searchIn]) : '';
 
 /** So many records has a short list at most: two windows bring them. */
 const mostInLines = ({ client }: Session): number => 2 * (client.hello?.limits.windowRecords ?? 0);
@@ -273,7 +277,7 @@ class Rows implements Source {
     // A filter or a search leaves as many as match, once they are counted.
     const matched = count?.done && !count.cancelled ? count.matched : null;
     const total = filter ? matched : this.windows.view.records;
-    const of = filter ? JSON.stringify([filter.text, filter.search ?? '']) : '';
+    const of = nameOf(filter);
     const length = shortLength(this.#place, of, total, mostInLines(this.#session));
     return length === null ? null : this.listed(length);
   }
@@ -887,9 +891,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         changed: (hold) => changedList(made, hold),
         failed: (why) => session.tell(why),
         length(total) {
-          const { filter = null } = session.place ?? {};
-          const files = made.parts.map(({ key }) => key);
-          const of = JSON.stringify([files, filter?.text ?? '', filter?.search ?? '']);
+          const files = made.parts.map(({ key }) => key).join(' ');
+          const of = `${files} ${nameOf(session.place?.filter ?? null)}`;
           return shortLength(session, of, total, mostInLines(session));
         },
         draw: (line) => renderLine(line, null, session.look.wrap, null),

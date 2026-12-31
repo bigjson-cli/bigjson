@@ -307,7 +307,7 @@ export class Scroller {
   /** The last one for which each record was here. It holds while some are read again. */
   #whole: LineCount | null = null;
   /** That of the last frame, and the row that was at the top then. */
-  #drawn: { count: LineCount | null; id: RecordId; index: number; part: number } | null = null;
+  #drawn: { count: LineCount; id: RecordId; index: number; part: number } | null = null;
   /** Where the thumb stood when a count changed under it: see `#shown`. `null`: it is at the true place. */
   #bend: { place: number; thumb: number } | null = null;
   /** The records of the last count. When they are more or fewer, the thumb goes to the true place. */
@@ -1287,7 +1287,12 @@ export class Scroller {
     let share: number;
     if (count) {
       const lastTop = Math.max(1e-9, this.#lastTop(count));
-      if (this.#drawn && this.#drawn.count !== count) this.#bendAt(this.#drawn, count, lastTop);
+      const drawn = this.#drawn;
+      if (drawn && drawn.count !== count) {
+        // While records of a new list arrive, how many stand above is a guess. The true place counts.
+        if (drawn.count.missing > count.missing) this.#straighten();
+        else this.#bendAt(drawn, count, lastTop);
+      }
       const hidden = -first.y / first.height;
       const place = count.above(first.id, first.index, hidden);
       this.#drawn = { count, id: first.id, index: first.index, part: hidden };

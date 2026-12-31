@@ -651,6 +651,25 @@ describe('the unit belongs to the list, and not to what the page has of it', () 
   });
 });
 
+it('the same search in one field finds another list, with a length of its own', async () => {
+  // `needle` stands in 900 records, and in the field `a` of 300 of them.
+  const text = (n: number) => (n < 300 ? `{"a":"needle","b":${n}}` : `{"a":${n},"b":"needle"}`);
+  const shown = await show({ samples: [fileOf(Array.from({ length: 900 }, (_, n) => text(n)))] });
+  await shown.session.setSearch('needle', { isNow: true });
+  await until(() => shown.place().count?.done === true, 'the count');
+  await settled(shown);
+  await wheel(shown, 28);
+  const { root } = shown.backend.server.file(1);
+  expect(place(shown)).toBeCloseTo(root.record(28).at / root.end, 6);
+  await shown.session.setSearch('needle', { isNow: true, searchIn: { path: 'a' } });
+  await until(() => shown.place().count?.done === true && shown.place().count?.matched === 300, 'its count');
+  await settled(shown);
+  await wheel(shown, 28);
+  const above = (shown.view.top?.record.number as number) - 1;
+  expect(above).toBeGreaterThan(0);
+  expect(place(shown)).toBeCloseTo(at(above, 300), 6);
+});
+
 describe('the thumb goes with the user, however wrong an estimate was', () => {
   const list = (count: number, make: (n: number) => string) =>
     JSON.stringify(Array.from({ length: count }, (_, n) => make(n)));
