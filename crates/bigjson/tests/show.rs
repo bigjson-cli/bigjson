@@ -145,7 +145,8 @@ fn a_file_that_is_gone_shows_its_folder_if_that_is_there() {
     tab.ask("file.show", of(&file));
     assert_eq!(started.take(), [folder(&server, "data")]);
     let data = server.place.path("data");
-    fs::remove_dir(&data).expect("it is empty");
+    // Not `remove_dir`: so the name is free at once on Windows, although bigjson watches the folder.
+    fs::remove_dir_all(&data).expect("it goes");
     let gone = (
         "not_found".to_owned(),
         files::no_longer_there(&path).to_string(),
