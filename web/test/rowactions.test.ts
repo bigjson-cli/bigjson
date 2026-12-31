@@ -387,6 +387,21 @@ describe('search in the field of a value', () => {
     expect(session.place?.searchIn).toEqual({ key: 'a.b' });
   });
 
+  it('it takes the field that it names, also when another record stands there by now', async () => {
+    const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'archive', value: RECORD }] };
+    const { session, hover, group, id } = await withRow('compact', { file });
+    hover();
+    expect(searchButton(group()).title).toBe('Search in archive');
+    const windows = session.place?.windows as Windows;
+    const record = windows.record(id) as ViewRecord;
+    // The file was read again, and the row is not drawn anew yet.
+    vi.spyOn(windows, 'record').mockReturnValue({ ...record, key: 'users' });
+    searchButton(group()).click();
+    expect(session.place?.searchIn).toEqual({ key: 'archive' });
+    session.emit('frame');
+    expect(searchButton(group()).title).toBe('Search in users');
+  });
+
   it('a deleted record has none', async () => {
     const { session, hover, group, id } = await withRow();
     hover();

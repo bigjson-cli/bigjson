@@ -421,7 +421,7 @@ fn: rowactions#mountRowActions; searchfield#fieldOf; searchbar#focusSearch; sess
 look: the field of the search, before its text
 g1 * page | the record is not deleted | ViewRecord.state | text - | fn rowactions#mountRowActions
 g2 * filter | the path is one of the filter language; else the search of before stays applied, and the reason is said once | StageFilter.in | text filters.expected_field_path | fn core::cond::columns::field_path; session#Session.#searchRefused; session#Session.#tellSearch
-fx: the caret is in the search, and a text that stands there is selected and looked for in this field at once; without a text nothing is applied; `Search` takes the field away
+fx: the field is the one that the button names, also when the record in the row is another one by now; the caret is in the search, and a text that stands there is selected and looked for in this field at once; without a text nothing is applied; `Search` takes the field away
 
 ### A-26 none "Search everything"
 actor: person

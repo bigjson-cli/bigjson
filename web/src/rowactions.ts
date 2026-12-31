@@ -256,6 +256,8 @@ export function mountRowActions(session: Session): void {
   let settling: ReturnType<typeof setTimeout> | undefined;
 
   const search = h('button.icon-btn', { type: 'button' }, icon('search'));
+  /** The field that the button names. Another record can stand in the row before it is drawn anew. */
+  let namedField: SearchIn | null = null;
   const filter = h(
     'button.icon-btn',
     {
@@ -331,8 +333,8 @@ export function mountRowActions(session: Session): void {
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
     search.hidden = isDeleted;
-    const field = target && fieldNow(target);
-    const words = field ? searchInWords(nameOf(field)) : viewBar.searchRecord;
+    namedField = target && fieldNow(target);
+    const words = namedField ? searchInWords(nameOf(namedField)) : viewBar.searchRecord;
     for (const name of ['aria-label', 'title'] as const) sayAs(search, name, words);
     filter.hidden = isDeleted;
     restore.hidden = !isDeleted;
@@ -374,7 +376,7 @@ export function mountRowActions(session: Session): void {
   search.onclick = () => {
     if (!target) return;
     const text = placeNow()?.search ?? '';
-    void session.setSearch(text, { isNow: true, searchIn: fieldNow(target) });
+    void session.setSearch(text, { isNow: true, searchIn: namedField });
     focusSearch();
   };
 

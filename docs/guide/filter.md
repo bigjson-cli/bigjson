@@ -19,7 +19,7 @@ The field **Search the records**, above the records, finds a text anywhere in a 
 
 ### Search in one field
 
-Point at a record, click on a value, and press the first button at the right of the line: **Search in colour**. The field stands before the text in the search, and only its values are searched and marked. A text that is there already is looked for in the field at once.
+Point at a record, click on a value, and press the first button at the right of the line: **Search in color**. The field stands before the text in the search, and only its values are searched and marked. A text that is there already is looked for in the field at once.
 
 - An item of a list stands for the whole list, such as `tags`. A field inside an item stands for that field in every item, such as `items[*].title`.
 - On the line of a whole record the button is **Search** and goes to the search without a field. In an object the line of a key searches the value of that key alone.
