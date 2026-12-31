@@ -606,6 +606,9 @@ it('every list can be exported', async () => {
     `${exportTexts.whereFilter}n >= 0`,
   ]);
   await some.click(common.cancel);
+  await some.session.setSearch('1', { isNow: true, searchIn: { path: 'n' } });
+  expect(viewLines(some.session.place as Place)[0]?.textContent).toBe(viewBar.wasSearchedIn('n', '1'));
+  await some.session.setSearch('1', { isNow: true, searchIn: null });
   // A long one is cut.
   const long = '1'.repeat(300);
   await some.session.setSearch(long, { isNow: true });

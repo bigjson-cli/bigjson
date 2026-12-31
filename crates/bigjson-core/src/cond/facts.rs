@@ -154,6 +154,13 @@ impl<'t> Facts<'t> {
                 self.meta(MetaField::Key);
                 self.mark(text, true);
             }
+            Tree::SeenIn(seen) => {
+                self.value(&seen.value, place);
+                if seen.key.is_some() {
+                    self.meta(MetaField::Key);
+                }
+                self.mark(&seen.text, true);
+            }
             other => self.value(other, place),
         }
     }
@@ -205,7 +212,9 @@ impl<'t> Facts<'t> {
                 }
             }
             Tree::Call(function, arguments) => self.call(*function, arguments, place),
-            Tree::Literal(_) | Tree::Regex(_) | Tree::Item(_) | Tree::Seen(..) => {}
+            Tree::Literal(_) | Tree::Regex(_) | Tree::Item(_) => {}
+            // They only stand where a test is expected.
+            Tree::Seen(..) | Tree::SeenIn(_) => {}
         }
     }
 

@@ -16,8 +16,8 @@ use tempfile::TempDir;
 use super::names as naming;
 use super::*;
 use crate::protocol::{
-    PathStep, RecordId, SchemaShow, SessionAnchor, SessionCheck, SessionPlace, SessionStage,
-    SessionWanted, StageId,
+    PathStep, RecordId, SchemaShow, SearchIn, SessionAnchor, SessionCheck, SessionPlace,
+    SessionStage, SessionWanted, StageId,
 };
 
 /// How long a test waits before it fails.
@@ -170,6 +170,7 @@ fn place_in(file: &Path) -> SessionPlace {
         stage: None,
         check: None,
         search: None,
+        search_in: None,
     }
 }
 

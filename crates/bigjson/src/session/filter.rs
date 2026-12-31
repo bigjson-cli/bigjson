@@ -1808,6 +1808,7 @@ mod tests {
             text: "7".to_owned(),
             rest: false,
             search: true,
+            search_in: None,
         };
         let chain = Chain::of(". > 1".to_owned(), vec![search]);
         chain.expect("it is short").expect("it is not blank")

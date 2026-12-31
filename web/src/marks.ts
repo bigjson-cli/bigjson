@@ -5,6 +5,7 @@
 import { say } from './dom.ts';
 import type { AppliedFilter } from './files.ts';
 import type { Highlight } from './protocol/index.ts';
+import { Field } from './searchfield.ts';
 import { data } from './text.ts';
 
 /** Places that are marked in one line. */
@@ -282,10 +283,26 @@ export class Search {
 
   /** Where it is found in a text as it is written in the file, in order. */
   placesIn(text: string): Range[] {
-    const search = new PlainSearch(text, this.#needles);
-    while (!search.isDone) search.step(TURN_STEPS);
-    return search.places();
+    return placesOf(text, this.#needles);
   }
+
+  /**
+   * Where it is found in the key of a member, which stands here as JSON, cut or whole. The program
+   * looks in the key itself: its escapes are read, and the quotes around it are no part of it.
+   */
+  placesInKey(name: string): Range[] {
+    const key = name.slice(1, -1); // without its last quote, or the sign for the rest
+    const [asWritten, withEscapes] = this.#needles;
+    const needle = key.includes('\\') ? withEscapes : asWritten;
+    const found = needle ? placesOf(key, [needle]) : [];
+    return found.map(({ start, end }) => ({ start: start + 1, end: end + 1 }));
+  }
+}
+
+function placesOf(text: string, needles: readonly Seeker[]): Range[] {
+  const search = new PlainSearch(text, needles);
+  while (!search.isDone) search.step(TURN_STEPS);
+  return search.places();
 }
 
 /** Each only once. */
@@ -381,9 +398,7 @@ function inText(places: Range[], text: string, lower: string): Range[] {
  * Patterns are left out: they are never run on the page's own thread.
  */
 export function marksIn(text: string, highlights: readonly Highlight[]): Range[] {
-  const search = new PlainSearch(text, needlesOf(highlights));
-  while (!search.isDone) search.step(TURN_STEPS);
-  return search.places();
+  return placesOf(text, needlesOf(highlights));
 }
 
 /** The parts of the places that lie in a part of the text, counted from its start. Those before `first` do not. */
@@ -446,6 +461,8 @@ function ofFilter({ highlights, search }: AppliedFilter): readonly Highlight[] {
 export class Marks {
   /** `null`: nothing is searched for. */
   readonly search: Search | null;
+  /** The field that it looks in. `null`: everywhere. */
+  readonly field: Field | null;
   readonly #filter: AppliedFilter;
   /** Those of the filter. */
   readonly #needles: readonly Seeker[];
@@ -480,8 +497,9 @@ export class Marks {
    */
   constructor(filter: AppliedFilter, makeWorker = loadWorker, onGivenUp: () => void = () => {}) {
     this.#filter = filter;
-    const { search = '' } = filter;
+    const { search = '', searchIn } = filter;
     this.search = search.trim() === '' ? null : new Search(search);
+    this.field = this.search && searchIn ? new Field(searchIn) : null;
     const highlights = ofFilter(filter);
     this.#needles = needlesOf(highlights);
     this.#all = [...searchNeedles(search), ...this.#needles];
@@ -494,6 +512,25 @@ export class Marks {
 
   newLine(): LineOfMarks {
     return { left: PLACES_MAX };
+  }
+
+  /**
+   * Where the search is found in the text of a record: a place that leaves its field is none.
+   *
+   * @param key  the name of the record, in an object container
+   */
+  foundIn(text: string, key?: string): Range[] {
+    const { search, field } = this;
+    if (!search) return [];
+    if (!field) return search.placesIn(text);
+    const found: Range[] = [];
+    for (const part of field.partsOf(text, key)) {
+      if (found.length >= PLACES_MAX) break;
+      const { start: from } = part;
+      const places = search.placesIn(text.slice(from, part.end));
+      found.push(...places.map(({ start, end }) => ({ start: from + start, end: from + end })));
+    }
+    return found.slice(0, PLACES_MAX);
   }
 
   /**

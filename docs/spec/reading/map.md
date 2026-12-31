@@ -8,7 +8,7 @@ list of files | at the top of the sidebar: a name for each open file; with at le
 place line | below the search bar: the way from the file to the list on the screen; only inside a file, and for a file that is one object
 status bar | at the left kind, number of records, size and index; at the right the place, a button that opens `Go to record`
 menu `More` of the bar | the button with three dots behind `Filter`: `Expand levels`, `Collapse all`, `Colors`, `Wrap long lines`, and the entries of export and bulk edit
-actions of a line | at the right of the line under the pointer, else of the current line: `Copy value`, `Filter by this`, `More`
+actions of a line | at the right of the line under the pointer, else of the current line: `Search in {field:data}` (filter A-25), `Copy value`, `Filter by this`, `More`
 command line | no option of its own
 
 ## objects

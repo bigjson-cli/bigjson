@@ -3,6 +3,7 @@
 import type { Anchor, FileTab, Place, TabFile, TabPlace } from './files.ts';
 import { SESSION_PLACES_MAX } from './limits.ts';
 import type { SessionPlace, SessionView, SessionWanted } from './protocol/index.ts';
+import type { Scope } from './scope.ts';
 
 /**
  * The most that the places of a view take in a message. It stays well below what the server
@@ -32,11 +33,24 @@ function filterOf(place: Place, witness: string | null): string {
   return place.filter?.text ?? '';
 }
 
+/** The search that is applied, with its field. Without a text a field says nothing. */
+function ofScope({ filter }: Pick<Scope, 'filter'>): SessionWanted {
+  const { search, searchIn } = filter ?? {};
+  return { ...(search && { search, ...(searchIn && { searchIn }) }) };
+}
+
+/** The search that is written for a place. That of the files in view has no witness: it is in `wanted`. */
+function searchOf(place: Place, witness: string | null): SessionWanted {
+  if (isWhole(place) && (witness !== null || place.file.info.holds === 'list')) return {};
+  return ofScope(place);
+}
+
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = (place: Place, witness: string | null) => {
   const { anchor, query, fraction } = place;
   const { hadStage } = place as TabPlace;
-  const isNarrow = filterOf(place, witness) !== '' || (!isWhole(place) && place.filter !== null);
+  const search = searchOf(place, witness);
+  const isNarrow = filterOf(place, witness) !== '' || Object.keys(search).length > 0;
   return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
 };
 
@@ -44,14 +58,14 @@ const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: 
 
 function saved(place: Place, file: string, witness: string | null): SessionPlace {
   const text = filterOf(place, witness);
-  const { path, filter, query, anchor, fraction } = place;
+  const { path, query, anchor, fraction } = place;
   // The trees of stages are not named: the server has them, and the session keeps them.
   const stage = joinsOf(place);
   const at = savedAnchor(anchor);
   return {
     ...{ file, container: path },
     ...(text && { filter: text }),
-    ...(filter?.search && !isWhole(place) && { search: filter.search }),
+    ...searchOf(place, witness),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
@@ -91,12 +105,13 @@ export function viewOf(
   active: FileTab | null,
   inView: readonly FileTab[] = active ? [active] : [],
 ): SessionView {
-  const { text: filter, search } = (active as TabFile | null)?.view.filter ?? {};
-  const wanted: SessionWanted = { ...(search && { search }), ...(filter && { filter }) };
+  const scope = (active as TabFile | null)?.view;
+  const filter = scope?.filter?.text;
+  const wanted: SessionWanted = { ...(scope && ofScope(scope)), ...(filter && { filter }) };
   // The state has room for one filter of the file on the screen. An object is in view alone: while
-  // the lists have nothing, nothing is lost without the choice, and its own filter stays.
-  const own = active?.info.holds !== 'list' && active?.places.find(isWhole)?.filter?.text;
-  const isOwn = Boolean(own) && !search && !filter;
+  // the lists have nothing, nothing is lost without the choice, and its own search and filter stay.
+  const own = active?.info.holds === 'list' ? null : active?.places.find(isWhole);
+  const isOwn = Boolean(own?.filter) && Object.keys(wanted).length === 0;
   const choice = active && !isOwn ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
   let room = SESSION_VIEW_MAX_BYTES - encoder.encode(JSON.stringify(choice)).length;
   const take = (places: readonly SessionPlace[]): boolean => {
@@ -134,10 +149,11 @@ export function wantedOf(
 ): { wanted: SessionWanted; others: string[] } {
   if (view.wanted) return { wanted: view.wanted, others: [] };
   const wholes = view.places.filter(({ container, file }) => container.length === 0 && !isObject(file));
-  const { search, filter } = wholes.find(({ file }) => file === shown) ?? {};
+  const { search, searchIn, filter } = wholes.find(({ file }) => file === shown) ?? {};
   const others = new Set(wholes.flatMap((place) => place.filter || []));
   others.delete(filter ?? '');
-  return { wanted: { ...(search && { search }), ...(filter && { filter }) }, others: [...others] };
+  const found = { ...(search && { search }), ...(searchIn && { searchIn }) };
+  return { wanted: { ...found, ...(filter && { filter }) }, others: [...others] };
 }
 
 /** The places of each view by their file. A session can have thousands of files. */

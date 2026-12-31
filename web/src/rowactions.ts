@@ -8,7 +8,9 @@ import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
-import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
+import type { Direction, OutlinePart, RecordId, SearchIn, Stub, ValuePath } from './protocol/index.ts';
+import { focusSearch, searchInWords } from './searchbar.ts';
+import { fieldOf, nameOf } from './searchfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -17,6 +19,7 @@ import * as filterBar from './texts/filter_bar.ts';
 import * as recordEditor from './texts/record_editor.ts';
 import * as records from './texts/records.ts';
 import * as suggestions from './texts/suggestions.ts';
+import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So many pixels at the end of a line are under the actions. It fades out there, too. */
@@ -252,6 +255,9 @@ export function mountRowActions(session: Session): void {
   } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
+  const search = h('button.icon-btn', { type: 'button' }, icon('search'));
+  /** The field that the button names. Another record can stand in the row before it is drawn anew. */
+  let namedField: SearchIn | null = null;
   const filter = h(
     'button.icon-btn',
     {
@@ -276,6 +282,7 @@ export function mountRowActions(session: Session): void {
   const group = h(
     'div.row-actions',
     { role: 'group', 'aria-label': records.lineActions, hidden: true },
+    search,
     copy,
     filter,
     restore,
@@ -296,6 +303,12 @@ export function mountRowActions(session: Session): void {
   /** The value the actions are about: the picked one, else that of the line. */
   const pathOf = (line: LineRef): ValuePath =>
     line.kind === 'compact' && picked && isSameRecord(picked.line, line) ? picked.path : line.path;
+
+  /** The field that a search from this line looks in. `null`: it is a whole record of a list. */
+  function fieldNow(line: LineRef): SearchIn | null {
+    const now = windows();
+    return now && fieldOf(now.view.kind, pathOf(line), now.record(line.id)?.key);
+  }
 
   const isMarkedDeleted = (line: LineRef | null): boolean =>
     line !== null && windows()?.record(line.id)?.state === 'deleted';
@@ -319,6 +332,10 @@ export function mountRowActions(session: Session): void {
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
+    search.hidden = isDeleted;
+    namedField = target && fieldNow(target);
+    const words = namedField ? searchInWords(nameOf(namedField)) : viewBar.searchRecord;
+    for (const name of ['aria-label', 'title'] as const) sayAs(search, name, words);
     filter.hidden = isDeleted;
     restore.hidden = !isDeleted;
     turnEditing();
@@ -355,6 +372,13 @@ export function mountRowActions(session: Session): void {
   }
 
   const current = () => session.view.current ?? session.place?.current ?? null;
+
+  search.onclick = () => {
+    if (!target) return;
+    const text = placeNow()?.search ?? '';
+    void session.setSearch(text, { isNow: true, searchIn: namedField });
+    focusSearch();
+  };
 
   filter.onclick = () => togglePopover(filter, openConditions);
 

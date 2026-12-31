@@ -1,8 +1,9 @@
 //! `stages.*`, and the stages in `view.open`, in a place of a session and in an error.
 
 use bigjson::protocol::{
-    ClientRequest, SchemaShow, ServerEvent, SessionCheck, SessionPlace, SessionStage, Stage,
-    StageChange, StageFilter, StageId, StagesChange, StagesGet, StagesText, ViewOpen, ViewSpec,
+    ClientRequest, SchemaShow, SearchIn, ServerEvent, SessionCheck, SessionPlace, SessionStage,
+    Stage, StageChange, StageFilter, StageId, StagesChange, StagesGet, StagesText, ViewOpen,
+    ViewSpec,
 };
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ fn links() -> Vec<StageFilter> {
         text: text.to_owned(),
         rest,
         search: false,
+        search_in: None,
     };
     vec![link("a", false), link("b", true)]
 }
@@ -67,8 +69,29 @@ fn a_search_is_a_link() {
         text: " a ".to_owned(),
         rest: false,
         search: true,
+        search_in: None,
     };
     assert_eq!(within, [search]);
+}
+
+#[test]
+fn a_search_can_look_in_one_value() {
+    for (text, place) in [
+        (r#"{"path": "a[*].b"}"#, SearchIn::Path("a[*].b".to_owned())),
+        (r#"{"key": "a b"}"#, SearchIn::Key("a b".to_owned())),
+    ] {
+        let link = format!(r#"{{"text": "x", "search": true, "in": {text}}}"#);
+        assert_eq!(round_trip::<StageFilter>(&link).search_in, Some(place));
+    }
+    for odd in [
+        "{}",
+        r#""a""#,
+        r#"{"path": 1}"#,
+        r#"{"path": "a", "key": "b"}"#,
+    ] {
+        let link = format!(r#"{{"text": "x", "search": true, "in": {odd}}}"#);
+        assert!(serde_json::from_str::<StageFilter>(&link).is_err(), "{odd}");
+    }
 }
 
 #[test]

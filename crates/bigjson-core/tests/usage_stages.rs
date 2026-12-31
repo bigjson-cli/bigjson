@@ -31,6 +31,7 @@ fn sort_records_by_stages() {
         text,
         is_rest,
         is_search: false,
+        search_in: None,
     };
     let errors = stage(r#"level == "error""#, false);
     let pay = r#"service == "pay""#;
@@ -67,6 +68,7 @@ fn an_error_names_its_stage() {
         text,
         is_rest: false,
         is_search: false,
+        search_in: None,
     };
     let chain = [link("a == 1"), link("b ==")];
     let ChainError { link, error } = joined_text(&chain).expect_err("it does not compile");

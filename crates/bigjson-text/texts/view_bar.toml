@@ -10,15 +10,30 @@ kind = "reader"
 where = "the name of that field"
 text = "Search the records"
 
-[no_search_in_object]
-kind = "hint"
-where = "in the empty field, which is off there, and its tooltip"
-text = "An object has no records to search"
+[search_in_object]
+kind = "placeholder"
+where = "the same field while an object is on the screen, and its name for a reader"
+text = "Search the keys and values"
 
 [search_too_long]
 kind = "notification"
 where = "the text stays in the field, and the search of before stays applied"
 text = "This search is too long"
+
+[search_in]
+kind = "action"
+where = "the button of a row, by its name and tooltip, and the empty field while the search looks in one field"
+text = "Search in {field:data}"
+
+[search_record]
+kind = "action"
+where = "the same button on the line of a whole record, which is no field"
+text = "Search"
+
+[search_everywhere]
+kind = "action"
+where = "the button that takes the field out of the search"
+text = "Search everywhere"
 
 [clear_search]
 kind = "action"
@@ -148,6 +163,11 @@ text = "Found: {value:data}"
 kind = "label"
 where = "a change of all matches, in the list of changes"
 text = "Search: {typed:apart}"
+
+[was_searched_in]
+kind = "label"
+where = "the same, when the search looked in one field"
+text = "Search in {field:apart}: {typed:apart}"
 
 [stages_joined]
 kind = "status"

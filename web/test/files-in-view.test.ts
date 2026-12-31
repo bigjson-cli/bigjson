@@ -703,30 +703,33 @@ describe('a place in a session', () => {
     });
   });
 
-  it('with an object and nothing for the lists: its own filter comes back', async () => {
+  it('with an object and nothing for the lists: its own search and filter come back', async () => {
     const { session, go, backend } = await open({ active: '/a.jsonl', places: [] });
     await go(2);
     await session.setFilter('$key == "y"');
+    await session.setSearch('2', { isNow: true });
     await hide();
+    const own = { search: '2', filter: { text: '$key == "y"', search: '2' } };
     const again = await open(backend.server.sessions.opened?.view as SessionView);
-    expect(again.session.place?.filter?.text).toBe('$key == "y"');
+    expect(again.session.place).toMatchObject(own);
     await again.go(0);
-    expect(again.session.place?.filter).toBeNull();
+    expect(again.session.place).toMatchObject({ search: '', filter: null });
     // Also when it is not on the screen.
     await hide();
     const later = await open(again.backend.server.sessions.opened?.view as SessionView);
     expect(later.session.active?.info.name).toBe('a.jsonl');
     await later.go(2);
-    expect(later.session.place?.filter?.text).toBe('$key == "y"');
+    expect(later.session.place).toMatchObject(own);
   });
 
-  it('an object gets no search from a session', async () => {
+  it('an object gets its own search from a session', async () => {
     const { session } = await open({
       active: '/one.json',
       places: [place('one.json', { search: 'zzz', filter: '$key == "y"' })],
     });
-    expect(session.place).toMatchObject({ search: '', filter: { text: '$key == "y"' } });
-    expect(session.place?.filter?.search).toBeUndefined();
+    expect(session.place).toMatchObject({ search: 'zzz', filter: { text: '$key == "y"', search: 'zzz' } });
+    // The lists get none of it.
+    expect((session.active as TabFile).view.filter).toBeNull();
   });
 
   it('an object of an older bigjson keeps its filter, and gives it to nobody', async () => {
@@ -1161,6 +1164,74 @@ describe('what happens in between', () => {
     expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
   });
 
+  describe.each([
+    ['this tab', true],
+    ['another tab', false],
+  ])('a document that %s reads again', (_, isHere) => {
+    /** Three files in view, the first one a JSON document with a list. `become`: it is read again. */
+    const shown = async () => {
+      const all = await show();
+      const { session, backend, file } = all;
+      const send = (change: Partial<OpenFile>) =>
+        backend.push(told(session, (info) => [info.id === 1 ? { ...info, ...change } : info]));
+      send({ kind: 'json' });
+      await settle();
+      const become = async (holds: 'object' | 'list') => {
+        const { info } = file(0);
+        const change = { holds, moved: (info.moved ?? 0) + 1 };
+        if (isHere) {
+          backend.reply = ({ op }) => (op === 'file.reload' ? { file: { ...info, ...change } } : undefined);
+          await session.reload(file(0));
+          backend.reply = () => undefined;
+        }
+        send(change);
+        await settle();
+        if (session.active !== file(0)) await all.go(0);
+        await until(() => Boolean(session.place?.windows) && !session.place?.applying, 'the view');
+      };
+      return { ...all, become };
+    };
+
+    it.each([
+      ['a search', '', 'jsonl'],
+      ['a filter', 'n >= 5', ''],
+    ])('as one object, it is shown whole, with %s for the lists', async (_, filter, search) => {
+      const { session, asked, become } = await shown();
+      session.choose({ files: [1, 2, 3], before: null, last: 1 });
+      await session.setFilter(filter);
+      await session.setSearch(search, { isNow: true });
+      await settle();
+      const before = asked().length;
+      await become('object');
+      expect(session.place).toMatchObject({ search: '', filter: null });
+      const ofIt = asked()
+        .slice(before)
+        .filter(([id]) => id === 1);
+      expect(ofIt).toEqual([[1, '']]);
+      // The lists have theirs as before.
+      session.choose(viewOnly(session.chosen, 2));
+      await settle();
+      expect(session.place?.filter).toMatchObject({ text: filter, ...(search && { search }) });
+    });
+
+    it('as a list, it has the search of the lists, and not that of the object', async () => {
+      const { session, go, asked, become } = await shown();
+      await become('object');
+      await session.setSearch('own', { isNow: true });
+      await go(1);
+      await session.setSearch('jsonl', { isNow: true });
+      await go(0);
+      expect(session.place?.filter?.search).toBe('own');
+      const before = asked().length;
+      await become('list');
+      expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
+      const ofIt = asked()
+        .slice(before)
+        .filter(([id]) => id === 1);
+      expect(ofIt).toEqual([[1, '', 'jsonl']]);
+    });
+  });
+
   it('a document that is a list stays among the others', async () => {
     const { session, backend, file } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });
@@ -1390,6 +1461,24 @@ describe('what happens in between', () => {
       backend.release();
       await settle();
       expect(session.place?.filter).toBeNull();
+    });
+
+    it('`Show in context` that is on its way ends the field too when another file is shown', async () => {
+      const { session, backend, file } = await open();
+      backend.release();
+      const searchIn = { path: 'n' };
+      await session.setSearch('1', { isNow: true, searchIn });
+      expect(session.place?.filter).toMatchObject({ search: '1', searchIn });
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      void session.showInContext({ id: '0', key: '[]', path: [], kind: 'compact' });
+      // It is not over yet.
+      expect(session.place).toMatchObject({ search: '1', searchIn });
+      session.choose(viewOnly(session.chosen, file(1).info.id));
+      expect(session.place?.file).toBe(file(1));
+      expect(session.place).toMatchObject({ search: '', searchIn: null });
+      backend.release();
+      await settle();
+      expect(session.place).toMatchObject({ search: '', searchIn: null, filter: null });
     });
 
     it('is there after a key that is taken back, also when the list asks for another file', async () => {
@@ -1689,8 +1778,13 @@ const randomSteps = async () => {
         ends.push(session.setFilter(text));
         if (isWhole) wanted = text === 'n >' ? '?' : text;
       }
-      if (what === 2)
-        ends.push(session.setSearch(['', 'json', '1'][random(3)] as string, { isNow: random(2) === 0 }));
+      if (what === 2) {
+        const search = ['', 'json', '1'][random(3)] as string;
+        const searchIn = [undefined, null, { path: 'n' }, { path: 'name' }][random(4)];
+        ends.push(
+          session.setSearch(search, { isNow: random(2) === 0, ...(searchIn !== undefined && { searchIn }) }),
+        );
+      }
       if (what === 3 || what === 4) session.choose(viewOnly(session.chosen, file.info.id));
       if (what === 5) {
         const next = toggle(session.chosen, file.info.id, session.listed);
@@ -1716,13 +1810,15 @@ const randomSteps = async () => {
     expect(session.inView, told).toContain(session.active);
     const { text = '', search } = place?.filter ?? {};
     expect(search ?? '', told).toBe(place?.search);
+    if (search) expect(place?.filter?.searchIn ?? null, told).toEqual(place?.searchIn);
     if (wanted !== '?') expect(text, told).toBe(wanted);
     for (const file of session.files) {
       const root = file.places.find(({ path }) => path.length === 0);
       const view = root?.windows?.view.id;
       if (view === undefined || !specs.has(view)) continue;
       const { filter } = file.info.holds === 'list' ? (session.place ?? {}) : (root ?? {});
-      const spec = specOf({ search: filter?.search ?? '', filter: filter?.text ?? '', check: null });
+      const { search = '', searchIn = null, text = '' } = filter ?? {};
+      const spec = specOf({ search, searchIn, filter: text, check: null });
       expect(specs.get(view), told).toBe(JSON.stringify([file.info.id, [], spec]));
     }
     client.close();

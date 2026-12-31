@@ -152,6 +152,10 @@ impl Reads {
             TestKind::Search(_) | TestKind::SearchPattern(_) | TestKind::Seen(_) => {
                 self.record |= !in_item;
             }
+            TestKind::SeenIn { key, value, .. } => {
+                self.record |= key.is_some();
+                self.operand(value, in_item);
+            }
         }
     }
 

@@ -67,6 +67,7 @@ impl Chained {
                 text,
                 is_rest: *is_rest,
                 is_search: false,
+                search_in: None,
             })
             .collect()
     }

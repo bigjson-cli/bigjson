@@ -7,13 +7,13 @@ import { type Dialog, openDialog } from './layers.ts';
 import { pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
 import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
+import { searchSaid } from './searchbar.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import { restOf } from './texts/filter_bar.ts';
 import * as pending from './texts/pending.ts';
 import * as records from './texts/records.ts';
-import { wasSearched } from './texts/view_bar.ts';
 
 /** So many characters of a value, a path or a filter are shown. The server cuts them there, too. */
 const SHOWN = 400;
@@ -79,8 +79,8 @@ function titleOf(entry: ChangeEntry): Text {
 function filtersOf(entry: ChangeEntry): Text[] {
   if (entry.kind !== 'bulk') return [];
   const { where } = entry;
-  const within = (where.within ?? []).map(({ text, rest, search }) => {
-    if (search) return wasSearched(shown(text));
+  const within = (where.within ?? []).map(({ text, rest, search, in: field }) => {
+    if (search) return searchSaid(text, field, SHOWN);
     return rest ? restOf(shown(text)) : shown(text);
   });
   return where.mode === 'filter' && where.text !== '' ? [...within, shown(where.text)] : within;
