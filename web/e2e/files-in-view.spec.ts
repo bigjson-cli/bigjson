@@ -3,11 +3,13 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import * as banners from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
-import { applied, applyFilter, expect, record, rows, savedSessions, test } from './page.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
+import { applied, applyFilter, expect, openPage, record, rows, savedSessions, search, test } from './page.ts';
 
 const write = (folder: string, name: string, from: number, count: number): string => {
   const path = join(folder, name);
@@ -94,6 +96,37 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await isWhole();
   await row('b.jsonl').locator('.open').click();
   await expect(applied(page)).toHaveText('n >= 900');
+});
+
+test('a list that another program makes one object is shown whole, and the lists keep their search', async ({
+  page,
+  run,
+}, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const path = join(folder, 'c.json');
+  writeFileSync(path, '[{"t":"red"},{"t":"blue"}]');
+  await openPage(page, await run({ files: [path, write(folder, 'a.jsonl', 0, 3)] }));
+  const field = page.locator('#search');
+  const open = (name: string) => page.locator('#files .file .open').filter({ hasText: name }).click();
+  await open('c.json');
+  await page.locator('.all-files .open').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
+  await search(page, 'red');
+  await expect(rows(page)).toHaveCount(1);
+
+  writeFileSync(path, '{"x":"red","b":"blue","c":3}');
+  await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
+  await expect(field).toHaveAttribute('placeholder', viewBar.searchInObject);
+  await expect(field).toHaveValue('');
+  await expect(rows(page)).toHaveCount(3);
+  await search(page, 'blue');
+  await expect(rows(page)).toHaveCount(1);
+  // A list again: it has the search of the lists, and not that of the object.
+  writeFileSync(path, '[{"t":"red"},{"t":"blue"},{"t":"red"}]');
+  await page.locator('.banner.disk').getByRole('button', { name: banners.reload }).click();
+  await expect(field).toHaveAttribute('placeholder', viewBar.search);
+  await expect(field).toHaveValue('red');
+  await expect(rows(page)).toHaveCount(2);
 });
 
 test('a file that is read as one object leaves the list of records, and comes back', async ({

@@ -976,7 +976,7 @@ export class Session {
 
   /** The views of a file are gone. Its places stay, unless it is of another kind now. */
   #reloaded(file: TabFile, info: OpenFile): void {
-    for (const place of file.places) this.#drop(place);
+    for (const place of file.places) this.#letGo(place);
     const { holds } = file.info;
     file.take(info, this.#depth);
     file.readings += 1;
@@ -990,6 +990,7 @@ export class Session {
       const isOut = wasInView && !this.#choice.files.includes(info.id);
       if (isOut) this.#choice = viewOnly(this.#choice, info.id);
     }
+    this.#tellPart(file.placeAt([], this.#depth));
     // This tab asks for the new profile itself, so no `profile.ready` comes for it.
     this.#common.heard(info.id);
     this.#forgetLate(file);
@@ -1119,6 +1120,8 @@ export class Session {
     this.#act(() => {
       const before = this.#files;
       let isNew = list.length !== before.length;
+      /** Their views are gone, and what shows them hears it when all is taken over. */
+      const readAgain = new Set<TabFile>();
       this.#files = list.map((info, index) => {
         const known = before.find((file) => file.info.id === info.id);
         if (known !== before[index]) isNew = true;
@@ -1134,13 +1137,15 @@ export class Session {
         const isOther = info.holds !== holds && root !== null;
         if (isOther) {
           if (root.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
-          this.#drop(root);
+          this.#letGo(root);
+          readAgain.add(known);
         }
         // Another tab has read it again, and it is another one: nothing is where it was.
         const isMoved = hasMoved(known.info, info);
         if (isMoved) {
           this.changes.dropEditor(known);
-          for (const place of known.places) this.#drop(place);
+          for (const place of known.places) this.#letGo(place);
+          readAgain.add(known);
           known.readings += 1;
           known.disk = null;
           this.emit('disk');
@@ -1175,6 +1180,7 @@ export class Session {
       // The next file that is opened begins with all of its records.
       if (before.length > 0 && this.#files.length === 0) this.#clearScope();
       this.#choice = listChanged(this.#choice, this.listed, null);
+      for (const file of readAgain) this.#tellPart(file.placeAt([], this.#depth));
       if (isNew) this.emit('files');
       const active = this.#active;
       if (active && !this.#files.includes(active)) {
@@ -1791,8 +1797,21 @@ export class Session {
   }
 
   #drop(place: TabPlace): void {
-    place.dropView();
+    this.#letGo(place);
+    this.#tellPart(place);
+  }
+
+  /** The list of several files opens the view of a part again as soon as it hears that it is gone. */
+  #tellPart(place: TabPlace): void {
     if (this.#isPart(place)) this.#view.part?.(place);
+  }
+
+  /**
+   * `#drop` for a file that is read again: nobody hears of it. As long as the file has not taken its new
+   * facts, a view that is opened would be one of what it was. So `#tellPart` comes after `take`.
+   */
+  #letGo(place: TabPlace): void {
+    place.dropView();
     // Without a view, nothing more is told about them.
     place.indexes = null;
     place.indexesRequest = null;

@@ -1164,6 +1164,74 @@ describe('what happens in between', () => {
     expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
   });
 
+  describe.each([
+    ['this tab', true],
+    ['another tab', false],
+  ])('a document that %s reads again', (_, isHere) => {
+    /** Three files in view, the first one a JSON document with a list. `become`: it is read again. */
+    const shown = async () => {
+      const all = await show();
+      const { session, backend, file } = all;
+      const send = (change: Partial<OpenFile>) =>
+        backend.push(told(session, (info) => [info.id === 1 ? { ...info, ...change } : info]));
+      send({ kind: 'json' });
+      await settle();
+      const become = async (holds: 'object' | 'list') => {
+        const { info } = file(0);
+        const change = { holds, moved: (info.moved ?? 0) + 1 };
+        if (isHere) {
+          backend.reply = ({ op }) => (op === 'file.reload' ? { file: { ...info, ...change } } : undefined);
+          await session.reload(file(0));
+          backend.reply = () => undefined;
+        }
+        send(change);
+        await settle();
+        if (session.active !== file(0)) await all.go(0);
+        await until(() => Boolean(session.place?.windows) && !session.place?.applying, 'the view');
+      };
+      return { ...all, become };
+    };
+
+    it.each([
+      ['a search', '', 'jsonl'],
+      ['a filter', 'n >= 5', ''],
+    ])('as one object, it is shown whole, with %s for the lists', async (_, filter, search) => {
+      const { session, asked, become } = await shown();
+      session.choose({ files: [1, 2, 3], before: null, last: 1 });
+      await session.setFilter(filter);
+      await session.setSearch(search, { isNow: true });
+      await settle();
+      const before = asked().length;
+      await become('object');
+      expect(session.place).toMatchObject({ search: '', filter: null });
+      const ofIt = asked()
+        .slice(before)
+        .filter(([id]) => id === 1);
+      expect(ofIt).toEqual([[1, '']]);
+      // The lists have theirs as before.
+      session.choose(viewOnly(session.chosen, 2));
+      await settle();
+      expect(session.place?.filter).toMatchObject({ text: filter, ...(search && { search }) });
+    });
+
+    it('as a list, it has the search of the lists, and not that of the object', async () => {
+      const { session, go, asked, become } = await shown();
+      await become('object');
+      await session.setSearch('own', { isNow: true });
+      await go(1);
+      await session.setSearch('jsonl', { isNow: true });
+      await go(0);
+      expect(session.place?.filter?.search).toBe('own');
+      const before = asked().length;
+      await become('list');
+      expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
+      const ofIt = asked()
+        .slice(before)
+        .filter(([id]) => id === 1);
+      expect(ofIt).toEqual([[1, '', 'jsonl']]);
+    });
+  });
+
   it('a document that is a list stays among the others', async () => {
     const { session, backend, file } = await show();
     session.choose({ files: [1, 2, 3], before: null, last: 1 });
