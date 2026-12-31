@@ -565,9 +565,9 @@ R-60 | With more than 20 open files the list has a field `Find a file`, which lo
 R-61 | The row of a file has its records and its size, or its keys and its size when it is one object; while the file is being indexed, or an index on a field is built, how far that is stands there instead | fn filelist#mountFileList; sidebar#mountFiles; indexpanel#buildingOf | at T-1; T-2; A-1; A-9; A-13; A-14
 R-62 | The entry that shows a file in its folder has the words of the system on which bigjson runs; it is missing when `hello` does not offer it, and for piped data and copies of dropped files | fn sidebar#mountFiles; sessionspanel#isCopy; session::show::offered | at A-15
 R-63 | macOS and Windows select the file in its folder, Linux opens the folder; when the file is gone, the folder is shown alone | fn server::show::start_for; session::show::show_at | at A-15
-R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders | fn server::show::offered | at A-15
-R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there | fn server::show::start_for; server::show::quoted | at A-15
-R-66 | One file of a tab is shown at a time, the next ones wait | fn session::show::show; session::tab::Tab::new | at A-15
+R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders, nor on a Windows whose `SystemRoot` is no whole path to a folder with the Explorer | fn server::show::find | at A-15
+R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there; when the path of the file has 260 units of UTF-16 or more, the folder is shown alone, and when that one has as many, nothing is started | fn server::show::start_for; server::show::for_explorer; server::show::in_quotes | at A-15
+R-66 | One file of a tab is shown at a time, the next ones wait until its program is started, also when its request was stopped | fn session::show::show; session::tab::Tab::new | at A-15
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9

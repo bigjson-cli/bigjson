@@ -199,7 +199,7 @@ R-26 | each tab has its own connection, views and requests; open files, pending 
 R-27 | news go only to tabs that have had their answer to `hello`: those about the files to all, those about one list to the tabs that show it | fn files::hub::Hub::listening; files::hub::Hub::tell_all; files::hub::Hub::tell_viewers | at A-4
 R-28 | a message, and a frame, is at most 40 MiB; a larger one breaks the connection | fn server::http::socket | at A-5
 R-29 | while 8 MiB of answers of a tab wait to be read, no further request of it is read or worked on | fn session::run; session::tab::Tab::has_room; session::tab::Tab::turn | at A-5
-R-30 | 8 requests of one kind of a tab work at the same time, and 1 that shows a file in its folder; the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
+R-30 | 8 requests of one kind of a tab work at the same time, the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
 R-31 | `cancel` is done as soon as it is read, before the limit of 256 requests | fn session::requests::Reader::start | at A-5
 R-32 | requests of one tab that are not worked off hold at most 80 MiB | fn session::requests::Reader::receive | at A-5
 R-33 | whoever has the link can list every folder and open every file that the user can read, and change files and write new ones wherever the user can write; no option limits that, also with --host | fn server::http::route; browse::access::Access::resolve; browse::access::Access::resolve_new | at A-1; A-3

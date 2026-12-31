@@ -90,7 +90,7 @@ session::run a9f4132b8c15832e
 session::tab::Tab::begin 5aed1762aaba6b70
 session::tab::Tab::begin_tally 044c9e725685ebf8
 session::tab::Tab::has_room 5ad9b18151454b7d
-session::tab::Tab::new a520cf945b757364
+session::tab::Tab::new 3afe9d64b2d9b7f3
 session::tab::Tab::turn e4fb131edcfdb156
 session::tally::open 6756fad281b36da2
 session::tally::run 43661975623deaa3

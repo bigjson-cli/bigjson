@@ -51,7 +51,7 @@ Over such a link, a dropped file is matched by name, size and time only, and you
 
 The page can open every file that your user can read, and save to every file that your user can write. No option limits that. To allow less, start bigjson as a user who may do less.
 
-bigjson starts two kinds of programs: the browser at the start, unless `--no-open` is given, and what [shows a file in its folder](files.md#show-a-file-in-its-folder). On macOS it also asks `mdfind` for a file that you dropped. The page only names a file that is open, never a path or a program, and a page on another computer cannot ask for it.
+bigjson starts two kinds of programs: the browser at the start, unless `--no-open` is given, and what [shows a file in its folder](files.md#show-a-file-in-its-folder). On macOS it also asks `mdfind` for a file that you dropped. The page only names a file that is open, never a path or a program, and a page on another computer cannot ask for it, unless it comes through a tunnel or a proxy that ends on the computer of bigjson: such a page looks like one from there. bigjson that was started over SSH does not offer it at all.
 
 bigjson also writes files of its own: settings with the recent files, and for large files the index cache (`--no-cache` turns that off).
 
