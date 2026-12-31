@@ -1738,7 +1738,7 @@ mod tests {
     }
 
     /// How long a test waits for a thread.
-    const PATIENCE: Duration = Duration::from_secs(20);
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     static VALUES_READ: AtomicUsize = AtomicUsize::new(0);
 

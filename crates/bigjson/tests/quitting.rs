@@ -412,12 +412,17 @@ fn a_terminal_that_takes_nothing_holds_up_nothing() {
         };
         send(signals[0]);
         still_there(&mut tab, &file);
-        std::thread::sleep(PAUSE);
-        send(signals[1]);
+        // Nobody sees when the program has heard the first one. If that was so late that both
+        // are the same to it, the next one ends it.
+        let mut next = Instant::now() + PAUSE;
         let until = Instant::now() + PATIENCE;
         let status = loop {
             if let Some(status) = child.try_wait().expect("it can be asked") {
                 break Some(status);
+            }
+            if Instant::now() > next {
+                send(signals[1]);
+                next = Instant::now() + PAUSE;
             }
             if Instant::now() > until {
                 let _ = child.kill();

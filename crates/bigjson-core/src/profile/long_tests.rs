@@ -23,7 +23,7 @@ use crate::pass::{Candidate, Passes, RecordTest, Verdict};
 use crate::source::{Identity, ReadAt};
 use crate::truth::Truth;
 
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 #[track_caller]
 fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {

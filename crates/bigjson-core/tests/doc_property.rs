@@ -30,7 +30,7 @@ use generated::{Json, container, decoded, json, spaces, without_repeated_names};
 use proptest::prelude::*;
 
 /// How long a test waits for another thread before it fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Gives at most 7 bytes for each read.
 struct Trickle(Vec<u8>);

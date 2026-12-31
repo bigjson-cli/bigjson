@@ -1287,8 +1287,9 @@ mod tests {
                 assert!(Instant::now() < until, "it is still taken");
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            // At most one for each call, and one for each that waited.
-            assert!(lock(&file.root.job().profile).attempts <= 6);
+            // At most the one of the opening, one for each call, and one for each that waited.
+            let attempts = lock(&file.root.job().profile).attempts;
+            assert!(attempts <= 7, "{attempts} attempts");
             files.stop();
         });
     }

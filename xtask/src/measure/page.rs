@@ -272,6 +272,8 @@ pub fn part(of: u64, share: f64) -> u64 {
 #[derive(Default)]
 pub struct Looks {
     spoiled: bool,
+    /// Added to a limit of time, so many times. 0, but for a test of a command.
+    more_time: u32,
     wrong: RefCell<Vec<String>>,
 }
 
@@ -279,8 +281,15 @@ impl Looks {
     pub fn new(spoiled: bool) -> Self {
         Self {
             spoiled,
+            more_time: 0,
             wrong: RefCell::default(),
         }
+    }
+
+    /// With limits of time that are so many times as long.
+    pub fn with_time(self, times: u32) -> Self {
+        let more_time = times.saturating_sub(1);
+        Self { more_time, ..self }
     }
 
     /// Whether something is as it has to be, and what is said when it is not.
@@ -301,7 +310,10 @@ impl Looks {
 
     /// A time that a command does not accept, however busy the machine is.
     pub fn is_within(&self, what: &str, took: Duration, most: Duration) {
-        let most = if self.spoiled { Duration::ZERO } else { most };
+        let most = match self.spoiled {
+            true => Duration::ZERO,
+            false => most + most * self.more_time,
+        };
         if took > most {
             let fault = format!("{what} took {:.1} ms", took.as_secs_f64() * 1e3);
             self.wrong.borrow_mut().push(fault);
@@ -892,6 +904,15 @@ mod tests {
                    no number: null, and it should be 0; it took 301.0 ms";
         assert_eq!(looks.take().as_deref(), Some(all));
         assert_eq!(looks.take(), None);
+
+        // Only the times get longer.
+        let looks = Looks::new(false).with_time(20);
+        looks.is_within("it", at(6_000), at(300));
+        assert!(looks.found_nothing());
+        looks.is_within("it", at(6_001), at(300));
+        looks.is_known("a number", &json!(4), 3);
+        let all = "it took 6001.0 ms; a number: 4, and it should be 3";
+        assert_eq!(looks.take().as_deref(), Some(all));
 
         // Each one is seen, and nothing is right.
         let spoiled = Looks::new(true);

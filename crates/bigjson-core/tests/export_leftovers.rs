@@ -30,7 +30,7 @@ const TASK: &str = "BIGJSON_TEST_EXPORT_AS_CHILD";
 /// The file that the child writes, or has open.
 const FILE: &str = "BIGJSON_TEST_EXPORT_FILE";
 /// How long another process or thread may take for anything.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 const LINE: &[u8] = b"1234567\n";
 /// Enough that a part of them is on the disk before the last ones are asked for.

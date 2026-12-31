@@ -26,7 +26,7 @@ pub(in crate::query) enum Stop {
 pub(in crate::query) type Res<T> = Result<T, Stop>;
 
 /// So many bytes of a made text are one step.
-const TEXT_STEP_BYTES: u64 = 32;
+pub(super) const TEXT_STEP_BYTES: u64 = 32;
 
 /// The signal is asked after so many steps, which is at least once for each MiB.
 const STEPS_BETWEEN_CHECKS: u64 = 1_024;
@@ -166,6 +166,12 @@ impl<'c> Work<'c> {
     pub(super) fn used(&self) -> u64 {
         let left = (0..).take_while(|_| self.watch.go_on(1)).count();
         self.limits.steps - left as u64
+    }
+
+    /// The steps that were counted here so far.
+    #[cfg(test)]
+    pub(super) fn counted(&self) -> u64 {
+        self.counted.get()
     }
 
     /// The bytes that were made so far.

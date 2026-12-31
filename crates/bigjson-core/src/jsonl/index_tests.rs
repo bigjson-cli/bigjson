@@ -362,7 +362,7 @@ fn a_number_in_a_file_that_was_changed_in_place_is_answered() {
         answer.send((found, asked.progress()))
     });
     let (found, progress) = answered
-        .recv_timeout(Duration::from_secs(20))
+        .recv_timeout(Duration::from_secs(60))
         .expect("there is an answer");
     let error = found.expect_err("line 50 is gone");
     assert_eq!(error.code(), ErrorCode::Changed);

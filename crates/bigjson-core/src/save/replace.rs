@@ -810,7 +810,14 @@ mod tests {
             }
             // The program can lie where only root can go.
             let program = path.with_file_name("program");
-            fs::copy(std::env::current_exe().expect("this program"), &program).expect("a copy");
+            // Another process writes it: a child that another test starts right now has a copy of
+            // each open file of this process for an instant, and a file that is open for writing
+            // cannot be started.
+            let copied = std::process::Command::new("cp")
+                .arg(std::env::current_exe().expect("this program"))
+                .arg(&program)
+                .status();
+            assert!(copied.expect("cp starts").success());
             let run = std::process::Command::new("setpriv")
                 .args(["--reuid=1000", "--regid=1000", "--groups", groups])
                 .arg(&program)

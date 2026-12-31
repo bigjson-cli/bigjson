@@ -1393,9 +1393,7 @@ fn a_session_that_cannot_be_written_makes_nothing() {
     let top = place.data().parent().expect("a folder").to_owned();
     if fs::metadata(&top).expect("the folder").uid() == 0 {
         // The other user need not be able to enter the folder of the program.
-        let program = top.join("bigjson");
-        fs::copy(command.get_program(), &program).expect("the program");
-        command = std::process::Command::new(program);
+        command = Program::copied_to(&top.join("bigjson"));
         let mut waiting = vec![top];
         while let Some(path) = waiting.pop() {
             chown(&path, Some(NOBODY), Some(NOBODY)).expect("another owner");

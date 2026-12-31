@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -44,6 +44,20 @@ impl Program {
 
     pub fn command() -> Command {
         Command::new(env!("CARGO_BIN_EXE_bigjson"))
+    }
+
+    /// The same for a copy of the program at this path. Another process writes it: a file that
+    /// is open for writing cannot be started, and a program that another test starts at this
+    /// moment would get hold of it.
+    #[cfg(unix)]
+    pub fn copied_to(path: &std::path::Path) -> Command {
+        let program = Self::command();
+        let copied = Command::new("cp")
+            .arg(program.get_program())
+            .arg(path)
+            .status();
+        assert!(copied.expect("cp is there").success());
+        Command::new(path)
     }
 
     /// `command` is the program, or something that becomes it.
@@ -102,9 +116,17 @@ impl Program {
             assert!(Instant::now() < until, "the program does not end");
             std::thread::sleep(Duration::from_millis(5));
         };
+        // A program that it has started and left behind would hold them open.
         let rest = |lines: Option<Receiver<String>>| {
             let lines = lines.expect("it was not read to its end");
-            lines.iter().collect::<Vec<_>>().join("\n")
+            let mut all = Vec::new();
+            loop {
+                match lines.recv_timeout(PATIENCE) {
+                    Ok(line) => all.push(line),
+                    Err(RecvTimeoutError::Disconnected) => return all.join("\n"),
+                    Err(RecvTimeoutError::Timeout) => panic!("its output does not end: {all:?}"),
+                }
+            }
         };
         (code, rest(self.out.take()), rest(self.errors.take()))
     }

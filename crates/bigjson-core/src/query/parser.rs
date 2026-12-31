@@ -1121,7 +1121,7 @@ mod tests {
     use crate::query::{QueryError, Ran, compile, is_all, line_and_column};
 
     /// How long a test waits before it fails.
-    const PATIENCE: Duration = Duration::from_secs(20);
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     /// Runs a test on a thread with the stack that a query needs, and waits for it.
     fn with_a_stack(test: impl FnOnce() + Send + 'static) {

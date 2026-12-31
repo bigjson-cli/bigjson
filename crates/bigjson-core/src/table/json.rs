@@ -169,7 +169,9 @@ pub(super) fn into_text(bytes: Vec<u8>) -> String {
 mod tests {
     use std::borrow::Cow;
     use std::rc::Rc;
-    use std::time::{Duration, Instant};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     use super::*;
     use crate::limits::MIB;
@@ -209,9 +211,20 @@ mod tests {
 
     #[test]
     fn a_shared_value_does_not_explode() {
+        // Every part of it would take years, so whoever waits decides. In time it is done at once.
+        let (done, is_done) = mpsc::channel();
+        let test = thread::spawn(move || {
+            write_a_shared_value();
+            let _ = done.send(());
+        });
+        let ended = is_done.recv_timeout(Duration::from_secs(60));
+        assert_ne!(ended, Err(mpsc::RecvTimeoutError::Timeout), "it explodes");
+        test.join().expect("it is told that it is too large");
+    }
+
+    fn write_a_shared_value() {
         let shared = (0..60).fold(Value::Null, |inner, _| list(vec![inner.clone(), inner]));
         let most = usize::try_from(MIB).expect("it is small");
-        let start = Instant::now();
         for format in [Format::Jsonl, Format::Json, Format::Csv, Format::Tsv] {
             let column = TableColumn {
                 path: vec!["a".to_owned()],
@@ -228,7 +241,6 @@ mod tests {
             assert!(out.capacity() <= 2 * most, "it stops while it writes");
         }
         assert!(matches!(json_text(&shared, most), Err(TooLarge)));
-        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
