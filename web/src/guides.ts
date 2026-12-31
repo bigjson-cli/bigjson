@@ -77,6 +77,7 @@ export function mountGuides(host: HTMLElement, rows: GuideRows): Guides {
   }
 
   function look(target: Element | null): void {
+    // not a text: a selector of elements
     const row = target?.closest<HTMLElement>('.flow .row');
     const line = row && host.contains(row) && !rows.isOff() ? rows.lineAt(row) : null;
     if (!row || !line || !pointer || line.depth === 0) {
@@ -122,6 +123,7 @@ export function mountGuides(host: HTMLElement, rows: GuideRows): Guides {
   /** The vertical line of a parent, on each row that is drawn. */
   function guidesOf({ id, at }: Line, level: number): Element[] {
     const found: Element[] = [];
+    // not a text: a selector of elements
     for (const row of host.querySelectorAll('.flow .row')) {
       const line = rows.lineAt(row);
       if (line?.id !== id || line.depth <= level || placeAt(line, level) !== at) continue;
