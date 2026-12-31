@@ -78,6 +78,7 @@ fn groups(tree: &Tree) -> Vec<Vec<&str>> {
         {
             literal(right)
         }
+        // Also `Tree::Seen`: the key of a member can have its text, and is not at hand here.
         _ => Vec::new(),
     }
 }

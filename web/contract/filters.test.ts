@@ -178,6 +178,122 @@ describe('the search', () => {
   });
 });
 
+/** Members with keys as a file writes them, the keys as they are read, and the values. */
+const MEMBERS: [written: string, key: string, value: string][] = [
+  ['"meta"', 'meta', '{"by":"records"}'],
+  ['"Orders"', 'Orders', '[1,2]'],
+  [String.raw`"caf\u00e9 \ud83d\ude00"`, 'café 😀', '1'],
+  [String.raw`"a\nb"`, 'a\nb', '{"x":"y"}'],
+  [String.raw`"C:\\new"`, String.raw`C:\new`, '"two\\nlines"'],
+  [String.raw`"say \"hi\""`, 'say "hi"', 'null'],
+  ['""', '', '"empty"'],
+  ['"η ΟΔΟΣ"', 'η ΟΔΟΣ', '2'],
+  ['"οδος"', 'οδος', '"ΣΣ"'],
+  ['"İstanbul"', 'İstanbul', '3'],
+  ['"ırmak"', 'ırmak', '"I"'],
+  ['"straße"', 'straße', '4'],
+  ['"ab"', 'ab', '"cd"'],
+  // Above the limit of 64 MiB, so nobody reads the value.
+  ['"records"', 'records', `"${'7'.repeat(65 * 1024 * 1024)}"`],
+];
+
+describe('the search in an object', () => {
+  let two: { server: Server; file: number }[] = [];
+  let place = '';
+  beforeAll(async () => {
+    place = await mkdtemp(join(tmpdir(), 'bigjson-members-'));
+    const path = join(place, 'members.json');
+    await writeFile(path, `{${MEMBERS.map(([written, , value]) => `${written}:${value}`).join(',\n')}}`);
+    const content = MEMBERS.map(([, key, value]) => ({ key, value }));
+    const sample = { dir: `${place}/`, name: 'members.json', kind: 'json', sizeLabel: '', content } as const;
+    two = await Promise.all(
+      [demo({}, [{ ...sample, content }]), await program()].map(async (server) => {
+        const { files } = await server.tab.ask('hello', {});
+        const file = files.find((file) => file.path === path)?.id ?? (await server.openPath?.(path));
+        if (file === undefined) throw new Error('the members are not open');
+        return { server, file };
+      }),
+    );
+  });
+  afterAll(async () => {
+    await Promise.all(two.map(({ server }) => server.stop()));
+    await rm(place, { recursive: true, force: true });
+  });
+  async function sameFor<T>(ask: (tab: Tab, file: number) => Promise<T>): Promise<T> {
+    const [ofDemo, ofProgram] = await Promise.all(two.map(({ server, file }) => ask(server.tab, file)));
+    expect(ofProgram).toEqual(ofDemo);
+    return ofProgram as T;
+  }
+  const find = async (text: string, filter = '') => {
+    const within = [{ text, search: true }];
+    const found = await sameFor(async (tab, file) => ({ text, ...(await look(tab, file, filter, within)) }));
+    return { numbers: found.numbers, skipped: found.skipped };
+  };
+
+  it('looks at the key and at the value, each on its own', { timeout: 120_000 }, async () => {
+    for (const [text, numbers, skipped] of [
+      ['ORDER', [2], 1],
+      // Nobody has to read a value whose key has the text.
+      ['RECORDS', [1, 14], 0],
+      ['É 😀', [3], 1],
+      [String.raw`\u00e9`, [], 1],
+      ['a\nb', [4], 1],
+      ['"x":"y"', [4], 1],
+      [String.raw`c:\NEW`, [5], 1],
+      ['c:\new', [], 1],
+      ['two\nLINES', [5], 1],
+      ['say "HI"', [6], 1],
+      ['empty', [7], 1],
+      ['οδοσ', [8, 9], 1],
+      ['ς', [8, 9], 1],
+      ['İ', [10], 1],
+      ['I', [5, 6, 11], 1],
+      ['ı', [11], 1],
+      ['STRASSE', [], 1],
+      // Not from the key into the value.
+      ['bcd', [], 1],
+      ['ab"', [], 1],
+      ['nowhere', [], 1],
+    ] as const) {
+      expect([text, await find(text)]).toEqual([text, { numbers, skipped }]);
+    }
+  });
+
+  it('stands beside a filter', async () => {
+    expect(await find('order', '$key == "Orders"')).toEqual({ numbers: [2], skipped: 0 });
+    expect(await find('order', '. == 1')).toMatchObject({ numbers: [] });
+    expect(await find('records', '$bytes > 100')).toEqual({ numbers: [14], skipped: 0 });
+    // The text of a filter looks at the value alone.
+    expect(await find('order', '"Orders"')).toMatchObject({ numbers: [] });
+  });
+
+  it('finds the name that a member gets', async () => {
+    const texts = ['order', 'Bills', 'records', 'LINES', 'x'];
+    const all = async () => {
+      const found = [];
+      for (const text of texts) found.push(await find(text));
+      return found.map(({ numbers }) => numbers);
+    };
+    const before = await all();
+    expect(before.slice(0, 4)).toEqual([[2], [], [1, 14], [5]]);
+    await sameFor(async (tab, file) => {
+      const { view } = await tab.ask('view.open', {
+        ...{ file, container: [], spec: { mode: 'filter', text: '', within: [] } },
+      });
+      const { records } = await tab.window(view.id, { fraction: 0 }, 1, 50);
+      for (const [number, to] of [
+        [2, 'my bills'],
+        [14, 'lines'],
+      ] as const) {
+        const id = records[number - 1]?.id ?? '';
+        await tab.ask('change.add', { file, change: { kind: 'rename', container: [], id, path: [], to } });
+      }
+      await tab.ask('view.close', { view: view.id });
+    });
+    expect((await all()).slice(0, 4)).toEqual([[], [2], [1], [5, 14]]);
+  });
+});
+
 it('one change is taken back by its number', async () => {
   await same(async (tab, { odd: file }) => {
     const undo = (seq: number) =>
