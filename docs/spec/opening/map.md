@@ -497,9 +497,10 @@ look: a window of the system with the folder of the file
 g1 * not_open | the file is open | FileShow.file | text files.file_not_open | fn session::show::show
 g2 * bad_request | the page is on the computer on which bigjson runs | the addresses of its connection | text files.folder_elsewhere | fn session::show::show; server::connection::Link::is_from_here
 g3 * internal | the system has a way to show a folder | HelloAnswer.showsFile | text files.no_folder_program | fn session::show::show; session::show::offered
-g4 * bad_request | the file is no copy in a folder of bigjson | OpenFile.path | text files.folder_of_copies | fn session::show::show_at
-g5 * not_found | the folder of the file is there | OpenFile.path | text files.no_longer_there | fn session::show::show_at
-g6 * internal | the program starts, and does not fail within 250 ms | the system | text files.folder_not_opened | fn session::show::show_at; server::show::launch
+g4 * read_failed | the file before it in this tab is started, and the disk answers, each within 10 seconds | the folder | text files.folder_silent | fn session::show::show; server::work::in_time; server::work::Work::run_in_time
+g5 * bad_request | the file is no copy in a folder of bigjson | OpenFile.path | text files.folder_of_copies | fn session::show::show_at
+g6 * not_found | the folder of the file is there | OpenFile.path | text files.no_longer_there | fn session::show::show_at
+g7 * internal | the program starts, and does not fail within 250 ms | the system | text files.folder_not_opened | fn session::show::show_at; server::show::launch
 
 ## rules
 R-1 | A file is read as the kind that is given; else as lines when it is empty or its name ends with .jsonl or .ndjson | fn core::doc::detect_kind | at A-1; A-9
@@ -567,7 +568,7 @@ R-62 | The entry that shows a file in its folder has the words of the system on 
 R-63 | macOS and Windows select the file in its folder, Linux opens the folder; when the file is gone, the folder is shown alone | fn server::show::start_for; session::show::show_at | at A-15
 R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders, nor on a Windows whose `SystemRoot` is no whole path to a folder with the Explorer | fn server::show::find | at A-15
 R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there; when the path of the file has 260 units of UTF-16 or more, the folder is shown alone, and when that one has as many, nothing is started | fn server::show::start_for; server::show::for_explorer; server::show::in_quotes | at A-15
-R-66 | One file of a tab is shown at a time, the next ones wait until its program is started, also when its request was stopped | fn session::show::show; session::tab::Tab::new | at A-15
+R-66 | One file of a tab is shown at a time, the next ones wait until its program is started, also when its request was stopped, but at most 10 seconds (g4) | fn session::show::show; session::tab::Tab::new | at A-15
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9

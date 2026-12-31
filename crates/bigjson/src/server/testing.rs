@@ -156,6 +156,8 @@ pub struct Hooks {
     pub comes_from: Option<IpAddr>,
     /// How a file is shown in its folder. Without it a test would open a window.
     pub shows: Option<Shows>,
+    /// How long a request to show a file waits for the one before it.
+    pub show_wait_max: Option<Duration>,
 }
 
 /// How long changes on disk are collected before a file is looked at.

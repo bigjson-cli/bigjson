@@ -14,6 +14,7 @@ use crate::failure::Failure;
 use crate::protocol::{Empty, ErrorCode, FileShow, ShowsFile};
 use crate::server::App;
 use crate::server::show::{System, start_for};
+use crate::server::work::{FOLDER_TIME_MAX, in_time};
 
 /// What this page may offer. A folder that opens on another screen is of no use.
 pub(super) fn offered(context: &Context) -> Option<ShowsFile> {
@@ -34,7 +35,10 @@ pub(super) async fn show(context: &Context, request: FileShow) -> Result<(), Fai
         });
     }
     // One at a time: the next one waits until this program has ended or goes on by itself.
-    let one = Arc::clone(&context.tab.showing).acquire_owned().await;
+    // A start that hangs keeps the place, and must not leave the others without an answer.
+    let most = context.app.hooks.show_wait_max.unwrap_or(FOLDER_TIME_MAX);
+    let place = Arc::clone(&context.tab.showing).acquire_owned();
+    let one = in_time(most, place).await?;
     let _turn = context.tab.turn(Kind::Folder).await;
     let app = Arc::clone(&context.app);
     let work = &context.app.work;

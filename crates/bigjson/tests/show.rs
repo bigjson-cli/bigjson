@@ -296,3 +296,32 @@ fn a_stopped_request_does_not_let_the_next_one_start() {
     gate.open();
     tab.ask("file.show", of(&file));
 }
+
+/// The disk of the first file does not answer. The others hear of it, and do not wait for ever.
+#[test]
+fn a_start_that_hangs_leaves_no_request_without_an_answer() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let hooks = Hooks {
+        show_wait_max: Some(std::time::Duration::from_millis(20)),
+        ..shown_by(move |_| {
+            held.wait(&Cancel::new());
+            Ok(())
+        })
+    };
+    let server = Place::new().start_with(&[], hooks);
+    let mut tab = server.tab();
+    let file = tab.open(&server.write("a.json", "[1]"));
+    let first = tab.send("file.show", of(&file));
+    let until = std::time::Instant::now() + support::PATIENCE;
+    while gate.waiting() == 0 {
+        assert!(std::time::Instant::now() < until, "it has not begun");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let silent = ("read_failed".to_owned(), files::FOLDER_SILENT.to_string());
+    assert_eq!(failure(&mut tab, &file), silent);
+    assert_eq!(gate.waiting(), 1);
+    gate.open();
+    assert_eq!(tab.answer(first).get("code"), None);
+    tab.ask("file.show", of(&file));
+}
