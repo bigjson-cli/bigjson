@@ -2,22 +2,36 @@
 # Builds and tests bigjson on this computer. macOS runs at home, the other
 # systems in Docker. It publishes nothing. `./local.sh help` lists the commands.
 set -euo pipefail
+unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# `clean` deletes below this folder. Through a link this would be the folder of the link.
+if [ ! -f Dockerfile.linux ] || [ ! -f crates/bigjson/Cargo.toml ]; then
+  echo "local.sh: $PWD is not the folder of bigjson. Start the script there, not through a link." >&2
+  exit 1
+fi
+# A Cargo setting of this computer may name another folder.
+export CARGO_TARGET_DIR="$PWD/target"
 
 usage() {
   cat <<'TEXT'
 Usage: ./local.sh <command>
 
   build      Build the page and the program for this computer
-  test       Run every test on this computer: page, program, browser
+  build-all  Build the programs for macOS, Linux and Windows, without a test
+  test       Run the tests on this computer: page, program, browser
   linux      Docker: build both Linux programs, run the Rust tests of one
   windows    Docker: build bigjson.exe (no test: that needs a real Windows)
   mac-intel  Build the program for Macs with an Intel chip
-  all        All of it
+  all        build-all, and the tests of `test` and `linux`
+  clean      Delete what the builds leave behind, and keep dist/
 
 The programs land in dist/<system>/.
 TEXT
 }
+
+# Docker builds in a builder of its own. So `clean` can delete what Docker keeps
+# for bigjson, and nothing of another project.
+BUILDER=bigjson-local
 
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf 'local.sh: %s\n' "$*" >&2; exit 1; }
@@ -30,12 +44,15 @@ need_tools() {
   command -v node >/dev/null || stop 'Node 22.12 or later is missing: https://nodejs.org'
   node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 22 || (a == 22 && b >= 12) ? 0 : 1)' \
     || stop "Node $(node --version) is too old: 22.12 or later is needed"
+  command -v cargo >/dev/null || stop 'cargo is not on the PATH. Open a new terminal, or add ~/.cargo/bin to the PATH.'
   rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
 }
 
 need_docker() {
   command -v docker >/dev/null || stop 'Docker is missing: https://docs.docker.com/desktop/'
   docker info >/dev/null 2>&1 || stop 'Docker is not running. Start Docker Desktop first.'
+  docker buildx inspect "$BUILDER" >/dev/null 2>&1 \
+    || docker buildx create --name "$BUILDER" --driver docker-container >/dev/null
 }
 
 # The name that the npm packages use for this computer.
@@ -62,12 +79,25 @@ page() {
   (cd web && npm ci && npm run build)
 }
 
+# Builds the program, and prints where Cargo has put it. That is not always
+# target/release: a Cargo setting of this computer may name a target.
+compiled() {
+  cargo build --release -p bigjson --message-format=json-render-diagnostics | node -e '
+    let text = "";
+    process.stdin.on("data", (part) => (text += part)).on("end", () => {
+      const parts = text.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+      const program = parts.find((part) => part.executable && part.target.name === "bigjson");
+      if (program) console.log(program.executable);
+    });'
+}
+
 build() {
   need_tools
   page
   say 'The program'
-  cargo build --release -p bigjson
-  keep target/release/bigjson "$(here)"
+  local program
+  program=$(compiled)
+  keep "$program" "$(here)"
   say "Done: ./dist/$(here)/bigjson <file.json>"
 }
 
@@ -88,52 +118,93 @@ run_tests() {
   say 'The page and the program together, in Chromium'
   # BIGJSON_CHROMIUM names a browser that is there already.
   [ -n "${BIGJSON_CHROMIUM:-}" ] || (cd web && npx playwright install chromium)
+  # One of these wants the browser too, and is left out without it.
+  node --test docs/spec/tools/*.test.mjs
+  export BIGJSON_BIN="$PWD/dist/$(here)/bigjson"
   (cd web && npm run contract && npm run e2e -- --project=chromium --trace off)
   say 'Every test passed.'
 }
 
 linux_one() { # <system> <arch>
   say "Linux, $1"
-  docker buildx build -f Dockerfile.linux --target program \
+  docker buildx build --builder "$BUILDER" -f Dockerfile.linux --target program \
     --build-arg "CROSS_IMAGE=messense/rust-musl-cross:$2-musl" \
     --build-arg "RUST_TARGET=$2-unknown-linux-musl" \
     --output "type=local,dest=dist/$1" .
 }
 
-linux() {
+linux_programs() {
   need_docker
   linux_one linux-arm64 aarch64
   linux_one linux-x64 x86_64
+}
+
+linux_tests() {
+  need_docker
   local arch
   case "$(uname -m)" in arm64 | aarch64) arch=aarch64 ;; *) arch=x86_64 ;; esac
   say "Linux, the Rust tests ($arch)"
-  docker buildx build -f Dockerfile.linux --target tests --progress plain \
+  docker buildx build --builder "$BUILDER" -f Dockerfile.linux --target tests --progress plain \
     --build-arg "RUST_TARGET=$arch-unknown-linux-musl" .
 }
 
 windows() {
   need_docker
   say 'Windows'
-  docker buildx build -f Dockerfile.windows --output type=local,dest=dist/win32-x64 .
+  docker buildx build --builder "$BUILDER" -f Dockerfile.windows --output type=local,dest=dist/win32-x64 .
+}
+
+mac_one() { # <system> <arch>
+  say "macOS, $1"
+  rustup target add "$2-apple-darwin"
+  cargo build --release -p bigjson --target "$2-apple-darwin"
+  keep "target/$2-apple-darwin/release/bigjson" "$1"
 }
 
 mac_intel() {
   [ "$(uname -s)" = Darwin ] || stop 'mac-intel needs a Mac'
   need_tools
   page
-  say 'macOS, Intel'
-  rustup target add x86_64-apple-darwin
-  cargo build --release -p bigjson --target x86_64-apple-darwin
-  keep target/x86_64-apple-darwin/release/bigjson darwin-x64
+  mac_one darwin-x64 x86_64
+}
+
+# What `build` leaves out: the other kind of Mac, on a Mac, then Linux and Windows.
+others() {
+  case "$(here)" in
+    darwin-arm64) mac_one darwin-x64 x86_64 ;;
+    darwin-x64) mac_one darwin-arm64 aarch64 ;;
+  esac
+  linux_programs
+  windows
+}
+
+programs() {
+  say 'The programs'
+  du -h dist/*/bigjson dist/*/bigjson.exe
+  say 'To free the disk, and keep the programs: ./local.sh clean'
+}
+
+clean() {
+  say 'Clean'
+  rm -rf target web/dist web/node_modules
+  if command -v docker >/dev/null; then
+    if ! docker info >/dev/null 2>&1; then
+      stop 'Docker is not running, so what it keeps for bigjson is still there. Start it and run this again.'
+    fi
+    if docker buildx inspect "$BUILDER" >/dev/null 2>&1; then docker buildx rm "$BUILDER"; fi
+  fi
+  say 'Done. The programs in dist/ are still there.'
 }
 
 case "${1:-help}" in
   build) build ;;
+  build-all) need_docker; build; others; programs ;;
   test) run_tests ;;
-  linux) linux ;;
+  linux) linux_programs; linux_tests ;;
   windows) windows ;;
   mac-intel) mac_intel ;;
-  all) run_tests; if [ "$(here)" = darwin-arm64 ]; then mac_intel; fi; linux; windows ;;
+  all) need_docker; run_tests; others; linux_tests; programs ;;
+  clean) clean ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
