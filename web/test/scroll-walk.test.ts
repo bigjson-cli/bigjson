@@ -136,6 +136,11 @@ it.each(seeds)(
         const isOpen = shown.place().folds.isOpen(id, []);
         session.toggleFold({ id, key: '[]', path: [], kind: isOpen ? 'open' : 'compact' });
       },
+      // As a click on a vertical line does it: before the next frame.
+      'fold one and move': () => {
+        steps['fold one']?.();
+        shown.wheel((random(40) - 20) * LINE);
+      },
       'expand all': () => session.foldAll(true, 9),
       'one level': () => session.foldAll(true, 1),
       'collapse all': () => session.foldAll(false),

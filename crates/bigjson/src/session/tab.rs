@@ -63,6 +63,8 @@ pub(crate) struct Tab {
     calls: Mutex<Calls>,
     /// One for each [`Kind`].
     turns: [Arc<Semaphore>; 6],
+    /// Whoever starts a program that shows a file has the one place.
+    pub showing: Arc<Semaphore>,
     /// Its tally. Whoever tells of one holds this.
     tally: watch::Sender<TallyNow>,
     last_tally: AtomicU64,
@@ -223,6 +225,7 @@ impl Tab {
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
             turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
+            showing: Arc::new(Semaphore::new(1)),
             tally: watch::Sender::default(),
             last_tally: AtomicU64::new(0),
             tally_task: tokio::sync::Mutex::default(),

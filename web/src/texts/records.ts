@@ -19,6 +19,18 @@ export const clearsSearch: Text = /* @__PURE__ */ made(`clears the search`);
 /** empty: Click on a value in the record to filter by it */
 export const clickValue: Text = /* @__PURE__ */ made(`Click on a value in the record to filter by it`);
 
+/** action: Collapse {name:text} */
+export const collapse = (name: Text): Text => made(`Collapse ${name}`);
+
+/** action: Collapse new record */
+export const collapseNewRecord: Text = /* @__PURE__ */ made(`Collapse new record`);
+
+/** action: Collapse record {number:number} */
+export const collapseRecord = (number: number): Text => made(`Collapse record ${formatCount(number)}`);
+
+/** action: Collapse record */
+export const collapseRecordWithoutNumber: Text = /* @__PURE__ */ made(`Collapse record`);
+
 /** action: Copy path */
 export const copyPath: Text = /* @__PURE__ */ made(`Copy path`);
 

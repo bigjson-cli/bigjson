@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, PipeReader};
+use std::net::IpAddr;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -16,6 +17,7 @@ use tokio::sync::watch;
 
 use super::Running;
 pub use super::program::runtime;
+pub use super::show::{Shows, Start, StartProgram, System};
 pub use super::start_with;
 use crate::protocol::FileId;
 pub use crate::session::tab::Load;
@@ -150,6 +152,12 @@ pub struct Hooks {
     pub late_wait: Option<Duration>,
     /// So many threads make the outputs of an export, whatever the machine has.
     pub export_threads: Option<NonZeroUsize>,
+    /// Every page counts as one that comes from this address.
+    pub comes_from: Option<IpAddr>,
+    /// How a file is shown in its folder. Without it a test would open a window.
+    pub shows: Option<Shows>,
+    /// How long a request to show a file waits for the one before it.
+    pub show_wait_max: Option<Duration>,
 }
 
 /// How long changes on disk are collected before a file is looked at.

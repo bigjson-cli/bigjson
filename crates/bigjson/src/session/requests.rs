@@ -27,8 +27,8 @@ use super::filter::{self, CompiledFilter, Filter};
 use super::message::{self, LARGE_BYTES, Received, bad_request};
 use super::tab::{Call, Holder, Kind, Stops, Tab};
 use super::{
-    analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, stages, storage,
-    switch, tally, windows,
+    analyze, bulk, changes, export, indexes, query, records, save, save_as, saved, show, stages,
+    storage, switch, tally, windows,
 };
 use crate::failure::Failure;
 use crate::files::conditions::List;
@@ -57,6 +57,8 @@ pub(super) struct Reader {
     last_prefs: Option<oneshot::Receiver<()>>,
     /// The same for what changes, saves or closes a file, for each file.
     last_steps: HashMap<FileId, oneshot::Receiver<()>>,
+    /// Whether the page is on this computer.
+    pub is_here: bool,
 }
 
 impl Reader {
@@ -67,6 +69,7 @@ impl Reader {
             intake: Arc::new(Semaphore::new(INTAKE_BYTES)),
             last_prefs: None,
             last_steps: HashMap::new(),
+            is_here: false,
         }
     }
 
@@ -149,6 +152,7 @@ impl Reader {
             tab: Arc::clone(&self.tab),
             call,
             number,
+            is_here: self.is_here,
         };
         tokio::spawn(async move {
             let work = async {
@@ -189,6 +193,8 @@ pub(super) struct Context {
     pub call: Arc<Call>,
     /// Of a `session.save` and a `tally.open`: which one it is.
     pub number: u64,
+    /// Whether the page is on this computer.
+    pub is_here: bool,
     /// The next request that has to wait for this one begins when it is dropped.
     turn: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }
@@ -202,7 +208,8 @@ fn stops(request: &ClientRequest) -> Stops {
         | ClientRequest::ProfileGet(_)
         | ClientRequest::Export(_)
         | ClientRequest::ExportPreview(_)
-        | ClientRequest::ContainerNamed(_) => Stops::AtOnce,
+        | ClientRequest::ContainerNamed(_)
+        | ClientRequest::FileShow(_) => Stops::AtOnce,
         ClientRequest::ChangeAdd(_)
         | ClientRequest::ChangeUndo(_)
         | ClientRequest::ChangeRedo(_)
@@ -267,6 +274,7 @@ impl Context {
             ClientRequest::FileOpen(request) => self.open(request).await,
             ClientRequest::FileClose(request) => self.close(request).await,
             ClientRequest::FileReload(request) => self.reload(request).await,
+            ClientRequest::FileShow(request) => show::show(self, request).await,
             ClientRequest::ViewOpen(request) => self.open_view(request).await,
             ClientRequest::ViewWindow(request) => windows::answer(self, request, charge).await,
             ClientRequest::ViewHint(request) => self.hint(&request),
@@ -377,6 +385,7 @@ impl Context {
             files: hub.list(),
             open_dialog: app.open_dialog.clone(),
             session: app.files.session_in(&hub),
+            shows_file: show::offered(self),
         });
         self.tab.is_greeted.store(true, Ordering::Release);
         for failure in hub.startup.drain(..) {
@@ -1333,7 +1342,8 @@ mod tests {
             | ClientRequest::ProfileGet(_)
             | ClientRequest::Export(_)
             | ClientRequest::ExportPreview(_)
-            | ClientRequest::ContainerNamed(_) => (false, Stops::AtOnce),
+            | ClientRequest::ContainerNamed(_)
+            | ClientRequest::FileShow(_) => (false, Stops::AtOnce),
             ClientRequest::Hello(_)
             | ClientRequest::PrefsGet(_)
             | ClientRequest::PrefsSet(_)

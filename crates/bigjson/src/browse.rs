@@ -14,8 +14,8 @@ use std::fs;
 use std::path::Path;
 
 pub use access::Access;
-pub(crate) use paths::path_failure;
 pub use paths::shown_path;
+pub(crate) use paths::{path_failure, without_prefix};
 pub use upload::Upload;
 pub(crate) use upload::{CopyFor, NamedCopy, copy_into, remove_copy};
 

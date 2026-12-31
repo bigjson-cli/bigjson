@@ -15,6 +15,7 @@ import type {
   RecordId,
   RequestMessage,
   ServerEvent,
+  ShowsFile,
   ViewId,
   ViewSpec,
 } from '../protocol/index.ts';
@@ -150,6 +151,8 @@ export class DemoServer {
   readonly pendingBytes: number;
   readonly saves: SavingOptions | undefined;
   failSaveAt: SaveStep | null;
+  /** What it says of the system on which it runs. */
+  showsFile: ShowsFile | undefined = 'finder';
   /** What was saved, by its path: it is in the place of the sample. */
   readonly saved = new Map<string, SavedFile>();
   readonly startedAt = Date.now();

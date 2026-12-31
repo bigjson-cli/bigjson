@@ -5,7 +5,7 @@
 //! connection itself fails.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,9 +72,34 @@ pub(super) struct Connection<S = TcpStream> {
     closer: Closer,
 }
 
-impl Connected<IncomingStream<'_, Connections>> for Closer {
+/// What a request can know of its connection.
+#[derive(Clone, Debug)]
+pub(super) struct Link {
+    pub closer: Closer,
+    /// The address of the other end.
+    from: IpAddr,
+    /// The address of this end. `None` when the system does not tell it.
+    to: Option<IpAddr>,
+}
+
+impl Link {
+    /// Whether the other end is on this computer. `from` takes the place of its address, for
+    /// tests. A tunnel that ends here cannot be told from a program here.
+    pub fn is_from_here(&self, from: Option<IpAddr>) -> bool {
+        // An IPv4 address can come as one of IPv6.
+        let from = from.unwrap_or(self.from).to_canonical();
+        from.is_loopback() || self.to.is_some_and(|to| to.to_canonical() == from)
+    }
+}
+
+impl Connected<IncomingStream<'_, Connections>> for Link {
     fn connect_info(stream: IncomingStream<'_, Connections>) -> Self {
-        stream.io().closer.clone()
+        let Connection { stream: io, closer } = stream.io();
+        Self {
+            closer: closer.clone(),
+            from: stream.remote_addr().ip(),
+            to: io.local_addr().ok().map(|address| address.ip()),
+        }
     }
 }
 
@@ -163,6 +188,32 @@ mod tests {
             panic!("the write goes on");
         };
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    }
+
+    #[test]
+    fn only_an_address_of_this_computer_is_from_here() {
+        for (from, to, is_here) in [
+            ("127.0.0.1", Some("127.0.0.1"), true),
+            ("127.0.0.1", None, true),
+            ("::1", Some("::1"), true),
+            ("::ffff:127.0.0.1", Some("::ffff:127.0.0.1"), true),
+            // This computer, by the address that it has in the network.
+            ("192.0.2.7", Some("192.0.2.7"), true),
+            ("192.0.2.7", Some("::ffff:192.0.2.7"), true),
+            ("192.0.2.8", Some("192.0.2.7"), false),
+            ("192.0.2.8", None, false),
+            ("2001:db8::8", Some("2001:db8::7"), false),
+            // From a container, through the port that it has here.
+            ("172.17.0.1", Some("172.17.0.2"), false),
+        ] {
+            let address = |text: &str| text.parse::<IpAddr>().expect("an address");
+            let link = Link {
+                closer: Closer::default(),
+                from: address(from),
+                to: to.map(address),
+            };
+            assert_eq!(link.is_from_here(None), is_here, "{from} to {to:?}");
+        }
     }
 
     #[test]

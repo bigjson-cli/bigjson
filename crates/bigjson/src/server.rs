@@ -29,6 +29,7 @@ mod connection;
 mod download;
 mod http;
 mod program;
+pub(crate) mod show;
 #[doc(hidden)]
 pub mod testing;
 mod upload;
@@ -39,8 +40,9 @@ pub(crate) use program::tests::use_the_stack;
 pub(crate) use program::{END_TIME_MAX, Interrupts, hide_panics, printable, runtime, say_problem};
 
 use access::{Hosts, Token};
-use connection::{Closer, Connections};
+use connection::{Connections, Link};
 use download::Downloads;
+use show::Shows;
 use testing::{Handles, Hooks};
 use work::Work;
 
@@ -83,6 +85,7 @@ pub(crate) struct App {
     pub sessions: Sessions,
     pub downloads: Downloads,
     pub work: Work,
+    pub shows: Shows,
     pub hooks: Hooks,
     /// Becomes true, or is closed, when the server stops.
     stop: watch::Receiver<bool>,
@@ -183,13 +186,14 @@ pub async fn start_with(
         sessions: prepared.sessions,
         downloads: prepared.downloads,
         work,
+        shows: hooks.shows.clone().unwrap_or_else(Shows::here),
         hooks,
         stop: stopping,
     });
     let router = Router::new()
         .fallback(http::answer)
         .with_state(Arc::clone(&app))
-        .into_make_service_with_connect_info::<Closer>();
+        .into_make_service_with_connect_info::<Link>();
     let until = Arc::clone(&app);
     let server = tokio::spawn(async move {
         let serving = axum::serve(Connections(listener), router)

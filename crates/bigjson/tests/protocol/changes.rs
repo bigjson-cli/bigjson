@@ -23,6 +23,7 @@ fn the_requests_are_those_of_the_spec() {
         "file.open",
         "file.close",
         "file.reload",
+        "file.show",
         "view.open",
         "view.window",
         "view.hint",

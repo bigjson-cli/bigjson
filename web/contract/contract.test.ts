@@ -738,6 +738,7 @@ const REFUSALS = [
   'a file with a slash as a folder: not_found',
   'the first folder as a file: is_folder',
   'a file that is not open: not_open',
+  'a file to show that is not open: not_open',
   'a view that is not open: not_open',
   'a record that is gone: bad_id',
   'a place that is gone: bad_id',
@@ -836,6 +837,7 @@ async function refusalsOf(server: Server, large: string): Promise<Record<string,
   });
   await note('the first folder as a file', tab.ask('file.open', { path: '/' }));
   await note('a file that is not open', tab.ask('view.open', { file: 999_999, container: [], spec: null }));
+  await note('a file to show that is not open', tab.ask('file.show', { file: 999_999 }));
   await note('a view that is not open', window(tab, 999_999, { fraction: 0 }, 1, 1));
 
   // No record starts inside the first line.

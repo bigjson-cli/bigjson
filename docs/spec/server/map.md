@@ -229,6 +229,8 @@ R-56 | a tab counts the matches of up to 500 files with one request, 8 files at 
 R-57 | without --host, or with a loopback address, only this computer reaches bigjson; with another address every computer that can reach that address does | fn server::start_with; server::bind | at A-1; A-3
 R-58 | with --host nothing but the key keeps other computers out: there is no password; the checks of `Host` and `Origin` (R-13, R-19) stop pages of other sites, not a computer that has the link | fn server::http::route; server::access::Hosts::check; server::access::is_own_origin | at A-1; A-3
 R-59 | the link is `http://` and not encrypted: whoever can read the traffic of the network can read the key and the records in it | fn server::addresses::link | at A-1; A-3
+R-60 | the programs that bigjson starts: the browser with the first link, what shows a file in its folder, and on macOS `mdfind` for a dropped file; none gets a shell, a path or a name of a program from a page | fn server::program::open_apart; server::show::start; browse::locate::mdfind | at A-1
+R-61 | a page counts as one of this computer when its connection comes from a loopback address or from the address that it leads to; one through a tunnel cannot be told from it | fn server::connection::Link::is_from_here; server::http::socket | at A-4
 
 ## effects
 E-1 | the end | pending changes are lost (file-changes) | fn files::Files::stop; files::hub::Hub::stop | at A-11
@@ -244,5 +246,6 @@ E-9 | `export` as the first word | no server starts (export) | fn cli::Command::
 ## fields
 HelloAnswer.version | text | the version of the server, which the page compares with its own
 HelloAnswer.run | text | a random name of this run
+HelloAnswer.showsFile | finder, explorer or folder | how a file is shown in its folder; absent when the page is on another computer or nothing here can show a folder
 HelloAnswer.openDialog | path | a folder of the command line, where the file dialog opens
 Limits.message | bytes | the largest message, 40 MiB
