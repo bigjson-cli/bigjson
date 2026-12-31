@@ -152,7 +152,7 @@ When a file was read the wrong way, the menu of the file in the sidebar has **Re
 
 The menu of a file in the sidebar (the button **More**) begins with **Show in Finder** on macOS, **Show in Explorer** on Windows, or **Open the folder** on Linux. On macOS and Windows the file is selected there. When the file was deleted or moved, its folder opens.
 
-The entry is missing where it would be of no use: when bigjson runs on another computer ([over SSH or with `--host`](remote.md)), on a Linux without a desktop, and for a copy that bigjson keeps, of a dropped file or of piped data.
+It is missing where it would be of no use: when bigjson runs on another computer ([over SSH or with `--host`](remote.md)), on a Linux without a desktop, and for a copy that bigjson keeps, of a dropped file or of piped data.
 
 ## Very large files
 
