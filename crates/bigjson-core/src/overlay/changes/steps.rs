@@ -1261,7 +1261,7 @@ mod tests {
                 1 => Names::from([Which::File(0)]),
                 _ => Names::from([Which::File(0); 10]),
             };
-            let part = Part::of_bulk(1, &names, Some(names.clone()));
+            let part = Part::of_bulk(1, &names, false, Some(names.clone()));
             let put = Put {
                 span: Span::new(0, 1),
                 text: Arc::clone(&text),
@@ -1284,7 +1284,7 @@ mod tests {
             let put = Put {
                 span: Span::new(0, 1),
                 text: Arc::clone(&text),
-                parts: [Part::of_bulk(1, around, None)].into(),
+                parts: [Part::of_bulk(1, around, false, None)].into(),
                 seq: 1,
                 seen: None,
                 tail: None,
