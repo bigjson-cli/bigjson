@@ -141,7 +141,7 @@ pub enum MetaField {
     Valid,
     /// `$raw`, and also every text search outside `any`, `all` and `count`.
     Raw,
-    /// `$key`.
+    /// `$key`, and also the search of the page.
     Key,
 }
 
@@ -225,7 +225,7 @@ pub enum Content<'a> {
     /// [`TESTED_RECORD_MAX_BYTES`](crate::limits::TESTED_RECORD_MAX_BYTES) and
     /// was not read. Every test is unknown, also one on literals only, except
     /// those on `$line`, `$bytes` and `$key` without a path, `$valid`, `$raw` or
-    /// a text search in them.
+    /// a text search in them, and the search of the page when the key has its text.
     TooLarge {
         /// `$bytes`: the size of its text.
         bytes: u64,

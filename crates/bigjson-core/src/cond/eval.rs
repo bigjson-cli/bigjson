@@ -111,8 +111,8 @@ pub(super) struct Known<'r, 'a> {
 }
 
 /// Tests one part of a condition on such a record. The caller sees to it that the
-/// part reads neither the text of the record nor its key, and no path when the record
-/// is not valid. `None` when the signal was set.
+/// part reads neither the text of the record nor its key, as a search does, and no path when
+/// the record is not valid. `None` when the signal was set.
 pub(super) fn test_known<'a, O: Outside>(
     test: &'a Test<O::Picker>,
     known: &Known<'_, 'a>,
@@ -433,7 +433,12 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         let unknown = test.uses.is_some_and(|uses| {
             uses.path && !self.record.valid || is_large && (uses.content || !uses.place)
         });
-        if unknown {
+        if let TestKind::Seen(search) = &test.kind
+            && self.sees_key(search)
+        {
+            // Whatever the value is, and also when it is not there.
+            Truth::True
+        } else if unknown {
             Truth::Unknown
         } else {
             self.known::<O>(&test.kind).into()
@@ -540,7 +545,15 @@ impl<'t: 'a, 'a> Place<'_, 't, 'a> {
         }
     }
 
-    /// The search of the page: in the text as it is written, and with its escapes read.
+    /// The search of the page in the key of a member, as `$key` has it.
+    fn sees_key(self, search: &Search) -> bool {
+        self.record.subject.key.is_some_and(|key| {
+            self.watch().scans(key.as_bytes()) && search.is_match(key, self.watch())
+        })
+    }
+
+    /// The search of the page: in the text as it is written, and with its escapes read. The
+    /// key was looked at [before](Self::sees_key).
     fn sees(self, search: &Search) -> bool {
         if !self.record.is_worked_on() {
             return false;
@@ -1919,6 +1932,15 @@ mod tests {
         }
         assert_eq!(asked(&long), alone, "a scan, and the expression");
         assert_eq!(asked(&format!("{long}\\n")), 2 * alone, "the same twice");
+        let member = |key| {
+            let before = ASKED.get();
+            let mut member = subject(b"x");
+            member.key = Some(key);
+            assert_eq!(condition.test(&member), Truth::False);
+            ASKED.get() - before
+        };
+        // The short text of the record asks nothing of its own.
+        assert_eq!(member(&long) - member("x"), alone - asked("x"), "the key");
     }
 
     /// The fields of each item are cleared before it is read, which is work too.
