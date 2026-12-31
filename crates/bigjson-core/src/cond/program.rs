@@ -77,7 +77,8 @@ pub(super) struct Test<P> {
 pub(super) struct Uses {
     /// A path.
     pub(super) path: bool,
-    /// `$valid`, `$raw` or a text search.
+    /// `$valid`, `$raw` or a text search. The search of the page can still find its text in
+    /// the key.
     pub(super) content: bool,
     /// `$line`, `$bytes` or `$key`, which are known without the content.
     pub(super) place: bool,

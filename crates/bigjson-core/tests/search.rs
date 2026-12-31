@@ -34,7 +34,7 @@ fn test(condition: &Condition, record: &[u8]) -> Truth {
     let truth = condition.test(&Subject {
         content: Content::Text(record),
         number: Some(1),
-        key: Some("a name"),
+        key: None,
     });
     assert!(!(condition.cannot_match(record) && truth == Truth::True));
     truth
@@ -94,8 +94,6 @@ fn the_search_reads_as_the_user_does() {
     // Not UTF-8.
     let odd = chain(&[search("x\u{fffd}Y")]);
     assert_eq!(test(&odd, b"{\"a\":\"x\xffy\"}"), Truth::True);
-    // A name of a member stands around the record and not in it.
-    assert_eq!(test(&chain(&[search("a name")]), b"1"), Truth::False);
 }
 
 /// A record that is a text keeps its quotes, and what is no escape is left alone.
@@ -222,6 +220,113 @@ fn a_record_that_is_too_large() {
     assert_eq!(truth(&[search("x"), filter("$line == 2")]), Truth::False);
 }
 
+/// A member of an object, tested with its key.
+fn test_member(links: &[Link<'_>], key: &str, content: Content<'_>) -> Truth {
+    let condition = chain(links);
+    let truth = condition.test(&Subject {
+        content,
+        number: Some(1),
+        key: Some(key),
+    });
+    if let Content::Text(value) = content {
+        assert!(!(condition.cannot_match(value) && truth == Truth::True));
+    }
+    truth
+}
+
+/// The key is here as `$key` has it, with its escapes read.
+#[test]
+fn a_member_is_found_by_its_key_or_its_value() {
+    for (text, key, value, is_found) in [
+        ("ORDER", "my orders", "1", true),
+        ("order", "x", r#"{"Order":1}"#, true),
+        ("order", "order", r#""order""#, true),
+        ("order", "x", "1", false),
+        ("order", "", "1", false),
+        ("order", "", r#""order""#, true),
+        // Each on its own.
+        ("ab", "a", "b", false),
+        ("a1", "a", "1", false),
+        ("\"a\"", "a", "1", false),
+        ("a\":1", "a", "1", false),
+        // Its escapes are read once, and never again.
+        ("a\nb", "a\nb", "1", true),
+        (r"a\nb", r"a\nb", "1", true),
+        ("a\nb", r"a\nb", "1", false),
+        (r"\u00e9", "é", "1", false),
+        // Any letter case, letter by letter.
+        ("É", "café", "1", true),
+        ("ΟΔΟΣ", "η οδος", "1", true),
+        ("οδοσ", "ΟΔΟς", "1", true),
+        ("I", "istanbul", "1", true),
+        ("i", "İstanbul", "1", false),
+        ("İ", "istanbul", "1", false),
+        ("I", "ırmak", "1", false),
+        ("STRASSE", "straße", "1", false),
+        // A value that is broken or empty.
+        ("order", "orders", "[1,", true),
+        ("order", "orders", "", true),
+        ("order", "x", "[1,", false),
+        // It is no regular expression, and blanks count.
+        ("a.c", "abc", "1", false),
+        (" b", "a b", "1", true),
+        (" b", "ab", "1", false),
+    ] {
+        let found = test_member(&[search(text)], key, Content::Text(value.as_bytes()));
+        assert_eq!(found, Truth::from(is_found), "{text:?} in {key:?}: {value}");
+    }
+}
+
+/// Only the search looks at the key. A text of a filter does not.
+#[test]
+fn several_links_on_a_member() {
+    let value = Content::Text(br#"{"a":1,"b":"two"}"#);
+    let truth = |links: &[Link<'_>]| test_member(links, "Orders", value);
+    for (links, is_found) in [
+        (&[search("order"), filter("a == 1")][..], true),
+        (&[filter("a == 1"), search("order")], true),
+        (&[search("order"), filter("a == 2")], false),
+        (&[search("order"), search("TWO")], true),
+        (&[search("order"), search("three")], false),
+        (&[search("order"), filter("\"two\"")], true),
+        (&[search("order"), filter("\"Orders\"")], false),
+        (&[search("order"), filter("$key == \"Orders\"")], true),
+        (
+            &[search("order"), filter("$raw contains \"Orders\"")],
+            false,
+        ),
+    ] {
+        assert_eq!(truth(links), Truth::from(is_found), "{links:?}");
+    }
+    let rest = Link {
+        is_rest: true,
+        ..filter("a == 2")
+    };
+    assert_eq!(truth(&[search("order"), rest]), Truth::True);
+}
+
+/// Its key is known, and its value is not.
+#[test]
+fn a_member_that_is_too_large() {
+    let large = Content::TooLarge {
+        bytes: TESTED_RECORD_MAX_BYTES + 1,
+    };
+    let truth = |links: &[Link<'_>]| test_member(links, "records", large);
+    for (links, expected) in [
+        (&[search("RECORD")][..], Truth::True),
+        (&[search("meta")], Truth::Unknown),
+        (&[search("record"), filter("$line == 1")], Truth::True),
+        (&[search("record"), filter("$line == 2")], Truth::False),
+        (&[search("record"), filter("a == 1")], Truth::Unknown),
+        (&[search("record"), search("meta")], Truth::Unknown),
+        (&[search("meta"), filter("$key == \"x\"")], Truth::False),
+        // As before for a filter.
+        (&[filter("\"record\"")], Truth::Unknown),
+    ] {
+        assert_eq!(truth(links), expected, "{links:?}");
+    }
+}
+
 #[test]
 fn the_marks_of_both() {
     let text = |text: &str, ignore_case| Highlight::Text {
@@ -243,9 +348,9 @@ fn the_marks_of_both() {
 }
 
 #[test]
-fn a_search_reads_the_text_of_the_record() {
+fn a_search_reads_the_text_of_the_record_and_its_key() {
     let condition = chain(&[search("x")]);
-    assert_eq!(condition.reads().meta, [MetaField::Raw]);
+    assert_eq!(condition.reads().meta, [MetaField::Raw, MetaField::Key]);
     assert!(condition.reads().fields.is_empty());
     // It needs no valid record, and does not ask whether it is one.
     let tested = condition
