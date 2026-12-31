@@ -1,5 +1,5 @@
-// What one search and one filter narrow: all files in view, one list inside of a file, or a file
-// that is one object (design of the simple view, section 7). No DOM, no requests.
+// What one search and one filter narrow: all open files, or one list inside of a file (design of the
+// simple view, section 7). A file that is one object is no exception. No DOM, no requests.
 //
 // `CheckView` of a schema check belongs into `Scope` too, once there is one.
 
@@ -18,14 +18,17 @@ export const SEARCH_MAX = 50_000;
 export class Scope {
   /** What stands in the search field. */
   search = '';
-  /** The one field that it looks in. `null`: everywhere. It stays when the text goes. */
+  /**
+   * The one field that it looks in, as the user has chosen it: see `fieldIn`. `null`: everywhere. It
+   * stays when the text goes.
+   */
   searchIn: SearchIn | null = null;
-  /** The search that the server has refused, and why. It is not asked again. */
-  refusedSearch: (Search & { readonly message: string }) | null = null;
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
   /** `null`: all records are shown. */
   filter: ScopeFilter | null = null;
+  /** The lists that had a view with this filter: the server can refuse it in another one alone. */
+  readonly shownBy = new Set<InScope>();
   /** The draft of the filter popup. */
   filterDraft: FilterDraft | null = null;
   /** Why the server has not read the draft with this text. */
@@ -52,8 +55,9 @@ export class Scope {
   clear(): void {
     const { pause } = this;
     clearTimeout(pause?.timer);
-    Object.assign(this, { search: '', searchIn: null, refusedSearch: null, pause: null });
+    Object.assign(this, { search: '', searchIn: null, pause: null });
     Object.assign(this, { filter: null, filterDraft: null });
+    this.shownBy.clear();
     Object.assign(this, { unread: null, known: null, draft: '', refused: null });
     pause?.end(false);
   }
@@ -61,9 +65,9 @@ export class Scope {
 
 /** The scope as one list sees it. The records of a file are in that of the view. */
 export class InScope {
-  /** What narrows this list alone. A file can become a list, or one object, when it is read again. */
-  private readonly alone = new Scope();
-  private readonly shared: () => Scope | null;
+  readonly scope: Scope;
+  /** The search that the server has refused here, and why. It is not asked again. */
+  refusedSearch: (Search & { readonly message: string }) | null = null;
   /**
    * The filter with what is of this list alone, as long as it is that of the scope. Not `#own`: a
    * test that compares places looks at copies of them.
@@ -72,13 +76,9 @@ export class InScope {
     ...{ of: null, filter: null },
   };
 
-  /** `shared`: the scope of the files in view, or `null` for a list that has its own. */
-  constructor(shared: () => Scope | null) {
-    this.shared = shared;
-  }
-
-  get scope(): Scope {
-    return this.shared() ?? this.alone;
+  /** `scope`: that of the open files. Without it the list has its own. */
+  constructor(scope = new Scope()) {
+    this.scope = scope;
   }
 
   get search(): string {
@@ -99,20 +99,23 @@ export class InScope {
   get nextSearch(): Search {
     const { search, searchIn } = this;
     const { search: text = '', searchIn: field = null } = this.scope.filter ?? {};
-    const all = [
-      { search, searchIn },
-      { search: text, searchIn: field },
-    ];
-    return all.find((one) => this.canSearch(one)) ?? { search: '', searchIn: null };
+    const typed = { search, searchIn };
+    if (this.canSearch(typed)) return typed;
+    const before = { search: text, searchIn: field };
+    return this.isShownElsewhere || this.canSearch(before) ? before : { search: '', searchIn: null };
+  }
+  /** Another list has a view of what is applied. So it stays, whatever the server says of it here. */
+  get isShownElsewhere(): boolean {
+    return [...this.scope.shownBy].some((one) => one !== this);
   }
   canSearch({ search, searchIn = null }: Search): boolean {
-    const { refusedSearch: no } = this.scope;
+    const { refusedSearch: no } = this;
     const isRefused = no?.search === search && isSameField(no.searchIn ?? null, searchIn);
     return search.length <= SEARCH_MAX && !isRefused;
   }
   /** What the server has said of a search in a field. `null`: it is only the length that is wrong. */
   get fieldFault(): string | null {
-    const { search, searchIn, refusedSearch } = this.scope;
+    const { search, searchIn, refusedSearch } = this;
     return searchIn && search.length <= SEARCH_MAX ? (refusedSearch?.message ?? null) : null;
   }
 
@@ -179,6 +182,8 @@ export class InScope {
       scope.filter = ofAll;
     }
     this.own = { of: scope.filter, filter };
+    if (scope.filter !== before) scope.shownBy.clear();
+    if (filter) scope.shownBy.add(this);
     if (scope.filter !== before) scope.onApplied(this, before);
   }
 }

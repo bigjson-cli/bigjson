@@ -15,20 +15,20 @@ export const SESSION_VIEW_MAX_BYTES = 32 * 1024 * 1024;
 const joinsOf = (place: Place) => (place as TabPlace).joins;
 
 /**
- * Search and filter of the files in view stand in `wanted`, and no file has its own. The filter
- * stands once more in the file on the screen, for an older bigjson, which knows only that.
+ * Search and filter of the open files stand in `wanted`, and no file has its own. The filter stands
+ * once more in the file on the screen, for an older bigjson, which knows only that.
  */
 const isWhole = ({ path }: Place) => path.length === 0;
 
 /**
- * The filter that is written for a place. `witness`: that of the files in view, when this file is on
- * the screen and has to say it once more. A file that is one object has a filter of its own.
+ * The filter that is written for a place. `witness`: that of the open files, when this file is on the
+ * screen and has to say it once more.
  */
 function filterOf(place: Place, witness: string | null): string {
   if (isWhole(place)) {
     if (witness !== null) return witness;
     // A stage that waits says which filter it is about: that of the files can change without it.
-    if (place.file.info.holds === 'list' && joinsOf(place) === null) return '';
+    if (joinsOf(place) === null) return '';
   }
   return place.filter?.text ?? '';
 }
@@ -39,19 +39,16 @@ function ofScope({ filter }: Pick<Scope, 'filter'>): SessionWanted {
   return { ...(search && { search, ...(searchIn && { searchIn }) }) };
 }
 
-/** The search that is written for a place. That of the files in view has no witness: it is in `wanted`. */
-function searchOf(place: Place, witness: string | null): SessionWanted {
-  if (isWhole(place) && (witness !== null || place.file.info.holds === 'list')) return {};
-  return ofScope(place);
-}
+/** The search that is written for a place. That of the open files has no witness: it is in `wanted`. */
+const searchOf = (place: Place): SessionWanted => (isWhole(place) ? {} : ofScope(place));
 
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = (place: Place, witness: string | null) => {
   const { anchor, query, fraction } = place;
-  const { hadStage } = place as TabPlace;
-  const search = searchOf(place, witness);
+  const { hadMore } = place as TabPlace;
+  const search = searchOf(place);
   const isNarrow = filterOf(place, witness) !== '' || Object.keys(search).length > 0;
-  return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
+  return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadMore;
 };
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
@@ -65,7 +62,7 @@ function saved(place: Place, file: string, witness: string | null): SessionPlace
   return {
     ...{ file, container: path },
     ...(text && { filter: text }),
-    ...searchOf(place, witness),
+    ...searchOf(place),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
@@ -108,11 +105,7 @@ export function viewOf(
   const scope = (active as TabFile | null)?.view;
   const filter = scope?.filter?.text;
   const wanted: SessionWanted = { ...(scope && ofScope(scope)), ...(filter && { filter }) };
-  // The state has room for one filter of the file on the screen. An object is in view alone: while
-  // the lists have nothing, nothing is lost without the choice, and its own search and filter stay.
-  const own = active?.info.holds === 'list' ? null : active?.places.find(isWhole);
-  const isOwn = Boolean(own?.filter) && Object.keys(wanted).length === 0;
-  const choice = active && !isOwn ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
+  const choice = active ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
   let room = SESSION_VIEW_MAX_BYTES - encoder.encode(JSON.stringify(choice)).length;
   const take = (places: readonly SessionPlace[]): boolean => {
     const bytes = places.reduce((sum, place) => sum + bytesOf(place), 0);
@@ -120,7 +113,7 @@ export function viewOf(
     room -= bytes;
     return true;
   };
-  const ofActive = active ? placesOf(active, true, isOwn ? null : (filter ?? '')) : [];
+  const ofActive = active ? placesOf(active, true, filter ?? '') : [];
   const [shown] = ofActive;
   // The filter of the file goes before the other lists in it.
   const isFirst = (place: SessionPlace) => place === shown || place.container.length === 0;
@@ -138,22 +131,26 @@ export function viewOf(
 }
 
 /**
- * What narrows the files in view, by a session. One of an older bigjson has a filter for each file:
- * that of the shown one counts, and `others` has the rest, which would be lost. That of a file that
- * is one object is for no other, and stays with it.
+ * What narrows the open files, by a session. One of an older bigjson has a filter for each file: that
+ * of the shown one counts, and `others` has the rest, which would be lost. One with `wanted` can still
+ * have a search and a filter of a file that is one object: when that file is shown and `wanted` is
+ * empty, they count.
  */
 export function wantedOf(
   view: SessionView,
   shown: string | null,
   isObject: (file: string) => boolean = () => false,
 ): { wanted: SessionWanted; others: string[] } {
-  if (view.wanted) return { wanted: view.wanted, others: [] };
-  const wholes = view.places.filter(({ container, file }) => container.length === 0 && !isObject(file));
+  const wholes = view.places.filter(
+    ({ container, file }) => container.length === 0 && (!view.wanted || isObject(file)),
+  );
   const { search, searchIn, filter } = wholes.find(({ file }) => file === shown) ?? {};
-  const others = new Set(wholes.flatMap((place) => place.filter || []));
-  others.delete(filter ?? '');
   const found = { ...(search && { search }), ...(searchIn && { searchIn }) };
-  return { wanted: { ...found, ...(filter && { filter }) }, others: [...others] };
+  const isEmpty = !view.wanted?.search && !view.wanted?.filter;
+  const wanted = (!isEmpty && view.wanted) || { ...found, ...(filter && { filter }) };
+  const others = new Set(wholes.flatMap((place) => place.filter || []));
+  others.delete(wanted.filter ?? '');
+  return { wanted, others: [...others] };
 }
 
 /** The places of each view by their file. A session can have thousands of files. */

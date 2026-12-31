@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { At } from '../src/jsontext.ts';
 import { tokensOf } from '../src/jsontext.ts';
 import type { ValuePath } from '../src/protocol/index.ts';
-import { Field, fieldOf, isSameField, nameOf } from '../src/searchfield.ts';
+import { Field, fieldIn, fieldOf, isSameField, nameOf } from '../src/searchfield.ts';
 
 describe('the field of a line', () => {
   const cases: [ValuePath, string | null][] = [
@@ -126,4 +126,19 @@ it('what of an open record is inside', () => {
     key.has((root as { at: At }).at, false, 'archive'),
     key.has((root as { at: At }).at, false, 'b'),
   ]).toEqual([true, false]);
+});
+
+it('the key of an object is in a list the field with its name, and says the same on the page', () => {
+  for (const [key, path] of [
+    ['plan', 'plan'],
+    ['a.b', '."a.b"'],
+    ['is', '.is'],
+    ['', '.""'],
+  ] as const) {
+    expect(fieldIn('list', { key })).toEqual({ path });
+    expect(fieldIn('object', { key })).toEqual({ key });
+    expect(nameOf({ path })).toBe(nameOf({ key }));
+  }
+  const field = { path: 'items[*].title' };
+  expect([fieldIn('list', field), fieldIn('object', field)]).toEqual([field, field]);
 });

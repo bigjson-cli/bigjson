@@ -555,32 +555,40 @@ describe('a search and an object', () => {
     expect(session.place?.filter?.search).toBe('ann');
   });
 
-  it('an object and the lists each have their own', async () => {
-    const { session } = await openBar({ samples: [events, orders] });
+  it('the text stays between an object and a list, and the count is that of the file', async () => {
+    const { session } = await openBar({ samples: [thousand(), orders] });
     open(session, false);
     await viewOf(session);
-    await session.setSearch('timed out', { isNow: true });
-    open(session, true);
-    // At once, also before the view of the object is open.
-    expect([...field(), ...saidOfSearch()]).toEqual([
-      ...['', false],
-      ...[viewBar.searchInObject, viewBar.searchInObject],
-    ]);
-    await viewOf(session);
-    await settle();
-    expect([...field(), text('search-count')]).toEqual(['', false, '']);
     await session.setSearch('ann', { isNow: true });
+    open(session, true);
+    // At once, also before the view of the object is open. What is said of the field is about the keys.
+    expect([...field(), ...saidOfSearch(), text('search-count')]).toEqual([
+      ...['ann', true],
+      ...[viewBar.searchInObject, viewBar.searchInObject, ''],
+    ]);
+    await isCounted(session);
+    expect(text('search-count')).toBe('1 match · 33.3%');
+    await session.setSearch('error', { isNow: true });
     open(session, false);
     expect([...field(), ...saidOfSearch()]).toEqual([
-      ...['timed out', true],
+      ...['error', true],
       ...[viewBar.searchName, viewBar.search],
     ]);
-    await viewOf(session);
-    expect(session.place?.filter?.search).toBe('timed out');
+    await isCounted(session);
+    expect(session.place?.filter?.search).toBe('error');
+    expect(text('search-count')).toBe('1 match · 0.1%');
+  });
+
+  it('the field of the search says the same in both', async () => {
+    const { session } = await openBar({ samples: [thousand(), orders] });
     open(session, true);
-    await viewOf(session);
-    expect(field()).toEqual(['ann', true]);
-    expect(session.place?.filter?.search).toBe('ann');
+    await session.setSearch('ann', { isNow: true, searchIn: { key: 'by' } });
+    const said = () => [$('search-in').textContent, search().placeholder];
+    const inBoth = said();
+    open(session, false);
+    await isCounted(session);
+    expect(said()).toEqual(inBoth);
+    expect(inBoth).toEqual(['by', 'Search in by']);
   });
 
   it('an object and a list in it each have their own', async () => {
@@ -747,7 +755,7 @@ describe('a search in one field', () => {
     expect(text('search-count')).toBe('');
   });
 
-  it('an object has its own, a key by its name', async () => {
+  it('in an object it can be a key, by its name', async () => {
     const { session } = await openBar({ samples: [orders] });
     await session.setSearch('', { isNow: true, searchIn: { key: 'a.b' } });
     expect(chip().textContent).toBe('"a.b"');

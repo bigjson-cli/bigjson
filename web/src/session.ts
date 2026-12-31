@@ -66,7 +66,7 @@ import type {
 } from './protocol/index.ts';
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope } from './scope.ts';
-import { isSameField } from './searchfield.ts';
+import { fieldIn, isSameField } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text, told } from './text.ts';
@@ -210,6 +210,10 @@ const EVENT_PATIENCE = 5_000;
 /** Whether the view of a place has the search that it can have: see `nextSearch`. Blanks alone are none. */
 const isSearchApplied = ({ nextSearch, applied }: TabPlace): boolean => isSameSearch(nextSearch, applied);
 
+/** What is asked of a whole file: the field of the search can have been chosen in another one. */
+const narrowsIn = (holds: OpenFile['holds'], wanted: Wanted): Wanted =>
+  wanted.searchIn ? { ...wanted, searchIn: fieldIn(holds, wanted.searchIn) } : wanted;
+
 /** The files of a session that are not open, for comparing. */
 const missingOf = (saved: OpenSession | null): string =>
   JSON.stringify(saved?.missing.map(({ path }) => path) ?? []);
@@ -267,7 +271,7 @@ export class Session {
   #files: TabFile[] = [];
   /** The same by their ids. Asked for each file in view. */
   #byId: ReadonlyMap<FileId, TabFile> = new Map();
-  /** What narrows the records of the files in view. */
+  /** What narrows the records of all open files. */
   readonly #scope = new Scope();
   /** The view that was on its way with another search or filter when its file was closed. */
   #orphan: Opening | null = null;
@@ -726,17 +730,17 @@ export class Session {
     }
   }
 
-  /** The search and the filter that the files in view share: applied, and not only typed. */
+  /** The search and the filter that the open files share: applied, and not only typed. */
   get #shared(): Wanted {
     const { search = '', searchIn = null, text = '' } = this.#scope.filter ?? {};
     return { ...NOTHING, search, searchIn, filter: text };
   }
 
-  /** What narrows the files in view, as far as it is known. */
+  /** What narrows the files that are lists, as far as it is known. */
   get #narrows(): Wanted {
     // Until the way to the stage of a session is joined with it, the filter is only a part.
     const isPart = this.#roots.some(({ joins }) => joins !== null);
-    return isPart ? NOTHING : this.#shared;
+    return isPart ? NOTHING : narrowsIn('list', this.#shared);
   }
 
   /** Asks how many records of each file match, where that is not known. */
@@ -1147,10 +1151,10 @@ export class Session {
         }
         const { kind, holds, size } = known.info;
         const root = known.knownPlace([]);
-        // What narrows the lists does not narrow an object, and the other way round.
+        // The members of an object are no records of a list: its view is another one.
         const isOther = info.holds !== holds && root !== null;
         if (isOther) {
-          if (root.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
+          this.#orphan = this.#newsOf(root) ?? this.#orphan;
           this.#letGo(root);
           readAgain.add(known);
         }
@@ -1188,7 +1192,7 @@ export class Session {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
         const root = file.knownPlace([]);
-        if (root?.scope === this.#scope) this.#orphan = this.#newsOf(root) ?? this.#orphan;
+        if (root) this.#orphan = this.#newsOf(root) ?? this.#orphan;
         for (const place of file.places) this.#drop(place);
       }
       // The next file that is opened begins with all of its records.
@@ -1310,7 +1314,7 @@ export class Session {
   }
 
   /**
-   * What narrows the files in view, and which they are, by a session. `isAll`: it has brought all
+   * What narrows the open files, and which are in view, by a session. `isAll`: it has brought all
    * files, and not some that were missing. `fresh`: the files whose places are new, and in the end
    * all that have to be shown again.
    */
@@ -1330,7 +1334,7 @@ export class Session {
     for (const file of fresh) {
       const root = file.knownPlace([]);
       const isNamed = wanted ? root?.joinsWith === filter : isAll && file.info.path === shown;
-      if (root?.scope === this.#scope && !isNamed) root.joins = null;
+      if (root && !isNamed) root.joins = null;
     }
     if (saved && (fresh.size > 0 || isAll)) {
       const { others } = wantedOf(saved.view, shown, isObject);
@@ -1365,7 +1369,9 @@ export class Session {
     const come = [...files].filter(({ info }) => isIn(info.path));
     // Whoever has chosen other files stays with them.
     const isLeft = String(this.#choice.files) !== shown || !isIn(this.#active?.info.path);
-    if (come.length === 0 || isLeft || this.#place?.scope !== this.#scope) return;
+    // A list inside of a file, and a file that is one object, stand beside no other.
+    const isAlone = this.#place?.scope !== this.#scope || this.#active?.info.holds !== 'list';
+    if (come.length === 0 || isLeft || isAlone) return;
     const ids = [...this.#choice.files, ...come.map(({ info }) => info.id)];
     this.#choice = listChanged({ ...this.#choice, files: ids }, this.listed, null);
     this.#given = { files: given, shown: String(this.#choice.files) };
@@ -1383,14 +1389,7 @@ export class Session {
 
   /** Says whether the file has other places now. */
   #restore(file: TabFile, saved: OpenSession | null): boolean {
-    const { active, wanted } = saved?.view ?? {};
-    // There the filter of the files in view stands once more, which is none of an object.
-    const isWitness = wanted !== undefined && active === file.info.path && file.info.holds !== 'list';
-    const places = (saved ? placesFor(saved.view, file.info.path) : []).map((place) => {
-      if (!isWitness || place.container.length > 0) return place;
-      const { filter: _, ...rest } = place;
-      return rest;
-    });
+    const places = saved ? placesFor(saved.view, file.info.path) : [];
     const before = file.places;
     if (!file.restore(places, this.#depth)) return false;
     for (const place of before) this.#drop(place);
@@ -1832,10 +1831,9 @@ export class Session {
     this.#recent = this.#recent.filter((other) => other !== place);
   }
 
-  /** The places of the files that are lists: they share one search and one filter. */
+  /** The places of the files themselves: they share one search and one filter. */
   get #roots(): TabPlace[] {
-    const roots = this.#files.flatMap((file) => file.knownPlace([]) ?? []);
-    return roots.filter(({ scope }) => scope === this.#scope);
+    return this.#files.flatMap((file) => file.knownPlace([]) ?? []);
   }
 
   /** One file shows another search or filter now. The views of the others are old. */
@@ -1893,7 +1891,7 @@ export class Session {
     if (place.scope !== this.#scope) return false;
     const others = this.#roots.filter((other) => other !== place);
     const { pause, windows, opening } = place;
-    // The search can have ended without a view while no list was on the screen.
+    // The search can have ended without a view while a list inside of a file was on the screen.
     const isOld = opening
       ? !opening.held && !isSameSearch(opening.wanted, place.nextSearch)
       : windows !== null && !isSearchApplied(place);
@@ -2010,7 +2008,8 @@ export class Session {
     }
     /** The filter could not come along: it stays a draft. */
     const isLeft = joins !== null && below !== '' && wanted.filter === '';
-    const spec = specOf(wanted);
+    // Of a list inside of a file it was chosen there.
+    const spec = specOf(place.path.length > 0 ? wanted : narrowsIn(info.holds, wanted));
     const isFiltered = spec !== null;
     place.waiting = null; // or it would take the place of this one
     const wasIndexed = place.file.indexed === 1;
@@ -2228,8 +2227,14 @@ export class Session {
   #openFailed(place: TabPlace, wanted: Wanted, error: RequestError): void {
     const { code, message, span, link } = error;
     const { filter: text, search } = wanted;
+    const isRefused = code === 'filter' || code === 'regex';
+    // Another file shows it, so the reason is this one: it stays applied, and this file says why.
+    const isHere =
+      isRefused &&
+      place.isShownElsewhere &&
+      (link === 0 ? isSameSearch(place.applied, wanted) : place.applied.filter === text);
     // The search is the first link: see `specOf`.
-    if (search.trim() && link === 0 && (code === 'filter' || code === 'regex')) {
+    if (search.trim() && link === 0 && isRefused && !isHere) {
       this.#searchRefused(place, wanted, message);
       return;
     }
@@ -2252,7 +2257,9 @@ export class Session {
     this.#wishes.delete(place.scope); // it is answered, and what is wrong is told here
     this.#act(() => {
       const isOnScreen = place === this.#place;
-      if (text && link === undefined && (code === 'filter' || code === 'regex')) {
+      // Its rows are of what was there before. Only a view is told where the record of the editor is.
+      if (isHere && this.#hasOldView(place) && !place.editor) this.#letGo(place);
+      if (text && link === undefined && isRefused && !isHere) {
         // It was applied, but it cannot be opened again: it becomes a draft.
         if (!place.windows && place.filter?.text === text) {
           // Unless another text stands there: that one stays.
@@ -2288,7 +2295,7 @@ export class Session {
   #searchRefused(place: TabPlace, wanted: Wanted, message: string): void {
     const { opening, filter } = place;
     const { search, searchIn = null } = wanted;
-    place.scope.refusedSearch = { search, searchIn, message };
+    place.refusedSearch = { search, searchIn, message };
     place.opening = null;
     this.#act(() => {
       if (isSameSearch(place, wanted)) this.#tellSearch(place);

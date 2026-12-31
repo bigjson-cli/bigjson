@@ -51,55 +51,50 @@ it('a view of all places', () => {
   expect(JSON.stringify(view)).not.toMatch(/typed|and/);
 });
 
-it('an object has a filter of its own, for which the state has room when the lists have none', () => {
+it('an object on the screen is as a list: search and filter are those of all files', () => {
   const lists = new Scope();
   const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
   const one = new TabFile(info, 2, lists);
-  one.place.filter = { text: '$key == "y"', highlights: [], unindexed: [] };
-  const said = (wanted: SessionWanted) => {
-    lists.restore(wanted);
-    const { chosen, wanted: sent, places } = viewOf([one], one);
-    return [chosen, sent, places[0]?.filter];
-  };
-  expect(said({})).toEqual([undefined, undefined, '$key == "y"']);
-  expect(said({ filter: 'a == 1' })).toEqual([['/one.json'], { filter: 'a == 1' }, 'a == 1']);
-  expect(said({ search: 'Ann' })).toEqual([['/one.json'], { search: 'Ann' }, undefined]);
-  // Beside another file on the screen it is only its own.
   const two = new TabFile(file(2, 'two.json').info, 2, lists);
-  lists.restore({ filter: 'a == 1' });
-  expect(viewOf([one, two], two).places.map(({ filter }) => filter)).toEqual(['$key == "y"', 'a == 1']);
+  const said = (wanted: SessionWanted, active = one) => {
+    lists.restore(wanted);
+    const { chosen, wanted: sent, places } = viewOf([one, two], active);
+    return [chosen, sent, places];
+  };
+  expect(said({})).toEqual([['/one.json'], {}, []]);
+  const both = { search: ' red', searchIn: { key: 'archive' }, filter: '$key == "y"' };
+  // The filter once more, for an older bigjson.
+  const place = (name: string) => ({ file: name, container: [], filter: '$key == "y"', fraction: 0 });
+  expect(said(both)).toEqual([['/one.json'], both, [place('/one.json')]]);
+  expect(said(both, two)).toEqual([['/two.json'], both, [place('/two.json')]]);
+  expect(said({ search: 'Ann' })).toEqual([['/one.json'], { search: 'Ann' }, []]);
 });
 
-it('an object has a search of its own, with the same room as its filter', () => {
-  const lists = new Scope();
+it('what an object had of its own counts for all when `wanted` is empty and it is shown', () => {
+  const own = { search: 'red', searchIn: { key: 'archive' }, filter: '$key == "y"' };
+  const places = [
+    { file: '/one.json', container: [], fraction: 0, ...own },
+    { file: '/one.json', container: ['4'], fraction: 0, filter: 'n == 6' },
+  ];
+  const isObject = (path: string) => path === '/one.json';
+  const by = (more: Partial<SessionView>, shown = '/one.json') =>
+    wantedOf({ active: shown, places, ...more }, shown, isObject);
+  expect(by({})).toEqual({ wanted: own, others: [] });
+  expect(by({ wanted: {} })).toEqual({ wanted: own, others: [] });
+  // Else its filter has no place any more.
+  const others = ['$key == "y"'];
+  expect(by({ wanted: {} }, '/two.json')).toEqual({ wanted: {}, others });
+  expect(by({ wanted: { search: 'Ann' } })).toEqual({ wanted: { search: 'Ann' }, others });
+  // The one in the file on the screen is that of `wanted`, for an older bigjson.
+  expect(by({ wanted: { filter: '$key == "y"' } }).others).toEqual([]);
+});
+
+it('an object is named until the session has no search of its own for it', () => {
   const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
-  const one = new TabFile(info, 2, lists);
-  const said = (wanted: SessionWanted) => {
-    lists.restore(wanted);
-    const { chosen, wanted: sent, places } = viewOf([one], one);
-    return [chosen, sent, places[0]?.filter, places[0]?.search];
-  };
-  one.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
-  expect(said({})).toEqual([undefined, undefined, undefined, ' red']);
-  one.place.filter = { text: '$key == "y"', search: ' red', highlights: [], unindexed: [] };
-  expect(said({})).toEqual([undefined, undefined, '$key == "y"', ' red']);
-  const view = viewOf([one], one);
-  // The lists get nothing of it.
-  expect(wantedOf(view, '/one.json', () => true)).toEqual({ wanted: {}, others: [] });
-  const after = new TabFile(info, 2, new Scope());
-  after.restore(view.places, 2);
-  expect(after.place).toMatchObject({ search: ' red', filter: { text: '$key == "y"', search: ' red' } });
-  expect(after.view.filter).toBeNull();
-  expect(viewOf([after], after)).toEqual(view);
-  // There is room for one of the file on the screen: that of the lists. The other goes as a whole.
-  expect(said({ search: 'Ann' })).toEqual([['/one.json'], { search: 'Ann' }, undefined, undefined]);
-  // Beside another file on the screen both are kept.
-  const two = new TabFile(file(2, 'two.json').info, 2, lists);
-  const { places } = viewOf([one, two], two);
-  expect(places[0]).toMatchObject({ file: '/one.json', filter: '$key == "y"', search: ' red' });
-  // An object that was only searched, and in which nobody has moved.
-  one.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
-  expect(viewOf([one, two], two).places[0]).toMatchObject({ file: '/one.json', search: ' red' });
+  const one = new TabFile(info, 2, new Scope());
+  one.restore([{ file: '/one.json', container: [], search: 'red', fraction: 0 }], 2);
+  expect(one.place.search).toBe('');
+  expect(viewOf([one], one).places).toEqual([{ file: '/one.json', container: [], fraction: 0 }]);
 });
 
 it('a list that was only searched is kept', () => {
@@ -395,17 +390,4 @@ it('the field of a search is kept with it', () => {
   const after = file(9, 'one.json');
   after.restore(places, 2);
   expect(after.placeAt(['0', 'list'], 2).searchIn).toEqual(searchIn);
-});
-
-it('the field of an object is kept as its search is', () => {
-  const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
-  for (const searchIn of [{ key: 'archive' }, { path: 'colour' }]) {
-    const one = new TabFile(info, 2, new Scope());
-    one.place.scope.restore({ search: 'red', searchIn });
-    const view = viewOf([one], one);
-    expect(view.places).toMatchObject([{ container: [], search: 'red', searchIn }]);
-    const after = new TabFile(info, 2, new Scope());
-    after.restore(view.places, 2);
-    expect(after.place.scope).toMatchObject({ search: 'red', searchIn });
-  }
 });
