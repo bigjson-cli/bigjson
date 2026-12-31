@@ -170,7 +170,14 @@ jobs:
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
+      # Without `target`: it would bring back the packages of an earlier run.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+
+      # Nothing old may lie beside the new packages: every .tgz there is published.
+      - name: Begin with empty folders
+        run: rm -rf target/npm target/npm-in target/npm-tgz
 
       - uses: actions/download-artifact@v8
         with:
