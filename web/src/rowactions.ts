@@ -4,11 +4,14 @@ import { conditionsFor, type Picked } from './conditions.ts';
 import { $, h, icon, sayAs } from './dom.ts';
 import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
+import { shownText } from './format.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, Stub, ValuePath } from './protocol/index.ts';
+import { focusSearch } from './searchbar.ts';
+import { fieldOf, nameOf, type SearchIn } from './searchfield.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -17,12 +20,15 @@ import * as filterBar from './texts/filter_bar.ts';
 import * as recordEditor from './texts/record_editor.ts';
 import * as records from './texts/records.ts';
 import * as suggestions from './texts/suggestions.ts';
+import * as viewBar from './texts/view_bar.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** So many pixels at the end of a line are under the actions. It fades out there, too. */
 const COVERED = 126;
 /** So many pixels beside the actions belong to the scrollbar. */
 const BESIDE = 18;
+/** So much of the name of a field is in the words of a button. */
+const SHOWN_FIELD = 200;
 /** So long without scrolling before the actions come back. */
 const SETTLE = 140;
 
@@ -252,6 +258,7 @@ export function mountRowActions(session: Session): void {
   } | null = null;
   let settling: ReturnType<typeof setTimeout> | undefined;
 
+  const search = h('button.icon-btn', { type: 'button' }, icon('search'));
   const filter = h(
     'button.icon-btn',
     {
@@ -281,8 +288,9 @@ export function mountRowActions(session: Session): void {
   const group = h(
     'div.row-actions',
     { role: 'group', 'aria-label': records.lineActions, hidden: true },
-    filter,
+    search,
     copy,
+    filter,
     edit,
     restore,
     more,
@@ -302,6 +310,12 @@ export function mountRowActions(session: Session): void {
   /** The value the actions are about: the picked one, else that of the line. */
   const pathOf = (line: LineRef): ValuePath =>
     line.kind === 'compact' && picked && isSameRecord(picked.line, line) ? picked.path : line.path;
+
+  /** The field that a search from this line looks in. `null`: it is a whole record of a list. */
+  function fieldNow(line: LineRef): SearchIn | null {
+    const now = windows();
+    return now && fieldOf(now.view.kind, pathOf(line), now.record(line.id)?.key);
+  }
 
   const isMarkedDeleted = (line: LineRef | null): boolean =>
     line !== null && windows()?.record(line.id)?.state === 'deleted';
@@ -326,6 +340,10 @@ export function mountRowActions(session: Session): void {
     // Put in when first needed, and again when the data view has replaced the content.
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
+    search.hidden = isDeleted;
+    const field = target && fieldNow(target);
+    const words = field ? viewBar.searchIn(shownText(nameOf(field), SHOWN_FIELD)) : viewBar.searchRecord;
+    for (const name of ['aria-label', 'title'] as const) sayAs(search, name, words);
     filter.hidden = isDeleted;
     edit.hidden = isDeleted;
     restore.hidden = !isDeleted;
@@ -363,6 +381,13 @@ export function mountRowActions(session: Session): void {
   }
 
   const current = () => session.view.current ?? session.place?.current ?? null;
+
+  search.onclick = () => {
+    if (!target) return;
+    const text = placeNow()?.search ?? '';
+    void session.setSearch(text, { isNow: true, searchIn: fieldNow(target) });
+    focusSearch();
+  };
 
   filter.onclick = () => togglePopover(filter, openConditions);
 

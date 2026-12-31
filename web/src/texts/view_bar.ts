@@ -76,11 +76,20 @@ export const removeFilter: Text = /* @__PURE__ */ made(`Remove the filter`);
 /** placeholder: Search the records */
 export const search: Text = /* @__PURE__ */ made(`Search the records`);
 
+/** action: Search everything */
+export const searchEverything: Text = /* @__PURE__ */ made(`Search everything`);
+
+/** action: Search in {field:data} */
+export const searchIn = (field: string): Text => made(`Search in ${field}`);
+
 /** placeholder: Search the keys and values */
 export const searchInObject: Text = /* @__PURE__ */ made(`Search the keys and values`);
 
 /** reader: Search the records */
 export const searchName: Text = /* @__PURE__ */ made(`Search the records`);
+
+/** action: Search */
+export const searchRecord: Text = /* @__PURE__ */ made(`Search`);
 
 /** notification: This search is too long */
 export const searchTooLong: Text = /* @__PURE__ */ made(`This search is too long`);
@@ -102,6 +111,9 @@ export const stillCounting: Text = /* @__PURE__ */ made(`still counting`);
 
 /** label: Search: {typed:apart} */
 export const wasSearched = (typed: string): Text => made(`Search: ${`\u2068${typed}\u2069`}`);
+
+/** label: Search in {field:apart}: {typed:apart} */
+export const wasSearchedIn = (field: string, typed: string): Text => made(`Search in ${`\u2068${field}\u2069`}: ${`\u2068${typed}\u2069`}`);
 
 /** action: Wrap long lines */
 export const wrapLines: Text = /* @__PURE__ */ made(`Wrap long lines`);

@@ -20,6 +20,21 @@ kind = "notification"
 where = "the text stays in the field, and the search of before stays applied"
 text = "This search is too long"
 
+[search_in]
+kind = "action"
+where = "the button of a row, by its name and tooltip, and the empty field while the search looks in one field"
+text = "Search in {field:data}"
+
+[search_record]
+kind = "action"
+where = "the same button on the line of a whole record, which is no field"
+text = "Search"
+
+[search_everything]
+kind = "action"
+where = "the button that takes the field out of the search"
+text = "Search everything"
+
 [clear_search]
 kind = "action"
 text = "Clear the search"
@@ -142,6 +157,11 @@ text = "Found: {value:data}"
 kind = "label"
 where = "a change of all matches, in the list of changes"
 text = "Search: {typed:apart}"
+
+[was_searched_in]
+kind = "label"
+where = "the same, when the search looked in one field"
+text = "Search in {field:apart}: {typed:apart}"
 
 [stages_joined]
 kind = "status"

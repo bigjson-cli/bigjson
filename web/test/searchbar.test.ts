@@ -6,6 +6,7 @@ import { $ } from '../src/dom.ts';
 import type { LineRef, Place } from '../src/files.ts';
 import { resetLayers } from '../src/layers.ts';
 import type { ViewCount } from '../src/protocol/index.ts';
+import type { SearchIn } from '../src/searchfield.ts';
 import type { Session } from '../src/session.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
@@ -51,7 +52,10 @@ it('nothing is on at the start', async () => {
   // The check comes with a later release.
   // The schema check comes with Release 3, and its button with it.
   const names = [...$('search-bar').querySelectorAll('button')].map((it) => it.title);
-  expect(names).toEqual([viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more]);
+  expect(names).toEqual([
+    ...[viewBar.searchEverything, viewBar.clearSearch, viewBar.filterHint('F'), viewBar.more],
+  ]);
+  expect(isShown('search-in')).toBe(false);
 });
 
 it('the count in the field', async () => {
@@ -649,4 +653,101 @@ it('every control has a name', async () => {
   for (const name of [viewBar.clearSearch, viewBar.filterButton, viewBar.removeFilter]) {
     expect(button(name)).toBeTruthy();
   }
+});
+
+describe('a search in one field', () => {
+  const colours = () =>
+    fileOf(Array.from({ length: 30 }, (_, n) => JSON.stringify({ n, colour: ['red', 'blue'][n % 2] })));
+  const searchIn = { path: 'colour' };
+  const chip = () => $('search-in');
+  const open = async (field: SearchIn = searchIn, words = '') => {
+    const page = await openBar({ samples: [colours()] });
+    await page.session.setSearch(words, { isNow: true, searchIn: field });
+    return page;
+  };
+
+  it('the field stands before the text, and the empty input and a reader say it', async () => {
+    const { session } = await openBar({ samples: [colours()] });
+    expect(isShown('search-in')).toBe(false);
+    expect(search().hasAttribute('aria-description')).toBe(false);
+    await session.setSearch('', { isNow: true, searchIn });
+    expect(isShown('search-in')).toBe(true);
+    expect([chip().textContent, chip().querySelector('bdi')?.title]).toEqual(['colour', 'colour']);
+    expect(chip().nextElementSibling).toBe(search());
+    expect(search().placeholder).toBe('Search in colour');
+    expect(search().getAttribute('aria-description')).toBe('Search in colour');
+    const button = $('search-everything');
+    expect([button.title, button.getAttribute('aria-label')]).toEqual(Array(2).fill('Search everything'));
+  });
+
+  it('a long name is cut, and its tooltip has all of it', async () => {
+    const name = 'x'.repeat(1_000);
+    await open({ path: name });
+    expect(chip().textContent).toBe(`${'x'.repeat(200)}…`);
+    expect(chip().querySelector('bdi')?.title).toBe(name);
+  });
+
+  it('its button goes back to everywhere, with the text, and the focus is in the input', async () => {
+    const { session } = await open(searchIn, 'red');
+    expect(session.place?.filter).toMatchObject({ search: 'red', searchIn });
+    $('viewport').focus();
+    $('search-everything').click();
+    expect(document.activeElement).toBe(search());
+    expect([search().value, isShown('search-in')]).toEqual(['red', false]);
+    await until(() => session.place?.filter?.searchIn === undefined, 'the search everywhere');
+    expect(session.place?.filter?.search).toBe('red');
+    expect(search().placeholder).toBe(viewBar.search);
+    expect(search().hasAttribute('aria-description')).toBe(false);
+  });
+
+  it.each(['Backspace', 'Escape'])('%s in the empty input takes it away', async (key) => {
+    const { session } = await open(searchIn, 'red');
+    search().focus();
+    press(key, search());
+    // Of a text a letter goes, or all of it, and the field stays.
+    expect(session.place?.searchIn).toEqual(searchIn);
+    if (key === 'Backspace') $('search-clear').click();
+    expect([search().value, isShown('search-in')]).toEqual(['', true]);
+    press(key, search());
+    expect(session.place?.searchIn).toBeNull();
+    expect(isShown('search-in')).toBe(false);
+    expect(document.activeElement).toBe(search());
+  });
+
+  it('a Backspace that is held down stops at the field', async () => {
+    const { session } = await open();
+    search().focus();
+    const held = { key: 'Backspace', repeat: true, bubbles: true, cancelable: true };
+    search().dispatchEvent(new KeyboardEvent('keydown', held));
+    expect(session.place?.searchIn).toEqual(searchIn);
+  });
+
+  it('what is typed is looked for in it, and the button in the input keeps it', async () => {
+    const { session } = await open();
+    type('blue');
+    press('Enter', search());
+    await until(() => session.place?.filter?.search === 'blue', 'the search');
+    expect(session.place?.filter?.searchIn).toEqual(searchIn);
+    $('search-clear').click();
+    expect(session.place).toMatchObject({ search: '', searchIn });
+    expect(isShown('search-in')).toBe(true);
+  });
+
+  it('the count of another field is not shown beside one that was refused', async () => {
+    const { session, backend } = await open(searchIn, 'red');
+    await until(() => text('search-count') !== '', 'the count');
+    backend.reply = ({ op }) => (op === 'view.open' ? { ...failure('filter'), link: 0 } : undefined);
+    await session.setSearch('red', { isNow: true, searchIn: { path: 'n' } });
+    expect(session.place?.filter?.searchIn).toEqual(searchIn);
+    expect(text('search-count')).toBe('');
+  });
+
+  it('an object has its own, a key by its name', async () => {
+    const { session } = await openBar({ samples: [orders] });
+    await session.setSearch('', { isNow: true, searchIn: { key: 'a.b' } });
+    expect(chip().textContent).toBe('a.b');
+    expect([search().placeholder, search().getAttribute('aria-label')]).toEqual([
+      ...['Search in a.b', viewBar.searchInObject],
+    ]);
+  });
 });

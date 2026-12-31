@@ -80,11 +80,20 @@ pub static REMOVE_FILTER: Text = Text::fixed("Remove the filter");
 /// placeholder: Search the records
 pub static SEARCH: Text = Text::fixed("Search the records");
 
+/// action: Search everything
+pub static SEARCH_EVERYTHING: Text = Text::fixed("Search everything");
+
+/// action: Search in {field:data}
+pub fn search_in(field: impl Display) -> Text { Text::made(format!("Search in {field}")) }
+
 /// placeholder: Search the keys and values
 pub static SEARCH_IN_OBJECT: Text = Text::fixed("Search the keys and values");
 
 /// reader: Search the records
 pub static SEARCH_NAME: Text = Text::fixed("Search the records");
+
+/// action: Search
+pub static SEARCH_RECORD: Text = Text::fixed("Search");
 
 /// notification: This search is too long
 pub static SEARCH_TOO_LONG: Text = Text::fixed("This search is too long");
@@ -106,6 +115,9 @@ pub static STILL_COUNTING: Text = Text::fixed("still counting");
 
 /// label: Search: {typed:apart}
 pub fn was_searched(typed: impl Display) -> Text { let typed = format!("\u{2068}{typed}\u{2069}"); Text::made(format!("Search: {typed}")) }
+
+/// label: Search in {field:apart}: {typed:apart}
+pub fn was_searched_in(field: impl Display, typed: impl Display) -> Text { let field = format!("\u{2068}{field}\u{2069}"); let typed = format!("\u{2068}{typed}\u{2069}"); Text::made(format!("Search in {field}: {typed}")) }
 
 /// action: Wrap long lines
 pub static WRAP_LINES: Text = Text::fixed("Wrap long lines");

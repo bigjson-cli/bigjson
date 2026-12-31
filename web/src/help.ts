@@ -3,6 +3,7 @@
 import { $, h, isMac, keyLabel } from './dom.ts';
 import type { Editing } from './editing.ts';
 import { openDialog } from './layers.ts';
+import { focusSearch } from './searchbar.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
@@ -126,12 +127,6 @@ export interface HelpActions {
   redo(): void;
   /** `Enter` on the current line stays with the data view, which finds it in the session. */
   editing: Editing;
-}
-
-function focusSearch(): void {
-  const input = $('search') as HTMLInputElement;
-  input.focus();
-  input.select();
 }
 
 export function mountHelp(session: Session, actions: Actions & HelpActions, signal: AbortSignal): void {

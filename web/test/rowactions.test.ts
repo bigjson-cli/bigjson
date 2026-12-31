@@ -14,7 +14,7 @@ import { closePopover } from '../src/layers.ts';
 import { buildLayout } from '../src/layout.ts';
 import { UI_ONE_LINE_CHARS } from '../src/limits.ts';
 import { mountPanels } from '../src/panels.ts';
-import type { Change, ValuePath } from '../src/protocol/index.ts';
+import type { Change, ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import type { RecordEditor } from '../src/recordeditor.ts';
 import { isFilled } from '../src/rowactions.ts';
 import { Session } from '../src/session.ts';
@@ -25,6 +25,8 @@ import * as filterBar from '../src/texts/filter_bar.ts';
 import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
+import type { Windows } from '../src/windows.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
 import { button, closePages, openPage, press } from './panels-page.ts';
@@ -331,9 +333,75 @@ it('the actions stand as in the preview', async () => {
   hover();
   const shown = [...(group()?.children ?? [])].filter((action) => !(action as HTMLElement).hidden);
   const names = shown.map((action) => action.getAttribute('aria-label'));
-  expect(names).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+  expect(names).toEqual([
+    viewBar.searchRecord,
+    records.copyValue,
+    records.filterByThis,
+    editing.edit,
+    common.more,
+  ]);
   // A button with only an icon has the same words as its tooltip.
   expect(shown.map((action) => action.getAttribute('title'))).toEqual(names);
+});
+
+describe('search in the field of a value', () => {
+  const field = () => $('search') as HTMLInputElement;
+  const searchButton = (group: HTMLElement | null) => group?.querySelector('button') as HTMLButtonElement;
+
+  it('names the picked value, and puts its field into the search', async () => {
+    const { session, hover, pick, group } = await withRow();
+    hover();
+    expect(searchButton(group()).title).toBe('Search');
+    pick(['user', 'email']);
+    expect(searchButton(group()).title).toBe('Search in user.email');
+    expect(searchButton(group()).getAttribute('aria-label')).toBe('Search in user.email');
+    searchButton(group()).click();
+    expect(session.place).toMatchObject({ search: '', searchIn: { path: 'user.email' } });
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('a text that is there is looked for at once, and selected', async () => {
+    const { session, pick, group } = await withRow();
+    await session.setSearch('example', { isNow: true });
+    pick(['user', 'email']);
+    const setSearch = vi.spyOn(session, 'setSearch');
+    searchButton(group()).click();
+    const searchIn = { path: 'user.email' };
+    expect(setSearch).toHaveBeenCalledExactlyOnceWith('example', { isNow: true, searchIn });
+    expect([field().value, field().selectionStart, field().selectionEnd]).toEqual(['example', 0, 7]);
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('a whole record goes to the search without a field', async () => {
+    const { session, hover, group } = await withRow();
+    await session.setSearch('', { isNow: true, searchIn: { path: 'n' } });
+    hover();
+    searchButton(group()).click();
+    expect(session.place?.searchIn).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('in an object the line of a key is that key alone', async () => {
+    const file: SampleFile = { ...sample, kind: 'json', content: [{ key: 'a.b', value: RECORD }] };
+    const { session, row, hover, pick, group } = await withRow('compact', { file });
+    hover();
+    expect(searchButton(group()).title).toBe('Search in a.b');
+    pick(['user', 'email']);
+    expect(searchButton(group()).title).toBe('Search in user.email');
+    row.click();
+    searchButton(group()).click();
+    expect(session.place?.searchIn).toEqual({ key: 'a.b' });
+  });
+
+  it('a deleted record has none', async () => {
+    const { session, hover, group, id } = await withRow();
+    hover();
+    const windows = session.place?.windows as Windows;
+    const record = windows.record(id) as ViewRecord;
+    vi.spyOn(windows, 'record').mockReturnValue({ ...record, state: 'deleted' });
+    session.emit('frame');
+    expect(searchButton(group()).hidden).toBe(true);
+  });
 });
 
 it('filter by a broken line', async () => {
@@ -1217,7 +1285,9 @@ describe('the menu knows what is possible', () => {
     expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
     expect(page.buttons()).toEqual([records.copyValue, editing.restore, common.more]);
     await page.pick(2);
-    expect(page.buttons()).toEqual([records.filterByThis, records.copyValue, editing.edit, common.more]);
+    expect(page.buttons()).toEqual([
+      ...[viewBar.searchRecord, records.copyValue, records.filterByThis, editing.edit, common.more],
+    ]);
 
     await page.change({ kind: 'duplicate', container: [], id: page.id(2) });
     expect(await page.offers(3)).toEqual(ON);

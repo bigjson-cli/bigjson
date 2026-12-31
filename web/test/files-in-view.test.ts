@@ -1692,8 +1692,13 @@ const randomSteps = async () => {
         ends.push(session.setFilter(text));
         if (isWhole) wanted = text === 'n >' ? '?' : text;
       }
-      if (what === 2)
-        ends.push(session.setSearch(['', 'json', '1'][random(3)] as string, { isNow: random(2) === 0 }));
+      if (what === 2) {
+        const search = ['', 'json', '1'][random(3)] as string;
+        const searchIn = [undefined, null, { path: 'n' }, { path: 'name' }][random(4)];
+        ends.push(
+          session.setSearch(search, { isNow: random(2) === 0, ...(searchIn !== undefined && { searchIn }) }),
+        );
+      }
       if (what === 3 || what === 4) session.choose(viewOnly(session.chosen, file.info.id));
       if (what === 5) {
         const next = toggle(session.chosen, file.info.id, session.listed);
@@ -1719,13 +1724,15 @@ const randomSteps = async () => {
     expect(session.inView, told).toContain(session.active);
     const { text = '', search } = place?.filter ?? {};
     expect(search ?? '', told).toBe(place?.search);
+    if (search) expect(place?.filter?.searchIn ?? null, told).toEqual(place?.searchIn);
     if (wanted !== '?') expect(text, told).toBe(wanted);
     for (const file of session.files) {
       const root = file.places.find(({ path }) => path.length === 0);
       const view = root?.windows?.view.id;
       if (view === undefined || !specs.has(view)) continue;
       const { filter } = file.info.holds === 'list' ? (session.place ?? {}) : (root ?? {});
-      const spec = specOf({ search: filter?.search ?? '', filter: filter?.text ?? '', check: null });
+      const { search = '', searchIn = null, text = '' } = filter ?? {};
+      const spec = specOf({ search, searchIn, filter: text, check: null });
       expect(specs.get(view), told).toBe(JSON.stringify([file.info.id, [], spec]));
     }
     client.close();
