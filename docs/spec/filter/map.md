@@ -21,7 +21,7 @@ command line | `bigjson export` with --filter
 ## objects
 file | all open files share one search and one filter, also one that is one object
 list inside of a file | has a search and a filter of its own, which are there again when it is shown again
-session | keeps search, filter and history; one with stages of an older version makes one filter of them when its list is shown (sessions:E-14)
+session | keeps search, filter and history; one with stages of an older version makes one filter of those of the file on the screen, and of those of a list inside of a file when it is shown; those of the other files are only offered in `Recent` (sessions:E-14, R-84)
 index | answers a filter without reading the file where it can (indexes:R-39)
 history | the applied filters, at most 200 without a star (storage:A-10)
 export, bulk edit | take the records that search and filter have left
