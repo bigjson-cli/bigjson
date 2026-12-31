@@ -8,7 +8,7 @@ list of files | at the top of the sidebar: a name for each open file; with at le
 place line | below the search bar: the way from the file to the list on the screen; only inside a file, and for a file that is one object
 status bar | at the left kind, number of records, size and index; at the right the place, a button that opens `Go to record`
 menu `More` of the bar | the button with three dots behind `Filter`: `Expand levels`, `Collapse all`, `Colors`, `Wrap long lines`, and the entries of export and bulk edit
-actions of a line | at the right of the line under the pointer, else of the current line: `Filter by this`, `Copy value`, `Edit`, `More`
+actions of a line | at the right of the line under the pointer, else of the current line: `Copy value`, `Filter by this`, `More`
 command line | no option of its own
 
 ## objects
@@ -200,13 +200,13 @@ g11 * container_gone | no pending change has deleted or replaced it | - | text f
 g12 * not_open | the file was not closed or read again meanwhile | - | text files.file_not_open | fn files::hub::Hub::new_view
 g13 * internal | the tab has fewer than 4096 views | - | text files.too_many_views | fn files::hub::Hub::new_view
 
-### A-11 none "Zoom into a list"
+### A-11 none "Zoom"
 actor: person
 api: view.open
 perm: any
 who: any tab
-screen: the place line of an object that has lists or objects in it; the menu names each with "{count:item} · Zoom in"
-fn: searchbar#mountSearchBar; searchbar#insidesOf; session#Session.zoomTo; session::requests::Context::open_view
+screen: the button `Zoom` at the place line of an object that has lists or objects in it, with the tooltip "Zoom into a list"; its menu names each, a list with "{count:item}" and an object with "{count:key}"
+fn: searchbar#mountSearchBar; searchbar#insidesOf; searchbar#sizeOf; session#Session.zoomTo; session::requests::Context::open_view
 look: the place line has one step more
 g1 * not_open | the file is open | ViewOpen.file | text files.file_not_open | fn files::hub::Hub::file
 g2 * container_gone | the value is a list or an object, is there, and the index has reached it | ViewOpen.container | text files.list_gone page records.part_gone; records.not_read_yet | fn files::File::track
@@ -472,8 +472,9 @@ R-96 | with a search or a filter the server checks these before the guards of A-
 R-97 | when no list or object has this name any more, the file itself is shown; a list below an item of a list gives way to the last one before that item, as another item can stand at its position now; the page says "This part of the file is gone" when it was on the screen | fn files#TabFile.putBack; session#Session.#found; session#Session.#tellGone | at A-25
 R-98 | a list that a session has brought back and that was not looked at yet has no name in the page: after such a reload the page gives it up, and the session forgets it with the next place that it is told | fn session#Session.#loadName; session#Session.#find; savestate#viewOf | at A-25
 R-99 | when the file could not be read for this, the reason stands in place of the records; the list is looked for again when it is shown the next time | fn session#Session.#opened; session#Session.#openFailed | at A-25
-R-100 | the open menu of `Zoom into a list` closes when the file is read again or saved | fn searchbar#mountSearchBar | at A-11
+R-100 | the open menu of `Zoom` closes when the file is read again or saved | fn searchbar#mountSearchBar | at A-11
 R-101 | a finger moves the rows from 8 pixels on; when it leaves fast they go on and get slower, but not when the system asks for less motion; the next finger, key or turn of the wheel stops them, and a finger that has moved or stopped them clicks on nothing | fn touch#Touch.#move; touch#Touch.#leave; touch#Touch.#goOn; touch#Touch.#click | at A-2
+R-102 | the menu `More` of a line has `Edit` as the first entry of what changes a record, with `Enter` behind it; it does what `Enter` and a double click do; it is off with several files in view, with "show one file first", and while a save runs, with "wait until the save is done"; in a menu that was open while the file was saved or read again it says "This menu is out of date. Open it again." and opens nothing; a deleted record does not have it (editing) | fn rowactions#mountRowActions; editing#mountEditing | at A-13; A-15
 R-103 | each vertical line beside the rows belongs to the record or to an expanded list or object; with the mouse on it, or at most one letter beside it, it gets stronger on all its rows on the screen, and an arrow stands on it at the pointer; on a row with an arrow of its own the last line has none, and only the first 100 levels have lines | fn guides#mountGuides; lines#levelAt; lines#parentAt; render#code | at A-3
 R-104 | the hint of that arrow is "Collapse {name:text}" with the key or the position such as `[0]`, of a record "Collapse record {number:number}", "Collapse record" while the number is not known or estimated, or "Collapse new record" | fn guides#collapseText | at A-3
 R-105 | a click on that arrow collapses what the line belongs to, also with Alt; its first line stays where it is when all of it is on the screen, else the collapsed line comes to the place of the click, as far as there are enough lines above it; it becomes the current line; the rest of a double click does nothing, whatever is under the pointer then | fn dataview#mountDataView; guides#mountGuides | at A-3
@@ -483,7 +484,7 @@ R-106 | a finger gets no such arrow; it is no stop for Tab, and a screen reader 
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
 E-2 | another place, list or choice of files is on the screen | the open session remembers it (sessions A-5) | fn session#Session.#noteScreen; savestate#viewOf | at A-2; A-8; A-10; A-12; A-16; A-17; A-18; A-19; A-20
 E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, unless what is in view has changed meanwhile, a list inside a file is on the screen, or a page has saved its view without it and was loaded again (sessions E-16) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
-E-4 | several files are in view | no record can be changed: `Edit` says "Show one file to edit its records", and the entries of the menus that change records and `Export…` are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
+E-4 | several files are in view | no record can be changed: `Enter`, a double click and `Restore` say "Show one file to edit its records", and the entries of the menus that change records, `Edit` among them, and `Export…` are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
 E-5 | a file is opened in this tab | it is in view alone; one that another tab opens is only listed (opening) | fn session#Session.openFiles; chosen#listChanged | at A-1
 E-6 | a file in view beside others is read again and is one object then, by `Reopen as JSON` or because it has changed | in the tab that asked it is shown alone, and a click on its name leads back to the others; in another tab the others stay in view without it; it can be ticked again when it is a list again (opening A-14) | fn session#Session.#reloaded; session#Session.#takeFiles; session#Session.#stayInView; chosen#viewOnly; chosen#listChanged | at A-17; A-19
 E-7 | `Indexes…` is chosen in the menu of a file | the file is in view alone, at its outermost list (indexes) | fn sidebar#mountFiles; session#Session.activate | at A-16

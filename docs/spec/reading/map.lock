@@ -28,6 +28,7 @@ dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.note 8b6f31f760abc56c
 dataview#mountDataView 96e5c0e7f5834a4f
 drawers#makeDrawers df05d352488b755f
+editing#mountEditing 536891ca45fb57fd
 filelist#mountFileList 5d504e3519d39b5f
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
@@ -92,7 +93,7 @@ render#gutter 1b3fb27a85e95ba7
 render#numberText fe6ca5c6fcb25a85
 render#remarks a11f7b26632d02f9
 render#renderLine 86d33b63f8107634
-rowactions#mountRowActions b3eae316467fbccb
+rowactions#mountRowActions a43055f4e416b4f6
 rowactions#reveal 1240a3e67d7f8e42
 rowkey#placeBehind f2e97f10056eb898
 savestate#viewOf c652d9bb56dc16e7
@@ -113,7 +114,8 @@ scroller#Scroller.update 4a4274d55a5a548d
 scroller#foldText 350cd1c2204ce1f5
 scroller#plainText 08872493c60b299d
 searchbar#insidesOf 47acad96cdf3e4e4
-searchbar#mountSearchBar c1343701e3ff628b
+searchbar#mountSearchBar 1dbe4b1301b76393
+searchbar#sizeOf e7151bbe3914f1f2
 session#Session.#connectionChanged a3a36d516d0a49e5
 session#Session.#drop 795ad2c0495052fb
 session#Session.#find 86a3421d719554f9

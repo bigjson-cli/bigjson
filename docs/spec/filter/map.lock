@@ -67,13 +67,13 @@ render#closedOf 9e56c29482c6e204
 render#foundNote 994bc6c6027056f5
 render#renderLine 86d33b63f8107634
 render#showFound 8af134ae0d391a7d
-rowactions#mountRowActions b3eae316467fbccb
+rowactions#mountRowActions a43055f4e416b4f6
 savestate#viewOf c652d9bb56dc16e7
 scope#InScope.canSearch c55770f6445a9090
 scope#InScope.scope 2d9f9968290cbcce
 searchbar#countOf b8aaaf5794f3a243
 searchbar#isObject 6ba3bc208fdfaa3a
-searchbar#mountSearchBar c1343701e3ff628b
+searchbar#mountSearchBar 1dbe4b1301b76393
 server::work::Typed::run 1955f2f0e6983c43
 session#Session.#break bc0d9f7d3bf2b675
 session#Session.#connectionChanged a3a36d516d0a49e5

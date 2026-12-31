@@ -267,11 +267,6 @@ export function mountRowActions(session: Session): void {
     { type: 'button', 'aria-label': records.copyValue, title: records.copyValue },
     icon('copy'),
   );
-  const edit = h(
-    'button.icon-btn',
-    { type: 'button', 'aria-label': editing.edit, title: editing.edit, hidden: true },
-    icon('edit'),
-  );
   const restore = h('button.btn.restore', { type: 'button', hidden: true }, editing.restore);
   const more = h(
     'button.icon-btn',
@@ -281,9 +276,8 @@ export function mountRowActions(session: Session): void {
   const group = h(
     'div.row-actions',
     { role: 'group', 'aria-label': records.lineActions, hidden: true },
-    filter,
     copy,
-    edit,
+    filter,
     restore,
     more,
   );
@@ -308,15 +302,14 @@ export function mountRowActions(session: Session): void {
 
   /** Off with several files in view. A press says why, also to whoever sees no tooltip. */
   function turnEditing(): void {
-    const isOff = !session.canEditRows;
-    for (const button of [edit, restore]) {
-      if (isOff) button.setAttribute('aria-disabled', 'true');
-      else button.removeAttribute('aria-disabled');
-    }
-    sayAs(edit, 'title', isOff ? editing.oneFileToEdit : editing.edit);
     // Its word stands on it.
-    if (isOff) sayAs(restore, 'title', editing.oneFileToEdit);
-    else restore.removeAttribute('title');
+    if (session.canEditRows) {
+      restore.removeAttribute('aria-disabled');
+      restore.removeAttribute('title');
+    } else {
+      restore.setAttribute('aria-disabled', 'true');
+      sayAs(restore, 'title', editing.oneFileToEdit);
+    }
   }
 
   function place(): void {
@@ -327,7 +320,6 @@ export function mountRowActions(session: Session): void {
     if (!group.isConnected) viewport.append(group);
     const isDeleted = isMarkedDeleted(target);
     filter.hidden = isDeleted;
-    edit.hidden = isDeleted;
     restore.hidden = !isDeleted;
     turnEditing();
     // Beside the reason, the words `no longer matches` and the button of a long text, which stay seen.
@@ -407,10 +399,6 @@ export function mountRowActions(session: Session): void {
     else session.copyValue(target.id, pathOf(target), 'value', ...inFile(target));
   };
 
-  edit.onclick = () => {
-    if (target) session.editors?.editing.edit(target, pathOf(target));
-  };
-
   restore.onclick = () => {
     if (!target) return;
     session.view.focus(); // the button goes away
@@ -446,7 +434,15 @@ export function mountRowActions(session: Session): void {
       if (now?.text === record.text && isSeen) rows.rename(line, path);
       else session.tell(recordEditor.menuOutdated);
     };
+    // The value of the line or the picked one, as `Enter` does. Of a list that is too large for its
+    // record it says to zoom in.
+    const edit = {
+      ...item(editing.edit, true, () => rows.edit(line, path, true)),
+      // not a text: the name of a key
+      hint: isSaving ? editing.saveFirst : data('Enter'),
+    };
     return [
+      ...(isDeleted ? [] : [edit]),
       item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
       item(editing.renameKey, !isDeleted && hasKey, rename),
       ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),

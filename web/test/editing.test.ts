@@ -152,7 +152,7 @@ describe('a value becomes a field', () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
-  it('by Enter and by the button', async () => {
+  it('by Enter and by the menu', async () => {
     const page = await show();
     page.viewport.focus();
     await page.key('ArrowDown');
@@ -162,7 +162,10 @@ describe('a value becomes a field', () => {
     expect(page.field().value).toBe('12');
     await page.key('Escape', {}, page.field());
     expect(page.input()).toBeNull();
-    document.querySelector<HTMLElement>('.row-actions [aria-label="Edit"]')?.click();
+    document.querySelector<HTMLElement>('.row-actions [aria-label="More"]')?.click();
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.querySelector('.text')?.textContent === 'Edit')
+      ?.click();
     await settle();
     expect(page.field().value).toBe('12');
     // A record that is a plain value.

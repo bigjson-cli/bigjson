@@ -27,8 +27,11 @@ export interface Editing {
    * change. `false`: the text is not valid, or was refused, so nothing may be saved now.
    */
   commit(): Promise<boolean>;
-  /** `Enter`, a double-click, or `Edit`: a scalar in place, everything else as JSON. */
-  edit(line: LineRef, path: ValuePath): void;
+  /**
+   * `Enter`, a double-click, or `Edit`: a scalar in place, everything else as JSON. `isOfMenu`: the
+   * line was kept when a menu was opened, so it can be older than the file.
+   */
+  edit(line: LineRef, path: ValuePath, isOfMenu?: boolean): void;
   editRecord(line: LineRef): void;
   insertBelow(line: LineRef): void;
   /** `null`: into a list without a record. */
@@ -569,8 +572,8 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       wanted = null; // no field opens while the file is saved
       return field ? send(field) : (leaving ?? Promise.resolve(true));
     },
-    edit(line, path) {
-      if (NOT_EDITED.has(line.kind) || !mayEdit(line)) return;
+    edit(line, path, isOfMenu) {
+      if (NOT_EDITED.has(line.kind) || (isOfMenu && isOld(line)) || !mayEdit(line)) return;
       if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
       else void editValue(changes.seen(line), path);
     },

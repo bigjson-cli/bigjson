@@ -103,8 +103,14 @@ text = "Collapse all"
 kind = "action"
 text = "Wrap long lines"
 
+[zoom]
+kind = "action"
+where = "button at the right of the place line; its menu names the lists and objects in an object"
+text = "Zoom"
+
 [zoom_into]
 kind = "action"
+where = "tooltip of `Zoom`, and the name of its menu"
 text = "Zoom into a list"
 
 [no_match_in]

@@ -2093,8 +2093,8 @@ const EDITING: Action[] = [
   [
     '7',
     'Edit a value, and leave one as it was',
-    '., Enter, type, Enter; Esc; Tab, Enter',
-    async ({ page, tab, use, type, press }) => {
+    '., Enter, type, Enter; Esc; menu ↓',
+    async ({ page, tab, use, type, press, choose }) => {
       await use(page.locator('#files .open').filter({ hasText: 'edits.jsonl' }));
       await expect(record(page, '1')).toBeVisible();
       await tab(page.locator('#viewport'));
@@ -2107,9 +2107,10 @@ const EDITING: Action[] = [
       await expect(record(page, '1')).toContainText('"n":100');
       await inRecords(page);
       await pendingIs(page, 1);
-      // By the button of the line.
-      await tab(button(page, editing.edit));
-      await press('Enter');
+      // By the menu of the line.
+      await tab(page.locator('#viewport'));
+      await press('Shift+F10');
+      await choose(new RegExp(`^${editing.edit} ?Enter$`));
       await expect(field(page)).toBeFocused();
       await type('7');
       await press('Escape');
