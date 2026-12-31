@@ -4,8 +4,8 @@
 // when a text takes too long. The rows are drawn without those marks first.
 import { say } from './dom.ts';
 import type { AppliedFilter } from './files.ts';
-import type { Highlight } from './protocol/index.ts';
-import { Field } from './searchfield.ts';
+import type { Highlight, ViewKind } from './protocol/index.ts';
+import { Field, fieldIn } from './searchfield.ts';
 import { data } from './text.ts';
 
 /** Places that are marked in one line. */
@@ -494,12 +494,18 @@ export class Marks {
   /**
    * @param makeWorker  the tests give another one
    * @param onGivenUp   the patterns take too long: `isGivenUp` is true from now on
+   * @param kind        of the records: the field of the search can be one of another file
    */
-  constructor(filter: AppliedFilter, makeWorker = loadWorker, onGivenUp: () => void = () => {}) {
+  constructor(
+    filter: AppliedFilter,
+    makeWorker = loadWorker,
+    onGivenUp: () => void = () => {},
+    kind: ViewKind = 'object',
+  ) {
     this.#filter = filter;
     const { search = '', searchIn } = filter;
     this.search = search.trim() === '' ? null : new Search(search);
-    this.field = this.search && searchIn ? new Field(searchIn) : null;
+    this.field = this.search && searchIn ? new Field(fieldIn(kind, searchIn)) : null;
     const highlights = ofFilter(filter);
     this.#needles = needlesOf(highlights);
     this.#all = [...searchNeedles(search), ...this.#needles];

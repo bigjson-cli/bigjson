@@ -350,7 +350,11 @@ for (const theme of ['dark', 'light'] as const) {
 
     // ------------------------------------------------------- a document, narrow
     await page.locator('#files .file .open').filter({ hasText: 'orders.json' }).click();
-    // The filter is for the lists, and this file is one object: all of it is shown.
+    // This file is one object, and has the same filter: no key of it matches.
+    await expect(applied(page)).toBeVisible();
+    await expect(button(page, viewBar.showAll)).toBeVisible();
+    await look('an object in which nothing matches');
+    await page.locator('#filter-remove').click();
     await expect(button(page, viewBar.showAll)).toBeHidden();
     await page.locator('#zoom-into').click();
     await look('an object, with the menu of its lists');
@@ -361,6 +365,7 @@ for (const theme of ['dark', 'light'] as const) {
     await look('an object with a search');
     await page.locator('#search').fill('');
     await page.locator('#files .file .open').filter({ hasText: 'events.jsonl' }).click();
+    await applyFilter(page, IS_ERROR);
     await expect(applied(page)).toBeVisible();
     await page.setViewportSize({ width: 380, height: 720 });
     await expect(page.locator('#main')).toHaveClass(/no-side/);

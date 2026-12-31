@@ -20,6 +20,13 @@ export function fieldOf(kind: ViewKind, path: ValuePath, key?: string): SearchIn
   return kind === 'object' && key !== undefined ? { key } : null;
 }
 
+/**
+ * A field that was chosen in one file, for the records of another: the key of an object is the field
+ * with its name in a list. Only for what is asked and marked: what was chosen stays as it is.
+ */
+export const fieldIn = (kind: ViewKind, field: SearchIn): SearchIn =>
+  kind === 'list' && 'key' in field ? { path: textOf([field.key]) } : field;
+
 function textOf(path: ValuePath): string {
   // Behind the record itself a position has to touch a dot of its own: `.[*].title`.
   let text = typeof path[0] === 'number' ? '.' : '';

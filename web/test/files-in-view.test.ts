@@ -2,13 +2,15 @@
 // One search, one filter and one choice for all files in view: the page on the demo server, with
 // the real data view.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Chosen, toggle, viewAll, viewOnly } from '../src/chosen.ts';
+import { type Chosen, type Listed, toggle, viewAll, viewOnly, viewRange } from '../src/chosen.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import type { FileTab, TabFile } from '../src/files.ts';
 import type { OpenFile, SessionView } from '../src/protocol/index.ts';
 import { SEARCH_MAX } from '../src/scope.ts';
+import { fieldIn } from '../src/searchfield.ts';
 import { Session } from '../src/session.ts';
+import * as viewBar from '../src/texts/view_bar.ts';
 import { specOf } from '../src/wanted.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -509,6 +511,263 @@ const ONE: SampleFile = {
 /** The first member of it, which is a list. */
 const X1 = '4';
 
+/** An object with 300 keys, and a list of 40 records with the same words in them. */
+const planOf = (n: number) => ['gold', 'free', 'free'][n % 3];
+const USERS: SampleFile = {
+  ...{ dir: '/', name: 'users.json', kind: 'json', sizeLabel: '' },
+  content: Array.from({ length: 300 }, (_, n) => ({ key: `k${n}`, value: `{"plan":"${planOf(n)}"}` })),
+};
+const PLANS: SampleFile = {
+  ...fileOf(Array.from({ length: 40 }, (_, n) => JSON.stringify({ n, plan: planOf(n) }))),
+  name: 'plans.jsonl',
+};
+
+describe('an object and a list have one search and one filter', () => {
+  const open = async (samples = [USERS, PLANS]) => {
+    const shown = await show({ samples });
+    const { session, go, counted } = shown;
+    return {
+      ...shown,
+      /** Shows a file: what stands in the field, how many match, and the first rows. */
+      look: async (index: number) => {
+        await go(index);
+        await counted();
+        const { search, searchIn, filter, draft, count } = session.place ?? {};
+        expect([filter?.search ?? '', filter?.text]).toEqual([search, draft]);
+        return { search, searchIn, draft, matched: count?.matched, rows: shown.numbers().slice(0, 2) };
+      },
+    };
+  };
+
+  it('a search stays by a click on the other file, there and back', async () => {
+    const { session, look } = await open();
+    await session.setSearch('gold', { isNow: true });
+    const none = { search: 'gold', searchIn: null, draft: '' };
+    const object = { ...none, matched: 100, rows: ['1', '4'] };
+    const list = { ...none, matched: 14, rows: ['1', '4'] };
+    expect(await look(1)).toEqual(list);
+    expect(await look(0)).toEqual(object);
+    // The other way round, and it goes from both.
+    await look(1);
+    await session.setSearch('free', { isNow: true });
+    expect(await look(0)).toMatchObject({ search: 'free', matched: 200, rows: ['2', '3'] });
+    await session.setSearch('', { isNow: true });
+    await look(1).catch(() => {});
+    expect(session.place).toMatchObject({ search: '', filter: null });
+  });
+
+  it('and so does a filter, also one that finds nothing in the other', async () => {
+    const { session, look } = await open();
+    await session.setFilter('plan == "gold"');
+    expect(await look(1)).toMatchObject({ draft: 'plan == "gold"', matched: 14 });
+    await session.setFilter('n >= 38');
+    expect(await look(0)).toMatchObject({ draft: 'n >= 38', matched: 0, rows: [] });
+    await session.setFilter('$key startswith "k29"');
+    expect(await look(0)).toMatchObject({ matched: 11, rows: ['30', '291'] });
+    expect(await look(1)).toMatchObject({ draft: '$key startswith "k29"', matched: 0 });
+  });
+
+  it.each([
+    ['a box', (now: Chosen, listed: readonly Listed[]) => toggle(now, 2, listed)],
+    ['`All files`', viewAll],
+    ['a range', (now: Chosen, listed: readonly Listed[]) => viewRange(now, 3, listed)],
+  ])('by %s from the object too, and by a click back', async (_, choose) => {
+    const { session, look } = await open([USERS, PLANS, SAMPLES[0] as SampleFile]);
+    await session.setSearch('gold', { isNow: true });
+    session.choose(choose(session.chosen, session.listed) as Chosen);
+    await settle();
+    expect(session.active?.info.name).toBe('plans.jsonl');
+    expect(session.place).toMatchObject({ search: 'gold', filter: { search: 'gold' } });
+    await until(() => session.tallies.of(2)?.is === 'known', 'the count');
+    expect(session.tallies.of(2)).toMatchObject({ matched: 14 });
+    expect(await look(0)).toMatchObject({ search: 'gold', matched: 100 });
+  });
+
+  it('two objects', async () => {
+    const other: SampleFile = { ...USERS, name: 'others.json', content: (USERS.content as []).slice(0, 30) };
+    const { session, look } = await open([USERS, other]);
+    await session.setSearch('gold', { isNow: true });
+    await session.setFilter('$key != "k0"');
+    expect(await look(1)).toMatchObject({ search: 'gold', draft: '$key != "k0"', matched: 9 });
+    expect(await look(0)).toMatchObject({ search: 'gold', draft: '$key != "k0"', matched: 99 });
+  });
+
+  /** Where the last view was asked to look. */
+  const askedIn = (backend: TestBackend) => {
+    const { spec } = backend.requests('view.open').at(-1) ?? {};
+    return (spec as { within?: { in?: unknown }[] } | null)?.within?.[0]?.in;
+  };
+  const marked = ({ host }: Shown) => [...host.querySelectorAll('.flow mark')].map((it) => it.textContent);
+
+  it('the key of an object is the field with its name in a list, and comes back as it was', async () => {
+    const keyed: SampleFile = {
+      ...USERS,
+      name: 'keyed.json',
+      content: [
+        { key: 'a b', value: '"red"' },
+        { key: 'c', value: '"red"' },
+      ],
+    };
+    const list = { ...fileOf(['{"c":"red"}', '{"a b":"red"}', '{"x":{"a b":"red"}}']), name: 'list.jsonl' };
+    const shown = await open([keyed, list]);
+    const { session, look, backend } = shown;
+    const searchIn = { key: 'a b' };
+    await session.setSearch('red', { isNow: true, searchIn });
+    expect(askedIn(backend)).toEqual(searchIn);
+    expect(await look(1)).toMatchObject({ searchIn, matched: 1, rows: ['2'] });
+    expect(askedIn(backend)).toEqual({ path: '."a b"' });
+    expect(marked(shown)).toEqual(['red']);
+    expect(session.tallies.of(2)).toMatchObject({ matched: 1 });
+    expect(await look(0)).toMatchObject({ searchIn, matched: 1, rows: ['1'] });
+    expect(marked(shown)).toEqual(['red']);
+  });
+
+  it('a key that was chosen in an object inside of a list is a key there', async () => {
+    const inside = { ...fileOf(['{"o":{"a":"red","b":{"a":"red"}}}']), name: 'inside.jsonl' };
+    const shown = await open([inside]);
+    const { session, backend, counted } = shown;
+    session.zoomTo(['0', 'o']);
+    await settle();
+    await session.setSearch('red', { isNow: true, searchIn: { key: 'a' } });
+    await counted();
+    await settle();
+    expect(askedIn(backend)).toEqual({ key: 'a' });
+    expect(session.place?.count?.matched).toBe(1);
+    expect(marked(shown)).toEqual(['red']);
+  });
+
+  it('a path is the same in both', async () => {
+    const shown = await open();
+    const { session, look, backend } = shown;
+    const searchIn = { path: 'plan' };
+    await look(1).catch(() => {});
+    await session.setSearch('gold', { isNow: true, searchIn });
+    expect(await look(0)).toMatchObject({ searchIn, matched: 100 });
+    expect(askedIn(backend)).toEqual(searchIn);
+    expect(marked(shown).length).toBeGreaterThan(0);
+    expect(await look(1)).toMatchObject({ searchIn, matched: 14 });
+  });
+
+  it('the matches of the lists are counted while the object is on the screen, and are offered', async () => {
+    const { session, host, counted } = await open([USERS, PLANS, SAMPLES[0] as SampleFile]);
+    await session.setFilter('n >= 28');
+    await counted();
+    await until(() => session.tallies.all?.is === 'known', 'the counts');
+    expect(session.tallies.of(1)).toBeNull();
+    expect(session.tallies.all).toMatchObject({ matched: 14 });
+    const button = () =>
+      [...host.querySelectorAll('button')].find((it) => it.textContent === viewBar.lookInAll(14));
+    await until(() => button() !== undefined, 'the other files');
+    expect(host.textContent).toContain(viewBar.noMatchIn('users.json'));
+    button()?.click();
+    await settle();
+    expect(ids(session)).toEqual([2, 3]);
+    expect(session.place?.filter?.text).toBe('n >= 28');
+  });
+});
+
+describe('what the program refuses in one file only', () => {
+  const open = async (...refused: number[]) => {
+    const shown = await show();
+    const refuse = (more: object = {}) => {
+      shown.backend.reply = (sent) => {
+        const isNarrow = sent.op === 'view.open' && refused.includes(sent.file as number) && sent.spec;
+        return isNarrow ? { ...failure('filter', 'No room for it'), ...more } : undefined;
+      };
+    };
+    return { ...shown, refuse };
+  };
+
+  it('a filter stays for the others, and that one says why', async () => {
+    const { session, go, refuse, history, counted } = await open(2);
+    await session.setFilter('n >= 5');
+    refuse();
+    await go(1);
+    expect(session.place).toMatchObject({
+      ...{ draft: 'n >= 5', isDraft: false, refused: null, windows: null },
+      ...{ filter: { text: 'n >= 5' }, failed: { message: 'No room for it' } },
+    });
+    await go(2);
+    await counted();
+    expect(session.place).toMatchObject({ filter: { text: 'n >= 5' }, count: { matched: 5 }, failed: null });
+    await go(0);
+    expect(session.place?.filter?.text).toBe('n >= 5');
+    expect(await history()).toEqual(['n >= 5']);
+    // Something else can be asked there.
+    await go(1);
+    expect(await session.setFilter('')).toBe(true);
+    expect(session.place).toMatchObject({ filter: null, failed: null });
+    expect(session.place?.windows).not.toBeNull();
+  });
+
+  it('a search stays for the others, too', async () => {
+    const { session, go, refuse, counted } = await open(2);
+    await session.setSearch('jsonl', { isNow: true });
+    refuse({ link: 0 });
+    await go(1);
+    expect(session.place).toMatchObject({
+      ...{ search: 'jsonl', filter: { search: 'jsonl' }, windows: null },
+      failed: { message: 'No room for it' },
+    });
+    await go(2);
+    await counted();
+    expect(session.place).toMatchObject({ search: 'jsonl', count: { matched: 10 } });
+  });
+
+  it('a search that was typed in that one is asked for in the next', async () => {
+    const { session, go, refuse, counted, file } = await open(2);
+    await go(1);
+    refuse({ link: 0 });
+    expect(await session.setSearch('jsonl', { isNow: true })).toBe(false);
+    expect(session.place).toMatchObject({ search: 'jsonl', filter: null, failed: null });
+    await go(2);
+    await counted();
+    expect(session.place).toMatchObject({ filter: { search: 'jsonl' }, count: { matched: 10 } });
+    // Back there it is applied for all, and that one has to say so.
+    await go(1);
+    expect(session.place).toMatchObject({
+      filter: { search: 'jsonl' },
+      failed: { message: 'No room for it' },
+    });
+    expect(file(2).place.filter?.search).toBe('jsonl');
+  });
+
+  it('one beside the others in the list has no old rows', async () => {
+    const { session, refuse, backend, file } = await open(2);
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    session.openPart(file(1).place);
+    await settle();
+    refuse();
+    const before = backend.count('view.open');
+    await session.setFilter('n >= 5');
+    await settle();
+    expect(file(0).place.filter?.text).toBe('n >= 5');
+    expect(file(1).place).toMatchObject({ windows: null, failed: { message: 'No room for it' } });
+    expect(backend.count('view.open') - before).toBeLessThan(5);
+  });
+
+  it('nor does an editor there ask again and again', async () => {
+    const { session, refuse, backend, file } = await open(2);
+    session.choose({ files: [1, 2], before: null, last: 1 });
+    session.openPart(file(1).place);
+    await settle();
+    Object.assign(file(1).place, { editor: { id: '0', isNew: false, text: '{}' } });
+    refuse();
+    const before = backend.count('view.open');
+    await session.setFilter('n >= 5');
+    await settle();
+    expect(file(0).place.filter?.text).toBe('n >= 5');
+    // Only a view is told where the record of the editor is after a save.
+    expect(file(1).place.windows).not.toBeNull();
+    expect(backend.count('view.open') - before).toBeLessThan(5);
+    // Without it the old rows go as soon as somebody looks there.
+    Object.assign(file(1).place, { editor: null });
+    session.choose(viewOnly(session.chosen, 2));
+    await settle();
+    expect(session.place).toMatchObject({ windows: null, failed: { message: 'No room for it' } });
+  });
+});
+
 describe('a file that is one object', () => {
   const open = async () => {
     const shown = await show({ samples: [...SAMPLES, ONE] });
@@ -516,48 +775,46 @@ describe('a file that is one object', () => {
     return { ...shown, members };
   };
 
-  it('is shown whole, and the lists have their search and filter again', async () => {
+  it('has the search and filter of the lists, and a list inside of it has its own', async () => {
     const { session, go, asked, members } = await open();
     await session.setSearch('jsonl', { isNow: true });
     await go(3);
-    expect(session.place).toMatchObject({ search: '', filter: null, draft: '' });
-    expect([asked().at(-1), members()]).toEqual([[4, ''], 3]);
+    expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' }, draft: '' });
+    expect([asked().at(-1), members()]).toEqual([[4, '', 'jsonl'], 0]);
     await go(1);
     expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
     await session.setFilter('n >= 5');
     await go(3);
-    expect([session.place?.filter, members()]).toEqual([null, 3]);
-    // In a list inside of it and back, there is still nothing of the others.
+    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
     session.zoomTo([X1]);
     await settle();
     expect(session.place).toMatchObject({ path: [X1], search: '', filter: null });
+    await session.setFilter('n == 6');
     session.zoomTo([]);
     await settle();
-    expect([session.place?.filter, members()]).toEqual([null, 3]);
+    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
     await go(0);
     expect(asked().at(-1)).toEqual([1, 'n >= 5', 'jsonl']);
   });
 
-  it('has a filter of its own, and the rows go on with that of the lists', async () => {
+  it('gives its filter to the lists, and `Show all records` there is about all', async () => {
     const { session, go, members } = await open();
-    await session.setFilter('n >= 5');
     await go(3);
     expect(await session.setFilter('$key startswith "x"')).toBe(true);
     await settle();
     expect(members()).toBe(2);
     await until(() => session.tallies.of(1)?.is === 'known', 'the count');
-    expect(session.tallies.of(1)).toMatchObject({ matched: 25 });
+    expect(session.tallies.of(1)).toMatchObject({ matched: 0 });
     await go(1);
-    expect(session.place).toMatchObject({ filter: { text: 'n >= 5' }, draft: 'n >= 5' });
-    await go(3);
-    expect(session.place?.filter?.text).toBe('$key startswith "x"');
-    // `Show all records` there is about the object alone.
+    expect(session.place).toMatchObject({
+      ...{ filter: { text: '$key startswith "x"' }, draft: '$key startswith "x"' },
+    });
     await session.setFilter('');
-    await go(0);
-    expect(session.place?.filter?.text).toBe('n >= 5');
+    await go(3);
+    expect([session.place?.filter, members()]).toEqual([null, 3]);
   });
 
-  it('a filter or a search that is on its way is for the lists, and is there when one is shown', async () => {
+  it('a filter or a search that is on its way goes along to it', async () => {
     const { session, go, backend, history } = await open();
     await go(3);
     await go(0);
@@ -566,26 +823,28 @@ describe('a file that is one object', () => {
     session.activate(session.files[3] as FileTab);
     backend.release();
     expect(await applied).toBe(true);
-    expect(session.place?.filter).toBeNull();
+    expect(session.place?.filter?.text).toBe('n >= 5');
     expect(await history()).toEqual(['n >= 5']);
     await go(1);
     expect(session.place?.filter?.text).toBe('n >= 5');
     const searched = session.setSearch('jsonl');
     session.activate(session.files[3] as FileTab);
-    expect(session.place?.search).toBe('');
+    expect(session.place?.search).toBe('jsonl');
     expect(await searched).toBe(true);
+    expect(session.place?.filter?.search).toBe('jsonl');
     await go(2);
     expect(session.place).toMatchObject({ search: 'jsonl', filter: { text: 'n >= 5', search: 'jsonl' } });
   });
 
-  it('a search whose file was closed meanwhile is there in the next list', async () => {
+  it('a search whose file was closed meanwhile is there in the object and in the next list', async () => {
     const { session, go, file } = await open();
     await go(1);
     await go(0);
     const searched = session.setSearch('jsonl');
     session.activate(file(3));
     await session.close(file(0));
-    expect(await searched).toBe(false);
+    expect(await searched).toBe(true);
+    expect(session.place?.filter?.search).toBe('jsonl');
     await go(0);
     expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
   });
@@ -598,29 +857,45 @@ describe('a file that is one object', () => {
     const searched = session.setSearch('jsonl');
     session.activate(file(3));
     await session.close(file(0));
-    expect(await searched).toBe(false);
+    expect(await searched).toBe(true);
     session.activate(file(0));
     backend.release();
     await go(0);
     expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
   });
 
-  it('its own filter that is on its way goes to no list', async () => {
+  it('its filter that is on its way goes along to a list, also when it is closed', async () => {
     const { session, go, backend, file } = await open();
     await go(1);
     for (const isClosed of [false, true]) {
       await go(3);
       backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
-      void session.setFilter(isClosed ? '$key == "x2"' : '$key == "y"');
+      const text = isClosed ? '$key == "x2"' : '$key == "y"';
+      void session.setFilter(text);
       if (isClosed) await session.close(file(3));
       session.activate(file(1));
       backend.release();
       await settle();
-      expect([session.place?.filter, file(1).place.windows === null]).toEqual([null, false]);
+      expect([session.place?.filter?.text, file(1).place.windows === null]).toEqual([text, false]);
     }
   });
 
-  it('a list that becomes one shows all of it, and its filter goes on to the others', async () => {
+  it('an object that is closed or opened later changes nothing of it', async () => {
+    const { session, go, file } = await open();
+    await go(3);
+    await session.setFilter('$key != "x2"');
+    await session.setSearch('6', { isNow: true });
+    const both = { search: '6', filter: { text: '$key != "x2"', search: '6' } };
+    await session.close(file(3));
+    await settle();
+    expect(session.place).toMatchObject(both);
+    await session.openFiles(['/one.json']);
+    await settle();
+    expect(session.place?.file.info.name).toBe('one.json');
+    expect(session.place).toMatchObject(both);
+  });
+
+  it('a list that becomes one, and is a list again, keeps what narrows it', async () => {
     const { session, go, asked, backend, file } = await open();
     const become = (holds: 'object' | 'list') =>
       backend.push({
@@ -628,20 +903,22 @@ describe('a file that is one object', () => {
         files: session.files.map(({ info }) => (info.id === 1 ? { ...info, holds } : info)),
       });
     await session.setFilter('n >= 5');
-    become('object');
-    await settle();
-    expect([asked().at(-1), session.place?.filter]).toEqual([[1, ''], null]);
-    expect(file(0).place.windows).not.toBeNull();
-    become('list');
-    await settle();
-    expect(session.place?.filter?.text).toBe('n >= 5');
+    for (const holds of ['object', 'list'] as const) {
+      // What was a member is a record now, and the other way round: it is another view.
+      const [old, before] = [file(0).place.windows?.view.id, asked().length];
+      become(holds);
+      await settle();
+      expect(asked().slice(before)).toEqual([[1, 'n >= 5']]);
+      expect(file(0).place.windows?.view.id).toBeGreaterThan(old as number);
+      expect(session.place?.filter?.text).toBe('n >= 5');
+    }
     backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
     void session.setFilter('n >= 7');
     await settle();
     become('object');
     backend.release();
     await settle();
-    expect(session.place?.filter).toBeNull();
+    expect(session.place?.filter?.text).toBe('n >= 7');
     await go(1);
     expect(session.place?.filter?.text).toBe('n >= 7');
   });
@@ -680,59 +957,66 @@ describe('a place in a session', () => {
     for (const { client } of others.splice(0)) client.close();
   });
 
-  it('with an object on the screen: the lists keep theirs, and it is whole', async () => {
+  it('with an object on the screen: search and filter are there again, for all files', async () => {
     const { session, go, backend } = await open({ active: '/a.jsonl', places: [] });
-    await session.setFilter('n >= 5');
-    await session.setSearch('jsonl', { isNow: true });
     await go(2);
     await session.setFilter('$key == "y"');
+    await session.setSearch('6', { isNow: true, searchIn: { key: 'y' } });
     await hide();
     const view = backend.server.sessions.opened?.view;
     expect(view).toMatchObject({
       ...{ active: '/one.json', chosen: ['/one.json'] },
-      wanted: { search: 'jsonl', filter: 'n >= 5' },
+      wanted: { search: '6', searchIn: { key: 'y' }, filter: '$key == "y"' },
     });
+    const both = {
+      ...{ search: '6', searchIn: { key: 'y' } },
+      filter: { text: '$key == "y"', search: '6', searchIn: { key: 'y' } },
+    };
+    // The page is loaded again, and the program is started again.
+    expect((await second(backend)).place).toMatchObject(both);
     const again = await open(view as SessionView);
     expect(again.session.active?.info.name).toBe('one.json');
-    // The filter in its place is that of the lists, for the program: it is none of its own.
-    expect(again.session.place).toMatchObject({ search: '', filter: null });
+    expect(again.session.place).toMatchObject(both);
+    expect(await again.history()).toEqual([]);
     await again.go(0);
-    expect(again.session.place).toMatchObject({
-      search: 'jsonl',
-      filter: { text: 'n >= 5', search: 'jsonl' },
-    });
+    expect(again.session.place).toMatchObject(both);
   });
 
-  it('with an object and nothing for the lists: its own search and filter come back', async () => {
-    const { session, go, backend } = await open({ active: '/a.jsonl', places: [] });
-    await go(2);
-    await session.setFilter('$key == "y"');
-    await session.setSearch('2', { isNow: true });
-    await hide();
-    const own = { search: '2', filter: { text: '$key == "y"', search: '2' } };
-    const again = await open(backend.server.sessions.opened?.view as SessionView);
-    expect(again.session.place).toMatchObject(own);
-    await again.go(0);
-    expect(again.session.place).toMatchObject({ search: '', filter: null });
-    // Also when it is not on the screen.
-    await hide();
-    const later = await open(again.backend.server.sessions.opened?.view as SessionView);
-    expect(later.session.active?.info.name).toBe('a.jsonl');
-    await later.go(2);
-    expect(later.session.place).toMatchObject(own);
+  it('an object that had its own on the screen gives them to all, when the lists had none', async () => {
+    const own = place('one.json', { search: 'zzz', filter: '$key == "y"' });
+    const both = { search: 'zzz', filter: { text: '$key == "y"', search: 'zzz' } };
+    for (const more of [{}, { chosen: ['/one.json'], wanted: {} }]) {
+      // Beside an empty `wanted` the program keeps no filter in its place.
+      const { filter: _, ...found } = own as typeof own & { filter: string };
+      const isEmpty = 'wanted' in more;
+      const { session, go } = await open({ active: '/one.json', places: [isEmpty ? found : own], ...more });
+      const wanted = isEmpty ? { search: 'zzz', filter: { text: '', search: 'zzz' } } : both;
+      expect(session.place).toMatchObject(wanted);
+      await go(0);
+      expect(session.place).toMatchObject(wanted);
+    }
   });
 
-  it('an object gets its own search from a session', async () => {
-    const { session } = await open({
-      active: '/one.json',
-      places: [place('one.json', { search: 'zzz', filter: '$key == "y"' })],
-    });
-    expect(session.place).toMatchObject({ search: 'zzz', filter: { text: '$key == "y"', search: 'zzz' } });
-    // The lists get none of it.
-    expect((session.active as TabFile).view.filter).toBeNull();
+  it('else `wanted` counts, and the filter that an object had goes into the history', async () => {
+    const own = place('one.json', { search: 'zzz', filter: '$key == "y"' });
+    for (const wanted of [{}, { search: '6' }]) {
+      const { session, go, history, backend } = await open({
+        ...{ active: '/a.jsonl', chosen: ['/a.jsonl'], wanted, places: [place('a.jsonl'), own] },
+      });
+      expect(await history()).toEqual(['$key == "y"']);
+      const { search = '' } = wanted as { search?: string };
+      const filter = search ? { text: '', search } : null;
+      expect(session.place).toMatchObject({ search, filter });
+      await go(2);
+      expect(session.place).toMatchObject({ search, draft: '', filter });
+      // What it had is not there any more, or it would come back with the next start.
+      await hide();
+      const kept = backend.server.sessions.opened?.view.places.find(({ file }) => file === '/one.json');
+      expect([kept?.search, kept?.filter]).toEqual([undefined, undefined]);
+    }
   });
 
-  it('an object of an older bigjson keeps its filter, and gives it to nobody', async () => {
+  it('of an older bigjson: the filter of the object on the screen counts for all', async () => {
     const { session, go, history } = await open({
       active: '/one.json',
       places: [place('one.json', { filter: '$key == "y"' }), place('a.jsonl', { filter: 'n > 2' })],
@@ -740,7 +1024,7 @@ describe('a place in a session', () => {
     expect(session.place?.filter?.text).toBe('$key == "y"');
     expect(await history()).toEqual(['n > 2']);
     await go(0);
-    expect(session.place?.filter).toBeNull();
+    expect(session.place?.filter?.text).toBe('$key == "y"');
   });
 
   const STAGES = [{ id: 1, text: 'n > 1', fraction: 0 }];
@@ -997,13 +1281,87 @@ describe('a place in a session', () => {
     expect(await shown.history()).toContain('n > 2');
   });
 
-  it('an object that is not on the screen keeps its stage', async () => {
+  it('files that come later stand beside no object that is on the screen', async () => {
+    const names = ['/one.json', '/a.jsonl', '/b.jsonl'];
+    const { session } = await show({
+      samples: [...SAMPLES, ONE],
+      sessions: [
+        {
+          ...{ name: 'work', state: 'open', files: names, held: names.slice(1) },
+          view: {
+            ...{ active: '/one.json', chosen: names, wanted: { filter: 'n >= 5' } },
+            places: [place('one.json', { filter: 'n >= 5' })],
+          },
+        },
+      ],
+    });
+    await session.mendFiles(names.slice(1), 'open');
+    await settle();
+    expect(session.inView.map(({ info }) => info.name)).toEqual(['one.json']);
+    expect(session.place).toMatchObject({ file: { info: { name: 'one.json' } }, filter: { text: 'n >= 5' } });
+  });
+
+  it('the stage of an object is as that of a list: the one on the screen goes on in it', async () => {
     const stages = [{ id: 1, text: '$key startswith "x"', fraction: 0 }];
     const places = [place('one.json', { stages, stage: 1 })];
-    const { session, go } = await open({ active: '/a.jsonl', places });
-    expect(session.place?.filter).toBeNull();
-    await go(2);
+    const other = await open({ active: '/a.jsonl', places });
+    await other.go(2);
+    expect(other.session.place?.filter).toBeNull();
+    const { session, go } = await open({ active: '/one.json', places });
     expect(session.place?.filter?.text).toBe('$key startswith "x"');
+    await go(0);
+    expect(session.place?.filter?.text).toBe('$key startswith "x"');
+  });
+
+  it.each([
+    ['an object', 'one.json', 2, '$key startswith "x"', ''],
+    ['an object, with a filter below it', 'one.json', 2, '$key startswith "x"', 'n >= 5'],
+    ['a list', 'b.jsonl', 1, 'n > 1', ''],
+    ['a list, with a filter below it', 'b.jsonl', 1, 'n > 1', 'n >= 5'],
+  ])(
+    'a click never brings the stage of a file that was not on the screen: %s',
+    async (_, name, at, text, filter) => {
+      const own = filter ? { filter } : {};
+      const places = [
+        place('a.jsonl', own),
+        place(name, { stages: [{ id: 1, text, fraction: 0 }], stage: 1, ...own }),
+      ];
+      const { session, go, history } = await open({
+        ...{ active: '/a.jsonl', chosen: ['/a.jsonl'], wanted: own, places },
+      });
+      // Nobody waits for the stage, so the matches are counted.
+      await session.setSearch('jsonl', { isNow: true });
+      await until(() => session.tallies.all?.is === 'known', 'the counts');
+      for (const index of [at, 0]) {
+        await go(index);
+        expect(session.place).toMatchObject({ draft: filter, filter: { text: filter, search: 'jsonl' } });
+      }
+      expect(await history()).toEqual([]);
+      // The stage is still offered, among those of before.
+      const container: string[] = [];
+      const known = await session.client.request('stages.get', { file: at + 1, container });
+      expect(known.stages).toMatchObject([{ text }]);
+    },
+  );
+
+  it('nor that of the file on the screen, when another one is clicked before it is there', async () => {
+    const stages = [{ id: 1, text: 'n > 1', fraction: 0 }];
+    const view = {
+      active: '/a.jsonl',
+      chosen: ['/a.jsonl'],
+      wanted: {},
+      places: [] as SessionView['places'],
+    };
+    // A list inside of the file is shown, so its own stage waits.
+    view.places = [place('a.jsonl', { container: ['0', 'list'] }), place('a.jsonl', { stages, stage: 1 })];
+    const { session, go, file } = await open(view);
+    expect((file(0) as TabFile).knownPlace([])?.joins).toBe(1);
+    await go(1);
+    await session.setSearch('jsonl', { isNow: true });
+    await until(() => session.tallies.all?.is === 'known', 'the counts');
+    session.choose(viewAll(session.chosen, session.listed));
+    await go(0);
+    expect(session.place).toMatchObject({ path: [], draft: '', filter: { text: '', search: 'jsonl' } });
   });
 
   it('a list inside of the object on the screen keeps its filter', async () => {
@@ -1012,7 +1370,7 @@ describe('a place in a session', () => {
     const { session } = await open({ active: '/one.json', chosen: ['/one.json'], wanted, places });
     expect(session.place).toMatchObject({ path: [X1], filter: { text: 'n == 6' } });
     session.zoomTo([]);
-    expect(session.place?.filter).toBeNull();
+    expect(session.place?.filter?.text).toBe('n >= 5');
   });
 
   it('it is there: it has its filter and its stage, and the other one follows', async () => {
@@ -1024,7 +1382,7 @@ describe('a place in a session', () => {
     expect(session.place?.filter?.text).toMatch(/n > 1.*n > 3/);
   });
 
-  it('nor does it let go of a view when a stage waits in another file', async () => {
+  it('nor does it let go of a view when another file has a stage', async () => {
     const wanted = { filter: 'n >= 5' };
     const at = (name: string, more: object = {}) => place(name, { ...wanted, ...more });
     const later = [...SAMPLES, ...['d', 'e', 'f'].map((name) => lines(`${name}.jsonl`, 30))];
@@ -1057,7 +1415,7 @@ describe('a place in a session', () => {
     backend.letIn();
     await settle();
     expect(other.active?.info.name).toBe('f.jsonl');
-    expect(other.files.map(({ place }) => (place as TabFile['place']).joins)).toEqual([null, 1, null]);
+    expect(other.files.map(({ place }) => (place as TabFile['place']).joins)).toEqual([null, null, null]);
     expect(other.files[0]?.place.windows).not.toBeNull();
   });
 
@@ -1147,8 +1505,8 @@ describe('what happens in between', () => {
     };
     const sent = backend.sent.length;
     await reopen('object');
-    // What narrows the lists does not narrow it, and nobody asks for the fields of all of them.
-    expect(session.place?.filter).toBeNull();
+    // What narrows the files narrows it too, and nobody asks for the fields of all of them.
+    expect(session.place?.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
     const asked = backend.sent.slice(sent).filter(({ op }) => op === 'profile.get');
     expect(asked.some((message) => 'more' in message)).toBe(false);
     // The others are one click away, as they were.
@@ -1193,9 +1551,9 @@ describe('what happens in between', () => {
     };
 
     it.each([
-      ['a search', '', 'jsonl'],
-      ['a filter', 'n >= 5', ''],
-    ])('as one object, it is shown whole, with %s for the lists', async (_, filter, search) => {
+      ['the search', '', 'jsonl'],
+      ['the filter', 'n >= 5', ''],
+    ])('as one object, it has %s of the lists', async (_, filter, search) => {
       const { session, asked, become } = await shown();
       session.choose({ files: [1, 2, 3], before: null, last: 1 });
       await session.setFilter(filter);
@@ -1203,25 +1561,27 @@ describe('what happens in between', () => {
       await settle();
       const before = asked().length;
       await become('object');
-      expect(session.place).toMatchObject({ search: '', filter: null });
+      const both = { search, filter: { text: filter, ...(search && { search }) } };
+      expect(session.place).toMatchObject(both);
       const ofIt = asked()
         .slice(before)
         .filter(([id]) => id === 1);
-      expect(ofIt).toEqual([[1, '']]);
-      // The lists have theirs as before.
+      expect(ofIt).toEqual([[1, filter, ...(search ? [search] : [])]]);
+      // The lists have it as before.
       session.choose(viewOnly(session.chosen, 2));
       await settle();
       expect(session.place?.filter).toMatchObject({ text: filter, ...(search && { search }) });
     });
 
-    it('as a list, it has the search of the lists, and not that of the object', async () => {
+    it('as a list, it has the search that the object had', async () => {
       const { session, go, asked, become } = await shown();
       await become('object');
       await session.setSearch('own', { isNow: true });
       await go(1);
+      expect(session.place?.filter?.search).toBe('own');
       await session.setSearch('jsonl', { isNow: true });
       await go(0);
-      expect(session.place?.filter?.search).toBe('own');
+      expect(session.place?.filter?.search).toBe('jsonl');
       const before = asked().length;
       await become('list');
       expect(session.place).toMatchObject({ search: 'jsonl', filter: { search: 'jsonl' } });
@@ -1530,7 +1890,7 @@ describe('what happens in between', () => {
       expect(session.place?.filter?.text).toBe('n >= 5');
     });
 
-    it('that is refused behind a file that is closed is asked for once', async () => {
+    it('that is refused behind a file that is closed is asked for once in each file that was shown', async () => {
       const { session, backend, file, asked } = await open();
       void session.setFilter('n >');
       session.activate(file(3));
@@ -1543,6 +1903,7 @@ describe('what happens in between', () => {
       await settle();
       expect(asked().filter(([, text]) => text === 'n >')).toEqual([
         [1, 'n >'],
+        [4, 'n >'],
         [2, 'n >'],
       ]);
     });
@@ -1558,7 +1919,9 @@ describe('what happens in between', () => {
       session.activate(file(3));
       expect([await applied, await searched]).toEqual([true, true]);
       expect(notice).not.toHaveBeenCalled();
-      expect(file(0).place.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+      for (const { place } of [file(3), file(0)]) {
+        expect(place.filter).toMatchObject({ text: 'n >= 5', search: 'jsonl' });
+      }
     });
 
     it('goes along with a search in the next file, and a search gives way to none', async () => {
@@ -1770,8 +2133,8 @@ const randomSteps = async () => {
       const file = session.files[random(Math.max(1, session.files.length))];
       if (!file) break;
       const what = random(9);
-      const { active, place: at } = session;
-      const isWhole = at?.path.length === 0 && active?.info.holds === 'list';
+      const { place: at } = session;
+      const isWhole = at?.path.length === 0;
       steps.push(`${what} ${file.info.id}`);
       if (what === 0 || what === 1) {
         const text = ['', 'n > 1', 'n > 2', 'n >'][random(4)] as string;
@@ -1780,7 +2143,7 @@ const randomSteps = async () => {
       }
       if (what === 2) {
         const search = ['', 'json', '1'][random(3)] as string;
-        const searchIn = [undefined, null, { path: 'n' }, { path: 'name' }][random(4)];
+        const searchIn = [undefined, null, { path: 'n' }, { path: 'name' }, { key: 'n' }][random(5)];
         ends.push(
           session.setSearch(search, { isNow: random(2) === 0, ...(searchIn !== undefined && { searchIn }) }),
         );
@@ -1795,14 +2158,12 @@ const randomSteps = async () => {
       if (what === 8) await new Promise((resolve) => setTimeout(resolve, random(5)));
     }
     await Promise.all(ends);
-    const list = session.files.find(({ info }) => info.holds === 'list');
-    if (session.active?.info.holds !== 'list' && list) session.activate(list);
     session.zoomTo([]);
     await until(() => session.files.every(({ place }) => !(place as TabFile['place']).opening), 'the views');
     await settle();
-    if (!list) {
+    if (session.files.length === 0) {
       client.close();
-      continue; // two were closed at once, or only the object is left
+      continue; // two were closed at once
     }
     const told = `run ${run}: ${steps.join(', ')}`;
     const { place } = session;
@@ -1816,8 +2177,8 @@ const randomSteps = async () => {
       const root = file.places.find(({ path }) => path.length === 0);
       const view = root?.windows?.view.id;
       if (view === undefined || !specs.has(view)) continue;
-      const { filter } = file.info.holds === 'list' ? (session.place ?? {}) : (root ?? {});
-      const { search = '', searchIn = null, text = '' } = filter ?? {};
+      const { search = '', searchIn: chosen, text = '' } = session.place?.filter ?? {};
+      const searchIn = chosen ? fieldIn(file.info.holds, chosen) : null;
       const spec = specOf({ search, searchIn, filter: text, check: null });
       expect(specs.get(view), told).toBe(JSON.stringify([file.info.id, [], spec]));
     }

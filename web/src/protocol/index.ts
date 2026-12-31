@@ -1742,8 +1742,8 @@ export type SessionPlace = { file: string, container: ContainerPath,
  */
 filter?: string, 
 /**
- * The search that is applied. Of a whole file only while each file has one of its own;
- * otherwise it is in `wanted`.
+ * The search that is applied to a list inside of a file. That of whole files is in `wanted`;
+ * a state of an older bigjson can have one here for a file that is one object.
  */
 search?: string, 
 /**
@@ -1840,13 +1840,13 @@ places: Array<SessionPlace>,
  */
 chosen?: Array<string>, 
 /**
- * What narrows the lists of whole files. Absent: a state of an older bigjson, in which each
- * file has a filter of its own.
+ * What narrows all open files, lists and objects. Absent: a state of an older bigjson, in
+ * which each file has a filter of its own.
  */
 wanted?: SessionWanted, };
 
 /**
- * Search and filter of the files in view.
+ * Search and filter of all open files.
  */
 export type SessionWanted = { search?: string, 
 /**

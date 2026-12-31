@@ -318,8 +318,11 @@ export class TabPlace extends InScope implements Place {
   joins: StageId | null = null;
   /** The filter that `joins` is about, as the session has said it. */
   joinsWith = '';
-  /** The session has named a stage here: the place is named to it, or it keeps that one. */
-  hadStage = false;
+  /**
+   * The session has more here than the page goes on with, a stage or a search that is that of all files
+   * now: the place is named to it, or it keeps that.
+   */
+  hadMore = false;
   /** What became of its stages, until somebody looks at the place. */
   untold: Text | null = null;
   /** The view that is wanted, when the index of the file had not come to this list. */
@@ -349,8 +352,7 @@ export class TabPlace extends InScope implements Place {
   indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
-    // The members of an object are no records: what narrows those says nothing about them.
-    super(() => (path.length === 0 && file.info.holds === 'list' ? file.view : null));
+    super(path.length === 0 ? file.view : undefined);
     this.file = file;
     this.path = path;
     this.folds.depth = depth;
@@ -533,7 +535,7 @@ export const hasMoved = (before: OpenFile, now: OpenFile): boolean => before.mov
 /** `FileTab`, with what only the session needs. */
 export class TabFile implements FileTab {
   info: OpenFile;
-  /** What narrows the records of the files in view. */
+  /** What narrows the records of all open files. */
   readonly view: Scope;
   indexed = 0;
   found = 0;
@@ -777,8 +779,9 @@ export class TabFile implements FileTab {
       // Anybody can have written the state: a stage that is not there is none.
       place.joins = stages.find(({ id }) => id === stage)?.id ?? null;
       place.joinsWith = filter ?? '';
-      place.hadStage = stage !== undefined;
-      if (place.scope !== this.view) {
+      const isWhole = place.scope === this.view;
+      place.hadMore = stage !== undefined || (isWhole && search !== undefined);
+      if (!isWhole) {
         const found = { ...(search && { search }), ...(searchIn && { searchIn }) };
         place.scope.restore({ ...found, ...(filter && { filter }) });
       }

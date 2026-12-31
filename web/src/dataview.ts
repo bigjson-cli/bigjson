@@ -96,7 +96,7 @@ class Rows implements Source {
     this.windows = windows;
     // The status bar tells that a pattern was given up. It looks with every frame.
     const tell = () => session.emit('frame');
-    this.#marks = place.filter && new Marks(place.filter, undefined, tell);
+    this.#marks = place.filter && new Marks(place.filter, undefined, tell, windows.view.kind);
   }
 
   /** Rows were drawn into this element. */
@@ -811,8 +811,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       // Those of a list inside of a file are not in the count of the files.
       const all = place.path.length === 0 ? session.tallies.all : null;
       const isAll = allInView(session.chosen, listed()) === true;
-      const isList = place.file.info.holds === 'list';
-      const hasOthers = all !== null && all.is !== 'failed' && isList && !isAll;
+      const hasOthers = all !== null && all.is !== 'failed' && !isAll;
       const showAll = () => {
         void session.setSearch('', { isNow: true, searchIn: null });
         void session.setFilter('');

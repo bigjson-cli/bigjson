@@ -11,14 +11,14 @@ cargo xtask gen --records 1000 --out events.jsonl
 A session is a named piece of work. It remembers:
 
 - the files, and the format that you gave them
-- where you were in each file, the search and the filter, and which files are in view. One search and one filter count for all lists in view; a list inside of a file, and a file that is one object, have their own
+- where you were in each file, the search and the filter, and which files are in view. One search and one filter count for all files; a list inside of a file has its own
 - the history of filters and of queries, with their stars
 - the indexes
 - the copies of dropped files and of piped data
 
 It does not remember pending changes, text in a filter that you did not apply, which records were collapsed, or exports. Without a session, bigjson remembers only recent files, recent filters and queries, and the look of the page.
 
-A session that was made by an earlier bigjson can have stages, filters in steps. When it is opened, the stages of a file become one filter, and the others are in **Recent**, in the filter popup. A message says so.
+A session that was made by an earlier bigjson can have stages, filters in steps. When it is opened, the stages of the file on the screen become one filter, and a message says so. Those of a list inside of a file do when the list is shown. The stages of the other files make no filter: they are in **Recent**, in the filter popup.
 
 ## Make and open a session
 
