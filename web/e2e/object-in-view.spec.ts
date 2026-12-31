@@ -224,6 +224,10 @@ test('a key is searched in, filtered by, zoomed into and left with the others in
   await name(page, 'orders.jsonl').click();
   await box(page, 'plans.json').click();
   await expect(rows(page)).toHaveCount(6);
+  // One is JSON and one JSONL, so no kind is said, and no divider stands before the first fact.
+  await expect(page.locator('#st-format')).toHaveText('');
+  await expect(page.locator('#st-format + .vr')).toBeHidden();
+  await expect(page.locator('#st-records + .vr')).toBeVisible();
 
   await test.step('zoom in, and Backspace', async () => {
     await rows(page).nth(4).locator('.num').click();

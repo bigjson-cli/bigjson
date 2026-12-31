@@ -381,6 +381,10 @@ kbd {
 .statusbar .vr {
   height: 12px;
 }
+/* Files of two kinds in view have no format: its divider would part nothing. */
+.st-group > span:empty + .vr {
+  display: none;
+}
 .statusbar button {
   padding: 1px 4px;
   border-radius: 3px;

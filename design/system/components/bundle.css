@@ -354,6 +354,9 @@ kbd {
 .statusbar .vr {
   height: 12px;
 }
+.st-group > span:empty + .vr {
+  display: none;
+}
 .statusbar button {
   padding: 1px 4px;
   border-radius: var(--radius-small);
