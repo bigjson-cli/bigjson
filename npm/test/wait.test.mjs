@@ -73,7 +73,8 @@ test("it stops, and says how to go on by hand", async (t) => {
 	const { code, said, asked } = await wait(
 		t,
 		(name) => (name === "@bigjson/win32-x64" ? [200, { versions: { "1.2.2": {} } }] : shown),
-		0.2,
+		// Time for two questions on a busy machine, and far less than the 30 s after which it is ended from outside.
+		3,
 	);
 	assert.equal(code, 1, said);
 	assert.match(said, /Not to be seen yet: @bigjson\/win32-x64 1\.2\.3\./);
