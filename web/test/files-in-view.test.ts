@@ -703,30 +703,33 @@ describe('a place in a session', () => {
     });
   });
 
-  it('with an object and nothing for the lists: its own filter comes back', async () => {
+  it('with an object and nothing for the lists: its own search and filter come back', async () => {
     const { session, go, backend } = await open({ active: '/a.jsonl', places: [] });
     await go(2);
     await session.setFilter('$key == "y"');
+    await session.setSearch('2', { isNow: true });
     await hide();
+    const own = { search: '2', filter: { text: '$key == "y"', search: '2' } };
     const again = await open(backend.server.sessions.opened?.view as SessionView);
-    expect(again.session.place?.filter?.text).toBe('$key == "y"');
+    expect(again.session.place).toMatchObject(own);
     await again.go(0);
-    expect(again.session.place?.filter).toBeNull();
+    expect(again.session.place).toMatchObject({ search: '', filter: null });
     // Also when it is not on the screen.
     await hide();
     const later = await open(again.backend.server.sessions.opened?.view as SessionView);
     expect(later.session.active?.info.name).toBe('a.jsonl');
     await later.go(2);
-    expect(later.session.place?.filter?.text).toBe('$key == "y"');
+    expect(later.session.place).toMatchObject(own);
   });
 
-  it('an object gets no search from a session', async () => {
+  it('an object gets its own search from a session', async () => {
     const { session } = await open({
       active: '/one.json',
       places: [place('one.json', { search: 'zzz', filter: '$key == "y"' })],
     });
-    expect(session.place).toMatchObject({ search: '', filter: { text: '$key == "y"' } });
-    expect(session.place?.filter?.search).toBeUndefined();
+    expect(session.place).toMatchObject({ search: 'zzz', filter: { text: '$key == "y"', search: 'zzz' } });
+    // The lists get none of it.
+    expect((session.active as TabFile).view.filter).toBeNull();
   });
 
   it('an object of an older bigjson keeps its filter, and gives it to nobody', async () => {

@@ -15,7 +15,7 @@ The field **Search the records**, above the records, finds a text anywhere in a 
 - The search starts shortly after you stop typing. Enter starts it at once and goes to the records. Esc clears the field, and when it is empty, goes to the records.
 - The field counts what is found, such as `28 match · 2.8%`, or `so far` while bigjson still reads.
 - What is found is marked. When a closed record is cut before the first place, the right of its line shows where it is. When the first place lies beyond the first 4 KiB of the record, the record is listed and the line shows nothing.
-- An object has no records to search, so the field is off there. The filter stays: `$key startswith "user_"`.
+- In an object the field is **Search the keys and values**: it finds a key by its name or by what is in its value, and marks both. A filter can test the key alone: `$key startswith "user_"`.
 
 The status bar shows the matches as they are counted. **Stop** there stops the count and the search; **Continue**, or more scrolling, starts the search again from the same place.
 

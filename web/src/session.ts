@@ -63,7 +63,7 @@ import type {
   ViewRecord,
 } from './protocol/index.ts';
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
-import { type InScope, SEARCH_MAX, Scope } from './scope.ts';
+import { type InScope, Scope, SEARCH_MAX } from './scope.ts';
 import { isSameField, type SearchIn } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';

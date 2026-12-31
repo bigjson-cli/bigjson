@@ -32,7 +32,7 @@ filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
 files#TabFile.placeAt 01532a4b8c49ecac
 files#TabFile.putBack b1b5e16daba2f2ed
-files#TabFile.restore 1b8ee1514bb8d69f
+files#TabFile.restore 4645dd9033b504f2
 files#TabFile.take 42461b25f33d969e
 files::File::named 5bd14cc4e766f49c
 files::File::track 5b3ec4d709e2f03d
@@ -85,11 +85,11 @@ render#content 47844781674f558c
 render#gutter 1b3fb27a85e95ba7
 render#numberText fe6ca5c6fcb25a85
 render#remarks a11f7b26632d02f9
-render#renderLine 86d33b63f8107634
+render#renderLine 5dc85fac9fbbdbc9
 rowactions#mountRowActions b3eae316467fbccb
 rowactions#reveal 1240a3e67d7f8e42
 rowkey#placeBehind f2e97f10056eb898
-savestate#viewOf c652d9bb56dc16e7
+savestate#viewOf eff693e7ca7875e5
 scrollbar#Scrollbar.#press fe095dfbfbca39a0
 scrollbar#Scrollbar.update 550329c2734f214e
 scroller#Scroller.#updateBar f9ec00d763d1a4bd
@@ -107,7 +107,7 @@ scroller#Scroller.update 4a4274d55a5a548d
 scroller#foldText 350cd1c2204ce1f5
 scroller#plainText 08872493c60b299d
 searchbar#insidesOf 47acad96cdf3e4e4
-searchbar#mountSearchBar c1343701e3ff628b
+searchbar#mountSearchBar 1c78c985f97145bf
 session#Session.#connectionChanged a3a36d516d0a49e5
 session#Session.#drop 795ad2c0495052fb
 session#Session.#find 86a3421d719554f9

@@ -5,7 +5,7 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place, TabPlace } from '../src/files.ts';
-import { viewOf } from '../src/savestate.ts';
+import { viewOf as stateOf } from '../src/savestate.ts';
 import type { SearchIn } from '../src/searchfield.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
@@ -1472,7 +1472,7 @@ describe('a search', () => {
       const shown = await open();
       const { session } = shown;
       await session.setSearch('', { isNow, searchIn });
-      expect(viewOf(session.files, session.active, session.inView).wanted).toEqual({ searchIn });
+      expect(stateOf(session.files, session.active, session.inView).wanted).toEqual({ searchIn });
     });
   });
 

@@ -64,9 +64,6 @@ export const noMatchIn = (file: string): Text => made(`No record matches in ${fi
 /** empty: No record matches in these {files:number} files */
 export const noMatchInFiles = (files: number): Text => made(`No record matches in these ${formatCount(files)} files`);
 
-/** hint: An object has no records to search */
-export const noSearchInObject: Text = /* @__PURE__ */ made(`An object has no records to search`);
-
 /** status: Changes not applied */
 export const notApplied: Text = /* @__PURE__ */ made(`Changes not applied`);
 
@@ -78,6 +75,9 @@ export const removeFilter: Text = /* @__PURE__ */ made(`Remove the filter`);
 
 /** placeholder: Search the records */
 export const search: Text = /* @__PURE__ */ made(`Search the records`);
+
+/** placeholder: Search the keys and values */
+export const searchInObject: Text = /* @__PURE__ */ made(`Search the keys and values`);
 
 /** reader: Search the records */
 export const searchName: Text = /* @__PURE__ */ made(`Search the records`);

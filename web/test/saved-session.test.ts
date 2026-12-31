@@ -588,7 +588,9 @@ describe.each([
     const { sent, pass } = await clock(backend);
     void session.setSearch('', { isNow: true, searchIn });
     await pass(20_000);
-    expect(sent.at(-1)?.view.places.find(({ container }) => container.length > 0)).toMatchObject({ searchIn });
+    expect(sent.at(-1)?.view.places.find(({ container }) => container.length > 0)).toMatchObject({
+      searchIn,
+    });
     void session.setSearch('true', { isNow: true });
     await pass(20_000);
     const saved = sent.at(-1)?.view.places.find(({ search }) => search);

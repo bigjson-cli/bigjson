@@ -2984,10 +2984,6 @@ code.after {
   border-color: var(--focus);
   outline: 1px solid var(--focus);
 }
-.search-field:has([aria-disabled="true"]):not(:focus-within) {
-  border-color: var(--border);
-  background: none;
-}
 .search-field > .i {
   flex: none;
 }

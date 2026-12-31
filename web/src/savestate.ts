@@ -33,19 +33,26 @@ function filterOf(place: Place, witness: string | null): string {
   return place.filter?.text ?? '';
 }
 
+/** The search that is applied. Without one, the field that waits for a text: the page shows it. */
+function ofScope({ filter, searchIn }: Pick<Scope, 'filter' | 'searchIn'>): SessionWanted {
+  if (!filter?.search) return searchIn ? { searchIn } : {};
+  return { search: filter.search, ...(filter.searchIn && { searchIn: filter.searchIn }) };
+}
+
+/** The search that is written for a place. That of the files in view has no witness: it is in `wanted`. */
+function searchOf(place: Place, witness: string | null): SessionWanted {
+  if (isWhole(place) && (witness !== null || place.file.info.holds === 'list')) return {};
+  return ofScope(place);
+}
+
 /** Whether a place is another one than that of a container nobody has looked at. */
 const isMoved = (place: Place, witness: string | null) => {
   const { anchor, query, fraction } = place;
   const { hadStage } = place as TabPlace;
-  const isNarrow = filterOf(place, witness) !== '' || (!isWhole(place) && (place.filter !== null || place.searchIn !== null));
+  const search = searchOf(place, witness);
+  const isNarrow = filterOf(place, witness) !== '' || Object.keys(search).length > 0;
   return anchor !== null || isNarrow || query !== null || fraction !== 0 || hadStage;
 };
-
-/** The search that is applied. Without one, the field that waits for a text: the page shows it. */
-function searchOf({ filter, searchIn }: Pick<Scope, 'filter' | 'searchIn'>): SessionWanted {
-  if (!filter?.search) return searchIn ? { searchIn } : {};
-  return { search: filter.search, ...(filter.searchIn && { searchIn: filter.searchIn }) };
-}
 
 const savedAnchor = (anchor: Anchor | null) => anchor && { id: anchor.id, line: anchor.line, px: anchor.px };
 
@@ -58,7 +65,7 @@ function saved(place: Place, file: string, witness: string | null): SessionPlace
   return {
     ...{ file, container: path },
     ...(text && { filter: text }),
-    ...(!isWhole(place) && searchOf(place)),
+    ...searchOf(place, witness),
     ...(query !== null && { query }),
     ...(at && { anchor: at }),
     fraction,
@@ -99,12 +106,12 @@ export function viewOf(
   inView: readonly FileTab[] = active ? [active] : [],
 ): SessionView {
   const scope = (active as TabFile | null)?.view;
-  const { text: filter, search } = scope?.filter ?? {};
-  const wanted: SessionWanted = { ...(scope && searchOf(scope)), ...(filter && { filter }) };
+  const filter = scope?.filter?.text;
+  const wanted: SessionWanted = { ...(scope && ofScope(scope)), ...(filter && { filter }) };
   // The state has room for one filter of the file on the screen. An object is in view alone: while
-  // the lists have nothing, nothing is lost without the choice, and its own filter stays.
-  const own = active?.info.holds !== 'list' && active?.places.find(isWhole)?.filter?.text;
-  const isOwn = Boolean(own) && !search && !filter;
+  // the lists have nothing, nothing is lost without the choice, and its own search and filter stay.
+  const own = active?.info.holds === 'list' ? null : active?.places.find(isWhole);
+  const isOwn = Boolean(own?.filter || own?.searchIn) && Object.keys(wanted).length === 0;
   const choice = active && !isOwn ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
   let room = SESSION_VIEW_MAX_BYTES - encoder.encode(JSON.stringify(choice)).length;
   const take = (places: readonly SessionPlace[]): boolean => {

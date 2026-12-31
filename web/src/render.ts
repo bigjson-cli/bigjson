@@ -44,6 +44,8 @@ interface Closed {
 interface First {
   readonly element: HTMLElement;
   readonly place: Range;
+  /** It is in the key of the member. */
+  readonly isKey?: boolean;
 }
 
 /** Puts texts of the record into their elements, with their marks. */
@@ -78,6 +80,17 @@ class Ink {
     const found = this.#foundIn(element, text, at, true);
     if (this.#marks && this.#line) this.#marks.putName(element, text, this.#line, found);
     else say(element, data(text));
+    return element;
+  }
+
+  /** The key of a member. It stands before the text of the closed row, and the search looks there first. */
+  key(element: HTMLElement, text: string): HTMLElement {
+    // A field is inside the value, also when it is that of this key alone.
+    const found = this.#marks?.field ? [] : this.#marks?.search?.placesInKey(text);
+    if (this.#marks && this.#line) this.#marks.putName(element, text, this.#line, found);
+    else say(element, data(text));
+    const [place] = found ?? [];
+    if (place) this.first = { element, place, isKey: true };
     return element;
   }
 
@@ -131,10 +144,12 @@ export function renderLine(
   if (isFirst && record?.kept) {
     row.append(h('span.stray', { title: editing.staysListed }, editing.noLongerMatches));
   }
-  if (closed && closed.found.length > 0) {
-    const note = () => foundNote(closed, line.kind === 'raw');
-    if (!ink.first) row.children[1]?.after(note());
-    else if (!wrap) unsure.set(row, { ...ink.first, note, shown: null, seenAt: '' });
+  const { first } = ink;
+  if (closed && (first || closed.found.length > 0)) {
+    const note = () =>
+      first?.isKey ? keyNote(line.name ?? '', first.place) : foundNote(closed, line.kind === 'raw');
+    if (!first) row.children[1]?.after(note());
+    else if (!wrap) unsure.set(row, { ...first, note, shown: null, seenAt: '' });
   }
   return row;
 }
@@ -172,6 +187,12 @@ function foundNote({ text, found, search }: Closed, isBroken: boolean): HTMLElem
   if (name === '') return foundRow(viewBar.foundNear(said), part);
   const start = data(around(name, START).behind);
   return foundRow(viewBar.foundAt(start, said), h('span.path', {}, start), h('span', {}, COLON), part);
+}
+
+/** The key of a member that is so long that the row is cut before what was found in it. */
+function keyNote(name: string, { start, end }: Range): HTMLElement {
+  const part = partAround(name.slice(1, -1), { start: start - 1, end: end - 1 }); // without its quotes
+  return foundRow(viewBar.foundName(part.textContent), part);
 }
 
 const foundRow = (label: Text, ...parts: HTMLElement[]) =>
@@ -300,9 +321,9 @@ function code(line: Line, wrap: boolean, ink: Ink, isApart: boolean): HTMLElemen
   }
   if (line.at !== ROOT && line.foldable) element.append(arrow(line));
   if (line.name !== undefined) {
-    // The name of the record itself stands around it: the search does not look there.
-    const name =
-      line.at === ROOT ? h('span.k', {}, data(line.name)) : ink.name(h('span.k'), line.name, line.at);
+    const name = h('span.k');
+    if (line.at === ROOT) ink.key(name, line.name);
+    else ink.name(name, line.name, line.at);
     element.append(name, h('span.p', {}, COLON));
   }
   element.append(...content(line, wrap, ink));
