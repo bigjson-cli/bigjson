@@ -323,7 +323,7 @@ impl Files {
             common: profiles::common::Commons::default(),
             links: links.clone(),
             work,
-            watcher: Watcher::start(shared.clone(), &runtime, !hooks.no_watcher),
+            watcher: Watcher::start(shared.clone(), &runtime, &hooks),
             hooks,
             runtime,
             lates: Mutex::default(),

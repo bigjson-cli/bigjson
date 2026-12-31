@@ -4,13 +4,17 @@
 //! there are marked, and after a short while a task compares each marked file
 //! with its identity. The system may tell too much or nothing at all: only the
 //! comparison counts, and the page asks for it too when it gets the focus.
+//!
+//! macOS tells nothing of a file as long as the program that writes it has it open, and a
+//! log is open for days. There the watcher also asks for the size and the time of the open
+//! files once a second, and marks those that have others.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use bigjson_core::container::Container;
 use bigjson_core::source::{DiskState, ReadAt, SourceFile, compare};
@@ -23,6 +27,7 @@ use super::pending::{NoStep, STEP_PAUSE};
 use super::{File, Files, Shared, lock, to_core};
 use crate::failure::Failure;
 use crate::protocol::{ErrorCode, FileChange, FileChanged, ServerEvent};
+use crate::server::testing::Hooks;
 use crate::session::tab::Event;
 
 /// How long changes are collected before a file is looked at. A program that
@@ -35,6 +40,15 @@ pub const COLLECT_TIME: Duration = Duration::from_millis(200);
 /// How long the watcher waits before it tries again to watch a folder. The system refuses it as
 /// long as no file handle is free.
 const RETRY_TIME: Duration = Duration::from_secs(5);
+
+/// How often the open files are asked for their size and time, where the system does not tell
+/// of every write. Not on Windows, although it can tell late there, too: the time of a file
+/// that is open changes later than its size, and lines that were taken over already would
+/// count as a change then.
+const ASK_TIME: Duration = Duration::from_secs(1);
+
+/// The size and the time of the file at a path. `None`: there is none, or nobody can tell.
+type Seen = Option<(u64, SystemTime)>;
 
 /// What is known about a file on the disk.
 pub(super) struct Disk {
@@ -50,6 +64,8 @@ pub(super) struct Disk {
     look: Look,
     /// The watcher has seen a change.
     is_marked: bool,
+    /// What the last question for its size and time has told.
+    seen: Seen,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +87,7 @@ enum Look {
 impl Disk {
     pub fn new(source: Arc<SourceFile>) -> Self {
         Self {
+            seen: Self::seen_of(&source),
             source,
             told: None,
             is_proven_changed: false,
@@ -78,6 +95,20 @@ impl Disk {
             look: Look::Idle,
             is_marked: false,
         }
+    }
+
+    fn seen_of(source: &SourceFile) -> Seen {
+        let identity = source.identity();
+        Some((identity.size, identity.modified))
+    }
+
+    /// Marks the file when it has another size or time than what is known of it. Only once for
+    /// each: one that stays changed or gone is not looked at again and again.
+    fn ask(&mut self, now: Seen) -> bool {
+        let is_new = std::mem::replace(&mut self.seen, now) != now;
+        let is_known = self.told.is_none() && now == Self::seen_of(&self.source);
+        self.is_marked |= is_new && !is_known;
+        is_new && !is_known
     }
 }
 
@@ -135,9 +166,9 @@ impl Drop for Watcher {
 }
 
 impl Watcher {
-    pub fn start(files: Weak<Shared>, runtime: &Handle, is_on: bool) -> Self {
+    pub fn start(files: Weak<Shared>, runtime: &Handle, hooks: &Hooks) -> Self {
         let marked = Arc::new(Notify::new());
-        if !is_on {
+        if hooks.no_watcher {
             return Self {
                 commands: None,
                 marked,
@@ -147,9 +178,10 @@ impl Watcher {
         runtime.spawn(look_at_marked(files.clone(), Arc::clone(&marked)));
         let (sender, commands) = mpsc::channel();
         let of_thread = Arc::clone(&marked);
+        let is_late = hooks.late_notices;
         let thread = std::thread::Builder::new()
             .name("watcher".to_owned())
-            .spawn(move || watch_folders(&files, &of_thread, &commands));
+            .spawn(move || watch_folders(&files, &of_thread, &commands, is_late));
         if let Err(error) = thread {
             tracing::warn!("Files are not watched: {error}");
         }
@@ -187,8 +219,13 @@ impl Watcher {
 }
 
 /// The thread of the watcher. Each folder is watched once, however many open
-/// files it holds.
-fn watch_folders(files: &Weak<Shared>, marked: &Arc<Notify>, commands: &mpsc::Receiver<Command>) {
+/// files it holds. `is_late`: see [`Hooks::late_notices`].
+fn watch_folders(
+    files: &Weak<Shared>,
+    marked: &Arc<Notify>,
+    commands: &mpsc::Receiver<Command>,
+    is_late: bool,
+) {
     let handler = {
         let (files, marked) = (files.clone(), Arc::clone(marked));
         move |notice: notify::Result<Notice>| {
@@ -200,27 +237,62 @@ fn watch_folders(files: &Weak<Shared>, marked: &Arc<Notify>, commands: &mpsc::Re
     };
     // Without opening and closing: bigjson itself does both when it looks at a
     // file, and that would never end.
-    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut kinds = EventKindMask::CORE;
+    if is_late {
+        kinds.remove(EventKindMask::MODIFY_DATA | EventKindMask::MODIFY_META);
+        kinds.insert(EventKindMask::ACCESS_CLOSE);
+    }
+    let config = Config::default().with_event_kinds(kinds);
+    let pace = Pace {
+        retry: RETRY_TIME,
+        ask: (is_late || cfg!(target_os = "macos")).then_some(ASK_TIME),
+    };
     match <RecommendedWatcher as notify::Watcher>::new(handler, config) {
-        Ok(watcher) => follow(Watched::new(watcher), files, marked, commands, RETRY_TIME),
-        Err(error) => tracing::warn!("Files are not watched: {error}"),
+        Ok(watcher) => follow(Watched::new(watcher), files, marked, commands, pace),
+        Err(error) => {
+            tracing::warn!("Files are not watched: {error}");
+            // It watches nothing. The files are asked all the same.
+            follow(
+                Watched::new(notify::NullWatcher),
+                files,
+                marked,
+                commands,
+                pace,
+            );
+        }
     }
 }
 
-/// Does what the commands say, until the last one.
+/// What the thread of the watcher does when no command comes.
+#[derive(Clone, Copy)]
+struct Pace {
+    /// So long after the last command, folders that were refused are tried again.
+    retry: Duration,
+    /// So often the open files are asked for their size and time. `None`: never.
+    ask: Option<Duration>,
+}
+
+/// Does what the commands say, until the last one. Without an open file it only waits.
 fn follow(
     mut folders: Watched<impl notify::Watcher>,
     files: &Weak<Shared>,
     marked: &Notify,
     commands: &mpsc::Receiver<Command>,
-    retry: Duration,
+    pace: Pace,
 ) {
+    let (mut commanded, mut asked) = (Instant::now(), Instant::now());
     loop {
-        let command = if folders.failed.is_empty() {
-            commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            commands.recv_timeout(retry)
+        let again = (!folders.failed.is_empty()).then(|| commanded + pace.retry);
+        let ask = pace.ask.filter(|_| !folders.counts.is_empty());
+        let ask = ask.map(|time| asked + time);
+        let command = match again.into_iter().chain(ask).min() {
+            None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(due) => commands.recv_timeout(due.saturating_duration_since(Instant::now())),
         };
+        let is_due = |due: Option<Instant>| due.is_some_and(|due| due <= Instant::now());
+        if command.is_ok() {
+            commanded = Instant::now();
+        }
         // A file can have changed before it was watched.
         let mark_those = |is_meant: &dyn Fn(&File) -> bool| {
             if let Some(shared) = files.upgrade() {
@@ -242,12 +314,35 @@ fn follow(
                 let _ = until.recv();
             }
             Err(RecvTimeoutError::Timeout) => {
-                if folders.try_again() {
-                    mark_those(&|_| true);
+                if is_due(again) {
+                    if folders.try_again() {
+                        mark_those(&|_| true);
+                    }
+                    commanded = Instant::now();
+                }
+                if is_due(ask) {
+                    ask_open_files(files, marked);
+                    asked = Instant::now();
                 }
             }
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return,
         }
+    }
+}
+
+/// Marks the open files that have another size or time now, whether or not their folders are
+/// watched. Opens none of them.
+fn ask_open_files(files: &Weak<Shared>, marked: &Notify) {
+    // Not held while the disk is asked: a drive can hang.
+    let open = files.upgrade().map(|shared| shared.hub_files());
+    let mut is_any = false;
+    for file in open.into_iter().flatten() {
+        let facts = std::fs::metadata(&file.path).ok();
+        let now = facts.and_then(|facts| Some((facts.len(), facts.modified().ok()?)));
+        is_any |= lock(&file.disk).ask(now);
+    }
+    if is_any {
+        marked.notify_one();
     }
 }
 
@@ -636,7 +731,7 @@ mod tests {
     use crate::browse::Access;
     use crate::folders::Folders;
     use crate::pipe::Place;
-    use crate::server::testing::{Hooks, runtime};
+    use crate::server::testing::runtime;
     use crate::server::work::Work;
 
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -703,6 +798,10 @@ mod tests {
     );
 
     fn followed(fails: usize) -> Followed {
+        followed_with(fails, Weak::new(), None)
+    }
+
+    fn followed_with(fails: usize, files: Weak<Shared>, ask: Option<Duration>) -> Followed {
         let fails = Arc::new(AtomicUsize::new(fails));
         let (commands, given) = mpsc::channel();
         let (calls, called) = mpsc::channel();
@@ -713,14 +812,11 @@ mod tests {
             calls,
         };
         std::thread::spawn(move || {
-            let retry = Duration::from_millis(10);
-            follow(
-                Watched::new(watcher),
-                &Weak::new(),
-                &Notify::new(),
-                &given,
-                retry,
-            );
+            let pace = Pace {
+                retry: Duration::from_millis(10),
+                ask,
+            };
+            follow(Watched::new(watcher), &files, &Notify::new(), &given, pace);
         });
         (commands, called, fails)
     }
@@ -732,6 +828,73 @@ mod tests {
             let told = told.iter().map(PathBuf::from).collect();
             assert_eq!(call, (*name, folder.into(), told));
         }
+    }
+
+    #[test]
+    fn a_file_in_a_folder_that_is_refused_is_asked() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let folders = Folders::under(&folder.path().join("data"), folder.path());
+        let path = folders.start.join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let runtime = runtime().expect("a runtime");
+        let _entered = runtime.enter();
+        let access = Access::new(&folders);
+        let hooks = Hooks {
+            no_watcher: true,
+            ..Hooks::default()
+        };
+        let files = Files::new(folders, access, false, Work::new(), hooks);
+        let file = files.open(&path, None).expect("it opens");
+        let shared = Arc::downgrade(&files.shared);
+        let ask = Some(Duration::from_millis(10));
+        let (commands, called, _) = followed_with(usize::MAX, shared, ask);
+        let parent = path.parent().expect("a folder").to_owned();
+        commands.send(Command::Watch(parent)).expect("it runs");
+        called.recv_timeout(PATIENCE).expect("it is refused");
+        let mut writer = OpenOptions::new().append(true).open(&path).expect("a file");
+        // What the command itself has marked.
+        let until = Instant::now() + PATIENCE;
+        while !std::mem::take(&mut lock(&file.disk).is_marked) {
+            assert!(Instant::now() < until, "the command marks nothing");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        writer.write_all(b"2\n").expect("it is written");
+        while !lock(&file.disk).is_marked {
+            assert!(Instant::now() < until, "nobody asks for the file");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        files.stop();
+    }
+
+    /// A file that stays changed, or gone, is no news each second.
+    #[test]
+    fn a_file_is_marked_once_for_each_size_and_time() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("a.jsonl");
+        std::fs::write(&path, "1\n").expect("it is written");
+        let source = Arc::new(SourceFile::open(&path).expect("it opens"));
+        let same = Disk::seen_of(&source);
+        let (size, time) = same.expect("a size and a time");
+        let other_time = Some((size, time + Duration::from_nanos(1)));
+        let mut disk = Disk::new(source);
+        for (now, is_news) in [
+            (same, false),
+            (Some((size + 2, time)), true),
+            (Some((size + 2, time)), false),
+            (other_time, true),
+            (None, true),
+            (None, false),
+            // Nobody was told of anything, so it is only as it was.
+            (same, false),
+        ] {
+            assert_eq!(disk.ask(now), is_news, "{now:?}");
+        }
+        assert!(disk.is_marked);
+        // The pages have to hear that it is the same again.
+        disk.ask(None);
+        disk.told = Some((FileChange::Gone, true));
+        assert!(disk.ask(same));
+        assert!(!disk.ask(same));
     }
 
     #[test]
