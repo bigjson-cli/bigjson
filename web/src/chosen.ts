@@ -28,6 +28,9 @@ const areSame = (some: readonly FileId[], others: readonly FileId[]) =>
 /** A click that changes nothing is the last one, too. */
 export const touched = (now: Chosen, id: FileId): Chosen => (now.last === id ? now : { ...now, last: id });
 
+/** Whether there is a choice: at least two files can be in view together. */
+export const canJoin = (listed: readonly Listed[]) => joinable(listed).length > 1;
+
 /** What the box of `All files` shows; `mixed` with several files that are not all. */
 export function allInView({ files }: Chosen, listed: readonly Listed[]): boolean | 'mixed' {
   const all = joinable(listed);
