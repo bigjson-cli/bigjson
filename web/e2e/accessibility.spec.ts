@@ -1946,8 +1946,8 @@ const INDEXES: Action[] = [
     async (hands) => {
       const { page, tab, press } = hands;
       // The first record matches at once, and all others take long.
-      const slow = slowCondition(60);
-      await applyKeys(hands, `$line == 1 or ${slow}`, slow.slice(slow.lastIndexOf('/(')));
+      const slow = slowCondition(20);
+      await applyKeys(hands, `$line == 1 or ${slow}`, slow.slice(slow.indexOf('/[')));
       await expect(count(page)).toHaveText(/^Counting… \d+%/);
       await tab(page.locator('#st-cancel'));
       await press('Enter');

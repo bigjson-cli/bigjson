@@ -194,14 +194,12 @@ export async function openExport(page: Page): Promise<void> {
 export const count = (page: Page): Locator => page.locator('#st-count');
 
 /**
- * A condition that no generated event meets, and that is work on each. All cores share the work, so
- * there is a pattern for each of them: also on a fast computer a count goes on until a test has acted.
+ * A condition that no generated event meets, and that takes long, so that a count goes on until a
+ * test has acted. All cores share the work, so the pattern is tried on the more events the more cores
+ * there are. More patterns would not do: each core needs memory for each, and the program has a limit.
  */
-export function slowCondition(words: number): string {
-  // The program refuses patterns that take too much memory together.
-  const patterns = Array.from({ length: Math.min(availableParallelism(), 24) }, (_, at) => 20 + at);
-  return patterns.map((digits) => `$raw matches /(\\w+\\W+){${words}}\\d{${digits}}/`).join(' or ');
-}
+export const slowCondition = (digits: number): string =>
+  `bytes % 20 < ${availableParallelism()} and $raw matches /[aeiou].{40}\\d{${digits}}/`;
 
 /** The number of matches, once the count is done. */
 export async function matches(page: Page): Promise<number> {

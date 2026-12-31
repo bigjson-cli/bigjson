@@ -158,7 +158,7 @@ test('an edit while another tab counts', async ({ page, browser, run }) => {
         resolve(socket.got('change.add', { file: 1, change }));
       };
     });
-    await applyFilter(page, `${slowCondition(40 + round)} or level == "error"`);
+    await applyFilter(page, `${slowCondition(20 + round)} or level == "error"`);
     await isMade;
     await counted(page, errors - round);
     await counted(other, errors - round);
