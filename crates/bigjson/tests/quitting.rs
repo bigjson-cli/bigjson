@@ -20,6 +20,7 @@ use bigjson_core::cancel::Cancel;
 use bigjson_core::save::{SaveStep, SaveWatch};
 use bigjson_text::{Text, quitting};
 use serde_json::{Value, json};
+#[cfg(target_os = "linux")]
 use support::PATIENCE;
 use support::program::{Program, tab_at};
 use support::server::{OpenAtEnd, Place, numbered_lines, wait_until};
