@@ -24,7 +24,6 @@ impl Started {
         std::mem::take(&mut *self.0.lock().expect("no panic"))
     }
 
-    /// As on Linux with a desktop.
     fn hooks(&self) -> Hooks {
         let started = self.clone();
         shown_by(move |start| {
@@ -34,10 +33,24 @@ impl Started {
     }
 }
 
+const EXPLORER: &str = r"C:\Windows\explorer.exe";
+
+/// The Explorer on Windows, elsewhere a desktop of Linux. That one takes no path such as
+/// `C:\data`, which does not begin with `/`.
+fn system() -> System {
+    if cfg!(windows) {
+        System::Windows {
+            explorer: EXPLORER.to_owned(),
+        }
+    } else {
+        System::Other
+    }
+}
+
 fn shown_by(start: impl Fn(Start) -> io::Result<()> + Send + Sync + 'static) -> Hooks {
     Hooks {
         shows: Some(Shows {
-            system: Some(System::Other),
+            system: Some(system()),
             start: Arc::new(start),
         }),
         ..Hooks::default()
@@ -56,8 +69,28 @@ fn failure(tab: &mut Tab, file: &Value) -> (String, String) {
     (text("code"), text("message"))
 }
 
+/// What shows the file: Windows selects it, a desktop of Linux opens its folder.
+fn shown(server: &Server, folder: &str, name: &str) -> Start {
+    let path = server.place.path(folder);
+    match system() {
+        System::Windows { explorer } => Start::Line {
+            name: explorer,
+            rest: format!("/select,\"{}\"", path.join(name).display()),
+        },
+        _ => Start::Desktop(path),
+    }
+}
+
+/// What shows the folder of a file that is gone.
 fn folder(server: &Server, name: &str) -> Start {
-    Start::Desktop(server.place.path(name))
+    let path = server.place.path(name);
+    match system() {
+        System::Windows { explorer } => Start::Line {
+            name: explorer,
+            rest: format!("\"{}\"", path.display()),
+        },
+        _ => Start::Desktop(path),
+    }
 }
 
 #[test]
@@ -65,13 +98,14 @@ fn a_file_is_shown_in_its_folder() {
     let started = Started::default();
     let server = Place::new().start_with(&[], started.hooks());
     let mut tab = server.tab();
-    assert_eq!(tab.ask("hello", json!({}))["showsFile"], "folder");
+    let offered = if cfg!(windows) { "explorer" } else { "folder" };
+    assert_eq!(tab.ask("hello", json!({}))["showsFile"], offered);
     let file = tab.open(&server.write("my data/-a b,c.json", "[1]"));
     let mut answer = tab.ask("file.show", of(&file));
     let fields = answer.as_object_mut().expect("an answer");
     fields.remove("re");
     assert!(fields.is_empty(), "{fields:?}");
-    assert_eq!(started.take(), [folder(&server, "my data")]);
+    assert_eq!(started.take(), [shown(&server, "my data", "-a b,c.json")]);
 }
 
 /// On macOS and Windows it is selected there.
@@ -111,7 +145,8 @@ fn a_file_that_is_gone_shows_its_folder_if_that_is_there() {
     tab.ask("file.show", of(&file));
     assert_eq!(started.take(), [folder(&server, "data")]);
     let data = server.place.path("data");
-    fs::remove_dir(&data).expect("it is empty");
+    // Not `remove_dir`: so the name is free at once on Windows, although bigjson watches the folder.
+    fs::remove_dir_all(&data).expect("it goes");
     let gone = (
         "not_found".to_owned(),
         files::no_longer_there(&path).to_string(),
@@ -210,7 +245,12 @@ fn a_copy_of_bigjson_is_not_shown() {
 
 #[test]
 fn a_program_that_does_not_start_is_told() {
-    let hooks = shown_by(|_| Err(io::ErrorKind::NotFound.into()));
+    let started = Started::default();
+    let asked = started.clone();
+    let hooks = shown_by(move |start| {
+        asked.0.lock().expect("no panic").push(start);
+        Err(io::ErrorKind::NotFound.into())
+    });
     let server = Place::new().start_with(&[], hooks);
     let mut tab = server.tab();
     let file = tab.open(&server.write("data/a.json", "[1]"));
@@ -221,6 +261,8 @@ fn a_program_that_does_not_start_is_told() {
         files::folder_not_opened(folder).to_string(),
     );
     assert_eq!(failure(&mut tab, &file), refused);
+    // It is refused by the start, and not before it.
+    assert_eq!(started.take(), [shown(&server, "data", "a.json")]);
 }
 
 #[test]
