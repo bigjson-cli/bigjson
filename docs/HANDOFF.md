@@ -67,6 +67,9 @@ Known, not mended, in no package of a plan. The owner asked not to widen the wor
 - **The normal Linux build passes 250 MB** in about half of the runs with 15 threads on lines of 15 to 60 MiB (302 MB at most); the shipped build never did (212 MB at most). On a busy machine both do.
 - **After a broken connection a second `Apply` makes a second record.** Program and demo do the same.
 - **In two orders of steps the demo places an edit differently than the program.** A bulk change adds `price`, another sets it, you edit it, and the first is taken back: the edit rests in the demo and stays with `price` in the program. `cost` is renamed to `price`, set by a bulk change, edited, and the rename taken back: the demo puts the edit at `cost`, the program at `price`. The design says what the program does.
+- **A value with more than about 31 bulk changes** (a value keeps 32 names, `NAMES_MAX` in `crates/bigjson-core/src/overlay/changes/join.rs`): when one of them is taken back, an edit by hand can rest although its value is there. It has its mark, and it never goes to another value. The demo has no such limit.
+- **A mark is missing when an edit was made again and a later change then took its value away.** `{"b":0}`: rename `b` to `a` by hand, a bulk change sets `a` to 1, set `a` to 9999 by hand, a bulk change removes `a`, take back the rename. The file is right, `{"b":0}`, but the drawer does not mark the edit: `Text::has` finds `b` by an older name. Both models of the tests and the demo say the same as the program and have to change with it.
+- **A rename by hand whose new name is taken is left out without a mark.** `{"a":1,"b":2}`: a bulk change removes `a`, rename `b` to `a` by hand, take back the bulk change. The file stays `{"a":1,"b":2}`, and the rename stays in the drawer and in the count as if it were made. The sentence of the mark ("Its value or record is gone.") is not true for it: it needs one of its own.
 
 ## Decisions of the owner
 
