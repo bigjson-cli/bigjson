@@ -6,7 +6,7 @@
 //
 // Not compared are ids, `at` and `bytes`: the demo gives every record the same
 // room in a file that does not exist.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -670,7 +670,19 @@ describe('sessions and indexes', () => {
       const [ofDemo, ofProgram] = await Promise.all(
         own.map((server, at) => refusalsOf(server, paths[at] ?? '')),
       );
-      expect(ofProgram).toEqual(ofDemo);
+      // Some systems, such as macOS, take no notice of a slash after the name of a file. There
+      // the program finds the file, and says what it is.
+      const isSlashIgnored = await realpath(`${paths[1]}/`).then(
+        () => true,
+        () => false,
+      );
+      const expected = {
+        ...ofDemo,
+        ...(isSlashIgnored && {
+          'a file with a slash as a folder': { code: 'not_found', message: '<file>/ is not a folder' },
+        }),
+      };
+      expect(ofProgram).toEqual(expected);
       const codes = Object.entries(ofProgram ?? {}).map(([what, refusal]) => `${what}: ${refusal?.code}`);
       expect(codes).toEqual(REFUSALS);
     } finally {
