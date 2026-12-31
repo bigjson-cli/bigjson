@@ -383,18 +383,14 @@ it('the field of a search is kept with it', () => {
   const one = new TabFile(file(1, 'one.json').info, 2, lists);
   lists.restore({ search: 'red', searchIn });
   expect(viewOf([one], one).wanted).toEqual({ search: 'red', searchIn });
-  // Also while nothing is typed: the page comes back as it was.
+  // Without a text it narrows nothing, and the state has no place for it.
   lists.restore({ searchIn });
-  expect(viewOf([one], one).wanted).toEqual({ searchIn });
+  expect(viewOf([one], one).wanted).toEqual({});
 
   const inside = one.placeAt(['0', 'list'], 2);
   inside.scope.restore({ search: 'Ann', searchIn });
-  const [, saved] = viewOf([one], one).places;
-  expect(saved).toMatchObject({ search: 'Ann', searchIn });
-  inside.scope.restore({ searchIn });
   const { places } = viewOf([one], one);
-  expect(places[1]).toMatchObject({ container: ['0', 'list'], searchIn });
-  expect(places[1]).not.toHaveProperty('search');
+  expect(places[1]).toMatchObject({ container: ['0', 'list'], search: 'Ann', searchIn });
 
   const after = file(9, 'one.json');
   after.restore(places, 2);
@@ -403,13 +399,13 @@ it('the field of a search is kept with it', () => {
 
 it('the field of an object is kept as its search is', () => {
   const info: OpenFile = { ...file(1, 'one.json').info, holds: 'object' };
-  const one = new TabFile(info, 2, new Scope());
-  for (const narrows of [{ searchIn: { key: 'archive' } }, { search: 'red', searchIn: { path: 'colour' } }]) {
-    one.place.scope.restore(narrows);
+  for (const searchIn of [{ key: 'archive' }, { path: 'colour' }]) {
+    const one = new TabFile(info, 2, new Scope());
+    one.place.scope.restore({ search: 'red', searchIn });
     const view = viewOf([one], one);
-    expect(view.places).toMatchObject([{ container: [], ...narrows }]);
+    expect(view.places).toMatchObject([{ container: [], search: 'red', searchIn }]);
     const after = new TabFile(info, 2, new Scope());
     after.restore(view.places, 2);
-    expect(after.place.scope).toMatchObject(narrows);
+    expect(after.place.scope).toMatchObject({ search: 'red', searchIn });
   }
 });

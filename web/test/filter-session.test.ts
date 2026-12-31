@@ -5,8 +5,6 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place, TabPlace } from '../src/files.ts';
-import { viewOf as stateOf } from '../src/savestate.ts';
-import type { SearchIn } from '../src/searchfield.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -1388,7 +1386,7 @@ describe('a search', () => {
     const links = ({ backend }: Shown) =>
       backend.requests('view.open').map(({ spec }) => {
         const [link] = (spec?.mode === 'filter' && spec.within) || [];
-        return link ? [link.text, (link as { in?: SearchIn }).in ?? null] : null;
+        return link ? [link.text, link.in ?? null] : null;
       });
 
     it('is asked for at once, and the text stays', async () => {
@@ -1466,13 +1464,6 @@ describe('a search', () => {
       expect(session.place?.filter?.searchIn).toBeUndefined();
       // Everywhere it is not refused.
       expect(await session.setSearch('red', { isNow, searchIn: null })).toBe(true);
-    });
-
-    it('is saved when it is picked, before anything is typed', async () => {
-      const shown = await open();
-      const { session } = shown;
-      await session.setSearch('', { isNow, searchIn });
-      expect(stateOf(session.files, session.active, session.inView).wanted).toEqual({ searchIn });
     });
   });
 

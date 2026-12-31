@@ -33,10 +33,10 @@ function filterOf(place: Place, witness: string | null): string {
   return place.filter?.text ?? '';
 }
 
-/** The search that is applied. Without one, the field that waits for a text: the page shows it. */
-function ofScope({ filter, searchIn }: Pick<Scope, 'filter' | 'searchIn'>): SessionWanted {
-  if (!filter?.search) return searchIn ? { searchIn } : {};
-  return { search: filter.search, ...(filter.searchIn && { searchIn: filter.searchIn }) };
+/** The search that is applied, with its field. Without a text a field says nothing. */
+function ofScope({ filter }: Pick<Scope, 'filter'>): SessionWanted {
+  const { search, searchIn } = filter ?? {};
+  return { ...(search && { search, ...(searchIn && { searchIn }) }) };
 }
 
 /** The search that is written for a place. That of the files in view has no witness: it is in `wanted`. */
@@ -111,7 +111,7 @@ export function viewOf(
   // The state has room for one filter of the file on the screen. An object is in view alone: while
   // the lists have nothing, nothing is lost without the choice, and its own search and filter stay.
   const own = active?.info.holds === 'list' ? null : active?.places.find(isWhole);
-  const isOwn = Boolean(own?.filter || own?.searchIn) && Object.keys(wanted).length === 0;
+  const isOwn = Boolean(own?.filter) && Object.keys(wanted).length === 0;
   const choice = active && !isOwn ? { chosen: inView.map(({ info }) => info.path), wanted } : null;
   let room = SESSION_VIEW_MAX_BYTES - encoder.encode(JSON.stringify(choice)).length;
   const take = (places: readonly SessionPlace[]): boolean => {

@@ -14,13 +14,13 @@ import type {
   ProfileGetAnswer,
   RecordId,
   Anchor as SavedAnchor,
+  SearchIn,
   SessionPlace,
   StageId,
   ValuePath,
   ViewCount,
 } from './protocol/index.ts';
 import { InScope, Scope } from './scope.ts';
-import type { SearchIn } from './searchfield.ts';
 import type { Text } from './text.ts';
 import * as records from './texts/records.ts';
 import { NOTHING, type Wanted } from './wanted.ts';

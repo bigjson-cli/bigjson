@@ -5,8 +5,8 @@
 
 import type { AppliedFilter, Pause, Refused } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
-import type { SessionWanted } from './protocol/index.ts';
-import { isSameField, type SearchIn } from './searchfield.ts';
+import type { SearchIn, SessionWanted } from './protocol/index.ts';
+import { isSameField } from './searchfield.ts';
 import type { Search } from './wanted.ts';
 
 /** A filter as it holds for every file: what has no index is another thing in each. */

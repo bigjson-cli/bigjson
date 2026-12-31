@@ -48,6 +48,7 @@ import type {
   QueryAnalyzeAnswer,
   RecordId,
   Anchor as SavedAnchor,
+  SearchIn,
   SessionFiles,
   SessionId,
   SessionListAnswer,
@@ -64,7 +65,7 @@ import type {
 } from './protocol/index.ts';
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
 import { type InScope, Scope, SEARCH_MAX } from './scope.ts';
-import { isSameField, type SearchIn } from './searchfield.ts';
+import { isSameField } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text, told } from './text.ts';
@@ -1474,7 +1475,6 @@ export class Session {
           place.filter?.text,
           place.filter?.search,
           place.filter?.searchIn,
-          place.searchIn,
           place.anchor,
         ])
       : '';

@@ -3,10 +3,7 @@
 import { type At, tokensOf } from './jsontext.ts';
 import type { Range } from './marks.ts';
 import { pathText } from './paths.ts';
-import type { PathStep, ValuePath, ViewKind } from './protocol/index.ts';
-
-/** A path as the filter language writes it, or, in an object container, one key alone. */
-export type SearchIn = { path: string } | { key: string };
+import type { PathStep, SearchIn, ValuePath, ViewKind } from './protocol/index.ts';
 
 /** `null` stands for every item of a list. */
 type Step = PathStep | null;
@@ -93,18 +90,30 @@ export class Field {
     if (at.depth < steps.length + (isName ? 1 : 0)) return false;
     let place = at;
     while (place.depth > steps.length && place.parent) place = place.parent;
-    for (; place.parent; place = place.parent) {
+    return this.#leadsTo(place);
+  }
+
+  /** Whether the place is that of the field, or one around it. */
+  #leadsTo(at: At): boolean {
+    const steps = this.#steps ?? [];
+    if (at.depth > steps.length) return false;
+    for (let place = at; place.parent; place = place.parent) {
       const wanted = steps[place.depth - 1];
       if (wanted === null ? typeof place.step !== 'number' : wanted !== place.step) return false;
     }
     return true;
   }
 
-  /** Where its values stand in the text of a record, which can be cut. In order. */
+  /**
+   * Where its values stand in the text of a record, which can be cut. In order. Of a name that
+   * occurs twice in an object the last value counts, as for the program.
+   */
   partsOf(text: string, key?: string): Range[] {
     if (this.#key !== null) return this.#key === key ? [{ start: 0, end: text.length }] : [];
     const depth = this.#steps?.length ?? 0;
     const parts: Range[] = [];
+    /** In an object on the way, how many parts stood before the member that leads on. */
+    const before = new Map<At, number>();
     let start = 0;
     /** The part that is not at its end yet. */
     let opened: Range | null = null;
@@ -113,6 +122,9 @@ export class Field {
       if (opened) {
         opened.end = end;
         if (kind === 'close' && at.depth === depth) opened = null;
+      } else if (kind === 'name' && at.parent && this.#leadsTo(at)) {
+        parts.length = before.get(at.parent) ?? parts.length;
+        before.set(at.parent, parts.length);
       } else if (at.depth === depth && VALUES.has(kind) && this.has(at)) {
         const part = { start, end };
         parts.push(part);

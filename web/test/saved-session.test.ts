@@ -581,20 +581,32 @@ describe.each([
     ]);
   });
 
-  it('a place keeps the field of its search, also one that was only picked', async () => {
+  it('a place keeps the field of its search', async () => {
     const shown = await show();
     const { session, backend } = shown;
+    const [work, empty] = [await shown.idOf('work'), await shown.idOf('empty')];
     const searchIn = { path: 'odd' };
+    expect(await session.setSearch('true', { isNow: true, searchIn })).toBe(true);
+    await session.openSession(empty);
+    const saved = backend
+      .requests('session.save')
+      .at(-1)
+      ?.view.places.find(({ search }) => search);
+    expect(saved).toMatchObject({ file: DOCUMENT, search: 'true', searchIn });
+    await session.openSession(work);
+    await until(() => Boolean(session.place?.windows), 'the view');
+    expect(session.place).toMatchObject({ search: 'true', searchIn, filter: { search: 'true', searchIn } });
+  });
+
+  it('another field alone is saved too', async () => {
+    const { session, backend } = await show();
     const { sent, pass } = await clock(backend);
-    void session.setSearch('', { isNow: true, searchIn });
-    await pass(20_000);
-    expect(sent.at(-1)?.view.places.find(({ container }) => container.length > 0)).toMatchObject({
-      searchIn,
-    });
-    void session.setSearch('true', { isNow: true });
-    await pass(20_000);
-    const saved = sent.at(-1)?.view.places.find(({ search }) => search);
-    expect(saved).toMatchObject({ search: 'true', searchIn });
+    for (const searchIn of [null, { path: 'odd' }]) {
+      void session.setSearch('true', { isNow: true, searchIn });
+      await pass(20_000);
+      const saved = sent.at(-1)?.view.places.find(({ search }) => search);
+      expect(saved?.searchIn ?? null).toEqual(searchIn);
+    }
   });
 
   it('a place keeps its query', async () => {

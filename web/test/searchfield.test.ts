@@ -90,6 +90,13 @@ describe('its places in the text of a record', () => {
     expect(partsOf('a."0"', '{"a":[1]}')).toEqual([]);
   });
 
+  it('of a name that stands there twice the last value counts, as for the program', () => {
+    expect(partsOf('a', '{"a":"old","b":1,"a":"new"}')).toEqual(['"new"']);
+    expect(partsOf('a.b', '{"a":{"b":1},"a":{"c":2}}')).toEqual([]);
+    expect(partsOf('a[*].b', '{"a":[{"b":1},{"b":2,"b":3}]}')).toEqual(['1', '3']);
+    expect(partsOf('a', '{"a":"old","b":{"a":1}}')).toEqual(['"old"']);
+  });
+
   it('a key is the whole value of its record, and nothing in the others', () => {
     const field = new Field({ key: 'archive' });
     expect(field.partsOf('[1, 2]', 'archive')).toEqual([{ start: 0, end: 6 }]);
