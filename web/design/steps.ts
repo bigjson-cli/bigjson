@@ -128,6 +128,15 @@ class Demo {
     if (name) await this.item(name);
   }
 
+  /** The pointer on a vertical line of the row `n`: the line of the record is `0`. */
+  async pointAtLine(n: number, level: number): Promise<void> {
+    const guide = this.page.locator(`#viewport .row:nth-child(${n}) .guide`).nth(level);
+    const box = await guide.boundingBox();
+    if (!box) throw new Error('The row has no such line');
+    await this.page.mouse.move(box.x, box.y + box.height / 2);
+    await this.wait(400);
+  }
+
   async unfold(): Promise<void> {
     await this.click('#viewport .row:nth-child(2) .fold');
   }
@@ -237,6 +246,13 @@ const STEPS: Record<string, Steps> = {
     async (demo) => {
       await demo.unfold();
       await demo.click('#viewport .row:nth-child(6) .code');
+    },
+  ],
+  CollapseLine: [
+    '',
+    async (demo) => {
+      await demo.unfold();
+      await demo.pointAtLine(13, 1);
     },
   ],
   Wrap: [

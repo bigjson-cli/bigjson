@@ -36,6 +36,8 @@ The key `?`, or the button **Keyboard shortcuts** in the top bar, lists the keys
 | `Shift →` | Expand a record fully |
 | `Alt click`, `⌥ click` | The same with the mouse |
 
+With the mouse, a click on the arrow of a line collapses or expands it. In a long list the first line can be far above the screen. Move the mouse to the vertical line beside the rows: it gets stronger, and an arrow stands on it. A click on that arrow collapses the list, the object or the record that the line belongs to.
+
 ## Edit
 
 | Key | What it does |

@@ -94,8 +94,8 @@ actor: person
 api: record.get
 perm: any
 who: any tab
-screen: the arrow of a record, a list or an object, its `{…}` or `[…]`, or the keys → and ←
-fn: dataview#mountDataView; session#Session.toggleFold; folds#FoldState.setOpen; windows#Windows.opened; session::records::answer
+screen: the arrow of a record, a list or an object, its `{…}` or `[…]`, the arrow on its vertical line under the mouse, or the keys → and ←
+fn: dataview#mountDataView; guides#mountGuides; session#Session.toggleFold; folds#FoldState.setOpen; windows#Windows.opened; session::records::answer
 look: the values below the record, one on each line
 g1 * page | the rows are not out of date, and no message stands over them | - | text - | fn dataview#mountDataView
 g2 * bad_id | the record has an id of this file | RecordGet.record | text files.bad_id | fn session::records::answer
@@ -472,6 +472,10 @@ R-98 | a list that a session has brought back and that was not looked at yet has
 R-99 | when the file could not be read for this, the reason stands in place of the records; the list is looked for again when it is shown the next time | fn session#Session.#opened; session#Session.#openFailed | at A-25
 R-100 | the open menu of `Zoom into a list` closes when the file is read again or saved | fn searchbar#mountSearchBar | at A-11
 R-101 | a finger moves the rows from 8 pixels on; when it leaves fast they go on and get slower, but not when the system asks for less motion; the next finger, key or turn of the wheel stops them, and a finger that has moved or stopped them clicks on nothing | fn touch#Touch.#move; touch#Touch.#leave; touch#Touch.#goOn; touch#Touch.#click | at A-2
+R-102 | each vertical line beside the rows belongs to the record or to an expanded list or object; with the mouse on it, or at most one letter beside it, it gets stronger on all its rows on the screen, and an arrow stands on it at the pointer; on a row with an arrow of its own the last line has none, and only the first 100 levels have lines | fn guides#mountGuides; lines#levelAt; lines#parentAt; render#code | at A-3
+R-103 | the hint of that arrow is "Collapse {name:text}" with the key or the position such as `[0]`, of a record "Collapse record {number:number}", "Collapse record" while the number is not known or estimated, or "Collapse new record" | fn guides#collapseText | at A-3
+R-104 | a click on that arrow collapses what the line belongs to, also with Alt; its first line stays where it is when all of it is on the screen, else the collapsed line comes to the place of the click, as far as there are enough lines above it; it becomes the current line | fn dataview#mountDataView; guides#mountGuides | at A-3
+R-105 | a finger gets no such arrow; it is no stop for Tab, and a screen reader does not hear of it | fn guides#mountGuides | at A-3
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20

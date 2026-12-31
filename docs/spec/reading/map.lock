@@ -25,7 +25,7 @@ dataview#Rows.forgetFailure 319c702dd7a19941
 dataview#Rows.fraction 6d3a22adaa2f0cae
 dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.note 8b6f31f760abc56c
-dataview#mountDataView c8c4c1cb4f8e5c13
+dataview#mountDataView d9da737a180887f5
 drawers#makeDrawers df05d352488b755f
 filelist#mountFileList 5d552bf08e99b90b
 filelist#recordsAndSize 368bc7417c01b18e
@@ -45,6 +45,8 @@ folds#FoldState.openFully e10c335d3f2c9e07
 folds#FoldState.setAll 5411801fe66a61fe
 folds#FoldState.setOpen 78d8e0168218bff0
 folds#FoldState.showInFull 2d85cf76eb11a4b2
+guides#collapseText 336e3dc58a3fd129
+guides#mountGuides 8317382590f9547f
 help#mountHelp 506c2f638b118a95
 help#openHelp 90cb720e1b9138bc
 help#shortcuts b0c01b7200136f4c
@@ -73,6 +75,8 @@ lines#Builder.addText 259b28956da15f5e
 lines#closedTokens 9f98b0e4abb1679f
 lines#endOfStart 6307bcf1b80269db
 lines#errorLine f3400e8b3c5f5570
+lines#levelAt dec6e4d55e877101
+lines#parentAt a547470a6c3aee76
 lines#shownName 0e546637c71d77f8
 onelist#ListPart.failed 47a388f56c18ae3a
 onelist#ListPart.isEmpty 325f0f750434085a
@@ -81,6 +85,7 @@ onelist#OneList.constructor 61ec1ffd85d3e7f8
 onelist#OneList.placeFor 671e34e610dd773f
 paths#pathInside 7b061d2553b9e070
 paths#pathText ef6bc7806c5598f9
+render#code b5f987812653baae
 render#content 47844781674f558c
 render#gutter 1b3fb27a85e95ba7
 render#numberText fe6ca5c6fcb25a85

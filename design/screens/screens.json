@@ -5,6 +5,7 @@
       { "name": "SimpleView", "title": "The records, with nothing on" },
       { "name": "Main", "title": "Records of a file" },
       { "name": "Unfolded", "title": "A record unfolded, with the actions of a line" },
+      { "name": "CollapseLine", "title": "The arrow on the vertical line of an object" },
       { "name": "Wrap", "title": "Long lines wrapped, matches marked" },
       { "name": "RowMenu", "title": "The menu of a line" },
       { "name": "FieldCard", "title": "What a field holds" },

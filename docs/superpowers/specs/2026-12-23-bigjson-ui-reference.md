@@ -266,6 +266,7 @@ There is no tall scrolling element. The position is one value:
 | Event | What happens |
 |---|---|
 | Collapse or expand one line | The line that was acted on keeps its screen position |
+| Collapse at a guide line | The first line of the parent keeps its screen position if all of it is on screen; else the collapsed line takes the place that was clicked, as far as there are enough lines above it. It becomes the current line, and the focus stays in the records |
 | `Show more` | The line keeps its screen position |
 | Collapse all, expand all, depth | The top line stays; if it is hidden now, its nearest visible ancestor takes its place (offset reset to 0). All per-record hand toggles are dropped |
 | `Wrap`, `Colors` | The top line stays |
@@ -301,6 +302,9 @@ After any change, the current line follows to the same line or its nearest ances
 
 - Only the first line of a record has a number (file position, or `new` for a new record). In object containers the number is the member's position.
 - The record's expand arrow is in the gutter; nested arrows sit left of their line. Vertical guide lines mark depth.
+- Each guide line belongs to one parent: the record, or an open list or object. With the mouse on it, or up to 1ch beside it, the line of that parent gets stronger (`--border-field`) on every row on screen, and an open arrow stands on it at the row of the pointer. Its tooltip names the parent: `Collapse tags`, `Collapse [0]`, `Collapse record 5`; `Collapse record` while the number is not exact; `Collapse new record`.
+- A click on that arrow collapses the parent, also when its first line is far above the screen. `Alt` changes nothing. The arrow is never over the text, and moves nothing. When rows move under a pointer that stands still, it follows what is under the pointer. On a row with an arrow of its own, the innermost guide line gives way to that arrow. With `Wrap` it stands beside the line of text at the pointer.
+- It is for the mouse alone: no stop for `Tab`, hidden from screen readers, and not there on touch, where a tap makes the row current. `←` does the same with the keyboard.
 - A click on an arrow or on `[…]` / `{…}` toggles. On a lazy line it zooms in.
 - Depth: the default is 2 with records collapsed. Opening one record by hand opens it to the selected depth (depth 2: the record and its direct containers).
 - `⌥ click` (`Alt click`) on a record's own arrow opens it fully; it does not close it. On a nested arrow it acts as a normal click.
