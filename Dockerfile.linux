@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+#
+# Builds bigjson for Linux, as the static program that npm ships, from any
+# computer with Docker. `./local.sh linux` runs it:
+#
+#   docker buildx build -f Dockerfile.linux --target program \
+#     --build-arg CROSS_IMAGE=messense/rust-musl-cross:aarch64-musl \
+#     --build-arg RUST_TARGET=aarch64-unknown-linux-musl \
+#     --output type=local,dest=dist/linux-arm64 .
+#
+# RUST_TARGET says for which computer, not `--platform`: the compiler always
+# runs at home on this computer, never in an emulator. The stage `tests` runs the
+# Rust tests, and only for this computer's own kind.
+
+ARG CROSS_IMAGE=messense/rust-musl-cross:aarch64-musl
+
+# The page is part of the program, so it comes first.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS page
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM ${CROSS_IMAGE} AS build
+ARG RUST_TARGET=aarch64-unknown-linux-musl
+WORKDIR /app
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustup target add "${RUST_TARGET}"
+COPY . .
+COPY --from=page /app/web/dist web/dist
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/app/target,id=bigjson-${RUST_TARGET} \
+    cargo build --release -p bigjson --target "${RUST_TARGET}" \
+    && cp "target/${RUST_TARGET}/release/bigjson" /bigjson
+
+FROM --platform=$BUILDPLATFORM rust:1.96-bookworm AS tests
+ARG RUST_TARGET=aarch64-unknown-linux-musl
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends musl-tools \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=page /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustup target add "${RUST_TARGET}"
+COPY . .
+COPY --from=page /app/web/dist web/dist
+# A test that lacks the page, Node or the program fails instead of being left out.
+ENV BIGJSON_REQUIRE_PAGE=1 BIGJSON_REQUIRE_NODE=1 BIGJSON_REQUIRE_PROGRAM=1
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target,id=bigjson-tests-${RUST_TARGET} \
+    cargo test --workspace --release --no-fail-fast --target "${RUST_TARGET}"
+
+FROM scratch AS program
+COPY --from=build /bigjson /bigjson
