@@ -68,7 +68,7 @@ While several files are shown, there is no editing: show one file to edit its re
 
 ## In the list of files
 
-↑ and ↓ move along the names or along the boxes. Enter on a name shows only that file; Space on it adds the file to the files in view or removes it from them. Ctrl A (⌘ A on a Mac) puts all files in view.
+↑ and ↓ move along the names or along the boxes. Enter on a name shows only that file. When at least two of the open files are lists, Space on a name adds the file to the files in view or removes it from them, and Ctrl A (⌘ A on a Mac) puts all files in view. With fewer, Space on a name shows that file, and Ctrl A does nothing.
 
 ## In the filter popup
 

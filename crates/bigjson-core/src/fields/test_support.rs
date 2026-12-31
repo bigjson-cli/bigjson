@@ -545,6 +545,15 @@ impl Workers {
         indexes: Option<&Arc<FieldIndexes>>,
     ) -> (Outcome, f64) {
         let condition = compile(condition).expect("it compiles");
+        self.filter_by(container, condition, indexes)
+    }
+
+    pub(super) fn filter_by(
+        &self,
+        container: &Arc<dyn Container>,
+        condition: Condition,
+        indexes: Option<&Arc<FieldIndexes>>,
+    ) -> (Outcome, f64) {
         let reader = indexes.and_then(|indexes| indexes.reader(&condition));
         let name = format!("{:p}", &raw const condition);
         let test = Arc::new(Filter { condition, reader });
