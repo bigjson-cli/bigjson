@@ -40,6 +40,7 @@ files::save::Files::has_not_changed 61f621e722b0caf3
 files::save::Files::try_to_take_saved_in 10523ebf96b5d5f3
 files::save::Files::why_not_saved 46f926a5cd20b13e
 files::track::Job::report 6ae7c04777b95662
+files::watch::Disk::ask a00b2d1890817b2c
 files::watch::File::disk_event ab8f43b978bb3424
 files::watch::File::is_known_changed a4eee167b37bbc00
 files::watch::Files::check 4852995c8588b98f
@@ -53,12 +54,13 @@ files::watch::Files::tell_disk 21aa36b75b6e27d2
 files::watch::Watched::begin a866180f060ab9e4
 files::watch::Watched::try_again 58f1918628be1aa3
 files::watch::Watched::watch 19b018177f730034
-files::watch::Watcher::start 88d3128b58715378
+files::watch::Watcher::start 40e33f249a02d205
 files::watch::Watcher::watch 7bdb29f1755e9149
-files::watch::follow b848c9a1890bdab4
+files::watch::ask_open_files 42dc1576807deb79
+files::watch::follow 026bcd6edeb10aa0
 files::watch::look_at_marked 777edd87c4f55f21
 files::watch::mark 348efc8d500c7541
-files::watch::watch_folders e50dbfbef06b833f
+files::watch::watch_folders 0b9609a018f3816a
 joined#Joined.#fail 22c6cf28a889ced8
 joined#Joined.moved a6bcd628e98aa617
 joined#Joined.next 93603e1045b90887

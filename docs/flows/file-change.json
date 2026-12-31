@@ -22,7 +22,7 @@
     {"id": "again", "name": "Read again", "types": ["file", "index", "filter"], "actor": "person", "detail": "New views of the same places", "transitions": ["file-changes:T-8", "file-changes:A-1"], "picture": "file-change-read-again.png"}
   ],
   "edges": [
-    {"from": "open", "to": "look", "label": "A notice, the focus, or a read"},
+    {"from": "open", "to": "look", "label": "A notice, the focus, a read, or a timer on macOS"},
     {"from": "look", "to": "open", "label": "Nothing new"},
     {"from": "look", "to": "grown", "label": "More lines at the end of JSON Lines"},
     {"from": "grown", "to": "look", "label": "Looked at again"},

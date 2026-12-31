@@ -96,6 +96,31 @@ fn appended_lines_are_reported() {
     assert_eq!((ids.len(), &ids[..10]), (15, &each(&before, "id")[..]));
 }
 
+/// Whoever writes a log has it open all the time, and macOS tells of a write when a file is
+/// closed.
+#[test]
+fn a_log_that_stays_open_is_followed() {
+    let (server, mut tab, _file, _view) = ten_lines(Hooks {
+        late_notices: true,
+        ..Hooks::default()
+    });
+    let log = OpenOptions::new().append(true).open(server.path("a.jsonl"));
+    let mut log = log.expect("the file is there");
+    for _ in 0..2 {
+        log.write_all(b"{\"n\":11}\n").expect("it is written");
+        let grown = tab.event("file.changed");
+        assert_eq!(
+            (&grown["what"], &grown["added"]),
+            (&json!("grown"), &json!(1))
+        );
+    }
+    // Its end is no news.
+    drop(log);
+    tab.listen(2 * QUIET);
+    let is_news = |message: &Value| is(message, "file.changed");
+    assert!(!tab.waiting.iter().any(is_news), "{:?}", tab.names());
+}
+
 #[test]
 fn a_file_that_grows_before_it_is_indexed() {
     let gate = Gate::new();

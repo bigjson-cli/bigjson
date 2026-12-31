@@ -79,6 +79,9 @@ pub struct Hooks {
     pub index_waits: Option<Arc<AtomicUsize>>,
     /// Changes on disk are noticed only when the page gets the focus.
     pub no_watcher: bool,
+    /// The system tells of a write only when the writer closes the file, as macOS does. The
+    /// watcher does what it does there.
+    pub late_notices: bool,
     /// A panic in it is a panic in the work of the request.
     pub before_request: Option<Arc<BeforeRequest>>,
     pub profile: Option<Arc<MakeProfile>>,

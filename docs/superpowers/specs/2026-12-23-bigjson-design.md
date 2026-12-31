@@ -302,6 +302,8 @@ Text is shown exactly as written: number digits, key order, duplicate keys, esca
 
 The file is watched. Its identity is also checked when the page gets the focus and before Save.
 
+macOS tells of a write only when the program that writes closes the file, and one that writes a log has it open all the time. **Decision:** there bigjson also asks for the size and the time of the open files once a second. It opens none of them for that, and only a file with another size or time is compared. Nothing is asked when no file is open. Not on Linux, which tells of each write, and not on Windows, which can tell late: the time of a file that is open changes later than its size there, so lines that were added would count as a change when the file is closed.
+
 | What happened | How bigjson knows | What it does |
 |---|---|---|
 | Grown by appending (JSONL) | Larger; the first 64 KiB and the 64 KiB before the old end are the same | Indexes the new part, also for the field indexes (section 8a). A notice says how many records were added; while the file goes on growing, one every 10 seconds gives the sum. The view does not move. The identity is updated. A running or finished pass goes on over the new part, so counts stay complete. |
