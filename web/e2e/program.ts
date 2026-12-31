@@ -4,11 +4,12 @@
 // Both need `cargo build --release -p bigjson` and, for the program to hold the
 // page, `npm run build` before it.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { putFirst } from './first.ts';
 
 /** The root of the repository. */
 export const repository = fileURLToPath(new URL('../..', import.meta.url));
@@ -48,7 +49,7 @@ export function generate(name: string, { dataset = 'events', records, size }: Ge
     cwd: repository,
     stdio: 'pipe',
   });
-  renameSync(half, path);
+  putFirst(half, path);
   return path;
 }
 
@@ -62,7 +63,7 @@ export function withLastLine(path: string, name: string, line: string): string {
   const half = `${copy}.${process.pid}`;
   copyFileSync(path, half);
   appendFileSync(half, `${line}\n`);
-  renameSync(half, copy);
+  putFirst(half, copy);
   return copy;
 }
 
@@ -82,7 +83,7 @@ export function large(): string {
   const half = `${path}.${process.pid}`;
   const args = ['xtask', 'gen', '--dataset', 'events', '--size', '300MiB', '--out', half];
   execFileSync('cargo', args, { cwd: repository, stdio: 'pipe' });
-  renameSync(half, path);
+  putFirst(half, path);
   return path;
 }
 
