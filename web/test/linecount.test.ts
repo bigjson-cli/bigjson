@@ -75,3 +75,17 @@ it('a list that has grown goes on, and another one does not', () => {
     expect(other.after(old)).toBe('other');
   }
 });
+
+it('knows the lines that have come to a list, and which of them are above a record', () => {
+  const of = (...rows: [string | null, number][]) =>
+    new LineCount(rows.map(([id, lines]) => ({ id, lines })));
+  const old = of(['a', 1], ['b', 4]);
+  expect(of(['a', 1], ['b', 9]).addedTo(old, 'b')).toEqual({ all: 0, above: 0 });
+  expect(of(['a', 1], ['b', 4], ['c', 3], [null, 2]).addedTo(old, 'b')).toEqual({ all: 5, above: 0 });
+  // The first of two files has grown.
+  expect(of(['a', 1], ['x', 3], ['b', 4], ['y', 2]).addedTo(old, 'b')).toEqual({ all: 5, above: 3 });
+  // Two were missing, and are records now. One more has come.
+  const gap = of(['a', 1], [null, 2]);
+  expect(of(['a', 1], ['b', 1], ['c', 1]).addedTo(gap, 'a')).toEqual({ all: 0, above: 0 });
+  expect(of(['a', 1], ['b', 1], ['c', 1], ['d', 1]).addedTo(gap, 'a').all).toBeCloseTo(1, 9);
+});

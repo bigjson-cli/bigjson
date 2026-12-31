@@ -69,6 +69,24 @@ export class LineCount {
     return next === ids.length ? 'more' : 'other';
   }
 
+  /**
+   * The lines of the records that an older count of the list did not have, and those of them above a
+   * record. One that was only missing then has not come to the list.
+   */
+  addedTo(old: LineCount, id: RecordId): { all: number; above: number } {
+    const place = this.#places.get(id) ?? 0;
+    let [records, all, above] = [0, 0, 0];
+    this.stretches.forEach((stretch, at) => {
+      if (stretch.id !== null && old.has(stretch.id)) return;
+      records += stretch.id === null ? stretch.lines : 1;
+      all += stretch.lines;
+      if (at < place) above += stretch.lines;
+    });
+    const missing = old.records - old.#places.size;
+    const share = records > missing ? (records - missing) / records : 0;
+    return { all: all * share, above: above * share };
+  }
+
   has(id: RecordId): boolean {
     return this.#places.has(id);
   }

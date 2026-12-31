@@ -367,8 +367,30 @@ test('a line that is added while one scrolls down does not throw the thumb back'
     places.push(await thumb(page));
   }
   for (const place of places.slice(1)) {
-    expect(place, places.map((one) => one.toFixed(1)).join(' ')).toBeGreaterThanOrEqual(before - 0.01);
+    // The three lines of a new record are a small part of all, and move it by no more than that.
+    expect(place, places.map((one) => one.toFixed(2)).join(' ')).toBeGreaterThanOrEqual(before - 0.05);
     before = place;
   }
   expect(before).toBeGreaterThan(20);
+});
+
+test('many lines that are added move the thumb by their share', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('log.jsonl');
+  const lines = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, n) => `{"n":${from + n}}\n`).join('');
+  writeFileSync(path, lines(0, 100));
+  await openPage(page, await run({ files: [path] }));
+  await wheel(page, 22, 36);
+  await expect(rows(page).first().locator('.num')).toHaveText('37');
+  await expect.poll(() => percent(page)).toBeGreaterThan(45);
+  appendFileSync(path, lines(100, 300));
+  await expect(page.locator('#st-records')).toHaveText('300 records');
+  await expect.poll(() => percent(page)).toBeLessThan(20);
+  await screen(page);
+  const now = await thumb(page);
+  await expect(rows(page).first().locator('.num')).toHaveText('37');
+  await goTo(page, 'first');
+  await expect.poll(() => thumb(page)).toBe(0);
+  await goTo(page, '37');
+  await expect.poll(() => thumb(page)).toBeCloseTo(now, 3);
 });

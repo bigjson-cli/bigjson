@@ -1368,16 +1368,14 @@ export class Scroller {
 
   /**
    * For one case only: nothing is folded or edited, no record is gone, and while the user scrolls the
-   * sizes of some are known better, or the file has grown. The thumb does not move for that: it stays
-   * where it was for the row that was at the top, and the error melts away on the rest of the way.
+   * sizes of some are known better, or the file has grown. The thumb does not move for an estimate: it
+   * stays where it was for the row that was at the top, and the error melts away on the rest of the
+   * way. Lines that have come to the list move it by their own share only.
    */
-  #bendAt(
-    { id, index, part }: { id: RecordId; index: number; part: number },
-    count: LineCount,
-    lastTop: number,
-  ): void {
+  #bendAt({ id, index, part, count: before }: Drawn, count: LineCount, lastTop: number): void {
     const lines = count.above(id, index, part);
-    const thumb = this.#fraction;
+    const added = count.addedTo(before, id);
+    const thumb = (this.#fraction * Math.max(0, lastTop - added.all) + added.above) / lastTop;
     const place = lines === null ? 0 : Math.min(1, lines / lastTop);
     // At an end nothing is left over which it could be spread.
     const isInside = place > 0 && place < 1 && thumb > 0 && thumb < 1;
