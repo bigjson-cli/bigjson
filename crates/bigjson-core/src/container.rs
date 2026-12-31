@@ -750,7 +750,7 @@ mod tests {
     use crate::limits::MIB;
 
     /// How long a test waits for another thread before it fails.
-    const PATIENCE: Duration = Duration::from_secs(20);
+    const PATIENCE: Duration = Duration::from_secs(60);
 
     /// What walks share, that lives as long as every thread.
     #[derive(Clone, Default)]

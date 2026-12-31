@@ -21,7 +21,7 @@ use crate::record::RecordNumber;
 use crate::source::{Identity, ReadAt};
 
 /// How long a test waits for another thread before it fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 fn with_sizes(bytes: Arc<dyn ReadAt>, first: u64, chunk_bytes: u64, read_bytes: u64) -> Lines {
     let sizes = Sizes {

@@ -40,6 +40,8 @@ pub mod formats;
 #[cfg(test)]
 #[path = "../tests/generated/mod.rs"]
 mod generated;
+#[cfg(test)]
+mod growth;
 pub mod jsonl;
 pub mod kind;
 pub mod limits;

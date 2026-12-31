@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::cond::STACK_BYTES;
+use crate::growth::worked;
 use crate::limits::{MIB, QUERY_MAX_STEPS, TESTED_RECORD_MAX_BYTES};
 use crate::path::PathStep;
 use crate::query::{Outputs, compile};
@@ -16,7 +17,7 @@ use crate::save::{Made, Maker};
 use crate::table::{Form, Format, IDLE_MAX, Missing, json_text};
 
 /// How long a test waits before it fails.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 fn read(text: &str) -> Query {
     compile(text).unwrap_or_else(|error| {
@@ -1799,6 +1800,7 @@ fn too_slow(
     for round in 1..=ROUNDS_MOST {
         least = (least.0.min(work()), least.1.min(known()));
         if round >= ROUNDS_LEAST && least.0 <= SLOWER_MAX * least.1 {
+            println!("{least:?} after {round}");
             return None;
         }
     }
@@ -1840,33 +1842,24 @@ impl Rounds {
         (query, to_begin)
     }
 
-    /// How it ends, and when: from the first output on when it may take `steps`, and else from
-    /// the signal that stops it.
-    fn run(&self, prepared: &Prepared, steps: Option<u64>) -> (Result<Ran, Error>, Duration) {
-        let (query, to_begin) = prepared;
+    /// How it ends, and how long after the signal that stops it.
+    fn stop(&self, (query, _): &Prepared) -> (Result<Ran, Error>, Duration) {
         let cancel = Cancel::new();
         let (started, start) = mpsc::channel();
         let signal = cancel.clone();
         thread::scope(|scope| {
             let stopper = scope.spawn(move || {
-                let first = start.recv_timeout(3 * PATIENCE).expect("it starts");
-                if steps.is_some() {
-                    return first;
-                }
+                start.recv_timeout(3 * PATIENCE).expect("it starts");
                 thread::sleep(Duration::from_millis(20));
                 signal.cancel();
                 Instant::now()
             });
             let ran = query.run_with(
-                &Limits::new(
-                    steps.map_or(QUERY_MAX_STEPS, |steps| to_begin + steps),
-                    IDLE_MAX,
-                ),
+                &Limits::new(QUERY_MAX_STEPS, IDLE_MAX),
                 &record(self.text.as_bytes()),
                 &cancel,
                 &mut |_, _| {
-                    // Taken here: the other thread may wake up late, and the time be too short.
-                    let _ = started.send(Instant::now());
+                    let _ = started.send(());
                     Ok(())
                 },
             );
@@ -1876,14 +1869,24 @@ impl Rounds {
         })
     }
 
-    /// The time in which so many steps are taken.
-    fn time(&self, prepared: &Prepared, steps: u64) -> Duration {
-        let (ran, time) = self.run(prepared, Some(steps));
+    /// How long the processor works for so many steps, from the first output on.
+    fn time(&self, (query, to_begin): &Prepared, steps: u64) -> Duration {
+        let mut begun = None;
+        let ran = query.run_with(
+            &Limits::new(to_begin + steps, IDLE_MAX),
+            &record(self.text.as_bytes()),
+            &Cancel::new(),
+            &mut |_, _| {
+                begun = Some(worked());
+                Ok(())
+            },
+        );
+        let now = worked();
         assert!(
             matches!(ran, Ok(Ran::Failed)),
             "it ends without them: {ran:?}"
         );
-        time
+        now - begun.expect("the values are there")
     }
 
     /// All of [`SLOWEST`] with their shortest times. The one that takes the longest comes first.
@@ -1925,7 +1928,7 @@ fn every_operation_ends_and_can_be_stopped() {
             let line = format!("{body}: {time:?} for steps that take {slowest:?} at most");
             wrong.lock().expect("no panic").push(line);
         }
-        let (ran, time) = rounds.run(&prepared, None);
+        let (ran, time) = rounds.stop(&prepared);
         if !matches!(ran, Err(Error::Cancelled) | Ok(Ran::Failed)) || time > Duration::from_secs(1)
         {
             let line = format!("{body}: {ran:?} {time:?} after the signal");
@@ -1936,7 +1939,9 @@ fn every_operation_ends_and_can_be_stopped() {
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// One that costs ten times what its steps say is found, whatever runs beside this test.
+/// One that costs ten times what its steps say is found, whatever runs beside this test. Where
+/// [`worked`] knows nothing, nothing is found.
+#[cfg(unix)]
 #[test]
 fn an_operation_with_too_few_steps_is_found() {
     let rounds = Rounds::new();

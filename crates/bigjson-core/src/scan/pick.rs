@@ -325,13 +325,19 @@ mod tests {
 
     #[test]
     fn many_paths_are_made_quickly() {
-        let start = std::time::Instant::now();
-        let names = (0..100_000).map(|at| vec![key(&format!("f{at}"))]);
-        let positions = (0..100_000).map(|at| vec![PathStep::Position(at)]);
-        for paths in [names.collect::<Vec<_>>(), positions.collect()] {
-            assert_eq!(Tree::new(&paths).nodes.len(), 100_001);
+        let name = |at: usize| key(&format!("f{at}"));
+        let position = |at: usize| PathStep::Position(at as u64);
+        let steps: [&dyn Fn(usize) -> PathStep; 2] = [&name, &position];
+        for step in steps {
+            crate::growth::assert_grows_with_its_size(32_000, |count| {
+                let paths: Vec<_> = (0..count).map(|at| vec![step(at)]).collect();
+                let start = crate::growth::worked();
+                let tree = Tree::new(&paths);
+                let time = crate::growth::worked() - start;
+                assert_eq!(tree.nodes.len(), count + 1);
+                time
+            });
         }
-        assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
     }
 
     #[test]

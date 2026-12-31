@@ -335,8 +335,6 @@ fn a_text_block_apart_from_its_command_is_found() {
 #[cfg(unix)]
 #[test]
 fn a_child_that_holds_the_error_output_does_not_keep_the_check_waiting() {
-    use std::os::unix::fs::PermissionsExt;
-
     let folder = tempfile::tempdir().unwrap();
     let docs = folder.path().join("docs/guide");
     fs::create_dir_all(&docs).unwrap();
@@ -347,8 +345,14 @@ fn a_child_that_holds_the_error_output_does_not_keep_the_check_waiting() {
         "#!/bin/sh\nsleep 60 >/dev/null &\necho $! > '{}'\n",
         id.display()
     );
-    fs::write(&program, script).unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    // Another process writes it: a file that is open for writing cannot be started, and a
+    // program that another test starts at this moment would get hold of it.
+    let written = Command::new("sh")
+        .args(["-c", r#"printf %s "$1" > "$2" && chmod +x "$2""#, "sh"])
+        .arg(script)
+        .arg(&program)
+        .status();
+    assert!(written.unwrap().success());
 
     let root = folder.path().to_str().unwrap();
     let (passed, said) = guide(&program, &["--root", root, "--only", "examples"]);

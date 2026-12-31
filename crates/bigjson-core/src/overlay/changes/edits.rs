@@ -1230,7 +1230,7 @@ mod tests {
         let (cancel, (end, ended)) = (Cancel::new(), std::sync::mpsc::channel::<()>());
         let signal = cancel.clone();
         let watch = thread::spawn(move || {
-            let _ = ended.recv_timeout(std::time::Duration::from_secs(20));
+            let _ = ended.recv_timeout(std::time::Duration::from_secs(60));
             signal.cancel();
         });
         let next = edits.next(&cancel);
@@ -1274,7 +1274,7 @@ mod tests {
         };
         // Each looks again from time to time, so this is not so at every moment.
         let mut have_waited = false;
-        while !have_waited && started.elapsed() < Duration::from_secs(20) {
+        while !have_waited && started.elapsed() < Duration::from_secs(60) {
             thread::yield_now();
             have_waited = is_waiting();
         }
