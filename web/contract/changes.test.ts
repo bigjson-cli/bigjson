@@ -777,9 +777,30 @@ describe('the demo server and the program', () => {
         true,
       ],
     ];
+    // The text was a new member, and then it takes the place of a value that a bulk change has brought.
+    second.push([
+      '{"o":0}',
+      [all('o', '{"n":1}'), all('o', '{}'), all('o.n', '2'), ['set', ['o', 'n'], '5']],
+      '{"o":{"n":5}}',
+      false,
+    ]);
+    // Each bulk change gives the item one more name, and the program keeps not all of very many.
+    const many: typeof histories = [
+      [
+        '{"l":[0]}',
+        [
+          ...['1', '2', '3', '4', '{"n":1}', '{}'].map((text) => all('l[0]', text)),
+          all('l[0].n', '2'),
+          ['set', ['l', 0, 'n'], '5'],
+        ],
+        '{"l":[{"n":5}]}',
+        false,
+      ],
+    ];
     const cases = [
       ...histories.map((one) => [0, ...one] as const),
       ...second.map((one) => [1, ...one] as const),
+      ...many.map((one) => [5, ...one] as const),
     ];
     const samples = cases.map(([, line], at) => linesOf(`members-${at}.jsonl`, [line]));
     await onBoth(samples, async (sides) => {
@@ -806,14 +827,22 @@ describe('the demo server and the program', () => {
             await step(side, 'change.revert', { file, seq: seqs[back] as number });
             const { changes } = await side.tab.ask('change.list', { file });
             const [row] = (await side.look(file)) as ViewRecord[];
+            // What rests is left out of the file.
+            await side.tab.ask('save', { file });
+            const [saved] = (await side.look(file)) as ViewRecord[];
             return {
               text: row?.text,
+              saved: saved?.text,
               rests: changes.filter((one) => one.rests).map(({ seq }) => seq === seqs.at(-1)),
             };
           },
           JSON.stringify(steps),
         );
-        expect(said, JSON.stringify(steps)).toEqual({ text: after, rests: rests ? [true] : [] });
+        expect(said, JSON.stringify(steps)).toEqual({
+          text: after,
+          saved: after,
+          rests: rests ? [true] : [],
+        });
       }
     });
   });

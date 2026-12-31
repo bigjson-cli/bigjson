@@ -35,12 +35,13 @@ pub(super) enum Which {
     File(u64),
     /// It starts there in the text that the change with this number has brought. A bulk
     /// change brings its text to many places, and `anchor` tells them apart: see
-    /// [`Which::anchor`]. For a single change it is 0.
+    /// [`Which::anchor`]. For a single change it is 0, and in the place of an item of a list it is
+    /// odd.
     Text { seq: u64, at: u64, anchor: u64 },
 }
 
 impl Which {
-    /// A number that stands for this value, and for no other one.
+    /// A number that stands for this value, and for no other one. It is even.
     pub fn anchor(self) -> u64 {
         let (kind, seq, at, anchor) = match self {
             Self::File(at) => (0_u8, 0, at, 0),
@@ -49,7 +50,12 @@ impl Which {
         // A bulk change can ask for a million of them.
         let mut hash = DefaultHasher::new();
         (kind, seq, at, anchor).hash(&mut hash);
-        hash.finish()
+        hash.finish() & !1
+    }
+
+    /// Whether it is the text that a bulk change has put in the place of an item of a list.
+    fn is_for_item(self) -> bool {
+        matches!(self, Self::Text { at: 0, anchor, .. } if anchor & 1 == 1)
     }
 
     /// Whether only one value can ever have this name. A bulk change can bring its text to
@@ -116,6 +122,18 @@ impl Names {
     fn before(&self, index: usize) -> Option<usize> {
         let mut rest = (index + 1)..self.len();
         rest.find(|at| !self[*at].is_beside(self[index]))
+    }
+
+    /// The names by which a later bulk change can tell the value. A text that has taken the place of
+    /// an item is there only as long as that item, and is never a value of its own: so of an item
+    /// the names of its beginning say all. With every name, each bulk change would double them.
+    fn lasting(&self, is_item: bool) -> &[Which] {
+        if !is_item && !self.iter().any(|one| one.is_for_item()) {
+            return &self.all;
+        }
+        let is_other = |last: Which| move |one: &Which| *one != last && !one.is_beside(last);
+        let before = (self.last()).and_then(|last| self.iter().rposition(is_other(*last)));
+        &self.all[before.map_or(0, |at| at + 1)..]
     }
 
     /// Whether these can be the names of one value at two moments, between which an earlier change
@@ -263,11 +281,13 @@ impl Part {
         }
     }
 
-    /// The same for a bulk change. `around` are the names of the object, or of the value.
-    pub fn of_bulk(seq: u64, around: &Names, replaced: Option<Names>) -> Self {
-        let anchors = some_of(around.iter(), NAMES_MAX);
+    /// The same for a bulk change. `around` are the names of the object, or of the value when that
+    /// is an item of a list.
+    pub fn of_bulk(seq: u64, around: &Names, is_item: bool, replaced: Option<Names>) -> Self {
+        let anchors = some_of(around.lasting(is_item).iter(), NAMES_MAX).into_iter();
+        let anchors = anchors.map(|which| which.anchor() | u64::from(is_item));
         let brought = Brought {
-            anchors: anchors.into_iter().map(|which| which.anchor()).collect(),
+            anchors: anchors.collect(),
             replaced,
             // An object of the file is told by its name alone.
             around: (around.len() > 1 || around.within.is_some()).then(|| around.clone()),
@@ -1828,7 +1848,7 @@ mod tests {
         let own: Names = [Which::File(7)].into();
         let mut names = own.clone();
         for seq in 1..=1_000 {
-            let part = Part::of_bulk(seq, &own, Some(names.clone()));
+            let part = Part::of_bulk(seq, &own, false, Some(names.clone()));
             names = which_at(&[part], 0).expect("a value");
             let count = usize::try_from(seq).expect("it is small") + 1;
             assert_eq!(names.len(), count.min(NAMES_MAX));
@@ -1836,7 +1856,7 @@ mod tests {
             assert!(matches!(names[0], Which::Text { seq: newest, .. } if newest == seq));
         }
         // What is brought into it has a name for each of these, up to its own limit.
-        let part = Part::of_bulk(2_000, &names, None);
+        let part = Part::of_bulk(2_000, &names, false, None);
         let inside = which_at(&[part], 3).expect("a value");
         assert_eq!(inside.len(), NAMES_MAX);
         let last = Which::Text {
