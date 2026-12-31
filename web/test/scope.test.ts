@@ -1,5 +1,5 @@
 // What narrows a list: of all files in view it is one, and a list inside a file has its own.
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { InScope, Scope } from '../src/scope.ts';
 
 const applied = (text: string, unindexed: string[] = []) => ({ text, highlights: [], unindexed });
@@ -102,4 +102,49 @@ it('another session begins with nothing', () => {
   expect([search, draft, filter, refused, known, pause, filterDraft, ended]).toEqual([
     ...['', '', null, null, null, null, null, true],
   ]);
+});
+
+describe('the field of the search', () => {
+  const searchIn = { path: 'colour' };
+
+  it('is that of the files in view, and an object has its own', () => {
+    const view = new Scope();
+    const [orders, users, object] = [view, view, null].map((shared) => new InScope(() => shared));
+    if (!orders || !users || !object) throw new Error('three places');
+    orders.searchIn = searchIn;
+    expect([users.searchIn, object.searchIn]).toEqual([searchIn, null]);
+    object.searchIn = { key: 'archive' };
+    expect(orders.searchIn).toEqual(searchIn);
+  });
+
+  it('makes the same text another search', () => {
+    const view = new Scope();
+    const one = new InScope(() => view);
+    one.filter = { ...applied(''), search: 'red' };
+    one.filter = { ...applied(''), search: 'red', searchIn };
+    expect(one.filter).toEqual({ ...applied(''), search: 'red', searchIn });
+    expect(view.filter?.searchIn).toEqual(searchIn);
+  });
+
+  it('comes back with a session, also without a text', () => {
+    const view = new Scope();
+    view.restore({ search: 'red', searchIn });
+    expect(view).toMatchObject({ search: 'red', searchIn, filter: { search: 'red', searchIn } });
+    view.restore({ searchIn });
+    expect(view).toMatchObject({ search: '', searchIn, filter: null });
+    view.clear();
+    expect(view.searchIn).toBeNull();
+  });
+
+  it('is left with the text when the program has refused the two', () => {
+    const one = new InScope(() => null);
+    one.filter = { ...applied(''), search: 'red' };
+    Object.assign(one, { search: 'blue', searchIn });
+    expect(one.nextSearch).toEqual({ search: 'blue', searchIn });
+    one.scope.refusedSearch = { search: 'blue', searchIn, message: 'no' };
+    expect(one.nextSearch).toEqual({ search: 'red', searchIn: null });
+    // The text alone was not refused, and nor was another field.
+    one.searchIn = null;
+    expect(one.nextSearch).toEqual({ search: 'blue', searchIn: null });
+  });
 });

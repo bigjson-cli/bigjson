@@ -124,6 +124,8 @@ export interface Place {
   readonly filter: AppliedFilter | null;
   /** What stands in the search field. It is applied 300 ms after the last key. */
   readonly search: string;
+  /** The one field that the search looks in, also while no text is there. `null`: everywhere. */
+  readonly searchIn: SearchIn | null;
   /** The draft of the filter popup. Made when it is opened for the first time. */
   readonly filterDraft: FilterDraft | null;
   /** What stands in the input. It stays with the container, as the anchor does. */
@@ -370,12 +372,13 @@ export class TabPlace extends InScope implements Place {
 
   /** What narrows the records on the screen. */
   get applied(): Wanted {
-    return { ...NOTHING, search: this.filter?.search ?? '', filter: this.filter?.text ?? '' };
+    const { search = '', searchIn = null, text = '' } = this.filter ?? {};
+    return { ...NOTHING, search, searchIn, filter: text };
   }
 
   /** The same with what stands in the search field: what the next view shows. */
   get wanted(): Wanted {
-    return { ...this.applied, search: this.nextSearch };
+    return { ...this.applied, ...this.nextSearch };
   }
 
   get isDraft(): boolean {
@@ -768,7 +771,7 @@ export class TabFile implements FileTab {
     this.#startAgain(depth);
     // The newest one comes last, and the file shows it.
     for (const one of places.toReversed()) {
-      const { container, filter, search, query, anchor, fraction, stages = [], stage } = one;
+      const { container, filter, search, searchIn, query, anchor, fraction, stages = [], stage } = one;
       const place = this.placeAt(container, depth);
       this.place = place;
       // Anybody can have written the state: a stage that is not there is none.
@@ -777,8 +780,8 @@ export class TabFile implements FileTab {
       place.hadStage = stage !== undefined;
       if (place.scope !== this.view) {
         // The members of a file are not searched.
-        const isSearched = search && container.length > 0;
-        place.scope.restore({ ...(isSearched && { search }), ...(filter && { filter }) });
+        const found = container.length > 0 && { ...(search && { search }), ...(searchIn && { searchIn }) };
+        place.scope.restore({ ...found, ...(filter && { filter }) });
       }
       place.query = query ?? null;
       place.anchor = anchor ? { ...anchor } : null;

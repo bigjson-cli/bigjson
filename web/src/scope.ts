@@ -6,6 +6,8 @@
 import type { AppliedFilter, Pause, Refused } from './files.ts';
 import type { FilterDraft } from './filterdraft.ts';
 import type { SessionWanted } from './protocol/index.ts';
+import { isSameField, type SearchIn } from './searchfield.ts';
+import type { Search } from './wanted.ts';
 
 /** A filter as it holds for every file: what has no index is another thing in each. */
 type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
@@ -16,8 +18,10 @@ export const SEARCH_MAX = 50_000;
 export class Scope {
   /** What stands in the search field. */
   search = '';
-  /** The search that the server has refused. It is not asked again. */
-  refusedSearch: string | null = null;
+  /** The one field that it looks in. `null`: everywhere. It stays when the text goes. */
+  searchIn: SearchIn | null = null;
+  /** The search that the server has refused, and why. It is not asked again. */
+  refusedSearch: (Search & { readonly message: string }) | null = null;
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
   /** `null`: all records are shown. */
@@ -36,18 +40,19 @@ export class Scope {
   onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
 
   /** What a session remembers of it. */
-  restore({ search = '', filter = '' }: SessionWanted): void {
+  restore({ search = '', searchIn, filter = '' }: SessionWanted): void {
     this.clear();
-    Object.assign(this, { search, draft: filter });
+    Object.assign(this, { search, searchIn: searchIn ?? null, draft: filter });
     if (!filter && !search.trim()) return;
-    this.filter = { text: filter, ...(search.trim() && { search }), highlights: [] };
+    const found = search.trim() && { search, ...(searchIn && { searchIn }) };
+    this.filter = { text: filter, ...found, highlights: [] };
   }
 
   /** As at first. A search that waits for a key ends. */
   clear(): void {
     const { pause } = this;
     clearTimeout(pause?.timer);
-    Object.assign(this, { search: '', refusedSearch: null, pause: null });
+    Object.assign(this, { search: '', searchIn: null, refusedSearch: null, pause: null });
     Object.assign(this, { filter: null, filterDraft: null });
     Object.assign(this, { unread: null, known: null, draft: '', refused: null });
     pause?.end(false);
@@ -83,13 +88,27 @@ export class InScope {
     this.scope.search = text;
   }
 
-  /** The search of the next view. While one stands in the field that cannot be, it is the one of before. */
-  get nextSearch(): string {
-    const before = this.scope.filter?.search ?? '';
-    return [this.search, before].find((text) => this.canSearch(text)) ?? '';
+  get searchIn(): SearchIn | null {
+    return this.scope.searchIn;
   }
-  canSearch(text: string): boolean {
-    return text.length <= SEARCH_MAX && text !== this.scope.refusedSearch;
+  set searchIn(field: SearchIn | null) {
+    this.scope.searchIn = field;
+  }
+
+  /** The search of the next view. While one stands in the field that cannot be, it is the one of before. */
+  get nextSearch(): Search {
+    const { search, searchIn } = this;
+    const { search: text = '', searchIn: field = null } = this.scope.filter ?? {};
+    const all = [
+      { search, searchIn },
+      { search: text, searchIn: field },
+    ];
+    return all.find((one) => this.canSearch(one)) ?? { search: '', searchIn: null };
+  }
+  canSearch({ search, searchIn }: Search): boolean {
+    const { refusedSearch: no } = this.scope;
+    const isRefused = no?.search === search && isSameField(no.searchIn, searchIn);
+    return search.length <= SEARCH_MAX && !isRefused;
   }
 
   get pause(): Pause | null {
@@ -146,7 +165,11 @@ export class InScope {
     const before = scope.filter;
     if (!filter) scope.filter = null;
     // The same again is the answer for one more file.
-    else if (before?.text !== filter.text || before.search !== filter.search) {
+    else if (
+      before?.text !== filter.text ||
+      before.search !== filter.search ||
+      !isSameField(before.searchIn ?? null, filter.searchIn ?? null)
+    ) {
       const { unindexed: _, ...ofAll } = filter;
       scope.filter = ofAll;
     }

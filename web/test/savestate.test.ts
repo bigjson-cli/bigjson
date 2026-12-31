@@ -344,3 +344,27 @@ it('the file on the screen comes first also when it stands last', () => {
     ...['/two.json 1', '/two.json 3', '/two.json 2', '/two.json 0'],
   ]);
 });
+
+it('the field of a search is kept with it', () => {
+  const searchIn = { path: 'colour' };
+  const lists = new Scope();
+  const one = new TabFile(file(1, 'one.json').info, 2, lists);
+  lists.restore({ search: 'red', searchIn });
+  expect(viewOf([one], one).wanted).toEqual({ search: 'red', searchIn });
+  // Also while nothing is typed: the page comes back as it was.
+  lists.restore({ searchIn });
+  expect(viewOf([one], one).wanted).toEqual({ searchIn });
+
+  const inside = one.placeAt(['0', 'list'], 2);
+  inside.scope.restore({ search: 'Ann', searchIn });
+  const [, saved] = viewOf([one], one).places;
+  expect(saved).toMatchObject({ search: 'Ann', searchIn });
+  inside.scope.restore({ searchIn });
+  const { places } = viewOf([one], one);
+  expect(places[1]).toMatchObject({ container: ['0', 'list'], searchIn });
+  expect(places[1]).not.toHaveProperty('search');
+
+  const after = file(9, 'one.json');
+  after.restore(places, 2);
+  expect(after.placeAt(['0', 'list'], 2).searchIn).toEqual(searchIn);
+});

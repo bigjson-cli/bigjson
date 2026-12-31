@@ -63,7 +63,8 @@ import type {
   ViewRecord,
 } from './protocol/index.ts';
 import { placesFor, viewOf, wantedOf } from './savestate.ts';
-import { type InScope, Scope } from './scope.ts';
+import { type InScope, SEARCH_MAX, Scope } from './scope.ts';
+import { isSameField, type SearchIn } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text, told } from './text.ts';
@@ -75,7 +76,7 @@ import * as stageTexts from './texts/stages.ts';
 import * as statusBar from './texts/status_bar.ts';
 import * as viewBar from './texts/view_bar.ts';
 import type { Fields } from './transport.ts';
-import { keyOf as keyOfWanted, NOTHING, specOf, type Wanted } from './wanted.ts';
+import { isSameSearch, keyOf as keyOfWanted, NOTHING, specOf, type Wanted } from './wanted.ts';
 import { Windows } from './windows.ts';
 
 export type Topic =
@@ -205,8 +206,7 @@ const filterLost = (isConnected: boolean, isRemoval: boolean): Text => {
 const EVENT_PATIENCE = 5_000;
 
 /** Whether the view of a place has the search that it can have: see `nextSearch`. Blanks alone are none. */
-const isSearchApplied = ({ nextSearch: search, applied }: TabPlace): boolean =>
-  search === applied.search || (!search.trim() && !applied.search);
+const isSearchApplied = ({ nextSearch, applied }: TabPlace): boolean => isSameSearch(nextSearch, applied);
 
 /** The files of a session that are not open, for comparing. */
 const missingOf = (saved: OpenSession | null): string =>
@@ -722,8 +722,8 @@ export class Session {
 
   /** The search and the filter that the files in view share: applied, and not only typed. */
   get #shared(): Wanted {
-    const { search = '', text = '' } = this.#scope.filter ?? {};
-    return { ...NOTHING, search, filter: text };
+    const { search = '', searchIn = null, text = '' } = this.#scope.filter ?? {};
+    return { ...NOTHING, search, searchIn, filter: text };
   }
 
   /** What narrows the files in view, as far as it is known. */
@@ -1473,6 +1473,8 @@ export class Session {
           this.#choice.files,
           place.filter?.text,
           place.filter?.search,
+          place.filter?.searchIn,
+          place.searchIn,
           place.anchor,
         ])
       : '';
@@ -1606,7 +1608,7 @@ export class Session {
     // enough, only the whole file can tell: this comes many times in a second.
     const isReached = !place.wasReached && Number(place.path[0]) < bytes;
     if (indexed < 1 && !isReached) return;
-    const wanted = { ...place.waiting.wanted, search: place.nextSearch };
+    const wanted = { ...place.waiting.wanted, ...place.nextSearch };
     place.waiting = null;
     place.wasReached = true;
     void this.#open(place, wanted);
@@ -1785,7 +1787,7 @@ export class Session {
   #nextOf(place: TabPlace): Wanted {
     const others = place.scope === this.#scope ? this.#roots.map((other) => this.#newsOf(other)) : [];
     const asked = place.opening ?? place.waiting ?? others.find(Boolean);
-    return { ...(asked?.wanted ?? place.applied), search: place.nextSearch };
+    return { ...(asked?.wanted ?? place.applied), ...place.nextSearch };
   }
 
   #drop(place: TabPlace): void {
@@ -1860,7 +1862,7 @@ export class Session {
     const { pause, windows, opening } = place;
     // The search can have ended without a view while no list was on the screen.
     const isOld = opening
-      ? !opening.held && opening.wanted.search !== place.nextSearch
+      ? !opening.held && !isSameSearch(opening.wanted, place.nextSearch)
       : windows !== null && !isSearchApplied(place);
     const isBehind = pause !== null || isOld;
     // Then the view that is on its way here is old, too.
@@ -1871,10 +1873,11 @@ export class Session {
     if (before?.held) {
       // "Show in context" ends both. Its record is not in this file.
       place.search = '';
+      place.searchIn = null;
       place.draft = '';
       place.refused = null;
     }
-    const wanted = { ...(before?.wanted ?? place.applied), search: place.nextSearch };
+    const wanted = { ...(before?.wanted ?? place.applied), ...place.nextSearch };
     // Whatever is on its way in another file would bring back what was before.
     const old = new Set([before, ...[place, ...others].map(({ opening }) => opening)]);
     for (const other of others) {
@@ -2024,7 +2027,10 @@ export class Session {
     place.filter = isFiltered
       ? {
           text: wanted.filter,
-          ...(wanted.search.trim() && { search: wanted.search }),
+          ...(wanted.search.trim() && {
+            search: wanted.search,
+            ...(wanted.searchIn && { searchIn: wanted.searchIn }),
+          }),
           ...{ highlights: view.highlights ?? [], unindexed: view.unindexed ?? [] },
         }
       : null;
@@ -2032,8 +2038,9 @@ export class Session {
     place.isBroken = early.isBroken ?? false;
     if (view.records !== null) place.progress((view.end ?? 0) - view.start, view.records, true);
     // It ends the search too. After a key in it this view would not be here.
-    if (held) place.search = wanted.search;
     if (held) {
+      place.search = wanted.search;
+      place.searchIn = wanted.searchIn;
       place.draft = '';
       place.refused = null;
     }
@@ -2190,7 +2197,7 @@ export class Session {
     const { filter: text, search } = wanted;
     // The search is the first link: see `specOf`.
     if (search.trim() && link === 0 && (code === 'filter' || code === 'regex')) {
-      this.#searchRefused(place, wanted);
+      this.#searchRefused(place, wanted, message);
       return;
     }
     if (code === 'not_open' && place.scope === this.#scope && this.#newsOf(place)) {
@@ -2245,18 +2252,19 @@ export class Session {
   }
 
   /** The server has no search with this text. What came with it is applied with the one of before. */
-  #searchRefused(place: TabPlace, wanted: Wanted): void {
+  #searchRefused(place: TabPlace, wanted: Wanted, message: string): void {
     const { opening, filter } = place;
-    place.scope.refusedSearch = wanted.search;
+    const { search, searchIn } = wanted;
+    place.scope.refusedSearch = { search, searchIn, message };
     place.opening = null;
     this.#act(() => {
-      if (place.search === wanted.search) this.#tellSearch(place);
+      if (isSameSearch(place, wanted)) this.#tellSearch(place);
       // It was applied, but cannot be opened again.
-      if (filter?.search === wanted.search) {
-        const { search: _, ...rest } = filter;
+      if (filter && isSameSearch(place.applied, wanted)) {
+        const { search: _, searchIn: __, ...rest } = filter;
         place.filter = filter.text ? rest : null;
       }
-      const next = { ...wanted, search: place.nextSearch };
+      const next = { ...wanted, ...place.nextSearch };
       const isOpen = this.#isShown(place, next) ? Promise.resolve(true) : this.#open(place, next);
       if (opening) opening.next = isOpen;
       if (place === this.#place) this.emit('filter');
@@ -2265,7 +2273,11 @@ export class Session {
 
   /** Says why the search in the field is not applied. */
   #tellSearch(place: TabPlace): void {
-    if (place === this.#place && !place.canSearch(place.search)) this.tell(viewBar.searchTooLong);
+    if (place !== this.#place || place.canSearch(place)) return;
+    const { search, searchIn, scope } = place;
+    // Of a field it is not only the length that can be wrong.
+    const why = searchIn && search.length <= SEARCH_MAX ? scope.refusedSearch : null;
+    this.tell(why ? told(why.message) : viewBar.searchTooLong);
   }
 
   /** A window or a search of a place has failed. */
@@ -2399,21 +2411,29 @@ export class Session {
    * once; an empty one removes the search. `true` when it was applied, `false` also when another
    * text came after it. The filter stays, and the top record as with a filter. A key ends a view
    * that is on its way: the one of this search has its filter.
+   *
+   * @param searchIn  the one field to look in from now on, `null` for everywhere. Left out: as before
    */
-  async setSearch(text: string, { isNow = false } = {}): Promise<boolean> {
+  async setSearch(
+    text: string,
+    { isNow = false, searchIn }: { isNow?: boolean; searchIn?: SearchIn | null } = {},
+  ): Promise<boolean> {
     this.#moved();
     const place = this.#place;
     if (!place) return false;
-    const isKey = text !== place.search;
+    const field = searchIn === undefined ? place.searchIn : searchIn;
+    const isStill = () => place.search === text && isSameField(place.searchIn, field);
+    const isKey = !isStill();
     place.search = text;
+    place.searchIn = field;
     if (isNow) this.#search(place);
     else if (isKey) this.#pause(place);
     if (isKey) this.emit('filter');
     let awaited: Promise<boolean> | null = null;
-    while (place.search === text) {
+    while (isStill()) {
       const isOpen = place.pause?.isOpen ?? place.opening?.isOpen;
       // The same one again has ended already: to wait for it once more would never end.
-      if (!isOpen || isOpen === awaited) return place.canSearch(text) && isSearchApplied(place);
+      if (!isOpen || isOpen === awaited) return place.canSearch(place) && isSearchApplied(place);
       awaited = isOpen;
       await isOpen;
     }

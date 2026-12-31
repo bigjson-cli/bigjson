@@ -581,6 +581,20 @@ describe.each([
     ]);
   });
 
+  it('a place keeps the field of its search, also one that was only picked', async () => {
+    const shown = await show();
+    const { session, backend } = shown;
+    const searchIn = { path: 'odd' };
+    const { sent, pass } = await clock(backend);
+    void session.setSearch('', { isNow: true, searchIn });
+    await pass(20_000);
+    expect(sent.at(-1)?.view.places.find(({ container }) => container.length > 0)).toMatchObject({ searchIn });
+    void session.setSearch('true', { isNow: true });
+    await pass(20_000);
+    const saved = sent.at(-1)?.view.places.find(({ search }) => search);
+    expect(saved).toMatchObject({ search: 'true', searchIn });
+  });
+
   it('a place keeps its query', async () => {
     const shown = await show({}, (backend) => {
       backend.reply = ({ op }) =>

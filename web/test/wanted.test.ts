@@ -1,6 +1,6 @@
 // What narrows a list, as the spec of a view and as the key of a count.
 import { expect, it } from 'vitest';
-import { keyOf, NOTHING, specOf, type Wanted } from '../src/wanted.ts';
+import { isSameSearch, keyOf, NOTHING, specOf, type Wanted } from '../src/wanted.ts';
 
 const check = { schema: '{}', show: 'violations' } as const;
 const wanted = (some: Partial<Wanted>): Wanted => ({ ...NOTHING, ...some });
@@ -36,4 +36,19 @@ it('the same records have the same key', () => {
     { check, filter: 'a' },
   ];
   expect(new Set(keys.map((one) => keyOf(wanted(one)))).size).toBe(keys.length);
+});
+
+it('a search in one field is another one', () => {
+  const searchIn = { path: 'colour' };
+  expect(specOf(wanted({ search: 'red', searchIn }))).toEqual({
+    ...{ mode: 'filter', text: '', within: [{ text: 'red', search: true, in: searchIn }] },
+  });
+  // Without a text nothing is looked for in it.
+  expect(keyOf(wanted({ search: ' ', searchIn }))).toBe(keyOf(NOTHING));
+  const keys = [null, searchIn, { path: 'size' }, { key: 'colour' }];
+  expect(new Set(keys.map((one) => keyOf(wanted({ search: 'red', searchIn: one })))).size).toBe(4);
+  const isSame = (one: Partial<Wanted>, other: Partial<Wanted>) => isSameSearch(wanted(one), wanted(other));
+  expect(isSame({ search: 'red', searchIn }, { search: 'red', searchIn: { path: 'colour' } })).toBe(true);
+  expect(isSame({ search: 'red', searchIn }, { search: 'red' })).toBe(false);
+  expect(isSame({ search: ' ', searchIn }, {})).toBe(true);
 });

@@ -5,6 +5,8 @@ import { startApp } from '../src/app.ts';
 import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer, Stepper } from '../src/demo/server.ts';
 import type { FileTab, Place, TabPlace } from '../src/files.ts';
+import { viewOf } from '../src/savestate.ts';
+import type { SearchIn } from '../src/searchfield.ts';
 import * as common from '../src/texts/common.ts';
 import * as filesTexts from '../src/texts/files.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
@@ -1378,6 +1380,100 @@ describe('a search', () => {
     expect(await search).toBe(false);
     await settle();
     expect(opened(shown)).toEqual([['red', 'n > 9']]);
+  });
+
+  describe('in one field', () => {
+    const searchIn = { path: 'is' };
+    /** What each `view.open` looks for, and where. */
+    const links = ({ backend }: Shown) =>
+      backend.requests('view.open').map(({ spec }) => {
+        const [link] = (spec?.mode === 'filter' && spec.within) || [];
+        return link ? [link.text, (link as { in?: SearchIn }).in ?? null] : null;
+      });
+
+    it('is asked for at once, and the text stays', async () => {
+      const shown = await open();
+      const { session } = shown;
+      expect(await session.setSearch('red', { isNow })).toBe(true);
+      expect(await session.setSearch('red', { isNow, searchIn })).toBe(true);
+      expect(session.place).toMatchObject({ search: 'red', searchIn, filter: { search: 'red', searchIn } });
+      // The next key stays in the field.
+      expect(await session.setSearch('blue', { isNow })).toBe(true);
+      expect(await session.setSearch('blue', { isNow, searchIn: null })).toBe(true);
+      expect(session.place?.filter?.searchIn).toBeUndefined();
+      expect(links(shown)).toEqual([
+        ['red', null],
+        ['red', searchIn],
+        ['blue', searchIn],
+        ['blue', null],
+      ]);
+    });
+
+    it('asks for nothing without a text, and tells of the field', async () => {
+      const shown = await open();
+      const { session } = shown;
+      const told = vi.fn();
+      session.on('filter', told);
+      expect(await session.setSearch('', { isNow, searchIn })).toBe(true);
+      expect(told).toHaveBeenCalled();
+      expect(await session.setSearch('  ', { isNow })).toBe(true);
+      expect(session.place).toMatchObject({ searchIn, filter: null });
+      expect(links(shown)).toEqual([]);
+    });
+
+    it('goes with a filter', async () => {
+      const shown = await open();
+      const { session } = shown;
+      await session.setSearch('red', { isNow, searchIn });
+      expect(await session.setFilter('n > 9')).toBe(true);
+      expect(session.place?.filter).toMatchObject({ text: 'n > 9', search: 'red', searchIn });
+      expect(links(shown).at(-1)).toEqual(['red', searchIn]);
+    });
+
+    it('an older one on its way never wins, whatever comes first', async () => {
+      const shown = await open();
+      const { session, backend } = shown;
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+      const older = session.setSearch('red', { isNow, searchIn: { path: 'n' } });
+      const newer = session.setSearch('red', { isNow, searchIn });
+      backend.release();
+      expect(await Promise.all([older, newer])).toEqual([false, true]);
+      await settle();
+      expect(session.place).toMatchObject({ opening: null, filter: { search: 'red', searchIn } });
+      expect(backend.count('view.close')).toBeGreaterThanOrEqual(1);
+    });
+
+    it('Show in context ends it', async () => {
+      const shown = await open();
+      const { session } = shown;
+      await session.setSearch('red', { isNow, searchIn });
+      await session.showInContext({ id: '0', key: '[]', path: [], kind: 'compact' });
+      expect(session.place).toMatchObject({ search: '', searchIn: null, filter: null });
+    });
+
+    it('a field that is refused is told with its reason, and the search of before stays', async () => {
+      const shown = await open();
+      const { session, backend } = shown;
+      await session.setSearch('red', { isNow });
+      const refused = failure('filter');
+      backend.reply = (message) => {
+        const isBad = message.op === 'view.open' && JSON.stringify(message.spec).includes('"in"');
+        return isBad ? { ...refused, link: 0 } : undefined;
+      };
+      expect(await session.setSearch('red', { isNow, searchIn })).toBe(false);
+      expect(session.notice).toBe((refused as { message: string }).message);
+      expect(session.place).toMatchObject({ search: 'red', searchIn, filter: { search: 'red' } });
+      expect(session.place?.filter?.searchIn).toBeUndefined();
+      // Everywhere it is not refused.
+      expect(await session.setSearch('red', { isNow, searchIn: null })).toBe(true);
+    });
+
+    it('is saved when it is picked, before anything is typed', async () => {
+      const shown = await open();
+      const { session } = shown;
+      await session.setSearch('', { isNow, searchIn });
+      expect(viewOf(session.files, session.active, session.inView).wanted).toEqual({ searchIn });
+    });
   });
 
   it('one that is too long is not sent, and the one before stays', async () => {
