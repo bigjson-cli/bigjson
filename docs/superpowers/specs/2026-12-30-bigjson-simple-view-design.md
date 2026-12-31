@@ -26,7 +26,7 @@ When it is built, it replaces these parts of the [UI reference](2026-12-23-bigjs
 
 ## 3. Search
 
-- It searches the text of the record: names, values and numbers. In an object it finds a member by its key or by its value (the owner), and its text without a search is `Search the keys and values`.
+- It searches the text of the record: names, values and numbers. In an object it finds a member by its key or by its value (the owner), and when only objects are in view, its text without a search is `Search the keys and values`.
 - It starts 300ms after the last key. `Enter` starts it at once and goes to the records.
 - What is found is marked, in an object also in the key. When a row is cut before it, the right of the row shows the first place: its path, and the value with the mark. The text there takes 45% of the row at most.
 - **In one field (the owner).** The first button of a row looks for a text in the field of that value only: `Search in colour`. The field stands in the search before the text, until its `×`, or `Backspace` or `Esc` in the empty search, takes it away. An item stands for its list, and a field of an item for that field of all items. In an object the line of a key is that key alone. Only the value of the field is marked.
@@ -88,12 +88,12 @@ Both stand side by side where there is room, else one below the other. The reaso
 - While something narrows the list, a line stands above that one, with the matches and their size: `84 match · 24 KB`. In a schema check it says `39 do not fit · 11 KB`.
 - Every file has these lines, also one that is not in view, and `All files` has the sums. A file without a match is quieter, and says `0 match`.
 - `All files` is the heading of the list: there is no other heading above it, and it stays at the top when the list scrolls.
-- **[filled in]** With fewer than two open files that are lists there is nothing to choose: the heading is `File` with one open file, else `Files`, there is no `All files`, and no row has a box.
+- **[filled in]** With one open file there is nothing to choose: the heading is `File`, there is no `All files`, and the row has no box.
 
 **The records of several files**
 
 - They stand one file after the other, in the order of the list, with a thin line between two files and no line with a name.
-- The status bar names the file and the record under the mouse, else that of the first row: `orders.json · record 12`.
+- The status bar names the file and the record under the mouse, else that of the first row: `orders.jsonl · record 12`, or `orders.json · key number 2` when the file is one object.
 - The title says `2 files` or `All 5 files`. The list of fields is headed `Fields of 2 files`, with the share of the records that have each field.
 - When nothing matches in the files in view, the list says `No record matches in orders.json` or `No record matches in these 2 files`. If other files have matches, a button offers them: `Look in all files, 44 match`.
 - In the schema panel a choice at the top names the file whose schema is shown.
@@ -102,7 +102,7 @@ Both stand side by side where there is room, else one below the other. The reaso
 
 - **[filled in]** One filter and one search for the whole view, where today each list of each file has its own. A list over several files.
 - **[filled in]** The files in view are counted first, the others after them, in the background and up to 8 at a time. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
-- **[filled in]** A file that is one object has no records. It is viewed on its own, and its box is off with the reason.
+- **Decision (owner):** a file that is one object has a box as every other, and stands in the list with the others: its keys are its records. The sums say `records` when one of the files is a list, else `keys`.
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
 - **Release 1:** editing, `Bulk edit…` and `Export…` are off while several files are in view, with the reason `show one file first`. They come with Release 2.

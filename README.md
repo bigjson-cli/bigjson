@@ -44,7 +44,8 @@ bigjson events.jsonl monday.jsonl orders.json
 ```
 
 One file is shown first. **All files** in the sidebar shows the records of all in one list, and
-the boxes choose some. `orders.json` is one object, not a list, so it is viewed on its own.
+the boxes choose some. `orders.json` is one object: its keys stand in the list, with their own
+numbers.
 
 **2. Search** all records for a text: type it in `Search the records`, or press `/`.
 
