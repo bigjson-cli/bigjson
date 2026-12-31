@@ -49,6 +49,14 @@ here() {
   esac
 }
 
+# A new file and a rename, never a copy into the old file: that one may be running,
+# and macOS kills a program whose file was written over after it had run once.
+keep() { # <program> <system>
+  mkdir -p "dist/$2"
+  cp "$1" "dist/$2/bigjson.new"
+  mv -f "dist/$2/bigjson.new" "dist/$2/bigjson"
+}
+
 page() {
   say 'The page'
   (cd web && npm ci && npm run build)
@@ -59,8 +67,7 @@ build() {
   page
   say 'The program'
   cargo build --release -p bigjson
-  mkdir -p "dist/$(here)"
-  cp target/release/bigjson "dist/$(here)/"
+  keep target/release/bigjson "$(here)"
   say "Done: ./dist/$(here)/bigjson <file.json>"
 }
 
@@ -117,8 +124,7 @@ mac_intel() {
   say 'macOS, Intel'
   rustup target add x86_64-apple-darwin
   cargo build --release -p bigjson --target x86_64-apple-darwin
-  mkdir -p dist/darwin-x64
-  cp target/x86_64-apple-darwin/release/bigjson dist/darwin-x64/
+  keep target/x86_64-apple-darwin/release/bigjson darwin-x64
 }
 
 case "${1:-help}" in
