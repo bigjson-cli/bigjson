@@ -488,7 +488,7 @@ mod tests {
     use bigjson_core::cond::compile;
 
     use super::*;
-    use crate::protocol::PathStep;
+    use crate::protocol::{PathStep, StageFilter};
 
     fn conditions() -> Conditions {
         Conditions::with_limits(Limits {
@@ -537,6 +537,31 @@ mod tests {
             assert_eq!(failure.code(), ErrorCode::Filter);
             failure.message().to_owned()
         })
+    }
+
+    /// A path is read as a filter is, so a long one needs as much.
+    #[test]
+    fn the_path_of_a_search_needs_room() {
+        let path = "a".repeat(10_000);
+        let fits = |search_in| {
+            let all = Conditions::with_limits(Limits {
+                all: search_bytes("x", threads()) + filter_bytes(&path, threads()) - 1,
+                small: 0,
+                all_small: 0,
+            });
+            let link = StageFilter {
+                text: "x".to_owned(),
+                rest: false,
+                search: true,
+                search_in,
+            };
+            let chain = Chain::of(String::new(), vec![link]).expect("it is short");
+            let chain = chain.expect("a search");
+            all.room(&chain.name(), &chain, &list(1)).is_ok()
+        };
+        assert!(fits(None));
+        assert!(fits(Some(SearchIn::Path("a".to_owned()))));
+        assert!(!fits(Some(SearchIn::Path(path.clone()))));
     }
 
     fn is_full<T>(opened: Result<T, String>) -> bool {
