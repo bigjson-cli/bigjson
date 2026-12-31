@@ -6,12 +6,14 @@ import {
   closeSync,
   copyFileSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import * as banners from '../src/texts/banners.ts';
@@ -313,13 +315,18 @@ for (const theme of ['dark', 'light'] as const) {
     await close(dialog(page, helpDialog.title));
     await press('ControlOrMeta+o');
     const files = dialog(page, sidebar.openTitle);
+    // A short path on every computer: axe counts the names of folders that are cut off on the
+    // left as if they lay over the recent files.
+    const short = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'bj-'));
+    writeFileSync(join(short, 'work.jsonl'), '{"a":1}\n');
     await files
       .getByRole('textbox', { name: 'Path' })
       .or(files.getByRole('combobox', { name: 'Path' }))
-      .fill(work);
+      .fill(join(short, 'work.jsonl'));
     await expect(chosen(files)).toContainText('work.jsonl');
     await look('Open');
     await close(files);
+    rmSync(short, { recursive: true });
     await press('Shift+S');
     await expect(dialog(page, 'Sessions').getByRole('option').first()).toBeVisible();
     await look('Sessions');
@@ -425,9 +432,13 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(others).toBeVisible();
     await look('nothing matches in the files in view');
 
+    // The page closes the sidebar of a window that gets narrow, a moment after it did.
+    await page.setViewportSize({ width: 700, height: 720 });
+    const toggle = button(page, layout.toggleSidebar);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
     for (const width of [700, 390]) {
       await page.setViewportSize({ width, height: 720 });
-      if (!(await allFiles(page).isVisible())) await button(page, layout.toggleSidebar).click();
       await expect(allFiles(page)).toBeVisible();
       await look(`the files, ${width}px wide`, true);
     }
