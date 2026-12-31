@@ -182,9 +182,9 @@ it('the values of the keys of an object are its records', async () => {
   };
   const beside = await sameOf(['c', 'd'], ofAll);
   expect(beside).toMatchObject({ sampled: 7, whole: true });
-  expect(pathsOf(beside)).toEqual(['size', 'tags', 'tags[]', 'n', 'level', '[].n']);
+  expect(pathsOf(beside)).toEqual(['size', 'tags', 'tags[]', 'n', 'level', '.[].n']);
   const before = await sameOf(['d', 'c'], ofAll);
-  expect(pathsOf(before)).toEqual(['n', 'level', '[].n', 'size', 'tags', 'tags[]']);
+  expect(pathsOf(before)).toEqual(['n', 'level', '.[].n', 'size', 'tags', 'tags[]']);
   expect(await sameOf(['a', 'one'], ofAll)).toMatchObject({ sampled: 65 });
   expect(await sameOf(['a', 'many'], ofAll)).toMatchObject({ sampled: 1_064, whole: true });
   expect(await sameOf(['more', 'a'], ofAll)).toMatchObject({ sampled: 1_065, whole: true });
@@ -230,7 +230,8 @@ it('every field that is listed is read in a filter, also one of the items of a r
     return labels;
   });
   expect(offered[1]).toContain('.[].n');
-  expect(offered[2]?.[0]).toBe('n');
+  // What is typed to its end is not offered again.
+  expect(offered[2]?.[0]).toBe('.[].n');
 });
 
 it('the keys of an object are counted with the records of a list', async () => {
