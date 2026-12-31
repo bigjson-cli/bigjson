@@ -141,11 +141,11 @@ session#Session.#openFailed 724672ba65e0c569
 session#Session.#openReached eeb1dc23da1d9550
 session#Session.#opened 0eacb114d95c851b
 session#Session.#reloaded 1019a90c4e294a12
-session#Session.#show a8c7e1987014e50d
+session#Session.#show c9ad0f1176dcad0d
 session#Session.#showAny aa9f7f3dda11ed2a
 session#Session.#stayInView 66ed13e79fc12608
 session#Session.#takeFiles deb5bf6b203371a3
-session#Session.#takeWanted 9ec20a0a878a3a51
+session#Session.#takeWanted 11e4a3df7a69b01a
 session#Session.#tellGone 69da37351609b430
 session#Session.#viewGone ba40fefaf6a7374b
 session#Session.#waitForIndex b055019c6b67ee16
