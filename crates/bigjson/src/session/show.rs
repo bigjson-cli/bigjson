@@ -13,11 +13,12 @@ use crate::browse::shown_path;
 use crate::failure::Failure;
 use crate::protocol::{Empty, ErrorCode, FileShow, ShowsFile};
 use crate::server::App;
-use crate::server::show::start_for;
+use crate::server::show::{System, start_for};
 
 /// What this page may offer. A folder that opens on another screen is of no use.
 pub(super) fn offered(context: &Context) -> Option<ShowsFile> {
-    context.app.shows.offered.filter(|_| context.is_here)
+    let system = context.app.shows.system.as_ref();
+    system.filter(|_| context.is_here).map(System::shows)
 }
 
 pub(super) async fn show(context: &Context, request: FileShow) -> Result<(), Failure> {
@@ -33,10 +34,15 @@ pub(super) async fn show(context: &Context, request: FileShow) -> Result<(), Fai
         });
     }
     // One at a time: the next one waits until this program has ended or goes on by itself.
-    let _turn = context.tab.turn(Kind::Show).await;
+    let one = Arc::clone(&context.tab.showing).acquire_owned().await;
+    let _turn = context.tab.turn(Kind::Folder).await;
     let app = Arc::clone(&context.app);
     let work = &context.app.work;
-    let shown = work.run_in_time(&work.folders, move || show_at(&app, file.path()));
+    let shown = work.run_in_time(&work.folders, move || {
+        // It ends with the start, and not with a request that is stopped before.
+        let _one = one;
+        show_at(&app, file.path())
+    });
     shown.await??;
     context.answer(&Empty {});
     Ok(())
@@ -66,7 +72,9 @@ fn show_at(app: &App, path: &Path) -> Result<(), Failure> {
     };
     // One that cannot be looked at is left to the program.
     let is_there = path.try_exists().unwrap_or(true);
-    let start = start_for(app.shows.system, path, folder, is_there).ok_or_else(failure)?;
+    let system = app.shows.system.as_ref();
+    let start = system.and_then(|system| start_for(system, path, folder, is_there));
+    let start = start.ok_or_else(failure)?;
     (app.shows.start)(start).map_err(|error| {
         tracing::warn!("A file cannot be shown: {:?}", error.kind());
         failure()

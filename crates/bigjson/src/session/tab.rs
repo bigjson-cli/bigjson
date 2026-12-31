@@ -48,8 +48,6 @@ pub(crate) enum Kind {
     Open,
     /// A step of changes. It can wait for the one of another tab.
     Step,
-    /// Showing a file in its folder. One at a time.
-    Show,
 }
 
 /// One browser tab.
@@ -64,7 +62,9 @@ pub(crate) struct Tab {
     load: watch::Sender<Load>,
     calls: Mutex<Calls>,
     /// One for each [`Kind`].
-    turns: [Arc<Semaphore>; 7],
+    turns: [Arc<Semaphore>; 6],
+    /// Whoever starts a program that shows a file has the one place.
+    pub showing: Arc<Semaphore>,
     /// Its tally. Whoever tells of one holds this.
     tally: watch::Sender<TallyNow>,
     last_tally: AtomicU64,
@@ -224,10 +224,8 @@ impl Tab {
             news: Notify::new(),
             load: watch::Sender::new(Load::default()),
             calls: Mutex::default(),
-            turns: std::array::from_fn(|kind| {
-                let is_show = kind == Kind::Show as usize;
-                Arc::new(Semaphore::new(if is_show { 1 } else { WORKING_MAX }))
-            }),
+            turns: std::array::from_fn(|_| Arc::new(Semaphore::new(WORKING_MAX))),
+            showing: Arc::new(Semaphore::new(1)),
             tally: watch::Sender::default(),
             last_tally: AtomicU64::new(0),
             tally_task: tokio::sync::Mutex::default(),

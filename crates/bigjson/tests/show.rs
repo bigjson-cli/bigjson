@@ -8,7 +8,6 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bigjson::protocol::ShowsFile;
 use bigjson::server::testing::{Gate, Hooks, PipedInput, Shows, Start, System};
 use bigjson_core::cancel::Cancel;
 use bigjson_text::files;
@@ -38,8 +37,7 @@ impl Started {
 fn shown_by(start: impl Fn(Start) -> io::Result<()> + Send + Sync + 'static) -> Hooks {
     Hooks {
         shows: Some(Shows {
-            system: System::Other,
-            offered: Some(ShowsFile::Folder),
+            system: Some(System::Other),
             start: Arc::new(start),
         }),
         ..Hooks::default()
@@ -83,8 +81,7 @@ fn a_file_is_selected() {
     let started = Started::default();
     let mut hooks = started.hooks();
     if let Some(shows) = &mut hooks.shows {
-        shows.system = System::MacOs;
-        shows.offered = Some(ShowsFile::Finder);
+        shows.system = Some(System::MacOs);
     }
     let server = Place::new().start_with(&[], hooks);
     let mut tab = server.tab();
@@ -167,7 +164,7 @@ fn a_system_without_a_program_for_folders_is_told() {
     let started = Started::default();
     let mut hooks = started.hooks();
     if let Some(shows) = &mut hooks.shows {
-        shows.offered = None;
+        shows.system = None;
     }
     let server = Place::new().start_with(&[], hooks);
     let mut tab = server.tab();
@@ -269,4 +266,33 @@ fn a_page_starts_one_program_at_a_time() {
     other.answer(shown);
     let count = started.take().len();
     assert!(count < 10, "{count} were started for a page that is gone");
+}
+
+/// The program is still being started when its request is stopped, so the next one waits for it.
+#[test]
+fn a_stopped_request_does_not_let_the_next_one_start() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let hooks = shown_by(move |_| {
+        held.wait(&Cancel::new());
+        Ok(())
+    });
+    let server = Place::new().start_with(&[], hooks);
+    let mut tab = server.tab();
+    let file = tab.open(&server.write("a.json", "[1]"));
+    let until = std::time::Instant::now() + support::PATIENCE;
+    for _ in 0..30 {
+        let id = tab.send("file.show", of(&file));
+        while gate.waiting() == 0 {
+            assert!(std::time::Instant::now() < until, "none has begun");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // This one goes through the same threads, so the other had its chance.
+        tab.ask("fs.list", json!({ "path": "", "all": false }));
+        tab.ask("cancel", json!({ "target": id }));
+        assert_eq!(tab.answer(id)["code"], "cancelled");
+        assert_eq!(gate.waiting(), 1);
+    }
+    gate.open();
+    tab.ask("file.show", of(&file));
 }

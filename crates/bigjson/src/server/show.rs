@@ -19,23 +19,30 @@ use crate::protocol::ShowsFile;
 /// A program that fails tells it at once. Nobody waits longer for it, as in the crate `open`.
 const FAILURE_TIME_MAX: Duration = Duration::from_millis(250);
 
-/// The systems, by how they show a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The Explorer takes no path of so many UTF-16 units: with a longer one it opens another folder,
+/// and does not tell it.
+const EXPLORER_PATH_MAX: usize = 260;
+
+/// How a system shows a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum System {
     MacOs,
-    Windows,
+    Windows {
+        /// The whole path of the Explorer.
+        explorer: String,
+    },
     /// Linux, and what has the same desktops.
     Other,
 }
 
 impl System {
-    const HERE: Self = if cfg!(target_os = "macos") {
-        Self::MacOs
-    } else if cfg!(windows) {
-        Self::Windows
-    } else {
-        Self::Other
-    };
+    pub(crate) fn shows(&self) -> ShowsFile {
+        match self {
+            Self::MacOs => ShowsFile::Finder,
+            Self::Windows { .. } => ShowsFile::Explorer,
+            Self::Other => ShowsFile::Folder,
+        }
+    }
 }
 
 /// What is started to show a file.
@@ -47,7 +54,7 @@ pub enum Start {
         args: Vec<OsString>,
     },
     /// A program that reads what stands behind its name by rules of its own.
-    Line { name: &'static str, rest: String },
+    Line { name: String, rest: String },
     /// Whatever the desktop opens this folder with.
     Desktop(PathBuf),
 }
@@ -58,34 +65,50 @@ pub type StartProgram = dyn Fn(Start) -> io::Result<()> + Send + Sync;
 /// How this run of bigjson shows a file.
 #[derive(Clone)]
 pub struct Shows {
-    pub system: System,
     /// `None`: nothing here can show a folder.
-    pub offered: Option<ShowsFile>,
+    pub system: Option<System>,
     pub start: Arc<StartProgram>,
 }
 
 impl Shows {
     pub(super) fn here() -> Self {
+        let variable = |name: &str| std::env::var_os(name);
+        let is_file = |path: &str| Path::new(path).is_file();
         Self {
-            system: System::HERE,
-            offered: offered(System::HERE, |name| std::env::var_os(name)),
+            system: find(std::env::consts::OS, variable, is_file),
             start: Arc::new(start),
         }
     }
 }
 
-/// What a page may offer, by the variables of the environment. Starts nothing.
-fn offered(system: System, variable: impl Fn(&str) -> Option<OsString>) -> Option<ShowsFile> {
+/// How the system `os` shows a file, by the variables of the environment. Starts nothing.
+fn find(
+    os: &str,
+    variable: impl Fn(&str) -> Option<OsString>,
+    is_file: impl Fn(&str) -> bool,
+) -> Option<System> {
     let given = |name| variable(name).filter(|value| !value.is_empty());
     // Started over SSH: the user sits at another computer, and the page comes through a tunnel,
     // so its connection looks like one from here.
     if given("SSH_CONNECTION").is_some() {
         return None;
     }
-    match system {
-        System::MacOs => Some(ShowsFile::Finder),
-        System::Windows => Some(ShowsFile::Explorer),
-        System::Other => {
+    match os {
+        "macos" => Some(System::MacOs),
+        "windows" => {
+            // Never the bare name: a program of that name beside bigjson, as in a folder of
+            // downloads, would be started in its place. Whoever can change the environment of
+            // bigjson can start programs anyway.
+            let root = given("SystemRoot")?.into_string().ok()?;
+            let explorer = format!(r"{}\explorer.exe", root.trim_end_matches(['\\', '/']));
+            // A drive and its top folder: looked at as text, so that each system can test it.
+            let is_whole = matches!(
+                root.as_bytes(),
+                [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic()
+            );
+            (is_whole && is_file(&explorer)).then_some(System::Windows { explorer })
+        }
+        _ => {
             given("DISPLAY").or_else(|| given("WAYLAND_DISPLAY"))?;
             let folders = given("PATH")?;
             let programs = open::commands("/");
@@ -93,18 +116,16 @@ fn offered(system: System, variable: impl Fn(&str) -> Option<OsString>) -> Optio
                 let mut names = programs.iter().map(Command::get_program);
                 names.any(|name| folder.join(name).is_file())
             };
-            std::env::split_paths(&folders)
-                .any(is_there)
-                .then_some(ShowsFile::Folder)
+            let mut folders = std::env::split_paths(&folders);
+            folders.any(is_there).then_some(System::Other)
         }
     }
 }
 
 /// What shows `file`, which lies in `folder`. When it is not there any more, only the folder is
-/// shown. `None` for a path that cannot be handed over safely; both are full paths, so there is
-/// hardly one.
+/// shown. `None` for a path that cannot be handed over safely.
 pub(crate) fn start_for(
-    system: System,
+    system: &System,
     file: &Path,
     folder: &Path,
     is_there: bool,
@@ -126,15 +147,19 @@ pub(crate) fn start_for(
                 args,
             })
         }
-        System::Windows => {
-            let path = quoted(if is_there { file } else { folder })?;
-            let rest = if is_there {
-                format!("/select,{path}") // not a text: an option of the Explorer
+        System::Windows { explorer } => {
+            let fits = |path: &String| path.encode_utf16().count() < EXPLORER_PATH_MAX;
+            let selected = if is_there {
+                Some(for_explorer(file)?).filter(fits)
             } else {
-                path
+                None
+            };
+            let rest = match selected {
+                Some(file) => format!("/select,\"{file}\""), // not a text: an option of the Explorer
+                None => in_quotes(&Some(for_explorer(folder)?).filter(fits)?),
             };
             Some(Start::Line {
-                name: "explorer.exe",
+                name: explorer.clone(),
                 rest,
             })
         }
@@ -142,12 +167,22 @@ pub(crate) fn start_for(
     }
 }
 
-/// The Explorer does not know the prefix `\\?\`. Between quotes a blank or a comma ends nothing.
-/// No file of Windows has a quote or a control character in its name.
-fn quoted(path: &Path) -> Option<String> {
+/// The Explorer does not know the prefix `\\?\`. No file of Windows has a quote or a control
+/// character in its name.
+fn for_explorer(path: &Path) -> Option<String> {
     let path = without_prefix(path.to_str()?);
-    let ends_it = |character: char| character == '"' || character.is_control();
-    (!path.contains(ends_it)).then(|| format!("\"{path}\""))
+    let ends_quotes = |character: char| character == '"' || character.is_control();
+    (!path.contains(ends_quotes)).then_some(path)
+}
+
+/// Between quotes a blank or a comma ends nothing. But a backslash before the last quote could be
+/// read as one that belongs to it. Only the top folder of a drive needs its backslash, and it has
+/// nothing to quote.
+fn in_quotes(folder: &str) -> String {
+    if folder.len() == 3 && folder.ends_with(r":\") {
+        return folder.to_owned();
+    }
+    format!("\"{}\"", folder.trim_end_matches('\\'))
 }
 
 /// Starts the program and leaves it alone.
@@ -213,9 +248,17 @@ mod tests {
 
     fn line(rest: &str) -> Option<Start> {
         Some(Start::Line {
-            name: "explorer.exe",
+            name: EXPLORER.to_owned(),
             rest: rest.to_owned(),
         })
+    }
+
+    const EXPLORER: &str = r"C:\Windows\explorer.exe";
+
+    fn windows() -> System {
+        System::Windows {
+            explorer: EXPLORER.to_owned(),
+        }
     }
 
     /// Names that a shell, or a program that reads options, would take for something else.
@@ -237,7 +280,7 @@ mod tests {
                 let folder = Path::new(folder);
                 // Not `join`: on Windows that writes another sign.
                 let file = format!("{}/{name}", folder.display()).replace("//", "/");
-                let start = start_for(System::MacOs, Path::new(&file), folder, true);
+                let start = start_for(&System::MacOs, Path::new(&file), folder, true);
                 assert_eq!(start, program(&["-R", &file]));
             }
         }
@@ -246,7 +289,7 @@ mod tests {
     #[test]
     fn on_macos_a_file_that_is_gone_shows_its_folder() {
         let gone =
-            |file, folder| start_for(System::MacOs, Path::new(file), Path::new(folder), false);
+            |file, folder| start_for(&System::MacOs, Path::new(file), Path::new(folder), false);
         assert_eq!(gone("/my data/a", "/my data"), program(&["/my data"]));
         // `open` alone would start it.
         assert_eq!(gone("/x/b.app/a", "/x/b.app"), program(&["-R", "/x/b.app"]));
@@ -257,7 +300,7 @@ mod tests {
         for name in NAMES {
             for is_there in [true, false] {
                 let folder = PathBuf::from(format!("/data/{name}"));
-                let start = start_for(System::Other, &folder.join("a.json"), &folder, is_there);
+                let start = start_for(&System::Other, &folder.join("a.json"), &folder, is_there);
                 assert_eq!(start, Some(Start::Desktop(folder)));
             }
         }
@@ -267,7 +310,7 @@ mod tests {
     fn a_path_that_does_not_begin_at_the_root_is_not_handed_over() {
         for system in [System::MacOs, System::Other] {
             for is_there in [true, false] {
-                let start = start_for(system, Path::new("-a/b"), Path::new("-a"), is_there);
+                let start = start_for(&system, Path::new("-a/b"), Path::new("-a"), is_there);
                 assert_eq!(start, None, "{system:?}");
             }
         }
@@ -299,7 +342,7 @@ mod tests {
             let file = format!(r"{folder}\{name}");
             let start = |is_there| {
                 let (file, folder) = (Path::new(&file), Path::new(folder));
-                start_for(System::Windows, file, folder, is_there)
+                start_for(&windows(), file, folder, is_there)
             };
             assert_eq!(start(true), line(&format!(r#"/select,"{shown}""#)));
             let shown = shown
@@ -314,38 +357,101 @@ mod tests {
     fn on_windows_nothing_can_end_the_quotes() {
         for name in ["a\" /e,\"b.json", "a\nb.json", "a\0.json"] {
             let file = format!(r"C:\data\{name}");
-            let start = start_for(
-                System::Windows,
-                Path::new(&file),
-                Path::new(r"C:\data"),
-                true,
-            );
+            let start = start_for(&windows(), Path::new(&file), Path::new(r"C:\data"), true);
             assert_eq!(start, None, "{name:?}");
         }
     }
 
-    fn offered_with(system: System, set: &[(&str, &OsStr)]) -> Option<ShowsFile> {
-        offered(system, |name| {
+    /// Written without quotes: `C:\"` could be read as an escaped quote.
+    #[test]
+    fn on_windows_no_backslash_stands_before_the_last_quote() {
+        for (folder, rest) in [
+            (r"C:\", r"C:\"),
+            (r"\\?\C:\", r"C:\"),
+            (r"\\server\a share\", r#""\\server\a share""#),
+        ] {
+            let file = format!("{folder}a.json");
+            let start = start_for(&windows(), Path::new(&file), Path::new(folder), false);
+            assert_eq!(start, line(rest), "{folder}");
+        }
+    }
+
+    /// The Explorer would open another folder and tell nobody.
+    #[test]
+    fn on_windows_a_path_that_is_too_long_is_not_handed_over() {
+        // `ä` is two bytes and one unit; the sign behind it is two units.
+        let path = |units: usize| format!(r"C:\ä𝄞{}", "x".repeat(units - 6));
+        let start = |file: &str, folder: &str, is_there| {
+            let prefixed = |path: &str| format!(r"\\?\{path}");
+            let (file, folder) = (prefixed(file), prefixed(folder));
+            start_for(&windows(), Path::new(&file), Path::new(&folder), is_there)
+        };
+        let select = |file: &str| line(&format!(r#"/select,"{file}""#));
+        let open = |folder: &str| line(&format!(r#""{folder}""#));
+        let folder = path(250);
+        let [longest, too_long] = [8, 9].map(|more| format!(r"{folder}\{}", "y".repeat(more)));
+        assert_eq!(start(&longest, &folder, true), select(&longest));
+        assert_eq!(start(&too_long, &folder, true), open(&folder));
+        let [folder, too_long] = [path(259), path(260)];
+        for is_there in [true, false] {
+            let start = |folder: &str| start(&format!(r"{folder}\a.json"), folder, is_there);
+            assert_eq!(start(&folder), open(&folder));
+            assert_eq!(start(&too_long), None);
+        }
+    }
+
+    fn found(os: &str, set: &[(&str, &OsStr)], files: &[&str]) -> Option<System> {
+        let variable = |name: &str| {
             let found = set.iter().find(|(set, _)| *set == name);
             found.map(|(_, value)| OsString::from(value))
-        })
+        };
+        find(os, variable, |path| files.contains(&path))
+    }
+
+    fn root(folder: &str) -> [(&str, &OsStr); 1] {
+        [("SystemRoot", OsStr::new(folder))]
     }
 
     #[test]
-    fn each_system_has_its_word() {
-        assert_eq!(offered_with(System::MacOs, &[]), Some(ShowsFile::Finder));
+    fn macos_has_the_finder() {
+        let system = found("macos", &[], &[]);
+        assert_eq!(system, Some(System::MacOs));
+    }
+
+    /// The bare name could be a program that lies beside bigjson.
+    #[test]
+    fn the_explorer_is_started_by_its_whole_path() {
+        for folder in [r"C:\Windows", r"C:\Windows\"] {
+            let system = found("windows", &root(folder), &[EXPLORER]);
+            assert_eq!(system, Some(windows()), "{folder}");
+        }
+    }
+
+    #[test]
+    fn without_the_explorer_of_the_system_nothing_is_offered() {
         assert_eq!(
-            offered_with(System::Windows, &[]),
-            Some(ShowsFile::Explorer)
+            found("windows", &[], &["explorer.exe", r"\explorer.exe"]),
+            None
         );
+        for folder in ["", "Windows", r"\Windows", "C:Windows", r"..\Windows", "."] {
+            // It is there, and still not taken.
+            let beside = format!(r"{folder}\explorer.exe");
+            assert_eq!(
+                found("windows", &root(folder), &[&beside]),
+                None,
+                "{folder}"
+            );
+        }
+        assert_eq!(found("windows", &root(r"C:\Windows"), &[]), None);
     }
 
     /// The page comes through a tunnel then, and looks like one of this computer.
     #[test]
     fn nothing_is_offered_over_ssh() {
-        let ssh = [("SSH_CONNECTION", OsStr::new("192.0.2.7 50000 192.0.2.8 22"))];
-        for system in [System::MacOs, System::Windows] {
-            assert_eq!(offered_with(system, &ssh), None);
+        let ssh = ("SSH_CONNECTION", OsStr::new("192.0.2.7 50000 192.0.2.8 22"));
+        let [root] = root(r"C:\Windows");
+        for os in ["macos", "windows"] {
+            assert_eq!(found(os, &[ssh, root], &[EXPLORER]), None, "{os}");
         }
     }
 
@@ -356,15 +462,15 @@ mod tests {
         let path = std::env::join_paths([Path::new("/none"), folder.path()]).expect("a path");
         let path = ("PATH", path.as_os_str());
         let [screen, wayland] = ["DISPLAY", "WAYLAND_DISPLAY"].map(|name| (name, OsStr::new(":0")));
-        assert_eq!(offered_with(System::Other, &[screen, path]), None);
+        assert_eq!(found("linux", &[screen, path], &[]), None);
         std::fs::write(folder.path().join("gio"), "").expect("it is written");
         for screen in [screen, wayland] {
-            let offer = offered_with(System::Other, &[screen, path]);
-            assert_eq!(offer, Some(ShowsFile::Folder));
+            let offer = found("linux", &[screen, path], &[]);
+            assert_eq!(offer, Some(System::Other));
         }
-        assert_eq!(offered_with(System::Other, &[path]), None);
+        assert_eq!(found("linux", &[path], &[]), None);
         let none = ("DISPLAY", OsStr::new(""));
-        assert_eq!(offered_with(System::Other, &[none, path]), None);
+        assert_eq!(found("linux", &[none, path], &[]), None);
     }
 
     /// The states of the children of this process that have this name.
