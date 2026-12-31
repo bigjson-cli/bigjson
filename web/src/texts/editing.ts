@@ -130,6 +130,9 @@ export const saidNew = (line: Text): Text => made(`${line}, new record`);
 /** reader: {line:text}, no longer matches */
 export const saidNoMatch = (line: Text): Text => made(`${line}, no longer matches`);
 
+/** part: wait until the save is done */
+export const saveFirst: Text = /* @__PURE__ */ made(`wait until the save is done`);
+
 /** hint: Stays listed until the filter is applied again */
 export const staysListed: Text = /* @__PURE__ */ made(`Stays listed until the filter is applied again`);
 

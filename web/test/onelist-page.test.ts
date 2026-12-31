@@ -62,6 +62,7 @@ const itemsOf = (menu: Element | null) =>
     isOff: it.disabled || it.getAttribute('aria-disabled') === 'true',
   }));
 const EDITS = [
+  'Edit',
   'Edit record as JSON',
   'Rename key…',
   'Insert record below',
@@ -69,20 +70,18 @@ const EDITS = [
   'Delete record',
 ];
 
-it('the button of a row is off, and a press says why', async () => {
+it('`Edit` in the menu of a row is on again with one file', async () => {
+  const edit = async (row: number) => {
+    await select(row);
+    button('More').click();
+    const found = itemsOf(document.querySelector('.popover .menu')).find(({ text }) => text === 'Edit');
+    button('More').click(); // closes it
+    return found;
+  };
   await show(0, 1);
-  await select(4);
-  const edit = button('Edit');
-  expect(edit.hidden).toBe(false);
-  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual(['true', WHY]);
-  edit.click();
-  await settle();
-  expect(session.notice).toBe(WHY);
-  expect($('viewport').querySelector('.value-input')).toBeNull();
-  // One file again: all is as before.
+  expect(await edit(4)).toEqual({ text: 'Edit', hint: 'show one file first', isOff: true });
   await show(1);
-  await select(1);
-  expect([edit.getAttribute('aria-disabled'), edit.title]).toEqual([null, 'Edit']);
+  expect(await edit(1)).toEqual({ text: 'Edit', hint: 'Enter', isOff: false });
 });
 
 it('the menu of a row has its entries, off, with one reason', async () => {
@@ -94,7 +93,7 @@ it('the menu of a row has its entries, off, with one reason', async () => {
   );
   expect(items.map(({ text }) => text)).toEqual(EDITS);
   expect(items.every(({ isOff }) => isOff)).toBe(true);
-  expect(items.map(({ hint }) => hint)).toEqual(['show one file first', '', '', '', '']);
+  expect(items.map(({ hint }) => hint)).toEqual(['show one file first', '', '', '', '', '']);
 });
 
 it('no other way leads to a change either', async () => {

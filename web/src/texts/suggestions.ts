@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount, plural } from '../format.ts';
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** label: Broken records */
@@ -9,9 +9,6 @@ export const brokenLines: Text = /* @__PURE__ */ made(`Broken records`);
 
 /** label: Format outliers */
 export const formatOutliers: Text = /* @__PURE__ */ made(`Format outliers`);
-
-/** action: {count:item} · Zoom in */
-export const itemsZoomIn = (count: number): Text => made(`${plural(count, 'item', 'items')} · Zoom in`);
 
 /** label: Large records */
 export const largeRecords: Text = /* @__PURE__ */ made(`Large records`);
