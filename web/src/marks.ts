@@ -5,6 +5,7 @@
 import { say } from './dom.ts';
 import type { AppliedFilter } from './files.ts';
 import type { Highlight } from './protocol/index.ts';
+import { Field } from './searchfield.ts';
 import { data } from './text.ts';
 
 /** Places that are marked in one line. */
@@ -446,6 +447,8 @@ function ofFilter({ highlights, search }: AppliedFilter): readonly Highlight[] {
 export class Marks {
   /** `null`: nothing is searched for. */
   readonly search: Search | null;
+  /** The field that it looks in. `null`: everywhere. */
+  readonly field: Field | null;
   readonly #filter: AppliedFilter;
   /** Those of the filter. */
   readonly #needles: readonly Seeker[];
@@ -480,8 +483,9 @@ export class Marks {
    */
   constructor(filter: AppliedFilter, makeWorker = loadWorker, onGivenUp: () => void = () => {}) {
     this.#filter = filter;
-    const { search = '' } = filter;
+    const { search = '', searchIn } = filter;
     this.search = search.trim() === '' ? null : new Search(search);
+    this.field = this.search && searchIn ? new Field(searchIn) : null;
     const highlights = ofFilter(filter);
     this.#needles = needlesOf(highlights);
     this.#all = [...searchNeedles(search), ...this.#needles];
@@ -494,6 +498,25 @@ export class Marks {
 
   newLine(): LineOfMarks {
     return { left: PLACES_MAX };
+  }
+
+  /**
+   * Where the search is found in the text of a record: a place that leaves its field is none.
+   *
+   * @param key  the name of the record, in an object container
+   */
+  foundIn(text: string, key?: string): Range[] {
+    const { search, field } = this;
+    if (!search) return [];
+    if (!field) return search.placesIn(text);
+    const found: Range[] = [];
+    for (const part of field.partsOf(text, key)) {
+      if (found.length >= PLACES_MAX) break;
+      const { start: from } = part;
+      const places = search.placesIn(text.slice(from, part.end));
+      found.push(...places.map(({ start, end }) => ({ start: from + start, end: from + end })));
+    }
+    return found.slice(0, PLACES_MAX);
   }
 
   /**

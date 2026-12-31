@@ -20,6 +20,7 @@ import type {
   ViewCount,
 } from './protocol/index.ts';
 import { InScope, Scope } from './scope.ts';
+import type { SearchIn } from './searchfield.ts';
 import type { Text } from './text.ts';
 import * as records from './texts/records.ts';
 import { NOTHING, type Wanted } from './wanted.ts';
@@ -81,6 +82,8 @@ export interface AppliedFilter {
   readonly text: string;
   /** The search, as it was typed. Absent: none. */
   readonly search?: string;
+  /** The one field that the search looks in. Absent: everywhere. */
+  readonly searchIn?: SearchIn;
   readonly highlights: readonly Highlight[];
   /** Fields that it reads and that could be indexed, but are not. */
   readonly unindexed: readonly string[];

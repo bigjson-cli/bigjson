@@ -10,7 +10,7 @@ import { h, icon, say } from './dom.ts';
 import { keyOf } from './folds.ts';
 import { formatBytes, formatCount } from './format.ts';
 import { around, foundAt } from './found.ts';
-import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
+import { type At, pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { clip, type LineOfMarks, type Marks, type Range, type Search } from './marks.ts';
 import { pathText } from './paths.ts';
@@ -54,24 +54,28 @@ class Ink {
   /** How far the text of the closed row is drawn, and the place that is next. */
   #at = 0;
   #next = 0;
+  /** The name of the record, in an object. */
+  readonly #key: string | undefined;
   first: First | null = null;
 
-  constructor(marks: Marks | null, closed: Closed | null) {
+  constructor(marks: Marks | null, closed: Closed | null, key: string | undefined) {
     this.#marks = marks;
+    this.#key = key;
     this.#line = marks?.newLine();
     this.#closed = closed;
   }
 
-  value(element: HTMLElement, text: string, after = ''): HTMLElement {
-    const found = this.#foundIn(element, text);
+  /** @param at  the place of the value: the search can be about one field */
+  value(element: HTMLElement, text: string, at: At, after = ''): HTMLElement {
+    const found = this.#foundIn(element, text, at, false);
     if (this.#marks && this.#line) this.#marks.put(element, text, this.#line, after, found);
     else say(element, data(text + after));
     return element;
   }
 
   /** A name or a sign. Of these only the search is marked. */
-  name(element: HTMLElement, text: string): HTMLElement {
-    const found = this.#foundIn(element, text);
+  name(element: HTMLElement, text: string, at: At): HTMLElement {
+    const found = this.#foundIn(element, text, at, true);
     if (this.#marks && this.#line) this.#marks.putName(element, text, this.#line, found);
     else say(element, data(text));
     return element;
@@ -85,8 +89,9 @@ class Ink {
     if (BLANKS.test(text)) this.#at = BLANKS.lastIndex;
   }
 
-  #foundIn(element: HTMLElement, text: string): Range[] | undefined {
-    if (!this.#closed) return undefined;
+  /** `undefined`: nobody has looked yet. */
+  #foundIn(element: HTMLElement, text: string, at: At, isName: boolean): Range[] | undefined {
+    if (!this.#closed) return this.#marks?.field?.has(at, isName, this.#key) === false ? [] : undefined;
     const { found } = this.#closed;
     const from = this.#at;
     this.#at += text.length;
@@ -116,7 +121,7 @@ export function renderLine(
   row.className = `row k-${line.kind}`;
   if (record?.state === 'deleted' && line.kind !== 'syntax-error') row.classList.add('deleted');
   const closed = isFirst && record ? closedOf(line, record, marks) : null;
-  const ink = new Ink(marks, closed);
+  const ink = new Ink(marks, closed, record?.key);
   // Without Wrap the text is cut at the edge of the view. What can be done about it, and how much is
   // missing, has a place of its own behind it, or nobody would see it.
   const isApart = !wrap && (line.action === 'more' || line.action === 'copy' || line.rest > 0);
@@ -146,7 +151,9 @@ function closedOf(line: Line, record: ViewRecord, marks: Marks | null): Closed |
     text = record.text.trim();
     if (line.text.length > text.length) return null; // it was asked for in full, and can be very long
   }
-  return { text, found: marks.search.placesIn(text), search: marks.search };
+  // What is broken has no fields.
+  const found = kind === 'raw' && marks.field ? [] : marks.foundIn(text, record.key);
+  return { text, found, search: marks.search };
 }
 
 /** So much of the path and of a long mark is seen in any case. The letters of the font differ in width. */
@@ -294,7 +301,8 @@ function code(line: Line, wrap: boolean, ink: Ink, isApart: boolean): HTMLElemen
   if (line.at !== ROOT && line.foldable) element.append(arrow(line));
   if (line.name !== undefined) {
     // The name of the record itself stands around it: the search does not look there.
-    const name = line.at === ROOT ? h('span.k', {}, data(line.name)) : ink.name(h('span.k'), line.name);
+    const name =
+      line.at === ROOT ? h('span.k', {}, data(line.name)) : ink.name(h('span.k'), line.name, line.at);
     element.append(name, h('span.p', {}, COLON));
   }
   element.append(...content(line, wrap, ink));
@@ -326,7 +334,7 @@ function content(line: Line, wrap: boolean, ink: Ink): HTMLElement[] {
     case 'value':
       return [...tokensOf(text, isCut)].map((token) => valueToken(line, token, ink));
     case 'raw':
-      return [ink.value(h('span.raw'), text, isCut ? '…' : '')];
+      return [ink.value(h('span.raw'), text, line.at, isCut ? '…' : '')];
     case 'waiting':
       if (line.reason === undefined) return [note(records.reading)];
       return [
@@ -383,8 +391,8 @@ function closedToken(token: Token, ink: Ink): HTMLElement {
   let element = h('span');
   ink.skipBlanks();
   if (token.kind === 'other' && token.text === REST) element = h('span', {}, data(REST));
-  else if (isMarked(token.kind)) ink.value(element, token.text);
-  else ink.name(element, token.text);
+  else if (isMarked(token.kind)) ink.value(element, token.text, token.at);
+  else ink.name(element, token.text, token.at);
   element.className = CLASSES[token.kind] ?? 'p';
   if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
   if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
@@ -393,7 +401,12 @@ function closedToken(token: Token, ink: Ink): HTMLElement {
 
 function valueToken(line: Line, token: Token, ink: Ink): HTMLElement {
   // The tokens were read from the text of the value alone, so their place is not that of the line.
-  const element = ink.value(h('span', { 'data-path': keyOf(line.path) }), token.text, token.isCut ? '…' : '');
+  const element = ink.value(
+    h('span', { 'data-path': keyOf(line.path) }),
+    token.text,
+    line.at,
+    token.isCut ? '…' : '',
+  );
   element.className = CLASSES[token.kind] ?? 'p';
   return element;
 }

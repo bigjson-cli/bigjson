@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 // Lines as elements.
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FoldState } from '../src/folds.ts';
 import { buildLines, errorLine, type Line } from '../src/lines.ts';
 import { Marks } from '../src/marks.ts';
 import type { ValuePath, ViewRecord } from '../src/protocol/index.ts';
 import { renderLine } from '../src/render.ts';
 import source from '../src/render.ts?raw';
+import type { SearchIn } from '../src/searchfield.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import type { Opened } from '../src/windows.ts';
@@ -183,8 +184,7 @@ function searchedRows(record: ViewRecord, isOpen: boolean, search: string): HTML
   return rowsWith(new Marks({ text: '', search, highlights: [], unindexed: [] }), record, isOpen);
 }
 function rowsWith(marks: Marks, record: ViewRecord, isOpen: boolean): HTMLElement[] {
-  const folds = new FoldState();
-  folds.expanded = isOpen;
+  const folds = Object.assign(new FoldState(), { expanded: isOpen, depth: 9 });
   const opened: Opened = { state: 'text', text: record.text, bytes: 1, cut: false };
   const source = {
     record,
@@ -245,6 +245,72 @@ it('a long text that was asked for in full is searched to its end', () => {
     opened: () => ({ state: 'text', text, bytes: 5_000, cut: false }),
   });
   expect(marksOf([renderLine(line as Line, record, false, marks)])).toEqual(['needle']);
+});
+
+describe('a search in one field', () => {
+  const text =
+    '{ "red":"red", "colour" : ["red", {"red":"Red"}], "items":[{"colour":"red","title":"a red one"}] }';
+  const rows = (searchIn: SearchIn, search: string, isOpen: boolean, facts: Partial<ViewRecord> = {}) => {
+    const marks = new Marks({ text: '', search, searchIn, highlights: [], unindexed: [] });
+    return rowsWith(marks, recordOf(text, facts), isOpen);
+  };
+
+  it.each([false, true])('marks only the value of the field, open: %s', (isOpen) => {
+    // Its keys are in its value, and its own name is not.
+    expect(marksOf(rows({ path: 'colour' }, 'red', isOpen))).toEqual(['red', 'red', 'Red']);
+    expect(marksOf(rows({ path: 'colour' }, 'colour', isOpen))).toEqual([]);
+    expect(marksOf(rows({ path: 'items[*].title' }, 'RED', isOpen))).toEqual(['red']);
+    expect(marksOf(rows({ path: 'items' }, 'title', isOpen))).toEqual(['title']);
+    expect(marksOf(rows({ path: 'missing' }, 'red', isOpen))).toEqual([]);
+  });
+
+  it.each([false, true])('marks all of the value of a key, open: %s', (isOpen) => {
+    const at = (key: string) => marksOf(rows({ key: 'shoes' }, 'red', isOpen, { key })).length;
+    expect([at('shoes'), at('hats')]).toEqual([7, 0]);
+  });
+
+  it('a place that goes out of the field is none', () => {
+    expect(marksOf(rows({ path: 'items[*].colour' }, 'red","title', false))).toEqual([]);
+  });
+
+  it('a broken record has no fields', () => {
+    const marks = new Marks({
+      ...{ text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights: [], unindexed: [] },
+    });
+    expect(marksOf(rowsWith(marks, recordOf('{"colour":"red"', { valid: false }), false))).toEqual([]);
+  });
+
+  it('the filter has its marks everywhere', () => {
+    const highlights = [{ kind: 'text' as const, text: 'one', ignoreCase: false }];
+    const both = { text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights, unindexed: [] };
+    for (const isOpen of [false, true]) {
+      expect(marksOf(rowsWith(new Marks(both), recordOf(text), isOpen))).toEqual([
+        'red',
+        'red',
+        'Red',
+        'one',
+      ]);
+    }
+  });
+
+  it('the note of a list to go into is about the field', () => {
+    const facts = { key: 'k', bytes: 5_000, cut: true };
+    const marks = new Marks({
+      ...{ text: '', search: 'timed', searchIn: { path: '.[*].b' }, highlights: [], unindexed: [] },
+    });
+    const record = recordOf('[1,{"a":"timed","b":"it timed out","c', facts);
+    expect(rowsWith(marks, record, false)[0]?.querySelector('.found-at')?.textContent).toBe(
+      '[1].b: it timed out',
+    );
+  });
+
+  it('at most 1,000 places in all of its parts', () => {
+    const record = recordOf(`{"a":[${Array.from({ length: 700 }, () => '{"b":"x x"}')}]}`);
+    const marks = new Marks({
+      ...{ text: '', search: 'x', searchIn: { path: 'a[*].b' }, highlights: [], unindexed: [] },
+    });
+    expect(marks.foundIn(record.text)).toHaveLength(1_000);
+  });
 });
 
 it('at most 1,000 places in a row', () => {
