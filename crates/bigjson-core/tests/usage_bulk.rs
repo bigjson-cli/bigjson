@@ -1710,6 +1710,22 @@ fn an_edit_that_was_not_made_again_is_marked() {
     }
 }
 
+/// A deletion wants its member to be gone, so it does not rest when that is gone already.
+#[test]
+fn a_deletion_of_what_is_gone_already_is_not_marked() {
+    let text = "{\"a\":1,\"b\":2}\n";
+    let mut open = lines(text);
+    let (root, object) = (open.root(), open.inside(0, &[]));
+    let renamed = open.change(&root, 0, rename(&[key("a")], "o"));
+    open.bulk(&root, &[0], rename_all("a", "b"));
+    let deleted = open.change(&object, find(text, "\"b\""), NewChange::Delete);
+    assert_eq!(open.saved(), "{\"o\":1}\n");
+    open.revert(renamed);
+    // The bulk change has taken the old `b` out.
+    assert_eq!(open.saved(), "{\"b\":1}\n");
+    assert!(!resting(&open).contains(&deleted));
+}
+
 /// And one that stands in the file is not marked, also when the name is lost by which it was made.
 #[test]
 fn an_edit_that_stands_in_the_file_is_not_marked() {

@@ -504,11 +504,13 @@ impl Steps {
                     Some(bulk) => on_new_records(&maker, bulk, only).map(Some),
                     None => maker.again(change),
                 };
-                let is_missed = matches!(
-                    made,
-                    Err(Refused::IsDeleted
-                        | Refused::File(Error::ContainerGone | Error::BadId { .. }))
-                );
+                // What a deletion wants is gone then.
+                let is_missed = !matches!(change.does, Does::Delete { .. })
+                    && matches!(
+                        made,
+                        Err(Refused::IsDeleted
+                            | Refused::File(Error::ContainerGone | Error::BadId { .. }))
+                    );
                 if is_missed != self.missed.contains(&change.seq) {
                     turned.borrow_mut().insert(change.seq);
                 }
