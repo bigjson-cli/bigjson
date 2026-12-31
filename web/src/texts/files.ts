@@ -31,8 +31,8 @@ export const fault: Text = /* @__PURE__ */ made(`Something went wrong while filt
 /** error: This file is not open */
 export const fileNotOpen: Text = /* @__PURE__ */ made(`This file is not open`);
 
-/** error: The folder would open on another computer: the one on which bigjson runs */
-export const folderElsewhere: Text = /* @__PURE__ */ made(`The folder would open on another computer: the one on which bigjson runs`);
+/** error: This page is on another system than bigjson, so the folder cannot be shown here */
+export const folderElsewhere: Text = /* @__PURE__ */ made(`This page is on another system than bigjson, so the folder cannot be shown here`);
 
 /** error: The system cannot open the folder {path} */
 export const folderNotOpened = (path: string): Text => made(`The system cannot open the folder ${path}`);

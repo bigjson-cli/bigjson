@@ -183,7 +183,7 @@ text = "This system has no program that opens a folder"
 kind = "error"
 code = "bad_request"
 where = "the same, asked by a page on another computer"
-text = "The folder would open on another computer: the one on which bigjson runs"
+text = "This page is on another system than bigjson, so the folder cannot be shown here"
 
 [folder_of_copies]
 kind = "error"

@@ -184,6 +184,7 @@ exists
 exit
 expanded
 expected
+explorer
 exported
 exporting
 exports
@@ -202,6 +203,7 @@ filtered
 filtering
 filters
 find
+finder
 finds
 first
 fixed

@@ -35,8 +35,8 @@ pub static FAULT: Text = Text::fixed("Something went wrong while filtering");
 /// error: This file is not open
 pub static FILE_NOT_OPEN: Text = Text::fixed("This file is not open");
 
-/// error: The folder would open on another computer: the one on which bigjson runs
-pub static FOLDER_ELSEWHERE: Text = Text::fixed("The folder would open on another computer: the one on which bigjson runs");
+/// error: This page is on another system than bigjson, so the folder cannot be shown here
+pub static FOLDER_ELSEWHERE: Text = Text::fixed("This page is on another system than bigjson, so the folder cannot be shown here");
 
 /// error: The system cannot open the folder {path}
 pub fn folder_not_opened(path: impl Display) -> Text { Text::made(format!("The system cannot open the folder {path}")) }
