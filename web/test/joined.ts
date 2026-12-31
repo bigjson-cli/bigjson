@@ -6,7 +6,7 @@ import { ROOT } from '../src/jsontext.ts';
 import { Line } from '../src/lines.ts';
 import type { Direction, RecordId, ViewRecord, WindowFrom } from '../src/protocol/index.ts';
 import type { RowKey } from '../src/rowkey.ts';
-import type { Source } from '../src/scroller.ts';
+import type { Listed, Source } from '../src/scroller.ts';
 import { data, type Text } from '../src/text.ts';
 
 /** The same numbers for the same seed, below a limit. */
@@ -129,9 +129,11 @@ export class FakeSource implements Source {
     return (this.ids.indexOf(id) + share) / this.ids.length;
   }
 
-  all(): readonly RecordId[] | null {
-    return this.ended[1] && this.ended[-1] ? this.ids.slice(...this.here) : null;
-  }
+  inLines = (): null => null;
+  listed = (): Listed => ({
+    rows: this.ids.slice(...this.here),
+    isWhole: this.ended[1] && this.ended[-1],
+  });
   size = (): number => 1;
   readonly isAnyOpen = false;
 
@@ -222,6 +224,9 @@ export class FakeFile implements Part {
   bytes: number;
   isEmpty = false;
   isCounting = false;
+  get records(): number {
+    return this.ids.length;
+  }
   reading = '';
   source: FakeSource | null = null;
   failed: Text | null = null;
@@ -317,6 +322,7 @@ export function listOf(counts: readonly number[], prepare: (files: FakeFile[]) =
       if (hold !== undefined) held.push(hold);
     },
     failed: (why) => told.push(why),
+    length: (total) => total,
     draw: () => {
       throw new Error('for the host');
     },

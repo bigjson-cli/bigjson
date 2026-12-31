@@ -6,12 +6,14 @@ import { UI_FILES_AHEAD, UI_VIEWS_KEPT } from './limits.ts';
 import { Line } from './lines.ts';
 import type { Direction, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
 import { type RowKey, rowKey, splitKey } from './rowkey.ts';
-import type { Source } from './scroller.ts';
+import type { Listed, Source } from './scroller.ts';
 import type { Text } from './text.ts';
 import * as records from './texts/records.ts';
 
 /** A file of the list. */
 export interface Part {
+  /** How many records of it are listed. `null`: that is not known now. */
+  readonly records: number | null;
   /** Names the file in the keys of its rows. It has no `/`. */
   readonly key: string;
   /** Of the file: they are its share of the scrollbar. */
@@ -44,6 +46,8 @@ export interface JoinedHost {
    * go at once, when the records beside it are read.
    */
   failed?(why: Text): void;
+  /** That of the whole list, when it is short: see `shortLength`. `total`: `null` when nobody knows it. */
+  length(total: number | null): number | null;
   /** Draws the row of a file that has failed: a line without a record, with a reason. */
   draw(line: Line): HTMLElement;
 }
@@ -146,7 +150,8 @@ class FailedRow implements Source {
   failure = (): null => null;
   retry(): void {}
   fraction = (_id: RecordId, share: number): number => share;
-  all = (): readonly RecordId[] => [''];
+  inLines = (): Listed => this.listed();
+  listed = (): Listed => ({ rows: [''], isWhole: true });
   size = (): number => this.#lines.length;
   readonly isAnyOpen = false;
   seek = (_from: WindowFrom, _dir: Direction, found: (id: RecordId | null) => void): void => found('');
@@ -669,21 +674,46 @@ export class Joined implements Source {
     return from + share * (to - from);
   }
 
-  /** Of all files, or of none: a file that is not open, or has a gap, is counted in its bytes. */
-  all(): readonly RowKey[] | null {
-    const keys: RowKey[] = [];
+  /** Its length is that of all files, and they are few enough to be open at the same time. */
+  inLines(): Listed | null {
+    const lengths = this.#parts.map(({ isEmpty, records }) => (isEmpty ? 0 : records));
+    const isKnown = lengths.every((records) => records !== null);
+    const sum = lengths.reduce<number>((all, records) => all + (records ?? 0), 0);
+    const total = this.#parts.length > UI_VIEWS_KEPT ? Number.POSITIVE_INFINITY : isKnown ? sum : null;
+    return this.#host.length(total) === null ? null : this.listed();
+  }
+  listed(): Listed {
+    const rows: (RowKey | number)[] = [];
+    let isWhole = true;
     for (const [at, part] of this.#parts.entries()) {
       if (part.isEmpty || this.#isPassed(part)) continue;
-      const hasRow = this.#unreadAt(at) !== null || WAYS.some((way) => this.#gap(at, way) !== null);
-      const ids = hasRow ? null : this.#source(part)?.all();
-      if (!ids?.length) return null;
-      for (const id of ids) keys.push(rowKey(part, id));
+      const own = this.#listedOf(at, part);
+      rows.push(...own.rows);
+      isWhole &&= own.isWhole;
     }
-    return keys.length > 0 ? keys : null;
+    return { rows, isWhole };
+  }
+  #listedOf(at: number, part: Part): Listed {
+    const total = part.records ?? 0;
+    const source = this.#source(part);
+    const first = this.#edges[1].get(at) ?? this.#edges[-1].get(at);
+    // Nobody has come to it yet. All of a short list is read at once.
+    if (!source || !first) this.#edge(at, 1);
+    if (this.#unreadAt(at)?.why) return { rows: [rowKey(part, UNREAD)], isWhole: false };
+    if (!source) return { rows: total > 0 ? [total] : [], isWhole: false };
+    const { rows, isWhole } = source.listed(total);
+    const keys = rows.map((row) => (typeof row === 'number' ? row : rowKey(part, row)));
+    // The row of a gap stands beside the last record before it.
+    for (const way of WAYS) {
+      const gap = this.#gap(at, way);
+      const place = gap ? keys.indexOf(rowKey(part, gap.id)) : -1;
+      if (place >= 0) keys.splice(way === 1 ? place + 1 : place, 0, rowKey(part, GAPS[way]));
+    }
+    return { rows: keys, isWhole };
   }
   size(key: RowKey): number {
     const { source, id } = this.#of(key);
-    return source?.size(id) ?? 1;
+    return gapOf(id) || id === UNREAD ? 1 : (source?.size(id) ?? 1);
   }
   get isAnyOpen(): boolean {
     return this.#open.some(({ isAnyOpen }) => isAnyOpen);

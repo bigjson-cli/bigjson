@@ -1625,7 +1625,7 @@ it('the numbers never need less room than before', () => {
 describe('the place stays when the files in view change', () => {
   /** The list with other files, from the record at the top on, as the data view will make it. */
   function change({ files, world }: List, top: string, now: FakeFile[]): string | null | undefined {
-    const joined = new Joined(now, { changed: () => {}, draw: () => null as never });
+    const joined = new Joined(now, { changed: () => {}, length: () => null, draw: () => null as never });
     for (const one of files) one.tell = () => joined.changed();
     let found: string | null | undefined;
     const take = (key: string | null) => {

@@ -2,8 +2,12 @@
 import { expect, it } from 'vitest';
 import { LineCount } from '../src/linecount.ts';
 
-const SIZES: Record<string, number> = { a: 1, b: 5, c: 1 };
-const count = () => new LineCount(['a', 'b', 'c'], (id) => SIZES[id] as number);
+const count = () =>
+  new LineCount([
+    { id: 'a', lines: 1 },
+    { id: 'b', lines: 5 },
+    { id: 'c', lines: 1 },
+  ]);
 
 it('counts the lines above a place', () => {
   const lines = count();
@@ -32,10 +36,22 @@ it('a tall line takes the room of several', () => {
   expect(lines.above('c', 0, 0)).toBe(16);
   for (const place of [0.5, 2, 7.5, 12.9, 13, 15.25, 16.5]) {
     const { id, index, part } = lines.at(place);
-    expect(lines.above(id, index, part)).toBeCloseTo(place, 9);
+    expect(lines.above(id ?? '', index, part)).toBeCloseTo(place, 9);
   }
   expect(lines.at(7.5)).toMatchObject({ id: 'b', index: 1, part: 0.5 });
   // One of a record that has gone counts for nothing.
   lines.tall = { id: 'x', index: 0, size: 11 };
   expect(lines.all).toBe(7);
+});
+
+it('records that are not here have a place, too', () => {
+  const lines = new LineCount([
+    { id: null, lines: 10 },
+    { id: 'a', lines: 3 },
+    { id: null, lines: 2 },
+  ]);
+  expect([lines.all, lines.records]).toEqual([15, 13]);
+  expect(lines.above('a', 1, 0)).toBe(11);
+  expect(lines.at(4)).toMatchObject({ id: null, index: 4 });
+  expect(lines.at(12)).toMatchObject({ id: 'a', index: 2 });
 });

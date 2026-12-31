@@ -3,7 +3,10 @@
 
 import { appendFileSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, openPage, rows, screen, test, wheel } from './page.ts';
+import * as editing from '../src/texts/editing.ts';
+import * as pending from '../src/texts/pending.ts';
+import { clickOfLine, pendingIs } from './edits.ts';
+import { expect, openPage, record, rows, screen, test, wheel } from './page.ts';
 
 const items = (count: number) => Array.from({ length: count }, (_, n) => ({ n, name: `item ${n}` }));
 /** 8 MB for the first key, 300 items for the second. */
@@ -120,4 +123,134 @@ test('a long list counts bytes, and a share leads into its open record', async (
     seen.some((row) => /11[45]\d{3}/.test(row)),
     seen.join('\n'),
   ).toBe(true);
+});
+
+/** Scrolls down until the end, and gives every place that the thumb had, also for one frame. */
+async function placesDown(page: Page): Promise<number[]> {
+  await page.evaluate(() => {
+    const track = document.querySelector('#viewport .track') as HTMLElement;
+    const thumb = track.querySelector('.thumb') as HTMLElement;
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    const note = () => seen.push(Number(/-?[\d.e-]+(?=px)/.exec(thumb.style.transform)?.[0]));
+    note();
+    new MutationObserver(note).observe(thumb, { attributes: true, attributeFilter: ['style'] });
+  });
+  await expect(async () => {
+    await wheel(page, 700, 3);
+    expect(await percent(page)).toBe(100);
+  }).toPass({ intervals: [20] });
+  return page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+}
+const isSteady = (places: readonly number[]) =>
+  places.every((place, at) => at === 0 || place >= (places[at - 1] as number) - 0.01);
+
+test('scrolling down never moves the thumb up, in a list of a thousand', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('uneven.jsonl');
+  const line = (n: number) => (n < 100 ? `"${'x'.repeat(20_000)}"\n` : `"${1e6 + n}-${'y'.repeat(10)}"\n`);
+  writeFileSync(path, Array.from({ length: 1_000 }, (_, n) => line(n)).join(''));
+  await openPage(page, await run({ files: [path] }));
+  const places = await placesDown(page);
+  expect(places.length).toBeGreaterThan(20);
+  expect(isSteady(places), places.join(' ')).toBe(true);
+});
+
+test('nor in many short files of which only the next ones are open', async ({ page, run }, testInfo) => {
+  const files = Array.from({ length: 14 }, (_, file) => {
+    const path = testInfo.outputPath(`${10 + file}.jsonl`);
+    const text = file < 2 ? 'x'.repeat(3_000) : 'y';
+    writeFileSync(path, Array.from({ length: 40 }, (_, n) => `{"n":${n},"text":"${text}"}\n`).join(''));
+    return path;
+  });
+  await openPage(page, await run({ files }));
+  await page.locator('.all-files').getByRole('checkbox').click();
+  await expect(page.locator('#viewport .thumb')).toBeVisible();
+  await page.evaluate(() => {
+    const thumb = document.querySelector('#viewport .thumb') as HTMLElement;
+    const seen: number[] = [];
+    Object.assign(window, { seen });
+    const note = () => seen.push(Number(/-?[\d.e-]+(?=px)/.exec(thumb.style.transform)?.[0]));
+    new MutationObserver(note).observe(thumb, { attributes: true, attributeFilter: ['style'] });
+  });
+  await expect(async () => {
+    await wheel(page, 200, 3);
+    expect(await thumb(page)).toBeGreaterThan(99.9);
+  }).toPass({ intervals: [20] });
+  const places = await page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+  expect(places.length).toBeGreaterThan(10);
+  expect(isSteady(places), places.join(' ')).toBe(true);
+});
+
+test('lines that come to a file change its unit once, and only past the limit', async ({
+  page,
+  run,
+}, testInfo) => {
+  const path = testInfo.outputPath('limit.jsonl');
+  const line = (n: number) => `{"n":${n},"text":"${n < 100 ? 'x'.repeat(3_000) : ''}"}\n`;
+  writeFileSync(path, Array.from({ length: 399 }, (_, n) => line(n)).join(''));
+  await openPage(page, await run({ files: [path] }));
+  await goTo(page, '200');
+  await expect(rows(page).first().locator('.num')).toHaveText('200');
+  const inLines = await percent(page);
+  expect(inLines).toBeLessThan(56);
+  expect(inLines).toBeGreaterThan(49);
+  for (let n = 399; n < 405; n++) {
+    appendFileSync(path, line(n));
+    await expect(page.locator('#st-records')).toHaveText(`${n + 1} records`);
+    // Up to 400 the lines count, and the bytes from then on.
+    if (n < 400) await expect.poll(() => percent(page)).toBeLessThan(56);
+    else await expect.poll(() => percent(page)).toBeGreaterThan(90);
+  }
+  // Seven records less, and it is saved: 398 are left. It does not go back.
+  for (let n = 0; n < 7; n++) {
+    await clickOfLine(page, record(page, `${201 + n}`), editing.deleteRecord);
+    await pendingIs(page, n + 1);
+    expect(await percent(page)).toBeGreaterThan(90);
+  }
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.getByRole('button', { name: pending.saveAnyway }).click(); // it was written to just now
+  await expect(page.locator('#st-records')).toHaveText('398 records');
+  await screen(page);
+  await expect.poll(() => percent(page)).toBeGreaterThan(90);
+});
+
+test('an edit and its undo leave the thumb where it is', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('edited.jsonl');
+  const line = (n: number) => `{"n":${n},"text":"${n < 100 ? 'x'.repeat(3_000) : ''}"}\n`;
+  writeFileSync(path, Array.from({ length: 1_500 }, (_, n) => line(n)).join(''));
+  await openPage(page, await run({ files: [path] }));
+  await placesDown(page);
+  await goTo(page, '700');
+  await expect(rows(page).first().locator('.num')).toHaveText('700');
+  await screen(page);
+  const before = await thumb(page);
+  await clickOfLine(page, record(page, '705'), editing.deleteRecord);
+  await pendingIs(page, 1);
+  await screen(page);
+  expect(await thumb(page)).toBeCloseTo(before, 1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await pendingIs(page, 0);
+  await screen(page);
+  expect(await thumb(page)).toBeCloseTo(before, 1);
+});
+
+test('added lines do not throw the thumb, not for one frame', async ({ page, run }, testInfo) => {
+  const path = testInfo.outputPath('added.jsonl');
+  const line = (n: number) => `{"n":${n},"text":"${n < 100 ? 'x'.repeat(3_000) : ''}"}\n`;
+  writeFileSync(path, Array.from({ length: 1_500 }, (_, n) => line(n)).join(''));
+  await openPage(page, await run({ files: [path] }));
+  await placesDown(page);
+  await wheel(page, -700, 22);
+  await screen(page);
+  const before = await thumb(page);
+  const from = await page.evaluate(() => (window as unknown as { seen: number[] }).seen.length);
+  for (let n = 1_500; n < 1_505; n++) {
+    appendFileSync(path, line(n));
+    await expect(page.locator('#st-records')).toHaveText(`${(n + 1).toLocaleString('en')} records`);
+    await screen(page);
+  }
+  expect(await thumb(page)).toBeCloseTo(before, 0);
+  const seen = await page.evaluate(() => (window as unknown as { seen: number[] }).seen);
+  const places = seen.slice(from - 1);
+  expect(Math.max(...places) - Math.min(...places), places.join(' ')).toBeLessThan(3);
 });

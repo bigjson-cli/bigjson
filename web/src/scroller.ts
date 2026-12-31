@@ -17,7 +17,7 @@ import { h, say } from './dom.ts';
 import type { Anchor, LineRef } from './files.ts';
 import { shownText } from './format.ts';
 import { ROOT, tokensOf } from './jsontext.ts';
-import { LineCount } from './linecount.ts';
+import { LineCount, type Stretch } from './linecount.ts';
 import { findLine, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, RecordId, ValuePath, ViewRecord, WindowFrom } from './protocol/index.ts';
@@ -43,6 +43,14 @@ const SAID = 100;
 /** So many of a sentence that a line shows itself, such as a fault. */
 const SAID_FAULT = 300;
 
+/** The records of a list in their order, as far as they are here. */
+export interface Listed {
+  /** The id of a record, or how many are not here in this place. */
+  readonly rows: readonly (RecordId | number)[];
+  /** Each of them is here. */
+  readonly isWhole: boolean;
+}
+
 /** What the scroller reads: the records of one container. */
 export interface Source {
   /** The record is in the cache. */
@@ -63,8 +71,13 @@ export interface Source {
   waits?(id: RecordId, dir: Direction): boolean;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
-  /** All records in their order, when each of them is here. `null`: some are not, or nobody knows. */
-  all(): readonly RecordId[] | null;
+  /**
+   * All records, when the list is short: its place is counted in lines. What is not here yet is asked
+   * for. `null`: it is counted in bytes. Only the length of the list decides.
+   */
+  inLines(): Listed | null;
+  /** The same for a list of which somebody else knows that it is short, and how many records it has. */
+  listed(total: number): Listed;
   /**
    * How many lines a record takes. Nothing is asked for: of an expanded one whose text is not here it
    * is an estimate.
@@ -279,12 +292,21 @@ export class Scroller {
   #nothing: 'empty' | 'failed' | 'stopped' | null = null;
   /** Records above or below are waited for since then. */
   readonly #pendingSince = { head: 0, tail: 0 };
-  /** The place of the thumb: in lines when the whole list is here, else in bytes. */
+  /** The place of the thumb: in lines when the list is short, else in bytes. */
   #fraction = 0;
   /** The same place in bytes always, as the server knows no other. */
   #inBytes = 0;
-  /** `null`: the list is not here as a whole. `undefined`: it has to be looked at again. */
+  /** `null`: the bytes count. `undefined`: the list has to be looked at again. */
   #count: LineCount | null | undefined;
+  /** The last one for which each record was here. It holds while some are read again. */
+  #whole: LineCount | null = null;
+  /**
+   * The way in which the user scrolls. The thumb never goes the other way for it, also when a text
+   * that comes has other lines than were estimated.
+   */
+  #scrolls: Direction | null = null;
+  /** The records of the last count. When they are more or fewer, the thumb may go either way. */
+  #records: number | null = null;
   /**
    * A share leads into a record that is not here, or whose text is not: how to go on when it is. Each
    * move of the user ends that.
@@ -431,6 +453,8 @@ export class Scroller {
     this.#fraction = place.fraction;
     this.#inBytes = place.fraction;
     this.#count = undefined;
+    this.#whole = null;
+    this.#scrolls = null;
     this.#goInto = null;
     this.#pool.clear();
     if (!keepRows) {
@@ -496,6 +520,7 @@ export class Scroller {
     const pinned = pin && this.#rowOf(pin);
     change();
     this.#count = undefined;
+    this.#scrolls = null;
     this.#goInto = null;
     const { anchor } = this;
     const source = this.#source;
@@ -562,6 +587,14 @@ export class Scroller {
     this.#again = null;
     again?.();
     this.schedule();
+  }
+
+  /** What is known of the length of the list is new. */
+  recount(): void {
+    if (!this.#source) return;
+    this.#count = undefined;
+    // Most news change nothing here, and then no row is drawn for them.
+    if ((this.#lineCount()?.records ?? null) !== this.#records) this.schedule();
   }
 
   #lookAgain(): void {
@@ -648,6 +681,7 @@ export class Scroller {
     this.#toEnd = false;
     this.#wheel += pixels;
     this.#dir = pixels > 0 ? 1 : -1;
+    this.#scrolls = this.#dir;
     this.schedule();
   }
 
@@ -674,6 +708,7 @@ export class Scroller {
     this.#search = search;
     this.#again = null;
     this.#goInto = null;
+    this.#scrolls = null;
     if (this.#nothing === 'stopped') this.#nothing = null;
     this.#source?.seek(from, dir, (id) => {
       if (this.#search !== search) return;
@@ -756,13 +791,25 @@ export class Scroller {
   }
 
   /**
-   * Goes to a share of the lines, when the whole list is here, and tells so. Else the server has to
-   * look the place up: see `jump`.
+   * Goes to a share of the lines, when these count, and tells so. Else the server has to look the
+   * place up: see `jump`.
    */
-  goToShare(fraction: number): boolean {
+  goToShare(fraction: number, isAgain = false): boolean {
     const source = this.#source;
     const count = this.#lineCount();
     if (!source || !count) return false;
+    const { id, index, part, share } = count.at(fraction * this.#lastTop(count));
+    const again = () => void this.goToShare(fraction, true);
+    if (id === null || !source.has(id)) {
+      // It is on its way, as all of a short list is. Until then the nearest place in the bytes is shown.
+      if (!isAgain) {
+        this.#seek({ fraction }, 1, (found) => {
+          this.#place(found, 0, 0);
+          this.#goInto = again;
+        });
+      }
+      return true;
+    }
     if (this.#search) {
       this.#search = null;
       source.stopSeek();
@@ -774,14 +821,14 @@ export class Scroller {
     this.#toEnd = false;
     this.#wheel = 0;
     this.#dir = 1;
-    const { id, index, part, share } = count.at(fraction * this.#lastTop(count));
+    this.#scrolls = null;
     const lines = source.lines(id);
     const isRead = !lines.some(isWaiting);
     // The text can be on its way: then there are fewer lines than were counted.
     const line = isRead ? Math.min(index, lines.length - 1) : Math.floor(share * lines.length);
     this.#place(id, line, 0);
     if (isRead) this.#walk(part * this.#heightOf(lines[line] as Line));
-    else this.#goInto = () => void this.goToShare(fraction);
+    else this.#goInto = again;
     this.schedule();
     return true;
   }
@@ -808,6 +855,7 @@ export class Scroller {
     this.#toEnd = false;
     this.#wheel = 0;
     this.#dir = 1;
+    this.#scrolls = null;
     const lines = source.lines(line.id);
     const index = findLine(lines, line);
     this.#setCurrent(lines[index] as Line);
@@ -1134,16 +1182,34 @@ export class Scroller {
     element.hidden = element.textContent === '';
   }
 
-  /** The lines of the whole list. `null`: it is not here as a whole, and its bytes count. */
+  /** The lines of a short list. `null`: the bytes count. */
   #lineCount(): LineCount | null {
-    const source = this.#source;
-    if (this.#count === undefined) {
-      const ids = source?.all();
-      this.#count = source && ids ? new LineCount(ids, (id) => source.size(id)) : null;
-    }
+    if (this.#count === undefined) this.#count = this.#countLines();
     const count = this.#count;
     if (count) count.tall = this.#tallLine();
     return count;
+  }
+
+  #countLines(): LineCount | null {
+    const source = this.#source;
+    const listed = source?.inLines();
+    if (!source || !listed || listed.rows.length === 0) {
+      this.#whole = null;
+      return null;
+    }
+    const sizes = (row: RecordId | number): Stretch =>
+      typeof row === 'number' ? { id: null, lines: row } : { id: row, lines: source.size(row) };
+    if (listed.isWhole) {
+      this.#whole = new LineCount(listed.rows.map(sizes));
+      return this.#whole;
+    }
+    // Some are read again: they are as they were.
+    const before = this.#whole;
+    if (before && this.#anchor && before.has(this.#anchor.id)) {
+      const now = ({ id, lines }: Stretch) => ({ id, lines: id && source.has(id) ? source.size(id) : lines });
+      return new LineCount(before.stretches.map(now));
+    }
+    return new LineCount(listed.rows.map(sizes));
   }
 
   #tallLine(): LineCount['tall'] {
@@ -1155,28 +1221,30 @@ export class Scroller {
 
   /** The place of the view, in lines, at which the last line stands at its bottom. */
   #lastTop(count: LineCount): number {
-    if (!this.#wrap) return Math.max(0, count.all - this.#height / LINE);
     const source = this.#source as Source;
+    const { id } = count.at(count.all);
+    const about = Math.max(0, count.all - this.#height / LINE);
+    if (!this.#wrap || id === null || !source.has(id)) return about;
     let top = 0;
     let room = this.#height;
-    let at: Pick<Anchor, 'id' | 'line'> | 'pending' | 'end' = { id: count.at(count.all).id, line: 0 };
-    at.line = source.lines(at.id).length - 1;
+    let at: Pick<Anchor, 'id' | 'line'> | 'pending' | 'end' = { id, line: source.lines(id).length - 1 };
     while (typeof at === 'object') {
       const line = source.lines(at.id)[at.line] as Line;
       // One that is not on the screen has no height to measure.
       const height = line.kind === 'editor' ? this.#editorHeight : this.#heightOf(line);
       if (height >= room) {
-        top = count.above(at.id, at.line, 1 - room / height) ?? 0;
+        top = count.above(at.id, at.line, 1 - room / height) ?? about;
         break;
       }
       room -= height;
       at = this.#step(at, -1);
+      if (at === 'pending') top = about;
     }
     this.#measureEl.replaceChildren();
     return top;
   }
 
-  /** The thumb shows the place in the lines when all of them are here, else in the bytes. */
+  /** The thumb shows the place in the lines of a short list, and in the bytes of every other. */
   #updateBar(): void {
     const source = this.#source as Source;
     const { rows, tail, bottom } = this.#layout;
@@ -1190,21 +1258,34 @@ export class Scroller {
     if (isAll) this.#inBytes = source.isFirstRecord(first.id) ? 0 : top;
     else this.#inBytes = isAtEnd ? 1 : top;
     const count = this.#lineCount();
-    const above = count?.above(first.id, first.index, -first.y / first.height) ?? null;
-    const isInLines = count !== null && above !== null;
+    const records = count?.records ?? null;
+    if (records !== this.#records) this.#scrolls = null;
+    this.#records = records;
     let share: number;
-    if (isInLines) {
+    if (count) {
+      const place = count.above(first.id, first.index, -first.y / first.height);
       const part = Math.min(1, (this.#height - last.y) / last.height);
-      share = ((count.above(last.id, last.index, part) ?? above) - above) / count.all;
+      const below = count.above(last.id, last.index, part);
+      share =
+        place === null || below === null ? this.#height / LINE / count.all : (below - place) / count.all;
       if (isAll) this.#fraction = 0;
-      else this.#fraction = isAtEnd ? 1 : Math.min(1, above / Math.max(1e-9, this.#lastTop(count)));
+      else if (isAtEnd) this.#fraction = 1;
+      // A row that is no record, and that nobody has counted, moves nothing.
+      else if (place !== null) this.#fraction = this.#steady(place / Math.max(1e-9, this.#lastTop(count)));
     } else {
       share = this.#shareOnScreen(rows.slice(0, rows.indexOf(last) + 1));
       this.#fraction = this.#inBytes;
     }
     // The marks are places in the bytes: beside a place in the lines they would be wrong.
-    this.#bar.setTicks(isInLines ? null : this.#ticks);
+    this.#bar.setTicks(count ? null : this.#ticks);
     this.#bar.update(this.#fraction, share, isAll);
+  }
+
+  /** See `#scrolls`. */
+  #steady(place: number): number {
+    const fraction = Math.min(1, place);
+    if (this.#scrolls === 1) return Math.max(this.#fraction, fraction);
+    return this.#scrolls === -1 ? Math.min(this.#fraction, fraction) : fraction;
   }
 
   /** The bytes of the records on screen, as a part of all. What a filter hides between them does not count. */
@@ -1236,6 +1317,7 @@ export class Scroller {
   #setCurrent(line: Line): void {
     this.#hush();
     this.#goInto = null; // the user looks at this one now
+    this.#scrolls = null;
     this.#current = line;
     this.#currentRef = null;
     this.#currentLines = this.#source?.lines(line.id) ?? null;

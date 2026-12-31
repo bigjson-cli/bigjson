@@ -207,25 +207,6 @@ describe('all other lists count bytes', () => {
     await goTo(shown, 'last');
     expect(place(shown)).toBe(1);
   });
-
-  it('until all of it is here, and then lines', async () => {
-    const large = Array.from({ length: 10 }, () => `"${'x'.repeat(997)}"`);
-    const rest = Array.from({ length: 290 }, (_, n) => `${n}`);
-    // The first window has 200 of them.
-    const shown = await showView({ samples: [fileOf([...large, ...rest])] }, {}, (backend) => {
-      backend.reply = (message) =>
-        message.op === 'view.window' && 'id' in (message as { from: object }).from ? 'hold' : undefined;
-    });
-    open.push(shown);
-    await drawn(shown);
-    await wheel(shown, 20);
-    const { root } = shown.backend.server.file(1);
-    expect(place(shown)).toBeCloseTo(root.record(20).at / root.end, 6);
-    shown.backend.release();
-    await until(() => shown.place().windows?.all !== null, 'the others');
-    await settled(shown);
-    expect(place(shown)).toBeCloseTo(at(20, 300), 6);
-  });
 });
 
 describe('the bar leads into an open record', () => {
@@ -424,4 +405,143 @@ it('a list goes from bytes to lines and back when it gets short under a filter',
   await settled(shown);
   expect(shown.numbers()[0]).toBe('2,501');
   expect(place(shown)).toBeCloseTo(root.record(2_500).at / root.end, 6);
+});
+
+describe('the unit belongs to the list, and not to what the page has of it', () => {
+  /** The first hundred are large, so that bytes and lines say very different things. */
+  const uneven = (count: number, size: number) =>
+    fileOf(
+      Array.from({ length: count }, (_, n) => (n < 100 ? `"${'x'.repeat(size)}"` : `"${1_000_000 + n}"`)),
+    );
+  /** Scrolls down to the end, and gives the places. The thumb never goes up on the way. */
+  async function goDown(shown: Shown, lines: number): Promise<void> {
+    let before = place(shown);
+    for (let i = 0; i < 500 && place(shown) < 1; i++) {
+      shown.wheel(lines * LINE);
+      await settled(shown);
+      expect(place(shown)).toBeGreaterThanOrEqual(before);
+      before = place(shown);
+    }
+    expect(place(shown)).toBe(1);
+  }
+
+  it('a list of a thousand counts bytes from its start to its end, and back', async () => {
+    const shown = await show({ samples: [uneven(1_000, 2_000)] });
+    await goDown(shown, 40);
+    const { root } = shown.backend.server.file(1);
+    await wheel(shown, -400);
+    const { id } = shown.anchor();
+    expect(place(shown)).toBeCloseTo(Number(id) / root.end, 6);
+  }, 30_000);
+
+  it('an edit and its undo change nothing', async () => {
+    const shown = await show({ samples: [uneven(900, 300)] });
+    await goDown(shown, 40);
+    await goTo(shown, { number: 700 });
+    const before = place(shown);
+    const id = shown.line(5).id;
+    const file = shown.session.files[0]?.info.id as number;
+    const change = { kind: 'delete' as const, container: [], id };
+    await shown.client.request('change.add', { file, change });
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(before, 6);
+    await shown.client.request('change.undo', { file });
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(before, 6);
+  }, 30_000);
+
+  it('many short files that are opened as one comes to them count bytes', async () => {
+    const samples = Array.from({ length: 14 }, (_, n) => ({
+      ...fileOf(Array.from({ length: 40 }, (_, i) => (n < 2 ? `"${'x'.repeat(3_000)}"` : `${100 + i}`))),
+      name: `${n}.jsonl`,
+    }));
+    const shown = await show({ samples });
+    const files = shown.session.files.map(({ info }) => info.id);
+    shown.session.choose({ files, before: null, last: null });
+    await settled(shown);
+    await goDown(shown, 9);
+  }, 30_000);
+
+  it('a few short files count lines at once, also those that are not open', async () => {
+    const samples = Array.from({ length: 5 }, (_, n) => ({ ...small(60), name: `${n}.jsonl` }));
+    const shown = await show({ samples });
+    shown.backend.reply = (message) =>
+      message.op === 'view.open' && message.file === 5 ? 'hold' : undefined;
+    const files = shown.session.files.map(({ info }) => info.id);
+    shown.session.choose({ files, before: null, last: null });
+    await settled(shown);
+    await wheel(shown, 70);
+    expect(place(shown)).toBeCloseTo(at(70, 300), 6);
+    shown.backend.release();
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(at(70, 300), 6);
+    await goDown(shown, 9);
+  }, 30_000);
+
+  it('all files of a short list are read at once', async () => {
+    const samples = Array.from({ length: 12 }, (_, n) => ({ ...small(30), name: `${n}.jsonl` }));
+    const shown = await show({ samples });
+    const files = shown.session.files.map(({ info }) => info.id);
+    shown.session.choose({ files, before: null, last: null });
+    await until(() => shown.session.files.every(({ place }) => Boolean(place.windows?.all)), 'all of them');
+    shown.session.foldAll(true, 2);
+    await settled(shown);
+    await wheel(shown, 90);
+    expect(place(shown)).toBeCloseTo(at(90, 12 * 30 * 5), 6);
+  });
+
+  it('while records are read again, they count as they were', async () => {
+    const shown = await show({ samples: [small(380)] });
+    await until(() => Boolean(shown.place().windows?.all), 'all of them');
+    shown.session.foldAll(true, 2);
+    await goTo(shown, { number: 200 });
+    const before = place(shown);
+    expect(before).toBeCloseTo(at(199 * 5, 380 * 5), 6);
+    shown.backend.reply = (message) =>
+      message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    shown.place().windows?.refresh(1, null);
+    await goTo(shown, { number: 200 });
+    expect(shown.place().windows?.all).toBeNull();
+    expect(place(shown)).toBeCloseTo(before, 6);
+    shown.backend.release();
+    await until(() => Boolean(shown.place().windows?.all), 'all of them');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(before, 6);
+  });
+
+  it('a text that comes with more lines than were estimated does not move the thumb up', async () => {
+    // Its start is one long text, and says nothing of the lines behind it.
+    const text = (n: number) => `{"n":${n},"text":"${'x'.repeat(n < 10 ? 10 : 6_000)}","rows":${numbers}}`;
+    const numbers = JSON.stringify(Array.from({ length: 150 }, (_, n) => n));
+    const shown = await show({ samples: [fileOf(Array.from({ length: 30 }, (_, n) => text(n)))] });
+    shown.session.foldAll(true, 2);
+    await settled(shown);
+    let before = place(shown);
+    for (let i = 0; i < 400 && place(shown) < 1; i++) {
+      shown.wheel(15 * LINE);
+      await until(() => !shown.host.querySelector('.k-waiting'), 'the text');
+      await settled(shown);
+      expect(place(shown)).toBeGreaterThanOrEqual(before);
+      before = place(shown);
+    }
+    expect(place(shown)).toBe(1);
+  }, 30_000);
+
+  it('a short list counts lines while its other records are on their way', async () => {
+    const shown = await showView({ samples: [uneven(300, 900)] }, {}, (backend) => {
+      backend.reply = (message) =>
+        message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
+    });
+    open.push(shown);
+    await drawn(shown);
+    await wheel(shown, 20);
+    expect(place(shown)).toBeCloseTo(at(20, 300), 6);
+    // A place that is not here is gone to when it is.
+    shown.session.goTo({ fraction: 0.9 });
+    await settle();
+    shown.backend.release();
+    await until(() => shown.place().windows?.all !== null, 'the others');
+    await settled(shown);
+    expect(place(shown)).toBeCloseTo(0.9, 6);
+  });
 });

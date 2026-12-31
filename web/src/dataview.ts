@@ -13,7 +13,7 @@ import type { Direction, FileId, IndexProgress, RecordId, ViewRecord, WindowFrom
 import { numberText, renderLine, showFound } from './render.ts';
 import { splitKey } from './rowkey.ts';
 import { reloadFile } from './saveas.ts';
-import { Scroller, type Source } from './scroller.ts';
+import { type Listed, Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -23,6 +23,7 @@ import { fileFailed } from './texts/files_in_view.ts';
 import * as reader from './texts/reader.ts';
 import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
+import { shortLength } from './unit.ts';
 import type { Opened, Windows } from './windows.ts';
 
 /** Stands for a record in a container that has none, only an error row. */
@@ -53,6 +54,9 @@ interface Entry {
   /** The change after which this was last found to be right. */
   checked: number;
 }
+
+/** So many records has a short list at most: two windows bring them. */
+const mostInLines = ({ client }: Session): number => 2 * (client.hello?.limits.windowRecords ?? 0);
 
 /** The records of a place, as the scroller reads them. */
 class Rows implements Source {
@@ -258,12 +262,42 @@ class Rows implements Source {
     return Math.min(1, Math.max(0, offset / this.length));
   }
 
-  all(): readonly RecordId[] | null {
-    const { all, isEmpty } = this.windows;
+  inLines(): Listed | null {
+    const { filter, count } = this.#place;
+    // A filter or a search leaves as many as match, once they are counted.
+    const matched = count?.done && !count.cancelled ? count.matched : null;
+    const total = filter ? matched : this.windows.view.records;
+    const of = filter ? JSON.stringify([filter.text, filter.search ?? '']) : '';
+    const length = shortLength(this.#place, of, total, mostInLines(this.#session));
+    return length === null ? null : this.listed(length);
+  }
+
+  listed(total: number): Listed {
     this.#left = COUNTED_AT_ONCE;
     this.#read = { bytes: 0, lines: 0 };
-    if (isEmpty) return this.has(NO_RECORD) ? [NO_RECORD] : null;
-    return all && all.length > 0 ? all.map(({ id }) => id) : null;
+    const { windows } = this;
+    if (windows.isEmpty && this.has(NO_RECORD)) return { rows: [NO_RECORD], isWhole: true };
+    windows.complete();
+    const { records } = windows;
+    const [first, last] = [records[0], records.at(-1)];
+    if (!first || !last) return { rows: total > 0 ? [total] : [], isWhole: false };
+    const ids = records.map(({ id }) => id);
+    if (windows.all) return { rows: ids, isWhole: true };
+    // New records are in no number, and none of them is far from here.
+    const missing = Math.max(0, total - records.filter(({ number }) => number !== null).length);
+    const above = Math.min(missing, this.#missingAbove(first, last, missing));
+    return { rows: [above, ...ids, missing - above].filter((row) => row !== 0), isWhole: false };
+  }
+
+  /** How many of the records that are not here stand above the first one that is. */
+  #missingAbove(first: ViewRecord, last: ViewRecord, missing: number): number {
+    const { windows } = this;
+    if (windows.hasEnded(-1)) return 0;
+    if (windows.hasEnded(1)) return missing;
+    if (!this.#place.filter && first.number !== null) return first.number - 1;
+    // Under a filter nobody knows it. They are as dense above as below.
+    const [above, below] = [this.fraction(first.id, 0), 1 - this.fraction(last.id, 1)];
+    return above + below > 0 ? Math.round((missing * above) / (above + below)) : 0;
   }
 
   size(id: RecordId): number {
@@ -759,12 +793,18 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function showList(next: Place, was: Place | null): void {
     const before = list;
     if (!before) rows?.stop();
-    const made = new OneList<Rows>(
+    const made: OneList<Rows> = new OneList<Rows>(
       session,
       (place, windows, name) => new Rows(session, place, windows, name),
       {
         changed: (hold) => changedList(made, hold),
         failed: (why) => session.tell(why),
+        length(total) {
+          const { filter = null } = session.place ?? {};
+          const files = made.parts.map(({ key }) => key);
+          const of = JSON.stringify([files, filter?.text ?? '', filter?.search ?? '']);
+          return shortLength(session, of, total, mostInLines(session));
+        },
         draw: (line) => renderLine(line, null, session.look.wrap, null),
       },
       before,
@@ -828,6 +868,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   session.on('count place', () => {
     if (list) return;
     scroller.setTicks(session.place?.count?.ticks ?? null);
+    scroller.recount(); // how many match can be known now
     if (!rows || place !== session.place || place?.windows !== rows.windows) return;
     if (rows.hasNoMatch) {
       if (scroller.nothing === null) scroller.none();

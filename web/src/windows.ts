@@ -40,9 +40,6 @@ export type Opened =
 /** The place is told to the server when it has not changed for this many milliseconds. */
 const HINT_PAUSE = 200;
 
-/** So many bytes beyond the records that are here are read at once, to have a short list as a whole. */
-const READ_AT_ONCE = 16 * 1024 * 1024;
-
 /** What is needed to ask by fraction before anything was on screen. */
 export interface LastPlace {
   /** Where the place was, from 0 to 1. */
@@ -506,32 +503,29 @@ export class Windows {
     this.#changed();
   }
 
-  /**
-   * All records of the list, when each of them is here. `null`: some are not. When only a few are
-   * missing they are asked for, and `onChange` tells when they are there.
-   */
-  get all(): readonly ViewRecord[] | null {
-    if (this.#edges[1].ended && this.#edges[-1].ended) return this.#records;
-    if (this.#records.length > 0) for (const dir of [1, -1] as const) this.#completeShort(dir);
-    return null;
+  /** The records that are here, in their order. */
+  get records(): readonly ViewRecord[] {
+    return this.#records;
   }
 
-  #completeShort(dir: Direction): void {
-    if (this.#edges[dir].ended || this.#outdated) return;
-    const { records, start } = this.view;
-    const { windowRecords } = this.#limits;
-    const here = this.#records.length;
-    if (this.#isFiltered) {
-      // Nobody knows how many there are: only the other end tells that the list is short.
-      if (!this.#edges[opposite(dir)].ended || here > windowRecords) return;
-    } else if (dir === -1 && this.#edges[1].ended && this.#records[0]?.number === 1) {
-      // Only new records can stand above it.
-    } else if (records === null || records > 2 * windowRecords) return;
-    // One line of each record is small. Whole texts, and what a filter reads, are not.
-    const outer = this.#records.at(dir === 1 ? -1 : 0) as ViewRecord;
-    const beyond = dir === 1 ? this.#endOfFile - outer.at : outer.at - start;
-    if ((this.#isFiltered || this.#whole) && beyond > READ_AT_ONCE) return;
-    this.#fetch(dir);
+  /** All records of the list, when each of them is here. `null`: some are not, or nobody knows. */
+  get all(): readonly ViewRecord[] | null {
+    return this.hasEnded(1) && this.hasEnded(-1) ? this.#records : null;
+  }
+
+  /** Nothing is listed beyond the records that are here, as far as is known. */
+  hasEnded(dir: Direction): boolean {
+    return this.#edges[dir].ended;
+  }
+
+  /**
+   * Asks for the records on both sides that are not here yet, in lines and not in whole texts. Only
+   * for a list that is known to be short; `onChange` tells when there are more.
+   */
+  complete(): void {
+    if (this.#outdated || this.#records.length === 0) return;
+    if (this.#records.length >= UI_WINDOW_CACHE_RECORDS) return;
+    for (const dir of [1, -1] as const) if (!this.#edges[dir].ended) this.#fetch(dir, false);
   }
 
   /** Whether a search runs. */
@@ -950,7 +944,7 @@ export class Windows {
   }
 
   /** Asks for the records beyond an edge, unless that is under way or of no use. */
-  #fetch(dir: Direction): void {
+  #fetch(dir: Direction, isWhole = this.#whole): void {
     const edge = this.#edges[dir];
     const from = dir === 1 ? this.#records.at(-1) : this.#records[0];
     if (this.#outdated) {
@@ -959,11 +953,12 @@ export class Windows {
     }
     if (this.#isOver || !from || edge.fetch || edge.blocked || this.#stopped !== null) return;
     if (edge.ended && !edge.isUnsure) return;
-    const fetch = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, {
+    const on: Reader = {
       part: (part) => this.#extend(dir, fetch, part),
       stale: () => this.#fetchAgain(dir, fetch),
       failed: (error) => this.#fetchFailed(dir, fetch, error),
-    });
+    };
+    const fetch: Running = this.#ask({ id: from.id }, dir, this.#limits.windowRecords, false, on, isWhole);
     edge.fetch = fetch;
   }
 
@@ -1205,7 +1200,14 @@ export class Windows {
 
   // ------------------------------------------------------ requests and listeners
 
-  #ask(from: WindowFrom, dir: Direction, count: number, inclusive: boolean, on: Reader): Running {
+  #ask(
+    from: WindowFrom,
+    dir: Direction,
+    count: number,
+    inclusive: boolean,
+    on: Reader,
+    whole = this.#whole,
+  ): Running {
     const running: Running = {
       stop: nothing,
       checked: 0,
@@ -1215,7 +1217,7 @@ export class Windows {
       end: this.#endOfFile,
     };
     if (this.#isOver) return running;
-    const fields = { view: this.view.id, from, dir, count, inclusive, ...(this.#whole && { whole: true }) };
+    const fields = { view: this.view.id, from, dir, count, inclusive, ...(whole && { whole }) };
     const cancel = this.#client.window(fields, {
       part: (part) => {
         if (part.end !== 'pending') this.#running.delete(running);

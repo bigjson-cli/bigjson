@@ -7,7 +7,7 @@ import type { ViewRecord } from '../src/protocol/index.ts';
 import { Scrollbar } from '../src/scrollbar.ts';
 import { data } from '../src/text.ts';
 import * as records from '../src/texts/records.ts';
-import { type TestBackend, until } from './backend.ts';
+import { until } from './backend.ts';
 import { settle } from './connect.ts';
 import { drawn, fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
 
@@ -44,24 +44,16 @@ function pointerOn(host: HTMLElement) {
   };
 }
 
-/** The records above and below the first window do not come, so the list is never here as a whole. */
-const notWhole = (backend: TestBackend): void => {
-  backend.reply = (message) =>
-    message.op === 'view.window' && !(message as { inclusive?: boolean }).inclusive ? 'hold' : undefined;
-};
-
 it('the thumb shows the place in bytes', async () => {
   // Fifty small records take as many bytes as five large ones.
   const large = Array.from({ length: 5 }, () => `"${'x'.repeat(997)}"`);
-  const small = Array.from({ length: 295 }, (_, i) => `"${String(i).padEnd(97, 'x')}"`);
-  const shown = await showView({ samples: [fileOf([...large, ...small])] }, { height: 4 * LINE }, notWhole);
-  open.push(shown);
-  await drawn(shown);
+  const small = Array.from({ length: 445 }, (_, i) => `"${String(i).padEnd(97, 'x')}"`);
+  const shown = await show({ samples: [fileOf([...large, ...small])] }, { height: 4 * LINE });
   const { root } = shown.backend.server.file(1);
   shown.session.goTo({ number: 41 });
   await settle();
   const expected = root.record(40).at / root.end;
-  expect(expected - 40 / root.count).toBeGreaterThan(0.03); // its number says something else
+  expect(expected - 40 / root.count).toBeGreaterThan(0.015); // its number says something else
   const { top, height } = shown.thumb();
   expect(top / (4 * LINE - height)).toBeCloseTo(expected, 5);
   expect(shown.view.top?.fraction).toBeCloseTo(expected, 5);
@@ -332,18 +324,15 @@ const sparse = (count: number) =>
   fileOf(Array.from({ length: count }, (_, n) => `{"hit":${n % 4 === 0 ? 1 : 0},"n":${10_000 + n}}`));
 
 it('a filter does not move the thumb', async () => {
-  const shown = await showView({ samples: [sparse(250)] }, {}, notWhole);
-  open.push(shown);
-  await drawn(shown);
-  shown.session.goTo({ number: 101 });
+  const shown = await show({ samples: [sparse(1_700)] }, { height: 3 * HEIGHT });
+  shown.session.goTo({ number: 681 });
   await settle();
   const before = shown.thumb();
   const fraction = shown.view.top?.fraction;
   expect(fraction).toBeCloseTo(0.4, 2);
   await shown.session.setFilter('hit == 1');
-  await until(() => shown.numbers()[1] === '105', 'the matches');
-  await settle();
-  expect(shown.numbers()[0]).toBe('101');
+  await until(() => shown.numbers()[1] === '685', 'the matches');
+  expect(shown.numbers()[0]).toBe('681');
   expect(shown.view.top?.fraction).toBe(fraction);
   expect(before.height).toBeGreaterThan(28);
   // The records on screen now lie far apart, but there are no more of them.

@@ -60,6 +60,11 @@ export class ListPart<R extends PartRows> implements Part {
     const says = this.#session.tallies.of(this.file.info.id);
     return says?.is === 'known' && says.matched === 0 && count === 0 && rev === 0;
   }
+  get records(): number | null {
+    const says = this.#session.tallies.of(this.file.info.id);
+    if (says) return says.is === 'known' ? says.matched : null;
+    return this.file.indexed < 1 ? null : this.file.found;
+  }
   get isCounting(): boolean {
     const says = this.#session.tallies.of(this.file.info.id);
     return says?.is === 'counting' && says.matched === 0;

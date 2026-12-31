@@ -1,6 +1,12 @@
-// The places in a list that is here as a whole, counted in lines from its first one. It is made once
-// for each state of the list: a frame only looks a place up.
+// The places in a short list, counted in lines from its first one. It is made once for each state of
+// the list: a frame only looks a place up.
 import type { RecordId } from './protocol/index.ts';
+
+/** Some lines of the list one after the other. `id`: of a record; `null`: of records that are not here. */
+export interface Stretch {
+  readonly id: RecordId | null;
+  readonly lines: number;
+}
 
 /** A line that takes the room of several: the JSON editor. */
 export interface TallLine {
@@ -11,7 +17,8 @@ export interface TallLine {
 }
 
 export interface LinePlace {
-  readonly id: RecordId;
+  /** `null`: the record there is not here. */
+  readonly id: RecordId | null;
   /** The line within its record … */
   readonly index: number;
   /** … how much of it is above the place, from 0 to 1 … */
@@ -21,29 +28,37 @@ export interface LinePlace {
 }
 
 export class LineCount {
-  readonly #ids: readonly RecordId[];
-  readonly #places: ReadonlyMap<RecordId, number>;
-  /** The lines above each record, and at the end all of them. */
+  readonly stretches: readonly Stretch[];
+  readonly #places = new Map<RecordId, number>();
+  /** The lines above each stretch, and at the end all of them. */
   readonly #above: readonly number[];
   tall: TallLine | null = null;
 
-  /** @param sizeOf  how many lines a record takes: one at least */
-  constructor(ids: readonly RecordId[], sizeOf: (id: RecordId) => number) {
+  /** @param stretches  one at least, each with a line at least */
+  constructor(stretches: readonly Stretch[]) {
     let sum = 0;
     const above = [0];
-    for (const id of ids) {
-      sum += sizeOf(id);
+    stretches.forEach(({ id, lines }, place) => {
+      if (id !== null) this.#places.set(id, place);
+      sum += lines;
       above.push(sum);
-    }
-    this.#ids = ids;
-    this.#places = new Map(ids.map((id, place) => [id, place]));
+    });
+    this.stretches = stretches;
+    this.records = stretches.reduce((all, { id, lines }) => all + (id === null ? lines : 1), 0);
     this.#above = above;
+  }
+
+  /** How many records it has. Those that are not here have a line each. */
+  readonly records: number;
+
+  has(id: RecordId): boolean {
+    return this.#places.has(id);
   }
 
   /** Which line of the list is the tall one, and the room that it takes beyond one line. */
   #tall(): { line: number; more: number } | null {
-    const place = this.tall && this.#places.get(this.tall.id);
-    if (!this.tall || place === undefined || place === null) return null;
+    const place = this.tall ? this.#places.get(this.tall.id) : undefined;
+    if (!this.tall || place === undefined) return null;
     return { line: (this.#above[place] as number) + this.tall.index, more: this.tall.size - 1 };
   }
 
@@ -72,7 +87,7 @@ export class LineCount {
     }
     const line = Math.min(last, Math.floor(wanted));
     const part = Math.min(1, wanted - line);
-    let [low, high] = [0, this.#ids.length - 1];
+    let [low, high] = [0, this.stretches.length - 1];
     while (low < high) {
       const middle = (low + high + 1) >> 1;
       if ((this.#above[middle] as number) <= line) low = middle;
@@ -80,6 +95,7 @@ export class LineCount {
     }
     const [start, end] = [this.#above[low] as number, this.#above[low + 1] as number];
     const index = line - start;
-    return { id: this.#ids[low] as RecordId, index, part, share: (index + part) / (end - start) };
+    const { id } = this.stretches[low] as Stretch;
+    return { id, index, part, share: (index + part) / (end - start) };
   }
 }

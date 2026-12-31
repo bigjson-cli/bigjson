@@ -1609,32 +1609,30 @@ describe('the list as a whole', () => {
     sampleOf(Array.from({ length: count }, (_, n) => ({ text: `{"n":${10_000 + n}}`, valid: true })));
   const count = (backend: TestBackend) => backend.count('view.window');
 
-  it('asks for the few records that are missing, on both sides', async () => {
-    const { windows, find } = await open({ samples: [numbers(350)] });
-    await find({ number: 100 });
+  it('asks for what is missing on both sides only when it is told to', async () => {
+    const { windows, find, backend } = await open({ samples: [numbers(700)] });
+    await find({ number: 300 });
+    const before = count(backend);
     expect(windows.all).toBeNull();
+    await settle();
+    expect(count(backend)).toBe(before);
+    windows.onChange(() => windows.complete());
+    windows.complete();
     await until(() => windows.all !== null, 'all of them');
-    expect(windows.all?.map(({ number }) => number)).toEqual(Array.from({ length: 350 }, (_, n) => n + 1));
+    expect(windows.all?.map(({ number }) => number)).toEqual(Array.from({ length: 700 }, (_, n) => n + 1));
+    const after = count(backend);
+    windows.complete();
+    await settle();
+    expect(count(backend)).toBe(after);
   });
 
-  it('asks for nothing in a long list, at neither end', async () => {
-    const { windows, find, backend } = await open({ samples: [numbers(5_000)] });
-    for (const from of [{ fraction: 0 }, { fraction: 0.5 }, { fraction: 1 }]) {
-      const { id } = await find(from);
-      const before = count(backend);
-      for (let i = 0; i < 3; i++) expect(windows.all).toBeNull();
-      await settle();
-      expect(count(backend)).toBe(before);
-      expect(windows.record(id)).not.toBeNull();
-    }
-  });
-
-  it('is there as soon as both ends were seen, also when it is longer', async () => {
-    const { windows, find, next } = await open({ samples: [numbers(900)] });
-    let { id } = await find({ fraction: 0 });
-    for (let at = await next(id, 1); at !== 'end'; at = await next(id, 1)) id = at.id;
-    await until(() => windows.all !== null, 'all of them');
-    expect(windows.all).toHaveLength(900);
+  it('asks for lines, also when whole texts are wanted', async () => {
+    const { windows, find, backend } = await open({ samples: [numbers(300)] });
+    windows.setWhole(true);
+    await find({ fraction: 0 });
+    windows.complete();
+    await settle();
+    expect(backend.requests('view.window').map(({ whole }) => whole ?? false)).toEqual([true, false, false]);
   });
 
   it('tells what is opened, and asks for nothing', async () => {
