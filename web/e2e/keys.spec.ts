@@ -395,6 +395,20 @@ test('every shortcut', async ({ page, run }) => {
     await expect(count(page)).toBeHidden();
   });
 
+  await test.step('Esc and Backspace in the empty search take its field away', async () => {
+    const field = page.locator('#search-in');
+    for (const key of ['Escape', 'Backspace']) {
+      await rows(page).first().locator('[data-path]:not(.p)').first().click();
+      await page.getByRole('group', { name: records.lineActions }).getByRole('button').first().click();
+      await expect(page.locator('#search')).toBeFocused();
+      await expect(field).toBeVisible();
+      await press(key);
+      await expect(field).toBeHidden();
+      await expect(page.locator('#search')).toBeFocused();
+    }
+    await page.locator('#viewport').focus();
+  });
+
   await test.step('Backspace goes back to the parent', async () => {
     await page.locator('#viewport').focus();
     await press('Backspace');
