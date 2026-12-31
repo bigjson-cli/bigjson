@@ -199,7 +199,7 @@ R-26 | each tab has its own connection, views and requests; open files, pending 
 R-27 | news go only to tabs that have had their answer to `hello`: those about the files to all, those about one list to the tabs that show it | fn files::hub::Hub::listening; files::hub::Hub::tell_all; files::hub::Hub::tell_viewers | at A-4
 R-28 | a message, and a frame, is at most 40 MiB; a larger one breaks the connection | fn server::http::socket | at A-5
 R-29 | while 8 MiB of answers of a tab wait to be read, no further request of it is read or worked on | fn session::run; session::tab::Tab::has_room; session::tab::Tab::turn | at A-5
-R-30 | 8 requests of one kind of a tab work at the same time, the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
+R-30 | 8 requests of one kind of a tab work at the same time, and 1 that shows a file in its folder; the others wait | fn session::tab::Tab::turn; session::tab::Tab::new | at A-5
 R-31 | `cancel` is done as soon as it is read, before the limit of 256 requests | fn session::requests::Reader::start | at A-5
 R-32 | requests of one tab that are not worked off hold at most 80 MiB | fn session::requests::Reader::receive | at A-5
 R-33 | whoever has the link can list every folder and open every file that the user can read, and change files and write new ones wherever the user can write; no option limits that, also with --host | fn server::http::route; browse::access::Access::resolve; browse::access::Access::resolve_new | at A-1; A-3
@@ -229,6 +229,8 @@ R-56 | a tab counts the matches of up to 500 files with one request, 8 files at 
 R-57 | without --host, or with a loopback address, only this computer reaches bigjson; with another address every computer that can reach that address does | fn server::start_with; server::bind | at A-1; A-3
 R-58 | with --host nothing but the key keeps other computers out: there is no password; the checks of `Host` and `Origin` (R-13, R-19) stop pages of other sites, not a computer that has the link | fn server::http::route; server::access::Hosts::check; server::access::is_own_origin | at A-1; A-3
 R-59 | the link is `http://` and not encrypted: whoever can read the traffic of the network can read the key and the records in it | fn server::addresses::link | at A-1; A-3
+R-60 | the programs that bigjson starts: the browser with the first link, what shows a file in its folder, and on macOS `mdfind` for a dropped file; none gets a shell, a path or a name of a program from a page | fn server::program::open_apart; server::show::start; browse::locate::mdfind | at A-1
+R-61 | a page counts as one of this computer when its connection comes from a loopback address or from the address that it leads to; one through a tunnel cannot be told from it | fn server::connection::Link::is_from_here; server::http::socket | at A-4
 
 ## effects
 E-1 | the end | pending changes are lost (file-changes) | fn files::Files::stop; files::hub::Hub::stop | at A-11
@@ -244,5 +246,6 @@ E-9 | `export` as the first word | no server starts (export) | fn cli::Command::
 ## fields
 HelloAnswer.version | text | the version of the server, which the page compares with its own
 HelloAnswer.run | text | a random name of this run
+HelloAnswer.showsFile | finder, explorer or folder | how a file is shown in its folder; absent when the page is on another computer or nothing here can show a folder
 HelloAnswer.openDialog | path | a folder of the command line, where the file dialog opens
 Limits.message | bytes | the largest message, 40 MiB

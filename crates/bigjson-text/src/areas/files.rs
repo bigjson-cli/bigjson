@@ -35,6 +35,15 @@ pub static FAULT: Text = Text::fixed("Something went wrong while filtering");
 /// error: This file is not open
 pub static FILE_NOT_OPEN: Text = Text::fixed("This file is not open");
 
+/// error: The folder would open on another computer: the one on which bigjson runs
+pub static FOLDER_ELSEWHERE: Text = Text::fixed("The folder would open on another computer: the one on which bigjson runs");
+
+/// error: The system cannot open the folder {path}
+pub fn folder_not_opened(path: impl Display) -> Text { Text::made(format!("The system cannot open the folder {path}")) }
+
+/// error: This file is a copy that bigjson keeps in a folder of its own
+pub static FOLDER_OF_COPIES: Text = Text::fixed("This file is a copy that bigjson keeps in a folder of its own");
+
 /// error: The folder does not answer. Is its disk still connected?
 pub static FOLDER_SILENT: Text = Text::fixed("The folder does not answer. Is its disk still connected?");
 
@@ -62,8 +71,14 @@ pub static MADE_BY_ANOTHER: Text = Text::fixed("Not opened: somebody else made t
 /// reason: another file took the place of the new one
 pub static NEW_FILE_DISPLACED: Text = Text::fixed("another file took the place of the new one");
 
+/// error: This system has no program that opens a folder
+pub static NO_FOLDER_PROGRAM: Text = Text::fixed("This system has no program that opens a folder");
+
 /// error: The system lets bigjson open no more files
 pub static NO_HANDLES: Text = Text::fixed("The system lets bigjson open no more files");
+
+/// error: {path} is no longer there
+pub fn no_longer_there(path: impl Display) -> Text { Text::made(format!("{path} is no longer there")) }
 
 /// error: You are not allowed to read {path}
 pub fn no_permission(path: impl Display) -> Text { Text::made(format!("You are not allowed to read {path}")) }

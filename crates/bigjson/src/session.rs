@@ -21,6 +21,7 @@ mod requests;
 mod save;
 mod save_as;
 pub(crate) mod saved;
+mod show;
 mod stages;
 mod storage;
 pub(crate) mod switch;
@@ -34,7 +35,8 @@ use requests::Reader;
 /// How long a tab may take to read the end of its connection.
 const CLOSE_TIME_MAX: Duration = Duration::from_millis(200);
 
-pub(crate) async fn run(app: Arc<App>, socket: WebSocket) {
+/// `is_here`: the page is on this computer, by the address of its connection.
+pub(crate) async fn run(app: Arc<App>, socket: WebSocket, is_here: bool) {
     let Some(tab) = app.files.hub().add_tab() else {
         return;
     };
@@ -51,6 +53,7 @@ pub(crate) async fn run(app: Arc<App>, socket: WebSocket) {
     };
     let reader = async {
         let mut requests = Reader::new(Arc::clone(&app), Arc::clone(&tab));
+        requests.is_here = is_here;
         loop {
             let message = stream.next().await;
             // A tab that does not read its answers gets no more work done. At

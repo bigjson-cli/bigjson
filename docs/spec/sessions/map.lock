@@ -135,7 +135,7 @@ server::program::Ending::hear 17be4080b19ea1bb
 server::program::question_about 0cc63b80ff1d84cb
 server::program::serve e0dcb44e7e105327
 server::restore b9125fbfd51b52f4
-server::start_with 8295c8e439df247b
+server::start_with 47b7e2f5a9e874af
 server::stop_files abc69b4224a3746c
 session#Session.#connectionChanged a3a36d516d0a49e5
 session#Session.#join 47ec8683207158ae
@@ -199,7 +199,7 @@ sessionspanel#openNewSession 94f9aa42803e6925
 sessionspanel#openSaveAs ad044495fbf13d8c
 sessionspanel#switchTo 0e7a8d4f3f0af741
 sessionspanel#tellRefusal 16afaaf16aa7b457
-sidebar#mountFiles eb43d8e305c52ab5
+sidebar#mountFiles 7bfb9421c775fe84
 sidebar#reasonOf 2e297f7fdf4d7da9
 storagepanel#showStorage 8547b911b741f15b
 topbar#mountGoOn da4b053447d50133

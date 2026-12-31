@@ -52,6 +52,7 @@ import type {
   SessionId,
   SessionListAnswer,
   SessionOpenAnswer,
+  ShowsFile,
   StageId,
   StorageGetAnswer,
   StorageKind,
@@ -568,6 +569,10 @@ export class Session {
   get openDialog(): string | null {
     return this.client.hello?.openDialog ?? null;
   }
+  /** How the server shows a file in its folder. `null`: it does not, for this page. */
+  get showsFile(): ShowsFile | null {
+    return this.client.hello?.showsFile ?? null;
+  }
   /** Whether the page offers editing: not before the server has answered. */
   get canEdit(): boolean {
     return this.client.hello !== null;
@@ -935,6 +940,15 @@ export class Session {
       }
     }
     return true;
+  }
+
+  /** Shows the file in its folder, in another window of this computer. */
+  async showFile({ info }: FileTab): Promise<void> {
+    try {
+      await this.client.request('file.show', { file: info.id });
+    } catch (error) {
+      this.#tellError(asError(error));
+    }
   }
 
   async reload(file: FileTab, as?: FileKind, asked: Asked = {}): Promise<void> {

@@ -15,9 +15,9 @@ use super::fields::{
     Analyze, AnalyzeAnswer, ProfileGet, ProfileGetAnswer, SchemaInfer, SchemaInferAnswer,
 };
 use super::files::{
-    Cancel, FileAnswer, FileClose, FileOpen, FileReload, FsComplete, FsCompleteAnswer, FsList,
-    FsListAnswer, FsLocate, FsLocateAnswer, FsRecent, FsRecentAnswer, Hello, HelloAnswer, Prefs,
-    PrefsGet, PrefsSet,
+    Cancel, FileAnswer, FileClose, FileOpen, FileReload, FileShow, FsComplete, FsCompleteAnswer,
+    FsList, FsListAnswer, FsLocate, FsLocateAnswer, FsRecent, FsRecentAnswer, Hello, HelloAnswer,
+    Prefs, PrefsGet, PrefsSet,
 };
 use super::indexes::{
     ContainerIndexes, IndexCreate, IndexDelete, IndexList, IndexRebuild, IndexStop, StorageClear,
@@ -103,6 +103,7 @@ requests! {
     FileOpen "file.open" => FileAnswer;
     FileClose "file.close" => Empty;
     FileReload "file.reload" => FileAnswer;
+    FileShow "file.show" => Empty;
     ViewOpen "view.open" => ViewOpenAnswer;
     ViewWindow "view.window" => ViewWindowAnswer;
     ViewHint "view.hint" => Empty;

@@ -6,6 +6,7 @@ import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import { $ } from '../src/dom.ts';
 import type { FileTab } from '../src/files.ts';
 import { formatBytes } from '../src/format.ts';
+import { closePopover } from '../src/layers.ts';
 import type {
   Change,
   Field,
@@ -393,14 +394,69 @@ it("reopen from the file's menu", async () => {
     button(common.more, $('files').querySelectorAll('li')[row]).click();
     return [...document.querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[];
   };
-  const [asJson] = menu(0);
+  const [, asJson] = menu(0);
   expect(asJson?.textContent).toBe(sidebarTexts.reopenJson);
   asJson?.click();
   expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[0], 'json']);
-  const [asLines] = menu(1);
+  const [, asLines] = menu(1);
   expect(asLines?.textContent).toBe(sidebarTexts.reopenJsonl);
   asLines?.click();
   expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[1], 'jsonl']);
+});
+
+describe('a file is shown in its folder', () => {
+  /** What the menu of the first file has, dividers included. */
+  const menu = () => {
+    button(common.more, $('files').querySelector('li') as HTMLElement).click();
+    return [...(document.querySelector('.menu')?.children ?? [])].map((item) =>
+      item.tagName === 'HR' ? '-' : item.textContent,
+    );
+  };
+
+  it.each([
+    ['finder', sidebarTexts.showInFinder],
+    ['explorer', sidebarTexts.showInExplorer],
+    ['folder', sidebarTexts.openFolder],
+  ] as const)('first in the menu, in the words of the system: %s', async (showsFile, words) => {
+    const { backend, session } = await openPage({ samples: [events, orders] }, ({ server }) => {
+      server.showsFile = showsFile;
+    });
+    expect(menu().slice(0, 3)).toEqual([words, '-', sidebarTexts.reopenJson]);
+    inMenu(words)?.click();
+    await until(() => backend.count('file.show') === 1, 'the request');
+    const { id: _, ...sent } = backend.requests('file.show')[0] ?? {};
+    // No path: the server knows it.
+    expect(sent).toEqual({ op: 'file.show', file: session.files[0]?.info.id });
+    await settle();
+    expect(session.notice).toBeNull();
+  });
+
+  it('it is missing when the server does not offer it', async () => {
+    await openPage({ samples: [events] }, ({ server }) => {
+      server.showsFile = undefined;
+    });
+    expect(menu()).toEqual([sidebarTexts.reopenJson, '-', sidebarTexts.indexes]);
+  });
+
+  it('it is missing for a copy, which lies in a folder of bigjson', async () => {
+    const { backend, session } = await openPage({ samples: [events] });
+    const { info } = session.files[0] as FileTab;
+    for (const copy of [{ name: 'stdin', input: 'ended' }, { name: 'dropped.jsonl' }]) {
+      backend.push({ ev: 'files.updated', files: [{ ...info, ...copy }] });
+      expect(menu()[0]).toBe(sidebarTexts.reopenJson);
+      closePopover();
+    }
+    backend.push({ ev: 'files.updated', files: [info] });
+    expect(menu()[0]).toBe(sidebarTexts.showInFinder);
+  });
+
+  it('a failure is told in the sentence of the server', async () => {
+    const { backend, session } = await openPage({ samples: [events] });
+    backend.reply = ({ op }) => (op === 'file.show' ? failure('not_found', 'It is gone.') : undefined);
+    menu();
+    inMenu(sidebarTexts.showInFinder)?.click();
+    await until(() => session.notice === 'It is gone.', 'the sentence');
+  });
 });
 
 it('the field list', async () => {

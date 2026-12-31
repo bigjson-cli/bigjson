@@ -485,6 +485,22 @@ g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | th
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
 
+### A-15 none "Show in Finder"
+actor: person
+api: file.show
+perm: any
+who: a tab on the computer on which bigjson runs
+screen: the first entry in the menu of a file in the list of files, with a line below it; `Show in Explorer` on Windows and `Open the folder` on Linux
+fn: session#Session.showFile; session::show::show; server::show::start_for
+read: hello [showsFile]
+look: a window of the system with the folder of the file
+g1 * not_open | the file is open | FileShow.file | text files.file_not_open | fn session::show::show
+g2 * bad_request | the page is on the computer on which bigjson runs | the addresses of its connection | text files.folder_elsewhere | fn session::show::show; server::connection::Link::is_from_here
+g3 * internal | the system has a way to show a folder | HelloAnswer.showsFile | text files.no_folder_program | fn session::show::show; session::show::offered
+g4 * bad_request | the file is no copy in a folder of bigjson | OpenFile.path | text files.folder_of_copies | fn session::show::show_at
+g5 * not_found | the folder of the file is there | OpenFile.path | text files.no_longer_there | fn session::show::show_at
+g6 * internal | the program starts, and does not fail within 250 ms | the system | text files.folder_not_opened | fn session::show::show_at; server::show::launch
+
 ## rules
 R-1 | A file is read as the kind that is given; else as lines when it is empty or its name ends with .jsonl or .ndjson | fn core::doc::detect_kind | at A-1; A-9
 R-2 | Else it is lines when its first line, looked for in the first 64 MiB, is one JSON value and more than white space follows; else it is one document | fn core::doc::detect_kind; core::doc::stream::starts_with_a_line | at A-1; A-9
@@ -547,6 +563,11 @@ R-58 | After files are closed, those that are left of the ones in view stay in v
 R-59 | A file that is one object is never in one list with others; the others of the list leave the view when it comes into it, and it leaves theirs when it is read again as an object: the tab that has asked for that shows it alone, another tab goes on with the others that were in view; its box says "one object, so it is viewed on its own" | fn chosen#toggle; chosen#viewOnly; chosen#listChanged; filelist#mountFileList; session#Session.#reloaded; session#Session.#stayInView | at A-9; A-13; A-14
 R-60 | With more than 20 open files the list has a field `Find a file`, which looks for them by name; `Close {count:file}` below the list closes all that it has found | fn filelist#mountFileList | at T-7; A-12
 R-61 | The row of a file has its records and its size, or its keys and its size when it is one object; while the file is being indexed, or an index on a field is built, how far that is stands there instead | fn filelist#mountFileList; sidebar#mountFiles; indexpanel#buildingOf | at T-1; T-2; A-1; A-9; A-13; A-14
+R-62 | The entry that shows a file in its folder has the words of the system on which bigjson runs; it is missing when `hello` does not offer it, and for piped data and copies of dropped files | fn sidebar#mountFiles; sessionspanel#isCopy; session::show::offered | at A-15
+R-63 | macOS and Windows select the file in its folder, Linux opens the folder; when the file is gone, the folder is shown alone | fn server::show::start_for; session::show::show_at | at A-15
+R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders | fn server::show::offered | at A-15
+R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there | fn server::show::start_for; server::show::quoted | at A-15
+R-66 | One file of a tab is shown at a time, the next ones wait | fn session::show::show; session::tab::Tab::new | at A-15
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9
@@ -561,6 +582,8 @@ OpenFile.path | string | the full path, that of the copy for a copy
 OpenFile.name | string | the last part of the path, or the name of a copy
 OpenFile.kind | jsonl or json | how the file is read
 OpenFile.holds | list or object | object: the file is one object, which is viewed on its own; list: lines, an array or another single value
+HelloAnswer.showsFile | finder, explorer or folder | how a file is shown in its folder; absent: not for this page
+FileShow.file | number | the open file to show
 OpenFile.size | number | bytes on the disk
 OpenFile.records | number or null | null until the file is indexed
 OpenFile.input | arriving or ended | only for piped data
