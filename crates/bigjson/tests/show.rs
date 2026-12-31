@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use bigjson::browse::shown_path;
 use bigjson::server::testing::{Gate, Hooks, PipedInput, Shows, Start, System};
 use bigjson_core::cancel::Cancel;
 use bigjson_text::files;
@@ -69,13 +70,14 @@ fn failure(tab: &mut Tab, file: &Value) -> (String, String) {
     (text("code"), text("message"))
 }
 
-/// What shows the file: Windows selects it, a desktop of Linux opens its folder.
+/// What shows the file: Windows selects it, a desktop of Linux opens its folder. The Explorer does
+/// not know the prefix `\\?\`, which a canonical path has there.
 fn shown(server: &Server, folder: &str, name: &str) -> Start {
     let path = server.place.path(folder);
     match system() {
         System::Windows { explorer } => Start::Line {
             name: explorer,
-            rest: format!("/select,\"{}\"", path.join(name).display()),
+            rest: format!("/select,\"{}\"", shown_path(&path.join(name))),
         },
         _ => Start::Desktop(path),
     }
@@ -87,7 +89,7 @@ fn folder(server: &Server, name: &str) -> Start {
     match system() {
         System::Windows { explorer } => Start::Line {
             name: explorer,
-            rest: format!("\"{}\"", path.display()),
+            rest: format!("\"{}\"", shown_path(&path)),
         },
         _ => Start::Desktop(path),
     }
