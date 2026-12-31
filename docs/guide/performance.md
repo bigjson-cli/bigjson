@@ -52,4 +52,4 @@ In a run of the large-file job, `latency_ms <= 20`, with about 10 million matche
 
 ## Long records
 
-With records of 15 to 60 MiB, a filter ran at 283 MB/s for each core or more, and the highest memory was 145 MB. With the list of fields it was 184 MB. The goal is under 300 MB.
+With records of 15 to 60 MiB, a filter ran at 283 MB/s for each core or more, and the highest memory was 146 MB. With the list of fields it was 184 MB. The goal is under 300 MB.
