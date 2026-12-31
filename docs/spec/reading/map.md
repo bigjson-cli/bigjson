@@ -4,8 +4,8 @@ release bigjson=db9b6a96b8d8ffed054ca5b2a467f061ef5c7517
 ## about
 reading | how a user reads the records of one file, of several files together, or of a list inside a file
 records | the area below the search bar: one row for each closed record, more rows when it is expanded, and a scrollbar at the right
-list of files | at the top of the sidebar: a name for each open file; with at least two files that are lists, a box for each file and above them `All files`
-place line | below the search bar: the way from the file to the list on the screen; only inside a file, and for a file that is one object
+list of files | at the top of the sidebar: a name for each open file; with at least two files, a box for each file and above them `All files`
+place line | below the search bar: the way from the file to the list on the screen; only inside a file, and for a file that is one object and alone in view
 status bar | at the left kind, number of records, size and index; at the right the place, a button that opens `Go to record`
 menu `More` of the bar | the button with three dots behind `Filter`: `Expand levels`, `Collapse all`, `Colors`, `Wrap long lines`, and the entries of export and bulk edit
 actions of a line | at the right of the line under the pointer, else of the current line: `Search in {field:data}` (filter A-25), `Copy value`, `Filter by this`, `More`
@@ -21,7 +21,7 @@ file on the disk | what the page says when it changes, and what is still read th
 
 ## kinds
 list - | of a file or of a value in it: the lines of a JSON Lines file, the items of an array, or one other value as the only record
-object - | the members of an object: each key with its value is a record; such a file is viewed on its own
+object - | the members of an object: each key with its value is a record
 holds - | of an open file: `list` or `object`
 cut - | the text of a record was sent in part: it is longer than 4 KiB without its white space
 valid - | of a record: true, false, or unknown for one above 1 MiB that nobody has expanded
@@ -29,8 +29,8 @@ estimate - | the number of a record that the index has not reached
 
 ## terms
 "in view" | Chosen.files | the files whose records are on the screen, as one list
-"All files" | viewAll | every open file that is a list
-"File" | texts.fileHeading | the heading of the list of files with one open file; with none, and with more when fewer than two are lists, it is `Files`
+"All files" | viewAll | every open file
+"File" | texts.fileHeading | the heading of the list of files with one open file; with none it is `Files`
 "Record ≈" | ViewRecord.estimate | the number is estimated from the bytes before the record
 "Key number" | statusBar.memberAt | the place in an object
 "reading…" | waiting | a line in place of a value whose text has not come
@@ -276,7 +276,7 @@ g2 * page | the browser lets the page write to the clipboard | - | text records.
 actor: person
 perm: any
 who: the tab
-screen: the name of a file in the list of files; with fewer than two open files that are lists, also Shift, Ctrl or Cmd with a click on it and the key Space on it, which do nothing when the file is alone in view
+screen: the name of a file in the list of files
 fn: filelist#mountFileList; chosen#viewOnly; session#Session.choose
 look: the records of this file; its name in the top bar
 
@@ -287,8 +287,7 @@ who: the tab
 screen: the empty box of a file; Ctrl or Cmd with a click on its name; the key Space on its name
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is ticked, and the top bar has the number of files
-g1 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
-g2 * page | the file is a list | OpenFile.holds | text files_in_view.one_object | fn filelist#mountFileList
+g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
 
 ### A-18 none "Remove from the view"
 actor: person
@@ -298,7 +297,7 @@ screen: the ticked box of a file; Ctrl or Cmd with a click on its name; the key 
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is empty
 g1 * page | another file stays in view | - | text files_in_view.one_stays | fn filelist#mountFileList; chosen#toggle
-g2 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
+g2 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
 
 ### A-19 none "View all files"
 actor: person
@@ -307,7 +306,7 @@ who: the tab
 screen: the box and the name of `All files`; the keys Ctrl or Cmd with A in the list of files
 fn: filelist#mountFileList; chosen#viewAll; session#Session.choose
 look: "All {files:number} files" in the top bar
-g1 * page | two open files or more are lists | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
+g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
 
 ### A-20 none
 actor: person
@@ -316,8 +315,7 @@ who: the tab
 screen: a click with Shift on the box or the name of a file
 fn: filelist#mountFileList; chosen#viewRange; session#Session.choose
 look: all files from the one clicked last to this one are ticked
-g1 * page | two open files or more are lists, else a name is only shown (A-16) | OpenFile.holds | text - | fn filelist#mountFileList; chosen#canJoin
-g2 * page | one of these files is a list | OpenFile.holds | text - | fn chosen#viewRange
+g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
 
 ### A-21 none "Try again"
 actor: person
@@ -341,7 +339,7 @@ actor: person
 api: view.window
 perm: any
 who: any tab
-screen: a key in the list below `Fields`, while an object of at most 1000 keys is on the screen
+screen: a key in the list below `Fields`, while an object of at most 1000 keys is alone on the screen
 fn: sidebar#mountFields; session#Session.goTo; session::windows::answer
 look: that key at the top of the records
 g1 * not_open | the view is open | ViewWindow.view | text files.list_not_open | fn files::hub::Hub::view
@@ -393,7 +391,7 @@ R-17 | a record that is not JSON is its raw text on one line, with the reason at
 R-18 | bytes that are not UTF-8 are shown as `�` | fn core::doc::show::into_text; core::scan::text::one_line | at A-1; A-2; A-3
 R-19 | a broken record of more than 4 KiB has an arrow that shows all of it, on one line; of one above 1 MiB its first 4 KiB, its size and `Copy value` | fn lines#Builder.addBroken; core::doc::show::read_text | at A-3
 R-20 | a syntax error in a document is a row behind its last record, "Syntax error at byte {offset:number}: {reason}", with up to 200 bytes of the file from there on and `Reopen as JSONL` (opening A-14) | fn lines#errorLine; dataview#Rows.#errorAfter; render#remarks | at A-2
-R-21 | a list without a record says "This file has no records", "This list is empty" or "This object has no keys" in place of the records | fn banner#reasonText; dataview#mountDataView | at A-1; A-2
+R-21 | a list without a record says "This file has no records", "This list is empty" or "This object has no keys" in place of the records; with several files in view the last one only when each of them is one object | fn banner#reasonText; session#Session.showsKeys; dataview#mountDataView | at A-1; A-2
 R-22 | when one list alone cannot be opened, its message stands in place of the records, without a button; it is asked for again when the list is shown the next time | fn banner#reasonText; session#Session.#openFailed; session#Session.#show | at A-1
 R-23 | when more records of one list alone cannot be read, the message is told at the edge of the page, and they are asked for again as soon as the user moves on | fn session#Session.#windowFailed; windows#Windows.look | at A-2
 R-24 | a list inside a file that is gone gives way to the list around it, and the page says "This part of the file is gone" | fn session#Session.#gone; session#Session.#tellGone | at A-1; A-2; A-10; A-11
@@ -429,24 +427,24 @@ R-53 | the line at the top of the screen, or the one that was clicked, stays whe
 R-54 | with `Wrap long lines` a line goes on below itself and can break anywhere; without it, it ends at the edge of the page | fn dataview#mountDataView; scroller#Scroller.setWrap
 R-55 | without `Colors` keys and values have one color | fn dataview#mountDataView
 R-56 | the menu `More` of the bar stays open when a level, `Collapse all`, `Colors` or `Wrap long lines` is chosen | fn viewmenu#buildMenu | at A-6; A-7
-R-57 | a step of the place line is the name of the file, the key, or "Record {number:number}", with `≈` when the number is estimated and "Record" when it is not known | fn files#TabFile.labelOf; session#labelOf | at A-10; A-11; A-12
+R-57 | a step of the place line is the name of the file, the key, or "Record {number:number}", with `≈` when the number is estimated and "Record" when it is not known; with several files in view the line is not there | fn files#TabFile.labelOf; session#labelOf; searchbar#mountSearchBar | at A-10; A-11; A-12
 R-58 | inside a file only that list is in view; back at the file itself, the files that were in view before are in view again; choosing several files leaves the list inside | fn session#Session.#zoomChoice; session#Session.choose | at A-10; A-11; A-12
 R-59 | the first click on the name of a file shows it alone; one more click brings back the files that were in view before, and the hint of the name is "Back to the {count:number} files before"; without files before it does nothing, also inside a file | fn chosen#viewOnly; filelist#mountFileList | at A-16
 R-60 | the second click of a double click on a name does nothing | fn filelist#mountFileList | at A-16; A-19
 R-61 | a click on `All files` while all are in view goes back to the files before, else to the file that was clicked last, else to the first one | fn chosen#viewAll | at A-19
-R-62 | the box of `All files` has a tick when all lists are in view and a dash when several but not all are | fn chosen#allInView | at A-17; A-18; A-19; A-20
+R-62 | the box of `All files` has a tick when all files are in view and a dash when several but not all are | fn chosen#allInView | at A-17; A-18; A-19; A-20
 R-63 | a click with Shift adds files and takes none out; the start of the range stays the same for the next one | fn chosen#viewRange | at A-20
-R-64 | a file that is one object is never in view with others: its box, where the list has boxes, is off with the hint "one object, so it is viewed on its own", and `All files` and a range leave it out; a click on its name shows it alone, and a list whose box is ticked then takes its place | fn chosen#toggle; chosen#viewAll; chosen#viewRange; filelist#mountFileList | at A-16; A-17; A-19; A-20
+R-64 | a file that is one object stands in view with others as a list does; its rows are its keys, with their own numbers, and what one does with a row goes by the kind of its file | fn chosen#toggle; chosen#viewAll; chosen#viewRange; dataview#Rows.#build; onelist#OneList.constructor | at A-16; A-17; A-19; A-20
 R-65 | one file always stays in view: the box of the last one keeps its tick, and the page says "One file always stays in view" | fn chosen#toggle; filelist#mountFileList | at A-18
-R-66 | with fewer than two open files that are lists there is no `All files` and no box, a click with Shift or Ctrl or Cmd on a name and the key Space on it do what a plain click does that shows the file, and nothing when it is alone in view, so they never lead back; Ctrl or Cmd with A does nothing; a double click and a held Space show nothing more; and the heading is `File` with one open file, else `Files`; it follows at once when a file is opened, closed or read again; with several open files a line stands below the heading `Files` as below `All files` | fn filelist#mountFileList; chosen#canJoin | at A-16; A-17; A-18; A-19; A-20
-R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", for a file that is one object "{count:key} · {size:bytes}", or how far its index is; the row `All files` has the sums of the files that are lists | fn filelist#mountFileList; filelist#recordsAndSize; sidebar#mountFiles
-R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; where `All files` stands, Space ticks or unticks the file of a name and Ctrl or Cmd with A puts all in view; without it, Space shows the file of a name (R-66) | fn filelist#mountFileList | at A-17; A-18; A-19
+R-66 | with one open file there is no `All files` and no box; a click with Shift or Ctrl or Cmd on its name, the key Space on it and Ctrl or Cmd with A do nothing; and the heading is `File`, without a file `Files`; it follows at once when a file is opened or closed | fn filelist#mountFileList; chosen#canJoin | at A-16; A-17; A-18; A-19; A-20
+R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", for a file that is one object "{count:key} · {size:bytes}", or how far its index is; the row `All files` has the sums, in records, or in keys when every file is one object | fn filelist#mountFileList; filelist#recordsAndSize; filelist#countedBy; sidebar#mountFiles
+R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; where `All files` stands, Space ticks or unticks the file of a name and Ctrl or Cmd with A puts all in view | fn filelist#mountFileList | at A-17; A-18; A-19
 R-69 | `Find a file` looks in the names, without regard to case, also of files that are missing in the session; `Close {count:file}` below the list closes those that are found (opening A-12) | fn filelist#mountFileList | at A-22
 R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one; after several were closed at once here, the first one of the list | fn chosen#listChanged; session#Session.closeAll; session#Session.#takeFiles; session#Session.#showAny
 R-71 | the records of several files stand below each other, file after file in the order of the list of files; each file begins with number 1 again | fn onelist#OneList.constructor; joined#Joined.next | at A-1; A-2; A-17; A-19; A-20
 R-72 | a thin line stands between the last row of a file and the first row of the next one; no row names the file | fn dataview#mountDataView | at A-17; A-19; A-20
-R-73 | with several files in view the status bar has "{file:data} · record {number:number}" for the row under the pointer, else for the first row on the screen; "{file:data} · Record ≈{number:number} · {share:percent}" while the number is estimated, and only the name of the file when that row is no record | fn statusbar#mountStatusBar | at A-17; A-19; A-20
-R-74 | it has the sums of records and sizes, the kind only when all files have the same, and "indexed" only when all of them are | fn statusbar#mountStatusBar | at A-17; A-18; A-19; A-20
+R-73 | with several files in view the status bar has "{file:data} · record {number:number}" for the row under the pointer, else for the first row on the screen, and "{file:data} · key number {number:number}" when its file is one object; "{file:data} · Record ≈{number:number} · {share:percent}", or "{file:data} · Key number ≈{number:number} · {share:percent}", while the number is estimated, and only the name of the file when that row is no record | fn statusbar#mountStatusBar | at A-17; A-19; A-20
+R-74 | it has the sums of records and sizes, in keys when every file in view is one object, the kind only when all files have the same, and "indexed" only when all of them are | fn statusbar#mountStatusBar; session#Session.showsKeys | at A-17; A-18; A-19; A-20
 R-75 | the top bar and the title of the tab have "{files:number} files", or "All {files:number} files" when all lists are in view; the hint in the top bar has the names; with one file they have its name, and the top bar its folder and kind, too | fn topbar#namesOf; topbar#mountTopbar | at A-16; A-17; A-18; A-19; A-20
 R-76 | the scrollbar of several files stands for the lines of all of them, one file after the other, when they have at most 400 records together and are at most 24 files, else for the bytes of all of them | fn unit#shortLength; joined#Joined.inLines; joined#Joined.listed; joined#Joined.size; joined#Joined.#measure; joined#Joined.fraction | at A-2
 R-77 | with several files in view a number of `Go to record` is one of the file of the first row, and percentages, `first` and `last` are about all of them; below the field stands "A record number up to {count:number} in {file:data}, or a percentage, first or last of these {files:number} files", with the number of the records of that file that are read so far, 0 at first | fn dataview#mountDataView; joined#Joined.countIn; statusbar#mountStatusBar | at A-8
@@ -483,10 +481,10 @@ R-106 | a finger gets no such arrow; it is no stop for Tab, and a screen reader 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
 E-2 | another place, list or choice of files is on the screen | the open session remembers it (sessions A-5) | fn session#Session.#noteScreen; savestate#viewOf | at A-2; A-8; A-10; A-12; A-16; A-17; A-18; A-19; A-20
-E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, unless what is in view has changed meanwhile, a list inside a file or a file that is one object is on the screen, or a page has saved its view without it and was loaded again (sessions E-16) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
+E-3 | a session is opened | the files that were in view in it are in view again, each list at its place, when the file that is shown first is one of them; else that file is in view alone; one that was missing and is opened later comes into view beside them, unless what is in view has changed meanwhile, a list inside a file is on the screen, or a page has saved its view without it and was loaded again (sessions E-16) | fn session#Session.#takeWanted; session#Session.#joinView; files#TabFile.restore | at A-1
 E-4 | several files are in view | no record can be changed: `Enter`, a double click and `Restore` say "Show one file to edit its records", and the entries of the menus that change records, `Edit` among them, and `Export…` are off with "show one file first" (editing) | fn rowactions#mountRowActions; viewmenu#buildMenu; session#Session.canEditRows | at A-17; A-19; A-20
 E-5 | a file is opened in this tab | it is in view alone; one that another tab opens is only listed (opening) | fn session#Session.openFiles; chosen#listChanged | at A-1
-E-6 | a file in view beside others is read again and is one object then, by `Reopen as JSON` or because it has changed | in the tab that asked it is shown alone, and a click on its name leads back to the others; in another tab the others stay in view without it; it can be ticked again when it is a list again (opening A-14) | fn session#Session.#reloaded; session#Session.#takeFiles; session#Session.#stayInView; chosen#viewOnly; chosen#listChanged | at A-17; A-19
+E-6 | a file in view beside others is read again and is one object then, or a list again, by `Reopen as JSON` or because it has changed | it stays in view with the others in every tab, with the same search and filter (opening A-14) | fn session#Session.#reloaded; session#Session.#takeFiles | at A-17; A-19
 E-7 | `Indexes…` is chosen in the menu of a file | the file is in view alone, at its outermost list (indexes) | fn sidebar#mountFiles; session#Session.activate | at A-16
 E-8 | the connection is lost | the records that are here stay; all views are opened anew when it is back (server) | fn windows#Windows.#end; session#Session.#connectionChanged | at A-1; A-2
 

@@ -391,7 +391,7 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
-/** Three files as lists, and one that is one object. The word `rare` is in the last list alone. */
+/** Three files that are lists, and one that is one object. The word `rare` is in the last list alone. */
 function severalFiles(info: TestInfo): string[] {
   const lines = (name: string, amount: number) =>
     Array.from({ length: amount }, (_, n) => `${JSON.stringify({ of: name, n })}\n`).join('');
@@ -416,12 +416,12 @@ for (const theme of ['dark', 'light'] as const) {
     const { look, close } = eyes(page);
     await openPage(page, await run({ files: severalFiles(testInfo) }));
     await allFiles(page).click();
-    await expect(titleOf(page)).toHaveText(inView.allTitle(3));
-    await expect(rows(page)).toHaveCount(13);
+    await expect(titleOf(page)).toHaveText(inView.allTitle(4));
+    await expect(rows(page)).toHaveCount(14);
     await profiled(page);
     await look('all files');
     await boxOf(page, 'b.jsonl').click();
-    await expect(titleOf(page)).toHaveText(inView.filesTitle(2));
+    await expect(titleOf(page)).toHaveText(inView.filesTitle(3));
     await look('some files');
     await listedFile(page, 'b.jsonl').getByRole('button', { name: common.more }).click();
     await expect(item(page, common.close)).toBeVisible();
@@ -455,12 +455,12 @@ for (const theme of ['dark', 'light'] as const) {
     // Every stop can be seen, and each has a name.
     await page.setViewportSize({ width: 1280, height: 720 });
     await others.click();
-    await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+    await expect(titleOf(page)).toHaveText(inView.allTitle(4));
     await expect(rows(page)).toHaveCount(1);
     await allFiles(page).focus();
     const stops = await walker(page)(30);
     expect(stops.filter((stop) => stop.endsWith(' ""'))).toEqual([]);
-    for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl']) {
+    for (const name of ['a.jsonl', 'b.jsonl', 'c.jsonl', 'one.json']) {
       expect(stops.join('\n')).toContain(`"${inView.inViewName(name)}"`);
     }
   });
@@ -1613,12 +1613,12 @@ const FILES_IN_VIEW: Action[] = [
     'Tab, Enter',
     async ({ page, use, press }) => {
       await use(allFiles(page));
-      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
-      await expect(rows(page)).toHaveCount(13);
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
+      await expect(rows(page)).toHaveCount(14);
       await press('Enter');
       await expect(titleOf(page)).toHaveText('a.jsonl');
       await press('ControlOrMeta+a');
-      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
     },
   ],
   [
@@ -1628,12 +1628,25 @@ const FILES_IN_VIEW: Action[] = [
     async ({ page, use, press }) => {
       await use(boxOf(page, 'b.jsonl'), 'Space');
       await expect(boxOf(page, 'b.jsonl')).not.toBeChecked();
-      await expect(titleOf(page)).toHaveText(inView.filesTitle(2));
+      await expect(titleOf(page)).toHaveText(inView.filesTitle(3));
       await press('ArrowDown');
       await expect(boxOf(page, 'c.jsonl')).toBeFocused();
       await press('ArrowUp');
       await press('Space');
-      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
+    },
+  ],
+  [
+    '23',
+    'Take an object out of the view, and add it',
+    'Tab, Space',
+    async ({ page, use, press }) => {
+      await use(listedFile(page, 'one.json').locator('.open'), 'Space');
+      await expect(boxOf(page, 'one.json')).not.toBeChecked();
+      await expect(rows(page)).toHaveCount(13);
+      await press('Space');
+      await expect(boxOf(page, 'one.json')).toBeChecked();
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
     },
   ],
   [
@@ -1644,7 +1657,7 @@ const FILES_IN_VIEW: Action[] = [
       await use(listedFile(page, 'c.jsonl').locator('.open'));
       await expect(titleOf(page)).toHaveText('c.jsonl');
       await press('Enter');
-      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
     },
   ],
   [
@@ -1661,6 +1674,9 @@ const FILES_IN_VIEW: Action[] = [
       await press('ArrowDown');
       await expect(said).toHaveText(/^b\.jsonl, Record 1/);
       await expect(current(page)).toContainText('"of":"b"');
+      await press('End');
+      await expect(said).toHaveText(/^one\.json, /);
+      await expect(current(page)).toContainText('"whole": true');
     },
   ],
   [
@@ -1673,7 +1689,7 @@ const FILES_IN_VIEW: Action[] = [
       await applyKeys(hands, 'rare', 'rare');
       const others = button(page, viewBar.lookInAll(1));
       await use(others);
-      await expect(titleOf(page)).toHaveText(inView.allTitle(3));
+      await expect(titleOf(page)).toHaveText(inView.allTitle(4));
       await expect(rows(page)).toHaveCount(1);
       await press('Tab');
     },
