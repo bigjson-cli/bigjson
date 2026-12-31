@@ -1,8 +1,9 @@
 //! `tally.*`: counts the matches of many files, some at a time (design of the simple view, 7).
 //!
 //! A file is counted as for a view, by a filter of its own that ends with its count: one that is
-//! an object by its keys. So a tally that is done holds no pass. It goes on to listen: when the tab is told of a step, a longer
-//! file or another one, the files that have changed are counted anew.
+//! an object by its keys. So a tally that is done holds no pass. It goes on to listen: when the
+//! tab is told of a step, a longer file or another one, the files that have changed are counted
+//! anew.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;

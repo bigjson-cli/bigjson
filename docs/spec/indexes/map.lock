@@ -128,7 +128,7 @@ session::indexes::stop a4d76bc8d592ba6f
 session::saved::no_session 0874ab826c4e9cd5
 session::storage::clear_cache 324b2b843349beaf
 session::storage::clear_unused a613a6f0d4c7b772
-session::tally::One::counted 67fa93ca8bb223ff
+session::tally::One::counted cbee295a36ca522f
 session::tally::One::open d3602b535fbeac4e
 sidebar#indexLine 2a10713512ff9703
 sidebar#mountFiles 7bfb9421c775fe84
