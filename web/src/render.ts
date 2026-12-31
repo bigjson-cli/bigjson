@@ -11,7 +11,15 @@ import { keyOf } from './folds.ts';
 import { formatBytes, formatCount } from './format.ts';
 import { around, foundAt } from './found.ts';
 import { pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
-import { type Action, closedTokens, isFirstLine, isNewRecord, type Line, stateOf } from './lines.ts';
+import {
+  type Action,
+  closedTokens,
+  isFirstLine,
+  isNewRecord,
+  type Line,
+  MOST_GUIDES,
+  stateOf,
+} from './lines.ts';
 import { clip, type LineOfMarks, type Marks, type Range, type Search } from './marks.ts';
 import { pathText } from './paths.ts';
 import type { RecordState, ViewRecord } from './protocol/index.ts';
@@ -21,9 +29,6 @@ import * as editing from './texts/editing.ts';
 import * as records from './texts/records.ts';
 import * as sidebar from './texts/sidebar.ts';
 import * as viewBar from './texts/view_bar.ts';
-
-/** Guides further to the right than this are outside every view. */
-const MOST_GUIDES = 100;
 
 // The signs of JSON around the values, which are data.
 const COLON = data(': '); // not a text: a sign of JSON

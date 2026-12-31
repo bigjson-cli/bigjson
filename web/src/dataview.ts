@@ -6,6 +6,7 @@ import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './dom.ts';
 import { inFile, type LineRef, type Place } from './files.ts';
 import { formatCount, formatPercent } from './format.ts';
+import { mountGuides } from './guides.ts';
 import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
 import { Marks } from './marks.ts';
 import { OneList } from './onelist.ts';
@@ -399,6 +400,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       }
       const flow = host.querySelector<HTMLElement>('.flow');
       if (flow) drawn(flow);
+      guides.refresh();
       session.emit('frame');
     },
     current() {
@@ -422,6 +424,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     },
     isOff: () => isOff(),
     told: (line, said) => (list ? toldInList(list, line, said) : said),
+  });
+
+  const guides = mountGuides(host, {
+    lineAt: (row) => scroller.lineAt(row),
+    linesOf: (line) => rowsOf(line)?.lines(recordOf(line)) ?? [],
+    recordOf: (line) => rowsOf(line)?.record(recordOf(line)) ?? null,
+    isOff: () => isOff(),
   });
 
   /** The file of the line that a reader has heard last. */
@@ -910,6 +919,22 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     else update(() => placeOf(line)?.folds.setOpen(recordOf(line), [], !line.isOpen), refOf(line));
   }
 
+  /**
+   * Collapses an open line whose vertical line was clicked, `y` pixels below the top of the view. When
+   * all of it is on the screen, it keeps its place. Else it takes the place that was clicked.
+   */
+  function collapse(line: Line, y: number): void {
+    const top = host.getBoundingClientRect().top;
+    const above = scroller.elementOf(line)?.getBoundingClientRect().top;
+    // One that is not drawn stands at the top then, as what is left of the lines there.
+    const from = above === undefined ? 0 : above - top;
+    act(line, 'fold', false);
+    if (above === undefined || from <= -1) scroller.moveBy(from - y);
+    const lines = source()?.lines(line.id) ?? [];
+    const collapsed = lines[findLine(lines, line)];
+    if (collapsed) scroller.select(collapsed);
+  }
+
   function act(line: Line, action: string | undefined, fully: boolean): void {
     const ref = refOf(line);
     const own = placeOf(line);
@@ -954,7 +979,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (action) {
       // The row is drawn anew, and a button in it would take the focus along.
       if (host.contains(document.activeElement)) host.focus();
-      act(line, action, event.altKey);
+      const hit = guides.hit(target);
+      if (hit) collapse(hit.parent, hit.y);
+      else act(line, action, event.altKey);
     } else if (getSelection()?.isCollapsed ?? true) {
       scroller.select(line);
     }

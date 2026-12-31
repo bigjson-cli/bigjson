@@ -13,6 +13,8 @@ import {
   findLine,
   type Line,
   type LinesOf,
+  levelAt,
+  parentAt,
   stateOf,
 } from '../src/lines.ts';
 import type { Outline, ValuePath, ViewRecord } from '../src/protocol/index.ts';
@@ -433,5 +435,105 @@ describe('what a line says of the changes of its record', () => {
   it('the row of a syntax error is none of its lines', () => {
     const line = errorLine('7', { offset: 1, reason: 'x', context: 'y' }, true);
     expect(stateOf(line, { ...record, state: 'deleted' })).toBeNull();
+  });
+});
+
+describe('the vertical lines', () => {
+  /** What each line of a row belongs to, by the key of its parent. */
+  const parents = (lines: readonly Line[], index: number) => {
+    const line = lines[index] as Line;
+    return Array.from({ length: line.depth }, (_, level) => parentAt(lines, line, level)?.key ?? null);
+  };
+  const open = (text: string, change: Parameters<typeof linesOf>[1] = {}) => {
+    const folds = new FoldState();
+    folds.setAll(true, Number.POSITIVE_INFINITY);
+    return linesOf(recordOf(text), { folds, ...change });
+  };
+
+  it('belong to the lists and objects around a row', () => {
+    const lines = open('{"a":{"b":[1]},"c":2}');
+    expect(kinds(lines)).toBe('open open open value close close value close');
+    const all = lines.map((_, index) => parents(lines, index));
+    expect(all).toEqual([
+      [],
+      ['[]'],
+      ['[]', '["a"]'],
+      ['[]', '["a"]', '["a","b"]'],
+      // A closing bracket stands outside of its own line.
+      ['[]', '["a"]'],
+      ['[]'],
+      ['[]'],
+      [],
+    ]);
+  });
+
+  it('beside an empty or a collapsed value are those around it', () => {
+    const lines = open('{"a":{},"b":[],"c":[1]}');
+    expect([parents(lines, 1), parents(lines, 2)]).toEqual([['[]'], ['[]']]);
+    const folded = linesOf(recordOf('{"a":{"b":[1]}}'));
+    expect(kinds(folded)).toBe('open open folded close close');
+    expect(parents(folded, 2)).toEqual(['[]', '["a"]']);
+  });
+
+  it('two values with one name have lines of their own', () => {
+    const lines = open('{"a":[1],"a":[2]}');
+    expect([parents(lines, 2), parents(lines, 5)]).toEqual([
+      ['[]', '["a"]'],
+      ['[]', '["a"]#2'],
+    ]);
+  });
+
+  it('a value that is still read has the line of what is opened', () => {
+    const lines = open('{"a":1}', { texts: { '[]': { state: 'pending' } as Opened } });
+    expect(kinds(lines)).toBe('open waiting');
+    expect(parents(lines, 1)).toEqual(['[]']);
+  });
+
+  it('a text that is still read has no line to collapse', () => {
+    const outline = outlineOf([
+      '{"a":',
+      { path: ['a'], kind: 'string', bytes: 9, children: null } as never,
+      '}',
+    ]);
+    const folds = new FoldState();
+    folds.setAll(true, 2);
+    folds.showInFull('7', ['a']);
+    const texts = { '[]': outline, '["a"]': { state: 'pending' } as Opened };
+    const lines = linesOf(recordOf('{"a":"b"}'), { folds, texts });
+    expect(kinds(lines)).toBe('open stub waiting close');
+    expect(parents(lines, 2)).toEqual(['[]', null]);
+  });
+
+  it('a line of another record, or of before a change, has none', () => {
+    const lines = open('{"a":[1]}');
+    const before = open('{"a":[1]}');
+    expect(parentAt(lines, before[2] as Line, 1)).toBeNull();
+  });
+
+  const at = (line: Line, place: number) => levelAt(line, place);
+
+  it('are found up to one letter beside them, and never over the text', () => {
+    const lines = open('{"a":{"b":1}}');
+    const value = lines[2] as Line;
+    // They stand at 0.5 and 2.5 letters, and the text begins at 4.
+    expect([-0.6, -0.4, 0.5, 1.4, 1.6, 2.5, 3.4, 3.6, 4, 9].map((place) => at(value, place))).toEqual([
+      ...[null, 0, 0, 0, 1, 1, 1, null, null, null],
+    ]);
+    expect(at(lines[0] as Line, 0.5)).toBeNull();
+    expect(at(value, Number.NaN)).toBeNull();
+  });
+
+  it('give way to the arrow of the row itself', () => {
+    const lines = open('{"a":{"b":1}}');
+    expect([at(lines[1] as Line, 0.5), at(lines[3] as Line, 0.5)]).toEqual([null, 0]);
+  });
+
+  it('are at most 100', () => {
+    const deep = 150;
+    const lines = open(`${'['.repeat(deep)}1${']'.repeat(deep)}`);
+    const value = lines[deep] as Line;
+    expect([value.kind, value.depth]).toEqual(['value', deep]);
+    expect([at(value, 2 * 99 + 0.5), at(value, 2 * 100 + 0.5)]).toEqual([99, null]);
+    expect(parentAt(lines, value, 99)?.depth).toBe(99);
   });
 });

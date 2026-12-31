@@ -120,6 +120,47 @@
   bottom: auto;
   height: 3px;
 }
+/* The arrow on the line under the pointer, which collapses what the line belongs to: see guides.ts. As wide as a level, so that
+   it never lies over the text. */
+.collapse {
+  position: absolute;
+  z-index: 1;
+  left: calc(100% + var(--level) * 2ch - 0.5ch);
+  display: none;
+  place-items: center;
+  width: 2ch;
+  height: var(--line);
+  color: var(--text-muted);
+  cursor: default;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.collapse > i {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--bg-active);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.collapse:hover {
+  color: var(--text);
+}
+.collapse .i {
+  width: 12px;
+  height: 12px;
+  transform: rotate(90deg);
+}
+/* A finger does not hover, and a tap on a line is one on its row. */
+@media (hover: hover) {
+  .collapse {
+    display: grid;
+  }
+  .guide.strong {
+    border-color: var(--border-field);
+  }
+}
 .k-compact .code {
   mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
 }

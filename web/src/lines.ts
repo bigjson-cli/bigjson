@@ -27,6 +27,8 @@ const LONG_NAME = 4 * 1024;
  * the view, and the key of each line would be as long as its path.
  */
 const DEEPEST = 500;
+/** A row has at most so many vertical lines. Those further to the right are outside every view. */
+export const MOST_GUIDES = 100;
 
 /** What a click on the marked part of a line does: the attribute `data-act`. */
 export type Action = 'fold' | 'zoom' | 'more' | 'open' | 'copy' | 'reopen' | 'again';
@@ -173,6 +175,32 @@ function isUnder(at: At, path: ValuePath): boolean {
   let place = at;
   while (place.depth > path.length && place.parent) place = place.parent;
   return isOnPath(place, path);
+}
+
+/**
+ * The vertical line of a row that a place is on, or at most one letter beside. Each level is two
+ * letters wide, and its line stands half a letter in. `null`: over the text or the arrow of the row.
+ *
+ * @param place  in letters from the left edge of the code
+ */
+export function levelAt({ at, depth, foldable }: Line, place: number): number | null {
+  const level = Math.floor((place + 0.5) / 2);
+  const hasArrow = at !== ROOT && foldable;
+  const count = Math.min(depth - (hasArrow ? 1 : 0), MOST_GUIDES);
+  return level >= 0 && level < count ? level : null;
+}
+
+/** The place at this level around a line. A closing bracket, or a line that waits, has that of its value. */
+export function placeAt({ at }: Line, level: number): At {
+  let place = at;
+  while (place.depth > level && place.parent) place = place.parent;
+  return place;
+}
+
+/** The open line that a vertical line of a row belongs to, with its level. `lines` are those of its record. */
+export function parentAt(lines: readonly Line[], line: Line, level: number): Line | null {
+  const place = placeAt(line, level);
+  return lines.find(({ at, isOpen }) => isOpen && at === place) ?? null;
 }
 
 /** The line that has the number of its record. */

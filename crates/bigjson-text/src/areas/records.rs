@@ -23,6 +23,18 @@ pub static CLEARS_SEARCH: Text = Text::fixed("clears the search");
 /// empty: Click on a value in the record to filter by it
 pub static CLICK_VALUE: Text = Text::fixed("Click on a value in the record to filter by it");
 
+/// action: Collapse {name:text}
+pub fn collapse(name: &Text) -> Text { Text::made(format!("Collapse {name}")) }
+
+/// action: Collapse new record
+pub static COLLAPSE_NEW_RECORD: Text = Text::fixed("Collapse new record");
+
+/// action: Collapse record {number:number}
+pub fn collapse_record(number: u64) -> Text { let number = format::number(number); Text::made(format!("Collapse record {number}")) }
+
+/// action: Collapse record
+pub static COLLAPSE_RECORD_WITHOUT_NUMBER: Text = Text::fixed("Collapse record");
+
 /// action: Copy path
 pub static COPY_PATH: Text = Text::fixed("Copy path");
 
