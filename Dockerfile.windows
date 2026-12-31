@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+#
+# Builds bigjson.exe from any computer with Docker, with the mingw-w64 tools.
+# `./local.sh windows` runs it:
+#
+#   docker buildx build -f Dockerfile.windows \
+#     --output type=local,dest=dist/win32-x64 .
+#
+# It is there to try bigjson on a Windows computer. Docker on a Mac or on Linux
+# runs no Windows, so no test runs here. The program that npm ships is built and
+# tested on Windows itself, by `.github/workflows/release.yml`.
+
+# The page is part of the program, so it comes first.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS page
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY web ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM rust:1.96-bookworm AS build
+ARG RUST_TARGET=x86_64-pc-windows-gnu
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends mingw-w64 \
+    && rm -rf /var/lib/apt/lists/*
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+    CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
+    AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+WORKDIR /app
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install && rustup target add "${RUST_TARGET}"
+COPY . .
+COPY --from=page /app/web/dist web/dist
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target,id=bigjson-${RUST_TARGET} \
+    cargo build --release -p bigjson --target "${RUST_TARGET}" \
+    && cp "target/${RUST_TARGET}/release/bigjson.exe" /bigjson.exe
+
+FROM scratch
+COPY --from=build /bigjson.exe /bigjson.exe
