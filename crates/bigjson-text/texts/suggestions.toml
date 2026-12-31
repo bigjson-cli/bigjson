@@ -36,10 +36,6 @@ text = "Large records"
 kind = "action"
 text = "Zoom in"
 
-[items_zoom_in]
-kind = "action"
-text = "{count:item} · Zoom in"
-
 [reading_sample]
 kind = "status"
 text = "Reading a sample…"

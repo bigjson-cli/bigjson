@@ -12,7 +12,7 @@ import type { Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
 import * as filesInView from './texts/files_in_view.ts';
 import * as layout from './texts/layout.ts';
-import * as suggestions from './texts/suggestions.ts';
+import * as records from './texts/records.ts';
 import * as viewBar from './texts/view_bar.ts';
 
 /** So much of a filter is drawn: the line has no room for more, and each word is an element. */
@@ -115,8 +115,15 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
   const crumbs = h('nav.crumbs', { id: 'crumbs', 'aria-label': layout.placeInFile });
   const lists = h(
     'button.btn',
-    { id: 'zoom-into', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', hidden: true },
-    h('span', {}, viewBar.zoomInto),
+    {
+      id: 'zoom-into',
+      type: 'button',
+      title: viewBar.zoomInto,
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      hidden: true,
+    },
+    h('span', {}, viewBar.zoom),
     icon('down'),
   );
   const placeLine = h('div.place-line', { id: 'place-line', hidden: true }, crumbs, lists);
@@ -353,7 +360,7 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
       });
       const items = insidesOf(place).map((member) => ({
         label: data(cut(member.key, SHOWN_NAME)),
-        ...(member.children !== null && { hint: suggestions.itemsZoomIn(member.children) }),
+        ...(member.children !== null && { hint: sizeOf(member, member.children) }),
         run: () => zoom(place, member),
       }));
       lists.setAttribute('aria-expanded', 'true');
@@ -376,6 +383,10 @@ export function mountSearchBar(session: Session, popup: FilterPopup): void {
   showFilter();
   showPlace();
 }
+
+/** How much is in a list or an object. */
+const sizeOf = ({ type }: Member, children: number): Text =>
+  type === 'object' ? records.keyCount(children) : records.itemCount(children);
 
 /** The lists and objects in an object, to zoom into. */
 const insidesOf = (place: Place | null): Member[] =>
