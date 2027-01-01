@@ -49,6 +49,7 @@ import {
   matches,
   menuEntry,
   numbers,
+  ONLY_CURRENT,
   openBulkChange,
   openPage,
   record,
@@ -588,7 +589,8 @@ for (const theme of ['dark', 'light'] as const) {
     const onRecords = () => page.locator('#viewport').focus();
 
     // ------------------------------------------------------------- a value
-    await value(record(page, '1'), ['level']).dblclick();
+    await value(record(page, '1'), ['level']).click(ONLY_CURRENT);
+    await press('Enter');
     await expect(field(page)).toBeFocused();
     await look('a value that is edited');
     await field(page).fill('warn');
@@ -695,7 +697,8 @@ for (const theme of ['dark', 'light'] as const) {
     }
     await onRecords();
     await press('Home');
-    await value(record(page, '3'), ['level']).dblclick();
+    await value(record(page, '3'), ['level']).click(ONLY_CURRENT);
+    await press('Enter');
     await field(page).fill('"info"');
     await press('Enter');
     await expect(record(page, '3')).toContainText(editing.noLongerMatches);
@@ -719,7 +722,8 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('.banner.since').getByRole('button').click();
 
     const edit = async (number: string, text: string) => {
-      await value(record(page, number), ['n']).dblclick();
+      await value(record(page, number), ['n']).click(ONLY_CURRENT);
+      await press('Enter');
       await field(page).fill(text);
       await press('Enter');
       await expect(field(page)).toHaveCount(0);
