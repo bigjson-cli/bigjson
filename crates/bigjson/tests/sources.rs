@@ -7,6 +7,7 @@ use std::fs;
 
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Handles, Hooks, lists_told};
+#[cfg(unix)]
 use bigjson_core::limits::SOURCE_FILES_MAX;
 use bigjson_text::{files, paths, terminal};
 use serde_json::{Value, json};
