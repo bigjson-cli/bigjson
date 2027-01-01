@@ -575,7 +575,7 @@ A small floating group at the right of the hovered row, else of the current line
 | `Copy record as JSON` | lazy list |
 | (divider) | |
 | `Edit` (hint `Enter`): inline or JSON editor; on a lazy list `Zoom in to edit this list` | a save runs (hint `wait until the save is done`). Not shown on a deleted record |
-| `Edit record as JSON` | deleted, or lazy list |
+| `Edit record as JSON` | a save runs. Shown only where `Edit` opens a field in the line, or where that is not known yet because the text is cut; not where `Edit` opens the JSON editor itself or says to zoom in, and not on a deleted record |
 | `Insert record below` | object container |
 | `Duplicate record` | object container, or broken record |
 | `Delete record` (danger) or `Restore record` | Delete: object container |

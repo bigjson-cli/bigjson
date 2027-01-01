@@ -18,8 +18,8 @@ The menu **More** of a record or a line has:
 
 | In the menu | What it does |
 |---|---|
-| **Edit** | The value of the line, or the picked value, as Enter does |
-| **Edit record as JSON** | The whole record in an editor. Only for a record up to 1 MiB |
+| **Edit** | What Enter does: one value is edited in its line; a record, an object, a list or a broken line opens the whole record, up to 1 MiB, in an editor |
+| **Edit record as JSON** | The whole record in that editor, from the line of one value or with one value picked. Elsewhere **Edit** does this already, so the entry is not there |
 | **Rename key…** | A new name for one key. Refused when the object has that name already |
 | **Insert record below** | A new record. A green mark stands beside it. The first record also has **Insert record above** |
 | **Duplicate record** | The same record again, up to 16 MiB |

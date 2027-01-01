@@ -417,14 +417,12 @@ describe('search in the field of a value', () => {
 });
 
 it('`Edit` is the first of what changes a record, and does what `Enter` does', async () => {
-  const { session, pick, hover, menu, entry, id } = await withRow();
+  const { session, pick, menu, entry, id } = await withRow();
   const edit = vi.spyOn(session.editors?.editing as Editors['editing'], 'edit').mockImplementation(() => {});
-  hover();
+  pick(['n']);
   const words = menu().map((item) => item.querySelector('.text')?.textContent);
   expect(words.indexOf(editing.edit)).toBe(words.indexOf(editing.editRecord) - 1);
   expect(entry(editing.edit).querySelector('.hint')?.textContent).toBe('Enter');
-  button(common.more).click(); // closes it
-  pick(['n']);
   entry(editing.edit).click();
   expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), ['n'], true);
 });
@@ -1079,16 +1077,20 @@ describe('the server is told when the record was seen for which the menu was ope
 
 describe('a menu that was open while another tab', () => {
   const ENTRIES = [
-    [editing.insertAbove, 0],
-    [editing.insertBelow, 1],
-    [editing.editRecord, 1],
-    [editing.edit, 1],
-  ] as const;
-  const pageAfter = async (row: number, label: string, op: 'file.reload' | 'change.add') => {
+    [editing.insertAbove, 0, []],
+    [editing.insertBelow, 1, []],
+    [editing.editRecord, 1, ['n']],
+    [editing.edit, 1, []],
+  ] as [string, number, ValuePath][];
+  const pageAfter = async (
+    [label, row, path]: [string, number, ValuePath],
+    op: 'file.reload' | 'change.add',
+  ) => {
     const page = await withMenu(fileOf(['{"n":1}', '{"n":2}', '{"n":3}']));
     const { session, items, backend } = page;
-    await page.openMenu(row);
+    await page.openMenu(row, path);
     const entry = items().find((item) => wordOf(item) === label);
+    expect(entry).toBeDefined();
     const { windows } = session.place ?? {};
     const other = connect(backend.server);
     if (op === 'file.reload') {
@@ -1103,8 +1105,8 @@ describe('a menu that was open while another tab', () => {
     other.transport.close();
     return page;
   };
-  it.each(ENTRIES)('had the file read again reaches no record: %s', async (label, row) => {
-    const { session, notices } = await pageAfter(row, label, 'file.reload');
+  it.each(ENTRIES)('had the file read again reaches no record: %s', async (...chosen) => {
+    const { session, notices } = await pageAfter(chosen, 'file.reload');
     expect([session.place?.editor, notices]).toEqual([null, [editing.menuOutdated]]);
   });
   it('has deleted a record above and saved: a value opens no field for another record', async () => {
@@ -1190,8 +1192,8 @@ describe('a menu that was open while another tab', () => {
       backend.letIn();
     },
   );
-  it.each(ENTRIES)('has changed something still works: %s', async (label, row) => {
-    const { session, notices } = await pageAfter(row, label, 'change.add');
+  it.each(ENTRIES)('has changed something still works: %s', async (...chosen) => {
+    const { session, notices } = await pageAfter(chosen, 'change.add');
     expect(session.place?.editor).not.toBeNull();
     expect(notices).toEqual([]);
   });
@@ -1256,7 +1258,6 @@ it.each([
 describe('the menu knows what is possible', () => {
   const ON = {
     [editing.edit]: true,
-    [editing.editRecord]: true,
     [editing.renameKey]: false,
     [editing.insertBelow]: true,
     [editing.duplicateRecord]: true,
@@ -1268,8 +1269,11 @@ describe('the menu knows what is possible', () => {
     const page = await withMenu(numbered(50));
     expect(await page.offers(0)).toEqual(FIRST);
     expect(await page.offers(1)).toEqual(ON);
-    expect(await page.offers(1, ['n'])).toEqual({ ...ON, [editing.renameKey]: true });
-    expect(Object.keys(await page.offers(0))).toEqual([
+    expect(await page.offers(1, ['n'])).toEqual({
+      ...ON,
+      ...{ [editing.editRecord]: true, [editing.renameKey]: true },
+    });
+    expect(Object.keys(await page.offers(0, ['n']))).toEqual([
       ...[editing.edit, editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
       ...[editing.duplicateRecord, editing.deleteRecord],
     ]);
@@ -1314,7 +1318,7 @@ describe('the menu knows what is possible', () => {
     expect(await page.offers(0)).toEqual({ ...inObject, [editing.insertAbove]: false });
     // A list that is too large to be shown in its record.
     expect(page.session.place?.current?.kind).toBe('compact');
-    expect(await page.offers(1)).toEqual({ ...inObject, [editing.editRecord]: false });
+    expect(await page.offers(1)).toEqual(inObject);
     expect(page.session.place?.current?.kind).toBe('lazy');
     await page.choose(1, editing.edit);
     expect(page.notices).toEqual([editing.zoomToEdit]);
@@ -1329,8 +1333,9 @@ describe('the menu knows what is possible', () => {
     const { [editing.deleteRecord]: _, [editing.edit]: __, ...others } = ON;
     expect(await page.offers(1)).toEqual({
       ...others,
-      ...{ [editing.editRecord]: false, [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
+      ...{ [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
     });
+    expect(await page.offers(1, ['n'])).not.toHaveProperty([editing.editRecord]);
     expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
     expect(page.buttons()).toEqual([records.copyValue, editing.restore, common.more]);
     await page.pick(2);
@@ -1374,6 +1379,112 @@ describe('the menu knows what is possible', () => {
   });
 });
 
+describe('`Edit record as JSON` is there only where `Edit` does something else', () => {
+  type Menu = Awaited<ReturnType<typeof withMenu>>;
+  const has = async (page: Menu, row: number, path?: ValuePath) =>
+    Object.hasOwn(await page.offers(row, path), editing.editRecord);
+  /** Chooses `Edit`, and says what has opened. */
+  const opens = async (page: Menu, row: number, path?: ValuePath) => {
+    await page.choose(row, editing.edit, path);
+    const isField = document.querySelector('.value-input') !== null;
+    const isEditor = page.session.place?.editor !== null;
+    expect(isField).not.toBe(isEditor);
+    return isField ? 'field' : 'record';
+  };
+  /** The row of an expanded record with this text. */
+  const rowOf = (page: Menu, text: string) => {
+    const at = page.rows().findIndex((row) => row.querySelector('.code')?.textContent === text);
+    expect(at).toBeGreaterThanOrEqual(0);
+    return at;
+  };
+  const unfold = async (page: Menu, row = 0) => {
+    page.session.toggleFold(page.session.view.lineAt(page.rows()[row] as Element) as LineRef);
+    await settle();
+  };
+  const MIXED = '{"s":"a","n":5,"o":{"in":1},"l":[1,2],"e":{},"twice":1,"twice":2}';
+
+  it.each([
+    ['the whole record', undefined, 'record'],
+    ['a string', ['s'], 'field'],
+    ['a number', ['n'], 'field'],
+    ['a value in an object', ['o', 'in'], 'field'],
+    ['an item of a list', ['l', 0], 'field'],
+    ['an object', ['o'], 'record'],
+    ['a list', ['l'], 'record'],
+    ['an empty object', ['e'], 'record'],
+    ['the first of two with one name', ['twice'], 'record'],
+  ] as [string, ValuePath | undefined, string][])('of a closed record: %s', async (_, path, what) => {
+    const page = await withMenu(fileOf([MIXED]));
+    expect(await has(page, 0, path)).toBe(what === 'field');
+    expect(await opens(page, 0, path)).toBe(what);
+  });
+
+  it.each([
+    ['the first line', '{', 'record'],
+    ['a string', '"s": "a",', 'field'],
+    ['a number', '"n": 5,', 'field'],
+    ['an open object', '"o": {', 'record'],
+    ['an open list', '"l": [', 'record'],
+    ['the last line', '}', 'record'],
+    ['the first of two with one name', '"twice": 1,', 'record'],
+    ['the last of two with one name', '"twice": 2', 'field'],
+  ])('of an expanded record: %s', async (_, text, what) => {
+    const page = await withMenu(fileOf([MIXED]));
+    await unfold(page);
+    const row = text === '}' ? page.rows().length - 1 : rowOf(page, text);
+    expect(await has(page, row)).toBe(what === 'field');
+    expect(await opens(page, row)).toBe(what);
+  });
+
+  it('of an object that is closed in an expanded record', async () => {
+    const page = await withMenu(fileOf([MIXED]));
+    await unfold(page);
+    const row = rowOf(page, '"o": {');
+    await unfold(page, row);
+    expect(page.session.view.lineAt(page.rows()[row] as Element)?.kind).toBe('folded');
+    expect(await has(page, row)).toBe(false);
+    expect(await opens(page, row)).toBe('record');
+  });
+
+  it('of a record that is one value', async () => {
+    const page = await withMenu(fileOf(['5', '[1]']));
+    expect([await has(page, 0), await has(page, 1)]).toEqual([true, false]);
+    expect(await opens(page, 0)).toBe('field');
+  });
+
+  it('in a file that is one object', async () => {
+    const content = [
+      { key: 'name', value: '"a"' },
+      { key: 'meta', value: '{"v":2}' },
+    ];
+    const page = await withMenu({ ...sample, kind: 'json', content });
+    expect([await has(page, 0), await has(page, 1), await has(page, 1, ['v'])]).toEqual([true, false, true]);
+    expect(await opens(page, 0)).toBe('field');
+  });
+
+  it('a text that is cut is not known yet, and both stay', async () => {
+    const page = await withMenu(fileOf([`{"s":"${'x'.repeat(300_000)}","o":{"in":1}}`]));
+    expect(await has(page, 0)).toBe(false);
+    expect(await has(page, 0, ['s'])).toBe(true);
+  });
+
+  it('a broken line', async () => {
+    const page = await withMenu(fileOf(['{"a":'], false));
+    expect(await has(page, 0)).toBe(false);
+    expect(await opens(page, 0)).toBe('record');
+  });
+
+  it('a deleted record has neither', async () => {
+    const page = await withMenu(fileOf([MIXED, MIXED]));
+    await page.change({ kind: 'delete', container: [], id: page.id(1) });
+    for (const path of [undefined, ['n']]) {
+      const offers = await page.offers(1, path);
+      expect(offers).not.toHaveProperty([editing.edit]);
+      expect(offers).not.toHaveProperty([editing.editRecord]);
+    }
+  });
+});
+
 it('each entry does what it says', async () => {
   const page = await withMenu(numbered(50));
   const { session, choose, id, notices, rows, sent } = page;
@@ -1382,7 +1493,7 @@ it('each entry does what it says', async () => {
   const insert = vi.spyOn(editor, 'insert').mockImplementation(() => {});
   const rename = vi.spyOn(editor, 'rename').mockImplementation(() => {});
   const line = expect.objectContaining({ id: id(0), path: [] });
-  await choose(0, editing.editRecord);
+  await choose(0, editing.editRecord, ['n']);
   expect(open.mock.calls).toEqual([[line]]);
   await choose(0, editing.insertAbove);
   await choose(0, editing.insertBelow);

@@ -2177,7 +2177,9 @@ const EDITING: Action[] = [
       await expect(record(page, '2')).toContainText('"whole":true');
       await inRecords(page);
       for (const name of [common.cancel, recordEditor.apply]) {
-        await ofLine(hands, editing.editRecord);
+        // On the whole record `Edit` opens the editor, and has no second entry. With a value picked it has.
+        if (name === recordEditor.apply) await press('.');
+        await ofLine(hands, name === recordEditor.apply ? editing.editRecord : `${editing.edit} ?Enter`);
         await expect(area(page)).toBeFocused();
         await press('ControlOrMeta+a');
         await type('{"n": 22}');
