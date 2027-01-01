@@ -114,6 +114,17 @@ it('what was found stays on the screen when one scrolls on, and nothing flies by
   expect(seen(shown)).toHaveLength(20);
 });
 
+it('one in the middle of the files gets the matches around that place first', async () => {
+  const { shown, top, order, count } = await filtered({ fraction: 0.5 });
+  expect(top).toBeGreaterThan(50);
+  expect(order.slice(0, 3)).toEqual([top, top + 1, top + 2]);
+  expect(order[FILES - top]).toBe(top - 1);
+  expect(order.toSorted((a, b) => a - b)).toEqual(Array.from({ length: FILES }, (_, at) => at));
+  await count(40);
+  const from = ALL.findIndex((key) => Number.parseInt(key, 10) >= top);
+  expect(seen(shown)).toEqual(ALL.slice(from, from + 20));
+});
+
 it('in one file, too, what was found stays while more is looked for', async () => {
   const sample = fileOf(Array.from({ length: 1_000 }, (_, n) => `{"f":0,"n":${n}}`));
   const shown = await showView({ samples: [sample] });
@@ -155,4 +166,17 @@ it('while it is counted each place is reached: End, a jump back, and the rest of
     for (const key of seen(shown)) reached.add(key);
   }
   expect([...reached]).toEqual(ALL);
+});
+
+it('scrolling to other files while they are counted does not begin the count anew', async () => {
+  const { shown, count } = await filtered('first');
+  const { backend, session } = shown;
+  await count(40);
+  const before = backend.count('tally.open');
+  const { active } = session;
+  shown.wheel(10 * LINE);
+  await settle();
+  await count(40);
+  expect(session.active).not.toBe(active);
+  expect(backend.count('tally.open')).toBe(before);
 });

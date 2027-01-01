@@ -906,7 +906,7 @@ filter-several.jpg function chosen#viewAll db04727675f2e01d
 filter-several.jpg function dataview#mountDataView 788cbc725d696761
 filter-several.jpg function session#Session.choose 4d117235c94dc05e
 filter-several.jpg function tallies#Tallies.all 8db7c985843548ce
-filter-several.jpg function tallies#Tallies.look 65031e5d96bfbe0e
+filter-several.jpg function tallies#Tallies.look 489e4109ed4c46f7
 filter-several.jpg text files_in_view.not_counted 01b602b08531f9ad
 filter-several.jpg text filter_bar.count_unknown 1c7be9ba3b4fc459
 filter-several.jpg text filters.needs_too_much_memory e696a49a65148a56
@@ -1180,7 +1180,7 @@ filter-uncounted.jpg constant SHOWN_NAME 5ddb2c7aeb885caa
 filter-uncounted.jpg constant SLOW_COUNT 15b6cfbd62e03cdb
 filter-uncounted.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-uncounted.jpg constant TALLY_FILES_MAX d1b57199a006f75d
-filter-uncounted.jpg function tallies#Tallies.look 65031e5d96bfbe0e
+filter-uncounted.jpg function tallies#Tallies.look 489e4109ed4c46f7
 filter-uncounted.jpg text files_in_view.not_counted 01b602b08531f9ad
 filter-uncounted.jpg text filter_bar.count_unknown 1c7be9ba3b4fc459
 filter-uncounted.jpg text filters.needs_too_much_memory e696a49a65148a56

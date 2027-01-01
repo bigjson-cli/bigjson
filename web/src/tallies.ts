@@ -85,9 +85,14 @@ export class Tallies {
 
   /**
    * Asks for what is not known. To be called when one of these is another one. `key` is `keyOf` of
-   * what narrows the list, or `null` when nothing does.
+   * what narrows the list, or `null` when nothing does. `top`: the file of the first row.
    */
-  look(key: string | null, files: readonly Countable[], inView: readonly FileId[]): void {
+  look(
+    key: string | null,
+    files: readonly Countable[],
+    inView: readonly FileId[],
+    top: FileId | null = null,
+  ): void {
     this.#key = key;
     this.#files = new Map(files.map((file) => [file.id, file]));
     this.#tidy();
@@ -95,7 +100,7 @@ export class Tallies {
     if (running) running.files = running.files.filter((id) => this.#files.has(id));
     const viewed = new Set(inView);
     if (key !== null) {
-      const wanted = this.#wanted(viewed);
+      const wanted = this.#wanted(viewed, top);
       const isAsked = (id: FileId) => running?.key === key && running.files.includes(id);
       if (!wanted.every(isAsked) || this.#isLate(viewed)) this.#ask(key, wanted);
     }
@@ -103,12 +108,21 @@ export class Tallies {
     this.#host.changed();
   }
 
-  /** The files that are to be counted, in their order. */
-  #wanted(inView: ReadonlySet<FileId>): FileId[] {
+  /**
+   * The files that are to be counted, in their order. Where the user is, rows are waited for: so those
+   * in view are counted from there to the end, and then back from there.
+   */
+  #wanted(inView: ReadonlySet<FileId>, top: FileId | null): FileId[] {
     const all = [...this.#files.keys()];
+    const before = new Set(top === null ? [] : all.slice(0, Math.max(0, all.indexOf(top))));
     const first = all.filter((id) => inView.has(id));
     const others = all.filter((id) => !inView.has(id));
-    return [...first, ...others].slice(0, TALLY_FILES_MAX).filter((id) => !this.#known(id));
+    const counted = [...first, ...others].slice(0, TALLY_FILES_MAX);
+    const isAbove = (id: FileId) => inView.has(id) && before.has(id);
+    const above = counted.filter(isAbove).reverse();
+    const below = counted.filter((id) => inView.has(id) && !isAbove(id));
+    const rest = counted.filter((id) => !inView.has(id));
+    return [...below, ...above, ...rest].filter((id) => !this.#known(id));
   }
 
   /** Whether a file in view waits while files are counted that are not. */

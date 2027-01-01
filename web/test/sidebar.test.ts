@@ -1075,7 +1075,7 @@ describe('the files in view', () => {
     const { session, backend } = await openPage({ samples: three() });
     session.choose({ files: [2, 3], before: null, last: 3 });
     await session.setFilter('n >= 10');
-    expect(backend.requests('tally.open')[0]?.files.map(({ file }) => file)).toEqual([2, 3, 1]);
+    expect(backend.requests('tally.open')[0]?.files.map(({ file }) => file)).toEqual([3, 2, 1]);
   });
 
   it('a file that is changed is counted again', async () => {
