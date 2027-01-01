@@ -20,7 +20,7 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 |---|---|---|
 | Top bar | 40px high, padding 0 8px, gap 8px, raised background, bottom border | Sidebar toggle, wordmark, divider, folder + file name, format badge, spacer, `Open…`, help, theme |
 | Main area | Columns: sidebar 252px, content the rest | With the sidebar closed: one column |
-| Sidebar | 252px, raised background, right border | Files head 34px; file rows 42px each; drop hint (dashed box, margin 8px 12px 4px); Fields head 34px with top border and 8px margin above; field search 26px; field list takes the rest and scrolls; field rows 24px |
+| Sidebar | 252px, raised background, right border | Files head 34px; file rows 42px each; Fields head 34px with top border and 8px margin above; field search 26px; field list takes the rest and scrolls; field rows 24px |
 | Content | Column: filter bar, suggestion strip, view bar, data view, pending bar | |
 | Filter bar | Min height 44px, padding 7px 8px, raised background | One row, controls 28px high: mode switch, query box (fills) or schema bar, `Bulk edit`. Error line below the row, 12px, left margin 146px. A 2px accent progress line runs along the bottom edge while counting |
 | Suggestion strip | 34px; 22px when collapsed | Label, chips (scroll sideways, no scrollbar, right 32px fade out), collapse button |
@@ -54,7 +54,7 @@ Stacking order (low to high): data notes (2), scrollbar (3), row actions (4), in
 | 900px and less | The sidebar overlays the data (252px, shadow) instead of taking a column. It starts closed. Opening a file from the list closes it |
 | Crossing 900px | The sidebar closes on getting narrow and opens on getting wide, whatever it was before |
 
-With no file open, these are hidden: top-bar file name and badge, filter bar, suggestion strip, view bar, data view, pending bar, status bar groups, field list, Fields head and field search. The sidebar keeps the Files head and the drop hint. The status bar keeps only `Preview · sample data`.
+With no file open, these are hidden: top-bar file name and badge, filter bar, suggestion strip, view bar, data view, pending bar, status bar groups, field list, Fields head and field search. The sidebar keeps the Files head. The status bar keeps only `Preview · sample data`.
 
 ---
 
@@ -829,7 +829,7 @@ Below them stand four sentences about writing a filter inside of a query.
 
 **Page and top bar**: `bigjson · preview` · `Toggle sidebar` · `Open…` · `Keyboard shortcuts` · `Switch theme`
 
-**Sidebar**: `Files` · `Open files` · `Drop files anywhere to open` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Show in Finder`, `Show in Explorer`, `Open the folder`, `Find a file`, `No matching file`, `Close N files` (all seven **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Filters` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
+**Sidebar**: `Files` · `Open files` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Show in Finder`, `Show in Explorer`, `Open the folder`, `Find a file`, `No matching file`, `Close N files` (all seven **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Filters` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
 
 **Filter bar**: `Filter` · `Schema check` · `Filter records, such as level == "error" and latency_ms > 500` · `Zoom into a list to filter its records` · `Enter to apply` · `N so far` · `1 match · P`, `N matches · P` · `Clear the filter` · `Clear` · `Recent filters` · `Filter syntax` · `Bulk edit` · `Filters you use appear here` · `Add star` · `Keep at the top` · `Remove star` · `Click to use it. Shift click to add it with "and".` · `MESSAGE (column N)`
 

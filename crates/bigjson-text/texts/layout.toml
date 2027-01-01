@@ -33,11 +33,6 @@ text = "Open files"
 kind = "placeholder"
 text = "Find a file"
 
-[drop_hint]
-kind = "hint"
-where = "below the list of files"
-text = "Drop files anywhere to open"
-
 [fields]
 kind = "title"
 text = "Fields"

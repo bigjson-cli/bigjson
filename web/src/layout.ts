@@ -75,7 +75,6 @@ const MARKUP = `
 <div class="main" id="main">
   <aside class="sidebar" aria-label="${text(layout.sidebar)}">
     <div id="files"></div>
-    <div class="drop-hint">${text(layout.dropHint)}</div>
     <div class="side-head fields-head"><h2>${text(layout.fields)}</h2><span class="count" id="field-count"></span></div>
     <input class="field-search" id="field-search" type="search" placeholder="${text(layout.findField)}" aria-label="${text(layout.findField)}" autocomplete="off" spellcheck="false">
     <ul class="fields" id="fields"></ul>

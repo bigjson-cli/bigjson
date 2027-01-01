@@ -41,7 +41,7 @@ dataview#mountDataView 3946b388a6431030
 drawers#makeDrawers df05d352488b755f
 editing#mountEditing 9fb92399f1a2790c
 filelist#countedBy 72b039ceb17817b3
-filelist#mountFileList 9f446c33a363fb62
+filelist#mountFileList 2a95f1acbb96e8e7
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
 files#TabFile.placeAt 01532a4b8c49ecac
@@ -211,7 +211,7 @@ session::windows::place f93d3a9276c0c37c
 session::windows::rows_from 48267beb276689e7
 session::windows::rows_or_ahead 83973634598c3c8a
 sidebar#mountFields 46b1ef74224687c8
-sidebar#mountFiles 1c712bc73f47ce60
+sidebar#mountFiles 2b1c006fdc986dac
 statusbar#mountStatusBar 16ca3df95b06de20
 statusbar#parseTarget f4081b8f85dd8004
 topbar#mountTopbar 69f7eb5b1f3dad7b

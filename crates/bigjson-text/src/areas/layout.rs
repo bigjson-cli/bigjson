@@ -44,9 +44,6 @@ pub static DROP_FORMATS: Text = Text::fixed("JSON, JSONL, NDJSON · any size");
 /// empty: Drop JSON or JSONL files here
 pub static DROP_HERE: Text = Text::fixed("Drop JSON or JSONL files here");
 
-/// hint: Drop files anywhere to open
-pub static DROP_HINT: Text = Text::fixed("Drop files anywhere to open");
-
 /// status: Drop to open
 pub static DROP_TO_OPEN: Text = Text::fixed("Drop to open");
 

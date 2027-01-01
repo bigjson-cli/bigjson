@@ -136,6 +136,14 @@ describe('the layout', () => {
     expect(document.getElementById('st-filter')).toMatchObject({ hidden: true });
   });
 
+  it('the fields follow the list of files in the sidebar', () => {
+    buildLayout(document.body);
+    const sidebar = document.querySelector('.sidebar');
+    expect([...(sidebar?.children ?? [])].map(({ id, className }) => id || className)).toEqual([
+      ...['files', 'side-head fields-head', 'field-search', 'fields'],
+    ]);
+  });
+
   it('the elements of sessions, and the drawer, wait', () => {
     buildLayout(document.body);
     for (const id of ['session-button', 'go-on', 'drawer']) {

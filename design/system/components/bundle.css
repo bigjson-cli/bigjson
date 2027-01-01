@@ -279,16 +279,6 @@ kbd {
   flex: none;
   margin: 6px 12px 0;
 }
-.drop-hint {
-  flex: none;
-  margin: 8px 12px 4px;
-  padding: 6px 8px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-control);
-  color: var(--text-muted);
-  font-size: 12px;
-  text-align: center;
-}
 .fields-head {
   margin-top: 8px;
   border-top: 1px solid var(--border);

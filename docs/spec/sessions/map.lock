@@ -199,7 +199,7 @@ sessionspanel#openNewSession 94f9aa42803e6925
 sessionspanel#openSaveAs ad044495fbf13d8c
 sessionspanel#switchTo 0e7a8d4f3f0af741
 sessionspanel#tellRefusal 16afaaf16aa7b457
-sidebar#mountFiles 1c712bc73f47ce60
+sidebar#mountFiles 2b1c006fdc986dac
 sidebar#reasonOf 2e297f7fdf4d7da9
 storagepanel#showStorage 1ed8aeca3f70de99
 topbar#mountGoOn da4b053447d50133
