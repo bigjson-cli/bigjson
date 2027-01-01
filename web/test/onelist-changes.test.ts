@@ -271,10 +271,13 @@ describe('Undo and Redo', () => {
     await until(() => counts().join() === '0,0,0', 'no change');
     expect(walks()).toEqual(['undo 1', 'undo 1', 'undo 2']);
     // A key that comes before the page has heard what can be taken back.
+    await remove(1);
     await remove(2);
     await reload();
+    expect(counts()).toEqual([0, 1, 1]);
     backend.inTurns = true;
     session.choose({ files: [0, 1, 2].map(idOf), before: null, last: null });
+    press('z');
     press('z');
     await until(() => counts().join() === '0,0,0', 'no change');
   });
