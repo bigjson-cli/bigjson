@@ -71,7 +71,7 @@
     {"from": "object", "to": "some", "label": "Tick another file"},
     {"from": "object", "to": "all", "label": "@files_in_view.all_files"},
     {"from": "object", "to": "records", "label": "Read it"},
-    {"from": "records", "to": "expanded", "label": "The arrow, or the key →"},
+    {"from": "records", "to": "expanded", "label": "A click on the row, or the key →"},
     {"from": "records", "to": "broken", "label": "It is not JSON"},
     {"from": "records", "to": "large", "label": "Expand one above 1 MiB"},
     {"from": "records", "to": "go", "label": "The place in the status bar, or G"},

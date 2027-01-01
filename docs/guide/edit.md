@@ -8,7 +8,7 @@ With [several files in view](files.md#one-some-or-all-files-at-once) every recor
 
 ## Change one value
 
-Double-click a value, or move to its line and press Enter. **Edit** in the menu **More** of the line does the same. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
+Double-click a value, or move to its line and press Enter. In a closed record a double click expands the record and edits the value in its own line. **Edit** in the menu **More** of the line does the same. Type the new value as JSON: text needs double quotes, as in `"warn"`. Enter applies it, and Esc leaves it as it was.
 
 The line gets a yellow mark. Only the bytes of that value change; every other byte of the record stays.
 

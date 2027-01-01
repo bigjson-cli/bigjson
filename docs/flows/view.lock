@@ -155,6 +155,7 @@ view-alone.jpg function chosen#viewRange fd1f1325a65d82c7
 view-alone.jpg function filelist#mountFileList da54494d5e44a09c
 view-alone.jpg function session#Session.choose 4d117235c94dc05e
 view-border.jpg constant BARS 1c9b0ea2a1524f94
+view-border.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-border.jpg constant BLANKS 7485097b3f9aa446
 view-border.jpg constant BRACKETS cb1f771e962e69b3
 view-border.jpg constant CLASSES ea42f7a91b66a8d6
@@ -245,6 +246,7 @@ view-border.jpg text files.list_gone 48af09139adeebf7
 view-border.jpg text files.list_not_open 365b806d0f843a32
 view-border.jpg text records.part_gone 74e34a48e93aca41
 view-broken.png constant BARS 1c9b0ea2a1524f94
+view-broken.png constant BESIDE_VALUE 595ee2dbdd4847a4
 view-broken.png constant BLANKS 7485097b3f9aa446
 view-broken.png constant BRACKETS cb1f771e962e69b3
 view-broken.png constant CLASSES ea42f7a91b66a8d6
@@ -382,7 +384,7 @@ view-copied.jpg constant UNFOLDS dce81a1dd685717a
 view-copied.jpg constant UNKNOWN 82952472ce88cbe5
 view-copied.jpg constant VALUES c6a7a283937683fa
 view-copied.jpg constant WIDE 1e9d9553dc83593c
-view-copied.jpg function rowactions#mountRowActions 8ae788952f3670b3
+view-copied.jpg function rowactions#mountRowActions 92f22193a4f890d3
 view-copied.jpg function session#Session.copyText 1bcf51030c794320
 view-copied.jpg function session#Session.copyValue 20b02ca7f06ca9ea
 view-copied.jpg text files.bad_id 081c87207ce79a01
@@ -441,7 +443,7 @@ view-copy-large.png constant UNFOLDS dce81a1dd685717a
 view-copy-large.png constant UNKNOWN 82952472ce88cbe5
 view-copy-large.png constant VALUES c6a7a283937683fa
 view-copy-large.png constant WIDE 1e9d9553dc83593c
-view-copy-large.png function rowactions#mountRowActions 8ae788952f3670b3
+view-copy-large.png function rowactions#mountRowActions 92f22193a4f890d3
 view-copy-large.png function session#Session.copyText 1bcf51030c794320
 view-copy-large.png function session#Session.copyValue 20b02ca7f06ca9ea
 view-copy-large.png text files.bad_id 081c87207ce79a01
@@ -503,7 +505,7 @@ view-copy-refused.jpg constant VALUES c6a7a283937683fa
 view-copy-refused.jpg constant WIDE 1e9d9553dc83593c
 view-copy-refused.jpg constant WORD 66edcd872f569cd5
 view-copy-refused.jpg function paths#pathText 48f0f0334ee05ff4
-view-copy-refused.jpg function rowactions#mountRowActions 8ae788952f3670b3
+view-copy-refused.jpg function rowactions#mountRowActions 92f22193a4f890d3
 view-copy-refused.jpg function session#Session.copyText 1bcf51030c794320
 view-copy-refused.jpg function session#Session.copyValue 20b02ca7f06ca9ea
 view-copy-refused.jpg text files.bad_id 081c87207ce79a01
@@ -518,6 +520,7 @@ view-expanded.jpg constant ASKED_TOGETHER f221d92abbe057c6
 view-expanded.jpg constant ASK_AGAIN 66744cee198a5e9e
 view-expanded.jpg constant BARS 1c9b0ea2a1524f94
 view-expanded.jpg constant BESIDE aff4ef4d0e485533
+view-expanded.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-expanded.jpg constant BLANKS 7485097b3f9aa446
 view-expanded.jpg constant BRACKETS cb1f771e962e69b3
 view-expanded.jpg constant CLASSES ea42f7a91b66a8d6
@@ -529,6 +532,7 @@ view-expanded.jpg constant COUNTED_AT_ONCE 7a2160c4fa130fef
 view-expanded.jpg constant COUNTED_TOPICS 8075c047a44fb188
 view-expanded.jpg constant COVERED f5cb0f8592cd5731
 view-expanded.jpg constant DEEPEST d1b57199a006f75d
+view-expanded.jpg constant DRAG c071ed7a056cef6c
 view-expanded.jpg constant ELLIPSIS 822dd77a61beabcf
 view-expanded.jpg constant EVENT_PATIENCE 670012e1fdcb5895
 view-expanded.jpg constant FADE a7bf704c3f6c5e1d
@@ -595,12 +599,12 @@ view-expanded.jpg constant VALUES c6a7a283937683fa
 view-expanded.jpg constant WAYS 4683da40b9ffc33d
 view-expanded.jpg constant WORD 66edcd872f569cd5
 view-expanded.jpg function changes#Changes.find 8a83cff56e765b67
-view-expanded.jpg function dataview#mountDataView b0748c492867d509
+view-expanded.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-expanded.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-expanded.jpg function folds#FoldState.setOpen 2b8aa62943a152d9
 view-expanded.jpg function guides#mountGuides 354487b743ddf207
 view-expanded.jpg function paths#pathInside dc7c1dc10b33a3af
-view-expanded.jpg function rowactions#mountRowActions 8ae788952f3670b3
+view-expanded.jpg function rowactions#mountRowActions 92f22193a4f890d3
 view-expanded.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-expanded.jpg function session#Session.toggleFold 91434e77fb5def85
 view-expanded.jpg function session#Session.zoomIn 4d7b012c3f346f2e
@@ -668,7 +672,7 @@ view-go-bad.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-go-bad.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go-bad.jpg constant UNREAD 681d217e0e8c71bf
 view-go-bad.jpg constant WAYS 4683da40b9ffc33d
-view-go-bad.jpg function dataview#mountDataView b0748c492867d509
+view-go-bad.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-go-bad.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
 view-go-bad.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-go-bad.jpg function session#Session.goTo 5808bd97212572a8
@@ -729,7 +733,7 @@ view-go.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-go.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go.jpg constant UNREAD 681d217e0e8c71bf
 view-go.jpg constant WAYS 4683da40b9ffc33d
-view-go.jpg function dataview#mountDataView b0748c492867d509
+view-go.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-go.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
 view-go.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-go.jpg function session#Session.goTo 5808bd97212572a8
@@ -742,6 +746,7 @@ view-go.jpg text files.list_not_open 365b806d0f843a32
 view-go.jpg text records.part_gone 74e34a48e93aca41
 view-go.jpg text status_bar.go_bad 41615ce6d75599e9
 view-gone.png constant BARS 1c9b0ea2a1524f94
+view-gone.png constant BESIDE_VALUE 595ee2dbdd4847a4
 view-gone.png constant BLANKS 7485097b3f9aa446
 view-gone.png constant BRACKETS cb1f771e962e69b3
 view-gone.png constant CLASSES ea42f7a91b66a8d6
@@ -816,12 +821,14 @@ view-gone.png text records.part_gone 74e34a48e93aca41
 view-inside.jpg constant ASKED_TOGETHER f221d92abbe057c6
 view-inside.jpg constant ASK_AGAIN 66744cee198a5e9e
 view-inside.jpg constant BESIDE aff4ef4d0e485533
+view-inside.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-inside.jpg constant CLOSED_TOGETHER b4592657a3065544
 view-inside.jpg constant COLOURED_LENGTH 471da090d1c53c0f
 view-inside.jpg constant COUNTED_AT_ONCE 7a2160c4fa130fef
 view-inside.jpg constant COUNTED_TOPICS 8075c047a44fb188
 view-inside.jpg constant COVERED f5cb0f8592cd5731
 view-inside.jpg constant DEEPEST d1b57199a006f75d
+view-inside.jpg constant DRAG c071ed7a056cef6c
 view-inside.jpg constant EVENT_PATIENCE 670012e1fdcb5895
 view-inside.jpg constant FILLED 402c22f51f87f7ed
 view-inside.jpg constant FOCUS_PAUSE 15b6cfbd62e03cdb
@@ -865,7 +872,7 @@ view-inside.jpg constant WORD 66edcd872f569cd5
 view-inside.jpg function changes#Changes.find 8a83cff56e765b67
 view-inside.jpg function help#mountHelp c58e0696f60602b9
 view-inside.jpg function paths#pathInside dc7c1dc10b33a3af
-view-inside.jpg function rowactions#mountRowActions 8ae788952f3670b3
+view-inside.jpg function rowactions#mountRowActions 92f22193a4f890d3
 view-inside.jpg function searchbar#insidesOf fcd670c571730654
 view-inside.jpg function searchbar#mountSearchBar 993903fd33b03c11
 view-inside.jpg function searchbar#sizeOf d381f9fd9e590f69
@@ -889,6 +896,7 @@ view-large.png constant ASKED_TOGETHER f221d92abbe057c6
 view-large.png constant ASK_AGAIN 66744cee198a5e9e
 view-large.png constant BARS 1c9b0ea2a1524f94
 view-large.png constant BESIDE aff4ef4d0e485533
+view-large.png constant BESIDE_VALUE 595ee2dbdd4847a4
 view-large.png constant BLANKS 7485097b3f9aa446
 view-large.png constant BRACKETS cb1f771e962e69b3
 view-large.png constant CLASSES ea42f7a91b66a8d6
@@ -900,6 +908,7 @@ view-large.png constant COUNTED_AT_ONCE 7a2160c4fa130fef
 view-large.png constant COUNTED_TOPICS 8075c047a44fb188
 view-large.png constant COVERED f5cb0f8592cd5731
 view-large.png constant DEEPEST d1b57199a006f75d
+view-large.png constant DRAG c071ed7a056cef6c
 view-large.png constant ELLIPSIS 822dd77a61beabcf
 view-large.png constant EVENT_PATIENCE 670012e1fdcb5895
 view-large.png constant FADE a7bf704c3f6c5e1d
@@ -966,11 +975,11 @@ view-large.png constant VALUES c6a7a283937683fa
 view-large.png constant WAYS 4683da40b9ffc33d
 view-large.png constant WORD 66edcd872f569cd5
 view-large.png function changes#Changes.find 8a83cff56e765b67
-view-large.png function dataview#mountDataView b0748c492867d509
+view-large.png function dataview#mountDataView dbed2cbed5c9a159
 view-large.png function folds#FoldState.setOpen 2b8aa62943a152d9
 view-large.png function guides#mountGuides 354487b743ddf207
 view-large.png function paths#pathInside dc7c1dc10b33a3af
-view-large.png function rowactions#mountRowActions 8ae788952f3670b3
+view-large.png function rowactions#mountRowActions 92f22193a4f890d3
 view-large.png function session#Session.#zoomChoice e0f0ceffb445f20e
 view-large.png function session#Session.toggleFold 91434e77fb5def85
 view-large.png function session#Session.zoomIn 4d7b012c3f346f2e
@@ -1072,6 +1081,7 @@ view-line.jpg constant ASK_AGAIN 66744cee198a5e9e
 view-line.jpg constant BAR 6178c9610ac748d7
 view-line.jpg constant BARS 1c9b0ea2a1524f94
 view-line.jpg constant BESIDE aff4ef4d0e485533
+view-line.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-line.jpg constant BLANKS 7485097b3f9aa446
 view-line.jpg constant BRACKETS cb1f771e962e69b3
 view-line.jpg constant CHANGE_TEXT_MAX_BYTES 80ddbf7ef94e1c51
@@ -1084,6 +1094,7 @@ view-line.jpg constant COUNTED_AT_ONCE 7a2160c4fa130fef
 view-line.jpg constant COUNTED_TOPICS 8075c047a44fb188
 view-line.jpg constant COVERED f5cb0f8592cd5731
 view-line.jpg constant DEEPEST d1b57199a006f75d
+view-line.jpg constant DRAG c071ed7a056cef6c
 view-line.jpg constant EDGE 4b0f61c7b84a3397
 view-line.jpg constant ELLIPSIS 822dd77a61beabcf
 view-line.jpg constant EVENT_PATIENCE 670012e1fdcb5895
@@ -1155,11 +1166,11 @@ view-line.jpg constant WAYS 4683da40b9ffc33d
 view-line.jpg constant WIDE 1e9d9553dc83593c
 view-line.jpg constant WORD 66edcd872f569cd5
 view-line.jpg function changes#Changes.find 8a83cff56e765b67
-view-line.jpg function dataview#mountDataView b0748c492867d509
+view-line.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-line.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-line.jpg function paths#pathInside dc7c1dc10b33a3af
 view-line.jpg function paths#pathText 48f0f0334ee05ff4
-view-line.jpg function rowactions#mountRowActions 8ae788952f3670b3
+view-line.jpg function rowactions#mountRowActions 92f22193a4f890d3
 view-line.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-line.jpg function session#Session.copyText 1bcf51030c794320
 view-line.jpg function session#Session.copyValue 20b02ca7f06ca9ea
@@ -1185,6 +1196,7 @@ view-line.jpg text records.part_gone 74e34a48e93aca41
 view-line.jpg text records.zoom_to_copy 0d96ccdb3b0a0b27
 view-long.png constant BARS 1c9b0ea2a1524f94
 view-long.png constant BESIDE aff4ef4d0e485533
+view-long.png constant BESIDE_VALUE 595ee2dbdd4847a4
 view-long.png constant BLANKS 7485097b3f9aa446
 view-long.png constant BRACKETS cb1f771e962e69b3
 view-long.png constant CLASSES ea42f7a91b66a8d6
@@ -1246,7 +1258,7 @@ view-long.png constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-long.png constant UNFOLDS dce81a1dd685717a
 view-long.png constant VALUES c6a7a283937683fa
 view-long.png constant WAYS 4683da40b9ffc33d
-view-long.png function dataview#mountDataView b0748c492867d509
+view-long.png function dataview#mountDataView dbed2cbed5c9a159
 view-long.png function folds#FoldState.showInFull ed84c2f8500c0454
 view-long.png function lines#Builder.addText e6bbcd0eeb3125c9
 view-long.png function session#Session.showInFull 61d42e3b00760da9
@@ -1352,6 +1364,7 @@ view-object.png text files.too_many_views 937f5f818e78f723
 view-object.png text records.not_read_yet a39407dfcf6dc190
 view-object.png text records.part_gone 74e34a48e93aca41
 view-only.jpg constant BARS 1c9b0ea2a1524f94
+view-only.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-only.jpg constant BLANKS 7485097b3f9aa446
 view-only.jpg constant BRACKETS cb1f771e962e69b3
 view-only.jpg constant CLASSES ea42f7a91b66a8d6
@@ -1450,6 +1463,7 @@ view-only.jpg text files.too_many_views 937f5f818e78f723
 view-only.jpg text records.not_read_yet a39407dfcf6dc190
 view-only.jpg text records.part_gone 74e34a48e93aca41
 view-part.jpg constant BARS 1c9b0ea2a1524f94
+view-part.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-part.jpg constant BLANKS 7485097b3f9aa446
 view-part.jpg constant BRACKETS cb1f771e962e69b3
 view-part.jpg constant CLASSES ea42f7a91b66a8d6
@@ -1528,7 +1542,7 @@ view-part.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-part.jpg constant UNREAD 681d217e0e8c71bf
 view-part.jpg constant UNSEEN 740e13eb8581c434
 view-part.jpg constant WAYS 4683da40b9ffc33d
-view-part.jpg function dataview#mountDataView b0748c492867d509
+view-part.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-part.jpg function joined#Joined.moved a57ffdcfbdd7001c
 view-part.jpg function joined#Joined.retry 809f31d7b07e8e0e
 view-part.jpg function session#Session.tryAgain ae3b04579f0e74e9
@@ -1713,7 +1727,7 @@ view-there.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-there.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-there.jpg constant UNREAD 681d217e0e8c71bf
 view-there.jpg constant WAYS 4683da40b9ffc33d
-view-there.jpg function dataview#mountDataView b0748c492867d509
+view-there.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-there.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
 view-there.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-there.jpg function session#Session.goTo 5808bd97212572a8
@@ -1727,6 +1741,7 @@ view-there.jpg text records.part_gone 74e34a48e93aca41
 view-there.jpg text status_bar.go_bad 41615ce6d75599e9
 view-whole.jpg constant BARS 1c9b0ea2a1524f94
 view-whole.jpg constant BESIDE aff4ef4d0e485533
+view-whole.jpg constant BESIDE_VALUE 595ee2dbdd4847a4
 view-whole.jpg constant BLANKS 7485097b3f9aa446
 view-whole.jpg constant BRACKETS cb1f771e962e69b3
 view-whole.jpg constant CLASSES ea42f7a91b66a8d6
@@ -1788,7 +1803,7 @@ view-whole.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-whole.jpg constant UNFOLDS dce81a1dd685717a
 view-whole.jpg constant VALUES c6a7a283937683fa
 view-whole.jpg constant WAYS 4683da40b9ffc33d
-view-whole.jpg function dataview#mountDataView b0748c492867d509
+view-whole.jpg function dataview#mountDataView dbed2cbed5c9a159
 view-whole.jpg function folds#FoldState.showInFull ed84c2f8500c0454
 view-whole.jpg function lines#Builder.addText e6bbcd0eeb3125c9
 view-whole.jpg function session#Session.showInFull 61d42e3b00760da9

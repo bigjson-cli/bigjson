@@ -14,6 +14,7 @@ import {
   expect,
   goTo,
   menuEntry,
+  ONLY_CURRENT,
   openExport,
   record,
   rows,
@@ -332,7 +333,7 @@ test('a record of the second and of the third file does all that a record does',
       await isOpenAlone();
       await first.locator('.gut .fold').click();
       await isClosed();
-      await first.locator('.num').click();
+      await first.locator('.num').click(ONLY_CURRENT);
       await press('ArrowRight');
       await isOpenAlone();
       await press('ArrowLeft');
@@ -344,7 +345,7 @@ test('a record of the second and of the third file does all that a record does',
       await isClosed();
     });
     await test.step(`${of}: ${records.unfoldFully}, and ${records.showMore}`, async () => {
-      await first.locator('.num').click();
+      await first.locator('.num').click(ONLY_CURRENT);
       await pick(records.unfoldFully);
       await isOpenAlone();
       const text = line(/^\s*"text":/);
@@ -368,7 +369,7 @@ test('a record of the second and of the third file does all that a record does',
     await test.step(`${of}: zoom into a list and come back`, async () => {
       await line(/^\s*"items":/)
         .locator('.code > .k')
-        .click();
+        .click(ONLY_CURRENT);
       await pick(suggestions.zoomIn);
       await expect(page.locator('#crumbs button')).toHaveText([`${of}.jsonl`, 'Record 2', 'items']);
       await expect(page.locator('#file-name')).toHaveText(`${of}.jsonl`);

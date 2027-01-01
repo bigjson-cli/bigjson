@@ -8,8 +8,20 @@ import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { area, bar, clickOfLine, drawer, editValue, field, hold, LINUX_ONLY, toast, value } from './edits.ts';
-import { dialog, expect, openPage, rows, test } from './page.ts';
+import {
+  area,
+  bar,
+  clickOfLine,
+  current,
+  drawer,
+  editValue,
+  field,
+  hold,
+  LINUX_ONLY,
+  toast,
+  value,
+} from './edits.ts';
+import { dialog, expect, ONLY_CURRENT, openPage, rows, test } from './page.ts';
 
 const NAMES = ['a', 'b', 'c'] as const;
 type Name = (typeof NAMES)[number];
@@ -93,7 +105,7 @@ test('by the keys, and as JSON, in the file of the record', async ({ page, run }
   const files = make(info);
   await openPage(page, await run({ files: files.paths }));
   await viewAll(page);
-  await line(page, 'b', 1).locator('.num').click();
+  await line(page, 'b', 1).locator('.num').click(ONLY_CURRENT);
   await page.locator('#viewport').focus();
   await page.keyboard.press('.');
   await page.keyboard.press('.');
@@ -207,7 +219,8 @@ test('nothing that is typed while several files are saved is lost', async ({ pag
   await area(page).press('ControlOrMeta+s');
   await expect.poll(() => files.now('a')).toBe(files.text('a').replace('"n": 0', '"n": 5'));
   // The save will still come to this one.
-  await value(line(page, 'c', 1), ['n']).dblclick();
+  await value(line(page, 'c', 1), ['n']).click(ONLY_CURRENT);
+  await page.keyboard.press('Enter');
   await expect(toast(page, editing.waitForSave)).toBeVisible();
   await expect(field(page)).toHaveCount(0);
   await held.release();
@@ -272,4 +285,45 @@ test('the menu has nothing that is not there for several files', async ({ page, 
   const first = await page.locator('.view-menu .levels').boundingBox();
   // No gap is left where they were.
   expect((first?.y ?? 0) - (menu?.y ?? 0)).toBeLessThan(8);
+});
+
+test('a double click expands the record and edits the value, in the file of that row', async ({
+  page,
+  run,
+}, info) => {
+  const files = make(info);
+  await openPage(page, await run({ files: files.paths }));
+  await viewAll(page);
+  const closed = (name: Name) =>
+    page.locator('#viewport .flow .row.k-compact').filter({ hasText: `"of":"${name}"` });
+  await value(line(page, 'b', 1), ['n']).dblclick();
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue('1');
+  await expect(current(page)).toHaveText(/^"n":/);
+  // Only that one is expanded: the others have records with the same id.
+  for (const [name, count] of [
+    ['a', 3],
+    ['b', 2],
+    ['c', 3],
+  ] as const)
+    await expect(closed(name)).toHaveCount(count);
+  await field(page).fill('21');
+  // A double click on a row of another file takes the value, and edits there.
+  await value(closed('c').nth(1), ['of']).dblclick();
+  await expect(field(page)).toHaveValue('"c"');
+  await expect(closed('c')).toHaveCount(2);
+  await expect(said(page)).toHaveText(pending.changesInFile(1, 'b.jsonl'));
+  await field(page).fill('"d"');
+  // And so does one click.
+  await closed('a').nth(1).locator('.num').click();
+  await expect(field(page)).toHaveCount(0);
+  await expect(closed('a')).toHaveCount(2);
+  await expect(said(page)).toHaveText(pending.changesInFiles(2, 2));
+  await press(page, 'ControlOrMeta+s');
+  await expect(toast(page, pending.savedFiles(2))).toBeVisible();
+  expect(NAMES.map(files.now)).toEqual([
+    files.text('a'),
+    files.text('b').replace('"n": 1}', '"n": 21}'),
+    files.text('c').replace('"of": "c",  "n": 1}', '"of": "d",  "n": 1}'),
+  ]);
 });

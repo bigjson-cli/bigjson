@@ -14,6 +14,7 @@ import {
   expect,
   goTo,
   numbers,
+  ONLY_CURRENT,
   record,
   rows,
   savedSessions,
@@ -232,7 +233,7 @@ test('a key is searched in, filtered by, zoomed into and left with the others in
   await expect(page.locator('#st-records + .vr')).toBeVisible();
 
   await test.step('zoom in, and Backspace', async () => {
-    await rows(page).nth(4).locator('.num').click();
+    await rows(page).nth(4).locator('.num').click(ONLY_CURRENT);
     await actions(page).getByRole('button', { name: common.more }).click();
     await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
     await expect(page.locator('#crumbs button')).toHaveText(['plans.json', 'gold']);
@@ -252,7 +253,7 @@ test('a key is searched in, filtered by, zoomed into and left with the others in
   });
 
   await test.step('a search in the key, which is a field in the list', async () => {
-    await rows(page).nth(4).locator('.num').click();
+    await rows(page).nth(4).locator('.num').click(ONLY_CURRENT);
     await actions(page)
       .getByRole('button', { name: viewBar.searchIn('gold') })
       .click();

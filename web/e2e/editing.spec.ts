@@ -33,6 +33,7 @@ import {
   dialog,
   expect,
   matches,
+  ONLY_CURRENT,
   openBulkChange,
   openPage,
   record,
@@ -320,7 +321,7 @@ test('the four rules hold in a second tab', async ({ page, browser, run }, testI
     await counts(16, 0);
     await expect(record(page, '5')).toHaveClass(/deleted/);
     await expect(record(page, '3')).not.toHaveClass(/deleted/);
-    await record(page, '5').locator('.num').click();
+    await record(page, '5').locator('.num').click(ONLY_CURRENT);
     await page.getByRole('button', { name: editing.restore, exact: true }).click();
     await expect(toast(page, editing.deletedInBulk)).toBeVisible();
     await bar(page).getByRole('button', { name: pending.changes }).click();
@@ -374,7 +375,7 @@ test('an edit in a zoomed list', async ({ page, run }, testInfo) => {
   await expect(page.locator('#crumbs button')).toHaveCount(1);
   await expect(record(page, '1').locator('.bar.edited')).toBeVisible();
   await expect(record(page, '2').locator('.bar.edited')).toHaveCount(0);
-  await record(page, '1').locator('.num').click();
+  await record(page, '1').locator('.num').click(ONLY_CURRENT);
   await page.keyboard.press('Shift+ArrowRight');
   const price = rows(page).filter({ hasText: '"price": 999' });
   await expect(price.locator('.bar.edited')).toBeVisible();

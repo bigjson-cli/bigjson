@@ -267,6 +267,9 @@ it('the menu unfolds a record fully', async () => {
   expect(entryOf(menu())).toBeUndefined();
 });
 
+const altClick = (element: Element | null | undefined) =>
+  element?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, altKey: true }));
+
 /** The rows of the real data view under the panels. */
 async function withRecords(file: SampleFile, options: DemoOptions = {}) {
   vi.unstubAllGlobals();
@@ -282,11 +285,11 @@ async function withRecords(file: SampleFile, options: DemoOptions = {}) {
   const rows = () => [...document.querySelectorAll<HTMLElement>('.flow .row')];
   await until(() => rows().length > 0, 'the rows');
   await settle();
-  /** Clicks on a row, or on the value with this text in it. */
+  /** Clicks on a row, or on the value with this text in it. Alt keeps a closed record closed. */
   const pick = async (row: number, path?: ValuePath) => {
     const element = rows()[row] as HTMLElement;
     const value = path && element.querySelector<HTMLElement>(`[data-path='${keyOf(path)}']`);
-    (value ?? (element.querySelector('.num') as HTMLElement)).click();
+    altClick(value ?? (element.querySelector('.num') as HTMLElement));
     await settle();
   };
   const items = () => [...document.querySelectorAll<HTMLButtonElement>('.popover [role="menuitem"]')];
@@ -893,8 +896,10 @@ it('the keys find back from behind the end of the line', async () => {
 it('the keys begin anew when the pick is in another record', async () => {
   const { key, picked, rows } = await withKeys(['{"a":1,"b":2}', '{"a":3,"b":4}']);
   // A click with a selected text picks a value, and does not make its line the current one.
-  vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection);
-  rows()[1]?.querySelector<HTMLElement>('[data-path=\'["a"]\']')?.click();
+  const value = rows()[1]?.querySelector<HTMLElement>('[data-path=\'["a"]\']') as HTMLElement;
+  getSelection()?.selectAllChildren(value);
+  value.click();
+  getSelection()?.removeAllRanges();
   expect(picked()).toEqual([['["a"]', '3']]);
   await key('.');
   expect(picked()).toEqual([['["a"]', '1']]);
@@ -1005,7 +1010,7 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
     ...(rows()[1] as Element).querySelectorAll<HTMLElement>(`[data-path='${keyOf(path)}']`),
   ];
   const chosen = async (part: HTMLElement | undefined) => {
-    part?.click();
+    altClick(part);
     button(common.more, $('viewport')).click();
     items()
       .find(({ textContent }) => textContent === editing.renameKey)
@@ -1027,7 +1032,7 @@ it('the menu keeps which value was picked, and when it was seen', async () => {
   expect((await chosen(parts(['b', 'a'])[0]))?.[0].nth).toBeUndefined();
 
   // The file is read again while the menu is open.
-  first?.click();
+  altClick(first);
   button(common.more, $('viewport')).click();
   const remove = items().find(({ textContent }) => textContent === editing.deleteRecord);
   const zoom = items().find(({ textContent }) => textContent === suggestions.zoomIn);
