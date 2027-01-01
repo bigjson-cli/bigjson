@@ -149,11 +149,10 @@ export function mountTopbar(session: Session, to: TopbarActions, signal: AbortSi
   narrow.addEventListener('change', (event) => setSidebar(!event.matches), { signal });
   setSidebar(!narrow.matches);
   $('files').addEventListener('click', (event) => {
-    // A file was chosen alone. Who adds one goes on in the list.
-    const isMore = event.shiftKey || event.ctrlKey || event.metaKey;
+    // A file was chosen by its name. Who adds one, at its box, goes on in the list.
     // not a text: a selector
-    const isFile = (event.target as Element).closest('.file .open') !== null;
-    if (isFile && !isMore && matchMedia(NARROW).matches) setSidebar(false);
+    const isName = (event.target as Element).closest('.file .open') !== null;
+    if (isName && matchMedia(NARROW).matches) setSidebar(false);
   });
 
   $('toggle-theme').onclick = () => session.setTheme(session.theme === 'dark' ? 'light' : 'dark');

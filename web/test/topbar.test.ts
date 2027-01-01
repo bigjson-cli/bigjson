@@ -81,6 +81,28 @@ it('a narrow window', async () => {
   expect($('toggle-side').getAttribute('aria-expanded')).toBe('true');
 });
 
+it.each([{}, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }])(
+  'a narrow window: a click with %o on a name closes the list, one on a box does not',
+  async (keys) => {
+    setWidth(800);
+    await openPage({ samples: [events, { ...events, name: 'other.jsonl' }] });
+    const open = () => !$('main').classList.contains('no-side');
+    const click = (selector: string) =>
+      document
+        .querySelectorAll(selector)[1]
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
+    $('toggle-side').click();
+    click('#files .file .tickbox');
+    expect(open()).toBe(true);
+    click('#files .file .open');
+    expect(open()).toBe(false);
+    // Also when it chooses nothing new.
+    $('toggle-side').click();
+    click('#files .file .open');
+    expect(open()).toBe(false);
+  },
+);
+
 it('900 pixels are narrow, 901 are not', async () => {
   setWidth(901);
   await openPage({ samples: [events] });
