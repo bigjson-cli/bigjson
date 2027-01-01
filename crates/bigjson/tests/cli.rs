@@ -38,11 +38,10 @@ fn every_option_has_its_long_and_short_form() {
                 Source::File("y".into()),
             ],
             recursive: true,
-            yes: true,
         },
     };
     let rest = "--host 0.0.0.0 --no-open --as jsonl \
-                --no-cache --clear-cache --recursive --yes --session a_b \
+                --no-cache --clear-cache --recursive --session a_b \
                 --session-dir s --sessions";
     let short = read(&format!("-p 5000 {rest} -v x.json --from-dir d y")).expect("short forms");
     assert_eq!(short, all);
@@ -86,6 +85,8 @@ fn wrong_options_have_exit_code_2() {
         // There are none of these: whoever has the link may do what the user may.
         "--read-only a.json",
         "--root .",
+        // Nothing asks about the number of files.
+        "--yes --from-dir d",
     ] {
         let error = read(wrong).expect_err(wrong);
         assert_eq!(error.exit_code(), 2, "{wrong}");
@@ -118,7 +119,6 @@ fn help_lists_every_option() {
             "data",
             "paths",
             "paths0",
-            "--yes",
             "-v, --verbose",
             "-V, --version",
             "-h, --help",
@@ -155,7 +155,7 @@ fn sources_keep_their_order() {
         Source::Folder("e".into()),
     ];
     assert_eq!(sources.list, wanted);
-    assert!(!sources.recursive && !sources.yes);
+    assert!(!sources.recursive);
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn all_options_of_the_server_are_as_before() {
     for line in [
         "",
         "-p 5000 --host 0.0.0.0 --no-open --as jsonl \
-         --no-cache --clear-cache --recursive --yes --session a --session-dir s \
+         --no-cache --clear-cache --recursive --session a --session-dir s \
          --sessions -v x.json --from-dir d y",
         "a --from-dir d b --from-file m --from-pipe c --from-dir e",
         "-- export",
@@ -630,7 +630,6 @@ fn every_help_text_is_in_the_catalogue() {
         ("from_pipe=data", &terminal::HELP_INPUT_DATA),
         ("from_pipe=paths", &terminal::HELP_INPUT_PATHS),
         ("from_pipe=paths0", &terminal::HELP_INPUT_PATHS0),
-        ("yes", &terminal::HELP_YES),
     ];
     let export = [
         ("about", &terminal::EXPORT_ABOUT),

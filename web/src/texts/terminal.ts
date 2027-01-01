@@ -1,7 +1,7 @@
 // Written from crates/bigjson-text/texts/. Do not edit.
 // To write it again: cargo texts
 
-import { formatCount, plural } from '../format.ts';
+import { formatCount } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
 /** part: a link */
@@ -118,9 +118,6 @@ export const helpSessions: Text = /* @__PURE__ */ made(`List the sessions and ex
 /** help: Log to the terminal what bigjson does, never the content of records */
 export const helpVerbose: Text = /* @__PURE__ */ made(`Log to the terminal what bigjson does, never the content of records`);
 
-/** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
-export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
-
 /** status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here. */
 export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.`);
 
@@ -150,9 +147,6 @@ export const moreProblems = (count: number): Text => count === 1 ? made(`${forma
 
 /** status: {count:number} more problem at the start. The terminal names them all. | {count:number} more problems at the start. The terminal names them all. */
 export const moreProblemsAtStart = (count: number): Text => count === 1 ? made(`${formatCount(count)} more problem at the start. The terminal names them all.`) : made(`${formatCount(count)} more problems at the start. The terminal names them all.`);
-
-/** error: These are {count:file}. Add --yes to open more than {max:number} at once. */
-export const needsYes = (count: number, max: number): Text => made(`These are ${plural(count, 'file', 'files')}. Add --yes to open more than ${formatCount(max)} at once.`);
 
 /** part: nothing in it is used or deleted, and dropped files cannot be copied */
 export const noCopies: Text = /* @__PURE__ */ made(`nothing in it is used or deleted, and dropped files cannot be copied`);
@@ -228,9 +222,6 @@ export const secretUnusable = (path: string, reason: string): Text => made(`The 
 
 /** error: bigjson has stopped */
 export const serverStopped: Text = /* @__PURE__ */ made(`bigjson has stopped`);
-
-/** error: These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list. */
-export const tooManyFiles = (max: number): Text => made(`These are more than ${plural(max, 'file', 'files')}. That is the most that bigjson opens at once from a manifest, a folder or a list.`);
 
 /** reason: "keep" has too many items */
 export const tooManyKeptIds: Text = /* @__PURE__ */ made(`"keep" has too many items`);

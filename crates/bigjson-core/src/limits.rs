@@ -400,12 +400,10 @@ pub const COPY_NAME_MAX_BYTES: usize = 255;
 
 // --------------------------------------- the command line, sections 13 and 14
 
-/// Files that a manifest, folders and a list of paths may name together without
-/// `--yes` (spec section 13, "Several files at once").
-pub const SOURCE_FILES_UNASKED_MAX: usize = 100;
-
-/// The same with `--yes`. Each open file keeps a handle (spec section 13).
-pub const SOURCE_FILES_MAX: usize = 500;
+/// Files that the command line opens: the first so many that its arguments,
+/// manifests, folders and lists of paths name (spec section 13, "Several files at
+/// once"). Each open file keeps a handle.
+pub const SOURCE_FILES_MAX: usize = 150;
 
 /// Largest manifest, and largest list of paths (spec section 13).
 pub const SOURCE_LIST_MAX_BYTES: u64 = 4 * MIB;
@@ -443,9 +441,8 @@ pub const SESSION_INDEX_SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// Longest name of a session, in characters (spec section 14a).
 pub const SESSION_NAME_MAX_CHARS: usize = 64;
 
-/// Most files of a session: as many as can be given at once, because each keeps a
-/// handle (spec section 20).
-pub const SESSION_FILES_MAX: usize = SOURCE_FILES_MAX;
+/// Most files of a session. Each open file keeps a handle (spec section 20).
+pub const SESSION_FILES_MAX: usize = 500;
 
 /// Largest state of a session (spec section 20).
 pub const SESSION_STATE_MAX_BYTES: u64 = 64 * MIB;

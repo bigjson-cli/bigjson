@@ -7,6 +7,8 @@ use std::fs;
 
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Handles, Hooks, lists_told};
+#[cfg(unix)]
+use bigjson_core::limits::SOURCE_FILES_MAX;
 use bigjson_text::{files, paths, terminal};
 use serde_json::{Value, json};
 use support::program::Program;
@@ -314,82 +316,181 @@ fn numbered(place: &Place, folder: &str, count: usize) {
     }
 }
 
-/// How many files a program of its own opens, with those that it says it has
-/// left out, because the system gave it no more handles.
-fn count_opened(place: Place, args: &[&str]) -> usize {
-    let program = Program::start(place, &[&["--port", "0"], args].concat());
-    let (mut tab, hello) = program.greeted_tab();
-    // Everything that the page is told at its start has come before the answer.
-    tab.ask("hello", json!({}));
-    let told = tab
-        .waiting
+/// What is said when more are named than open.
+const ONLY_FIRST: &str = "bigjson opens only the first 150 files. The others were left out.";
+
+/// The names of the files that are open, and what is said about the start.
+fn started(place: Place, args: &[&str]) -> (Vec<String>, Vec<String>) {
+    let server = place.start(args);
+    let names = names(&server);
+    let names = names
         .iter()
-        .filter_map(|event| event["message"].as_str());
-    let left_out = told.map(|message| {
-        let (_, rest) = message.split_once("no more files, so ").expect(message);
-        let count = rest.split(' ').next().expect("a number");
-        count.parse::<usize>().expect("a number")
-    });
-    each(&hello, "id").len() + left_out.sum::<usize>()
+        .map(|name| name.as_str().expect("text").to_owned());
+    let failures = server.running().failures();
+    let said = failures.iter().map(|failure| failure.message().to_owned());
+    (names.collect(), said.collect())
+}
+
+/// `000.json` and so on, so that their names are in the order of their numbers.
+fn in_order(numbers: std::ops::Range<usize>) -> Vec<String> {
+    numbers.map(|number| format!("{number:03}.json")).collect()
+}
+
+fn write_in(place: &Place, folder: &str, names: &[String]) {
+    // Last name first: the order in which they are made says nothing.
+    for name in names.iter().rev() {
+        place.write(&format!("{folder}/{name}"), "[1]");
+    }
 }
 
 #[test]
-fn more_than_100_files_need_yes() {
-    let open = count_opened;
-    let place = || {
+fn the_first_150_files_open() {
+    for (count, said) in [(150, &[][..]), (151, &[ONLY_FIRST][..])] {
         let place = Place::new();
-        numbered(&place, "d100", 100);
-        numbered(&place, "d1", 1);
-        // Two of them have two names.
-        place.write("m.json", "[\"d100/7.json\", \"d1/../d100/8.json\"]");
-        place
-    };
-    let hundred = ["--from-dir", "d100"];
-    let twice = [&hundred[..], &["--from-file", "m.json"]].concat();
-    assert_eq!(open(place(), &twice), 100);
-    // Plain arguments do not count.
-    assert_eq!(open(place(), &["d1/0.json", "--from-dir", "d100"]), 101);
-
-    // Nor when they are named again.
-    let again = ["d1/0.json", "--from-dir", "d1", "--from-dir", "d100"];
-    assert_eq!(open(place(), &again), 101);
-
-    let more = [&hundred[..], &["--from-dir", "d1"]].concat();
-    let refused = refusal(place(), &more);
-    assert!(matches!(refused, StartError::NeedsYes(101)), "{refused}");
-    assert_eq!(open(place(), &[&more[..], &["--yes"]].concat()), 101);
-
-    let (code, out, errors) = Program::start(place(), &more).end();
-    assert_eq!((code, out.as_str()), (Some(2), ""));
-    assert_eq!(errors, terminal::needs_yes(101, 100).as_str());
+        write_in(&place, "d", &in_order(0..count));
+        let (names, told) = started(place, &["--from-dir", "d"]);
+        assert_eq!(names, in_order(0..150), "{count}");
+        assert_eq!(told, said, "{count}");
+    }
 }
 
 #[test]
-fn plain_files_are_never_too_many() {
+fn all_sources_count_together() {
     let place = Place::new();
-    numbered(&place, "d", 101);
-    let files: Vec<String> = (0..101).map(|number| format!("d/{number}.json")).collect();
-    let args: Vec<&str> = files.iter().map(String::as_str).collect();
-    assert_eq!(count_opened(place, &args), 101);
+    write_in(&place, "a", &in_order(0..100));
+    write_in(&place, "b", &in_order(100..151));
+    let list: Vec<String> = in_order(100..151)
+        .iter()
+        .map(|name| format!("b/{name}"))
+        .collect();
+    place.write("m.json", json!(list).to_string());
+    let (names, told) = started(place, &["--from-dir", "a", "--from-file", "m.json"]);
+    assert_eq!(names, in_order(0..150));
+    assert_eq!(told, [ONLY_FIRST]);
 }
 
 #[test]
-fn more_than_500_files_are_refused() {
-    let place = || {
+fn plain_files_count_like_the_others() {
+    let place = Place::new();
+    write_in(&place, "d", &in_order(0..151));
+    let paths: Vec<String> = in_order(0..151)
+        .iter()
+        .map(|name| format!("d/{name}"))
+        .collect();
+    let args: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let (names, told) = started(place, &args);
+    assert_eq!(names, in_order(0..150));
+    assert_eq!(told, [ONLY_FIRST]);
+}
+
+/// A file counts once, under whatever name, and a folder that is named for the file dialog is
+/// none.
+#[test]
+fn the_same_file_counts_once() {
+    let place = Place::new();
+    write_in(&place, "d", &in_order(0..150));
+    place.write("m.json", "[\"d/007.json\", \"d/../d/008.json\"]");
+    fs::create_dir(place.path("empty")).expect("a folder");
+    let args = [
+        "empty",
+        "d/000.json",
+        "--from-dir",
+        "d",
+        "--from-file",
+        "m.json",
+        "d/149.json",
+    ];
+    let (names, told) = started(place, &args);
+    assert_eq!(names, in_order(0..150));
+    assert!(told.is_empty(), "{told:?}");
+
+    #[cfg(unix)]
+    {
         let place = Place::new();
-        numbered(&place, "d/a", 250);
-        numbered(&place, "d/b", 251);
-        place
+        write_in(&place, "d", &in_order(0..150));
+        // They come first by their names.
+        for number in 0..110 {
+            let link = place.path(&format!("d/-{number}.json"));
+            std::os::unix::fs::symlink("000.json", link).expect("a link");
+        }
+        let (names, told) = started(place, &["--from-dir", "d"]);
+        assert_eq!(names.len(), 150);
+        assert!(told.is_empty(), "{told:?}");
+    }
+}
+
+/// In the order in which they are given, and a folder by name: its files first, then those
+/// of its subfolders.
+#[test]
+fn which_files_are_first_does_not_depend_on_the_disk() {
+    let place = Place::new();
+    let many: Vec<String> = (0..146)
+        .map(|number| format!("m{number:03}.json"))
+        .collect();
+    write_in(&place, "d", &many);
+    let others = [
+        "d/B.json",
+        "d/a.json",
+        "d/0sub/x.json",
+        "d/0sub/w.json",
+        "z.json",
+        "y.json",
+    ];
+    write_all(&place, &others);
+    let args = ["z.json", "--from-dir", "d", "--recursive", "y.json"];
+    let (names, told) = started(place, &args);
+    let mut wanted = vec![
+        "z.json".to_owned(),
+        "a.json".to_owned(),
+        "B.json".to_owned(),
+    ];
+    wanted.extend(many);
+    wanted.push("w.json".to_owned());
+    assert_eq!(names, wanted);
+    assert_eq!(told, [ONLY_FIRST]);
+}
+
+#[test]
+fn both_limits_are_told() {
+    let place = Place::new();
+    write_in(&place, "d", &in_order(0..151));
+    let hooks = Hooks {
+        handles: Some(Handles::lent(5)),
+        ..Hooks::default()
     };
-    let args = ["--from-dir", "d", "--recursive", "--yes"];
-    let (code, out, errors) = Program::start(place(), &args).end();
-    assert_eq!((code, out.as_str()), (Some(2), ""));
-    assert!(errors.contains("more than 500 files"), "{errors}");
-    // Names count, whether or not something is there.
-    let list: String = (0..501).map(|number| format!("{number}\n")).collect();
-    let args = ["--from-pipe=paths", "--yes"];
-    let (code, _, errors) = Program::fed(Place::new(), &args, list.as_bytes()).end();
-    assert_eq!(code, Some(2), "{errors}");
+    let server = place.start_with(&["--from-dir", "d"], hooks);
+    assert_eq!(names(&server).len(), 5);
+    let failures = server.running().failures();
+    let said: Vec<&str> = failures.iter().map(|failure| failure.message()).collect();
+    assert_eq!(said, [ONLY_FIRST, files::left_out(145).as_str()]);
+}
+
+/// The 150 are for the sources of the command line. A session keeps what it has.
+#[test]
+fn a_session_can_hold_more_than_150_files() {
+    let place = Place::new();
+    write_in(&place, "a", &in_order(0..151));
+    write_in(&place, "b", &in_order(200..250));
+    let server = place.start(&["--session", "s", "--from-dir", "a"]);
+    assert_eq!(names(&server).len(), 150);
+    let place = server
+        .stop()
+        .start(&["--session", "s", "--from-dir", "b"])
+        .stop();
+    let (names, told) = started(place, &["--session", "s"]);
+    assert_eq!(names.len(), 200);
+    assert!(told.is_empty(), "{told:?}");
+}
+
+#[test]
+fn the_program_says_that_files_were_left_out_and_runs() {
+    let place = Place::new();
+    write_in(&place, "d", &in_order(0..151));
+    let program = Program::start(place, &["--port", "0", "--from-dir", "d"]);
+    let (mut tab, hello) = program.greeted_tab();
+    assert_eq!(each(&hello, "id").len(), 150);
+    assert_eq!(program.problem(), ONLY_FIRST);
+    assert_eq!(tab.event("error")["message"], ONLY_FIRST);
 }
 
 /// The whole list is not made and sent for each of many files that a page
@@ -419,35 +520,6 @@ fn files_that_are_closed_together_are_told_together() {
         assert_eq!(each(&tab.event("files.updated"), "id"), ids[..1]);
     }
     assert_eq!(lists_told(server.running()), before + 1);
-}
-
-/// Names that are no new files do not hide the others: all are opened, or it is
-/// said that there are too many.
-#[test]
-fn no_file_is_left_out_without_a_word() {
-    let place = Place::new();
-    numbered(&place, "d", 600);
-    let plain: Vec<String> = (0..501).map(|number| format!("d/{number}.json")).collect();
-    let plain = plain.iter().map(String::as_str);
-    let args: Vec<&str> = plain.chain(["--from-dir", "d", "--yes"]).collect();
-    assert_eq!(count_opened(place, &args), 600);
-
-    #[cfg(unix)]
-    {
-        let links = |files| {
-            let place = Place::new();
-            numbered(&place, "d", files);
-            for number in 0..110 {
-                let link = place.path(&format!("d/-{number}.json"));
-                std::os::unix::fs::symlink("0.json", link).expect("a link");
-            }
-            place
-        };
-        let args = ["--from-dir", "d", "--yes"];
-        assert_eq!(count_opened(links(481), &args), 481);
-        let refused = refusal(links(501), &args);
-        assert!(matches!(refused, StartError::TooManyFiles), "{refused}");
-    }
 }
 
 #[test]
@@ -525,7 +597,7 @@ fn without_handles_the_rest_is_left_out() {
     let mut limited = Command::new("sh");
     limited.args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]);
     limited.arg(env!("CARGO_BIN_EXE_bigjson"));
-    let args = ["--port", "0", "--yes", "--from-dir", "d"];
+    let args = ["--port", "0", "--from-dir", "d"];
     let program = Program::spawn(place, &args, &mut limited, Stdio::null());
     let (mut tab, hello) = program.greeted_tab();
     let open = hello["files"].as_array().expect("a list").len();
@@ -542,4 +614,29 @@ fn without_handles_the_rest_is_left_out() {
     let view = tab.view(&last);
     let id = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
     assert_eq!(tab.whole_window(id).0[0]["text"], "1");
+}
+
+/// macOS usually allows 256 open files. The most that the command line opens all open there.
+#[cfg(unix)]
+#[test]
+fn the_files_that_need_no_yes_fit_into_256_handles() {
+    use std::process::{Command, Stdio};
+    let place = Place::new();
+    numbered(&place, "d", SOURCE_FILES_MAX);
+    let mut limited = Command::new("sh");
+    limited.args(["-c", "ulimit -n 256 && exec \"$0\" \"$@\""]);
+    limited.arg(env!("CARGO_BIN_EXE_bigjson"));
+    let args = ["--port", "0", "--from-dir", "d"];
+    let program = Program::spawn(place, &args, &mut limited, Stdio::null());
+    let (mut tab, hello) = program.greeted_tab();
+    let files = hello["files"].as_array().expect("a list");
+    assert_eq!(files.len(), SOURCE_FILES_MAX);
+    // The last one can be read.
+    let last = files[files.len() - 1].clone();
+    let view = tab.view(&last);
+    let id = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
+    assert_eq!(tab.whole_window(id).0[0]["text"], "1");
+    program.interrupt();
+    let (code, _, errors) = program.end();
+    assert_eq!(errors, "", "{code:?}");
 }

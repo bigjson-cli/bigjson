@@ -140,7 +140,7 @@ async fn serve(options: Options, folders: Folders) -> ExitCode {
                 failures.iter().map(Failure::text).for_each(say_problem);
             }
             say_problem(&error.text());
-            return ExitCode::from(error.exit_code());
+            return ExitCode::FAILURE;
         }
     };
     running

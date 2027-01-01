@@ -216,10 +216,6 @@ text = "With --from-dir: also the files in its subfolders, but not in hidden one
 kind = "help"
 text = "Read piped data. It is shown while it arrives, from a copy that is deleted when bigjson ends, unless a session is open"
 
-[help_yes]
-kind = "help"
-text = "Open more than 100 files from --from-file, --from-dir and --from-pipe"
-
 [missing_wants]
 kind = "reason"
 text = "give omit or JSON, such as null"
@@ -283,14 +279,6 @@ text = "No port from {first:plain} to {last:plain} is free. Choose another with 
 [no_file_opened]
 kind = "error"
 text = "None of the files can be opened"
-
-[needs_yes]
-kind = "error"
-text = "These are {count:file}. Add --yes to open more than {max:number} at once."
-
-[too_many_files]
-kind = "error"
-text = "These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list."
 
 [input_not_open_yet]
 kind = "status"
