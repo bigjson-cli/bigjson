@@ -7,7 +7,7 @@ const can = (id: number, undoable: boolean, redoable = false) => ({ id, undoable
 
 describe('by hand', () => {
   const made = (steps: FileSteps, ...files: number[]) => {
-    for (const file of files) steps.made(steps.begin(file));
+    for (const file of files) steps.taken(steps.begin(file));
   };
 
   it('a step has its place from the moment when it is sent', () => {
@@ -16,7 +16,7 @@ describe('by hand', () => {
     made(steps, 2);
     // Until the answer nobody counts on it.
     expect(steps.next('undo', [can(1, false), can(2, true)])).toBe(2);
-    steps.made(slow);
+    steps.taken(slow);
     steps.walked('undo', 2);
     expect(steps.next('undo', [can(1, true), can(2, false)])).toBe(1);
   });
@@ -142,7 +142,7 @@ function play(seed: number, others: boolean, undoes: boolean): void {
   const own = (file: RealFile) => {
     const step = steps.begin(file.id);
     add(file, true);
-    steps.made(step);
+    steps.taken(step);
   };
   const walk = (kind: StepKind) => {
     const states = inView.map(({ id, done, undone }) => can(id, done.length > 0, undone.length > 0));

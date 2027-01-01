@@ -146,7 +146,9 @@ describe('the bar', () => {
     press('y');
     press('s');
     await settle();
-    expect(backend.sent.slice(length).map(({ op }) => op)).toEqual([]);
+    // Others are sent by timers.
+    const isChange = ({ op }: { op: string }) => op.startsWith('change.') || op.startsWith('save');
+    expect(backend.sent.slice(length).filter(isChange)).toEqual([]);
     expect(counts()).toEqual([2, 0, 0]);
     await view(0, 1);
     press('z');
@@ -563,27 +565,81 @@ describe('Save', () => {
     expect([dialog(), said(), $('pending-stop').hidden]).toEqual([undefined, '2 changes in 2 files', true]);
   });
 
-  it('a stop before the save of a file has begun counts, too', async () => {
+  it('nothing is typed in a file that waits for its save, and what is typed elsewhere stays', async () => {
     const stepper = new Stepper();
-    await open(['a', 'b'], { saving: { steps: 2, step: stepper } });
-    await view(0, 1);
-    await remove(0);
-    await remove(1);
-    // A change whose answer is not there: the save waits for it.
-    backend.reply = ({ op }) => (op === 'change.add' ? 'hold' : undefined);
+    await open(['a', 'b', 'c', 'd'], { saving: { steps: 2, step: stepper } });
+    await view(0, 1, 2, 3);
+    for (const at of [0, 1, 2]) await remove(at);
+    // A draft that is open already goes along.
+    editing().editRecord(line(2, 1));
+    await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
+    const area = $('viewport').querySelector('.record-editor textarea') as HTMLTextAreaElement;
+    area.value = '{"f":"c","n":424242}';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
     press('s');
     await until(() => file(0).pending.saving !== null, 'the save');
-    editing().remove(line(1, 1));
+    const field = () => $('viewport').querySelector<HTMLInputElement>('input.value-input');
+    const tell = vi.spyOn(session, 'tell');
+    const ways: [string, () => void][] = [
+      ['a value', () => editing().edit(line(2, 2), ['n'])],
+      ['a name', () => editing().rename(line(2, 2), ['n'])],
+      ['a new record', () => editing().insertBelow(line(2, 2))],
+    ];
+    for (const [name, run] of ways) {
+      tell.mockClear();
+      run();
+      await settle();
+      expect(tell.mock.calls, name).toEqual([[waitForSave]]);
+    }
+    expect([field(), document.querySelector('input.new-key')]).toEqual([null, null]);
+    // That file is not written.
+    editing().edit(line(3), ['n']);
+    await settle();
+    (field() as HTMLInputElement).value = '7';
     await until(() => {
-      if (file(0).pending.saving !== null) stepper.next();
-      return file(0).pending.saving === null && file(0).pending.count === 0;
-    }, 'the first file');
+      stepper.next();
+      return toldNow() === pending.savedFilesWithoutDraft(3);
+    }, 'the message');
+    expect(field()?.value).toBe('7');
+    await until(() => area.isConnected, 'the editor in the new view');
+    expect([area.value, session.changes.edited?.file]).toEqual(['{"f":"c","n":424242}', file(2)]);
+    // It is over, and all can be changed again.
+    await remove(1, 1);
+    expect(counts()[1]).toBe(1);
+  });
+
+  it('a new name that is typed is committed first', async () => {
+    await open();
+    await view(0, 1);
+    await remove(0);
+    editing().rename(line(1), ['n']);
+    const input = document.querySelector('input.new-key') as HTMLInputElement;
+    input.value = 'f'; // there is one with this name
+    press('s');
     await settle();
-    $('pending-stop').click();
-    backend.release();
-    await until(() => toldNow() === 'a.jsonl: Saved', 'the message');
-    await settle();
-    expect(counts()).toEqual([0, 2]);
+    expect([backend.count('save'), input.isConnected]).toEqual([0, true]);
+    input.value = 'm';
+    press('s');
+    await until(() => toldNow() === 'Saved 2 files', 'the message');
+    expect(backend.server.file(idOf(1)).root.record(0).text).toContain('"m"');
+  });
+
+  it('files with one name are told apart by a folder', async () => {
+    const samples = ['/x/one', '/x/two', '/y'].map((dir, at) => ({
+      ...sample(at < 2 ? 'users' : 'c'),
+      dir: `${dir}/`,
+    }));
+    await open([], { samples });
+    await view(0, 1, 2);
+    for (const at of [0, 1]) await remove(at);
+    backend.reply = ({ op }) => (op === 'save' ? failure('busy', 'It grows.') : undefined);
+    press('s');
+    await until(() => title() === 'Save one/users.jsonl anyway?', 'the first question');
+    choose('Cancel');
+    await until(() => title() === 'Save two/users.jsonl anyway?', 'the second question');
+    choose('Cancel');
+    await view(1, 2);
+    expect(said()).toBe('1 change in two/users.jsonl · 1 out of view');
   });
 
   it('a file that is taken out of view meanwhile is not written', async () => {

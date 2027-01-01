@@ -77,6 +77,8 @@ export interface ChangeHost {
   hint(file: TabFile): void;
   /** Topic `changes`: the pending changes, the editor, a save. */
   changed(file: TabFile): void;
+  /** Topic `changes`, when nothing about a file itself is new: other files wait for a save. */
+  saving(): void;
   tell(message: Text): void;
   /** The same about one file: it is named when several are in view. */
   tellOf(file: TabFile, message: Text): void;
@@ -140,6 +142,8 @@ export class Changes {
   /** So many entries were there when they were listed last. */
   readonly #listed = new WeakMap<TabFile, number>();
   readonly #saves = new WeakMap<TabFile, Saving>();
+  /** Those that a save of several files will still come to. */
+  readonly #inLine = new Set<FileTab>();
   /** Files whose last save this tab has stopped. */
   readonly #stopped = new WeakSet<FileTab>();
   /** The answer to a save has led on the places of these views, and its event is still to come. */
@@ -469,8 +473,26 @@ export class Changes {
     return Boolean(record) && record?.state !== 'deleted';
   }
 
+  /** A save of the file runs, or one of several files has not come to it yet: nothing can be changed. */
+  isSaving(file: FileTab): boolean {
+    return file.pending.saving !== null || this.#inLine.has(file);
+  }
+
+  /**
+   * A save of several files will come to these. What is typed in one of them would be lost when its
+   * records get other ids. Gives what lets some go, or all.
+   */
+  holdForSave(files: readonly FileTab[]): (some?: readonly FileTab[]) => void {
+    for (const file of files) this.#inLine.add(file);
+    this.#host.saving();
+    return (some = files) => {
+      for (const file of some) this.#inLine.delete(file);
+      this.#host.saving();
+    };
+  }
+
   #mayChange(file: TabFile): boolean {
-    if (file.pending.saving === null) return true;
+    if (!this.isSaving(file)) return true;
     this.#host.tell(editing.waitForSave);
     return false;
   }
@@ -559,7 +581,7 @@ export class Changes {
       const answer = await this.#request(file, op, fields);
       const isMade = !('seq' in answer) || answer.seq > 0;
       if (isMade) this.#awaitEvent(file, rev);
-      if (step && isMade) this.#steps.made(step);
+      if (step && isMade) this.#steps.taken(step);
       else if (step) this.#steps.dropped(step);
       return answer;
     } catch (error) {

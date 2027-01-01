@@ -5,11 +5,12 @@ import type { DrawerPanel, Drawers } from './drawers.ts';
 import type { FileTab } from './files.ts';
 import type { StepKind } from './filesteps.ts';
 import { type Dialog, openDialog, untilNoDialog } from './layers.ts';
-import { ownSaves, runSave, saveFailed, sayProgress, shownName, tellOf, writing } from './saveas.ts';
+import { nameOfFile, ownSaves, runSave, saveFailed, sayProgress, tellOf, writing } from './saveas.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as common from './texts/common.ts';
 import { waitForSave } from './texts/editing.ts';
+import * as filesInView from './texts/files_in_view.ts';
 import * as pending from './texts/pending.ts';
 
 export interface PendingActions {
@@ -22,6 +23,8 @@ export interface PendingActions {
   readonly drawers: Drawers;
   /** Before a save: `Editing.commit`. With `false` nothing is saved. */
   commit(): Promise<boolean>;
+  /** The same before a save of several files, and for a new name that is being typed. */
+  commitAll(): Promise<boolean>;
   /** `RecordEditor.hasDraft`: a save does not take that text, and says so. */
   hasDraft(file: FileTab): boolean;
 }
@@ -105,7 +108,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     if (!file || isCommitting) return;
     const { isOneOfSeveral } = session;
     isCommitting = true;
-    const isCommitted = await actions.commit().finally(() => {
+    const isCommitted = await (isOneOfSeveral ? actions.commitAll() : actions.commit()).finally(() => {
       isCommitting = false;
     });
     if (!isCommitted) return;
@@ -146,16 +149,23 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     run = own;
     const written: FileTab[] = [];
     const refused: { file: FileTab; error: unknown }[] = [];
+    const inView = session.inView;
+    // From now on until each is written nothing is typed in it that the save would take away.
+    const letGo = session.changes.holdForSave(inView);
     try {
-      const inView = session.inView;
       await session.changes.untilMade(inView);
       const files = inView.filter((file) => session.changes.hasChanges(file));
       const size = files.reduce((sum, { info }) => sum + info.size, 0);
       Object.assign(own, { files, size });
+      const waiting = new Set(files);
+      letGo(inView.filter((file) => !waiting.has(file)));
       for (const file of files) {
         if (own.isStopped) break;
         // Nobody sees any more what would be written.
-        if (!isInView(file)) continue;
+        if (!isInView(file)) {
+          letGo([file]);
+          continue;
+        }
         const { size } = file.info;
         own.current = file;
         try {
@@ -167,10 +177,12 @@ export function mountPending(session: Session, actions: PendingActions): Pending
           refused.push({ file, error });
           if (code === 'disconnected') break;
         }
+        letGo([file]);
         own.done += size;
       }
     } finally {
       run = null;
+      letGo();
       session.emit('changes');
     }
     tellWritten(written, refused.length > 0 || own.isStopped);
@@ -208,13 +220,6 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     if (file) session.changes.stopSaving(file);
   }
 
-  /** A stop that came before the save of a file had begun. */
-  function stopLate(): void {
-    const { current, isStopped } = run ?? {};
-    if (!isStopped || !current || current.pending.saving === null) return;
-    if (!session.changes.hasStopped(current)) session.changes.stopSaving(current);
-  }
-
   // --------------------------------------------------------- before they are lost
 
   function discard(): void {
@@ -230,7 +235,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
         'p',
         {},
         files.length === 1
-          ? pending.discardText(count, shownName(first.info.name))
+          ? pending.discardText(count, nameOfFile(session, first))
           : pending.discardInFiles(count, files.length),
       ),
       actions: [
@@ -374,7 +379,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
       saving = run.size > 0 ? Math.min(1, (run.done + now) / run.size) : 0;
       said = writing(saving);
     } else if (file && saving !== null) {
-      said = isSeveral ? pending.barOf(file.info.name, writing(saving)) : writing(saving);
+      said = isSeveral ? pending.barOf(nameOfFile(session, file), writing(saving)) : writing(saving);
     }
     return {
       ...{ isSeveral, changed, count: countOf(changed), saving, said },
@@ -389,12 +394,12 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   function counted({ isSeveral, changed, count, away }: Shown): Text {
     const [first] = changed;
     if (!isSeveral) return pending.barCount(count);
-    if (!first) return pending.outOfView(away);
+    if (!first) return filesInView.outOfView(away);
     const here =
       changed.length === 1
-        ? pending.changesInFile(count, shownName(first.info.name))
+        ? pending.changesInFile(count, nameOfFile(session, first))
         : pending.changesInFiles(count, changed.length);
-    return away > 0 ? pending.andOutOfView(away, here) : here;
+    return away > 0 ? filesInView.andOutOfView(away, here) : here;
   }
 
   function showBar(now: Shown): void {
@@ -516,7 +521,7 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     for (const one of wanted) {
       const section = sections.get(one) ?? new FileSection(one, inList);
       sections.set(one, section);
-      section.name();
+      section.name(session.files);
       if (next.nextElementSibling !== section.el) next.after(section.el);
       next = section.el;
     }
@@ -567,7 +572,10 @@ export function mountPending(session: Session, actions: PendingActions): Pending
     for (const list of lists()) list.turn(saving !== null);
     nothing.hidden = count + away > 0;
     others.hidden = away === 0;
-    say(others, away === 0 ? '' : count === 0 ? pending.outOfView(away) : pending.moreOutOfView(away));
+    say(
+      others,
+      away === 0 ? '' : count === 0 ? filesInView.outOfView(away) : filesInView.moreOutOfView(away),
+    );
     say(footer.text, said);
     footer.discard.hidden = canStop;
     footer.stop.hidden = !canStop;
@@ -616,7 +624,6 @@ export function mountPending(session: Session, actions: PendingActions): Pending
   let last: readonly unknown[] = [];
 
   function show(): void {
-    stopLate();
     const { isOneOfSeveral, chosen, changedVersion, client } = session;
     const now = isOneOfSeveral
       ? [chosen, changedVersion, client.state, own.size, run, run?.files, run?.done]

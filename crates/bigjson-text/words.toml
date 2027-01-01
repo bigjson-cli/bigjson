@@ -11,6 +11,7 @@
 "new record" = { kind = "thing", meaning = "A record that was inserted or duplicated and is not saved yet", not = "inserted record, member" }
 "list" = { kind = "thing", meaning = "Records that belong together: a file, or an array inside it", not = "container, view, array" }
 "in view" = { kind = "state", meaning = "Its records are in the list on the screen", not = "" }
+"out of view" = { kind = "state", meaning = "Open, and not in view", not = "" }
 "item" = { kind = "thing", meaning = "One value in an array inside a record", not = "element, entry" }
 "object" = { kind = "thing", meaning = "A JSON value with keys", not = "" }
 "key" = { kind = "thing", meaning = "The name of a value in an object", not = "member, property, attribute" }

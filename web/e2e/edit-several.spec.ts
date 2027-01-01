@@ -8,7 +8,7 @@ import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { area, bar, clickOfLine, drawer, editValue, field, hold, LINUX_ONLY, toast } from './edits.ts';
+import { area, bar, clickOfLine, drawer, editValue, field, hold, LINUX_ONLY, toast, value } from './edits.ts';
 import { dialog, expect, openPage, rows, test } from './page.ts';
 
 const NAMES = ['a', 'b', 'c'] as const;
@@ -59,7 +59,7 @@ test('edits by turns, undo and redo over both, and the bytes after Save', async 
 
   // The third file goes out of view with its change.
   await box(page, 'c').click();
-  await expect(said(page)).toHaveText(pending.andOutOfView(1, pending.changesInFiles(4, 2)));
+  await expect(said(page)).toHaveText(inView.andOutOfView(1, pending.changesInFiles(4, 2)));
   await press(page, 'ControlOrMeta+z');
   await expect(line(page, 'b', 1)).not.toHaveClass(/deleted/);
   await press(page, 'ControlOrMeta+z');
@@ -67,15 +67,15 @@ test('edits by turns, undo and redo over both, and the bytes after Save', async 
   await press(page, 'ControlOrMeta+z');
   await expect(line(page, 'b', 0)).toContainText('"n":0');
   await expect(line(page, 'a', 0)).toContainText('"n":10');
-  await expect(said(page)).toHaveText(pending.andOutOfView(1, pending.changesInFile(1, 'a.jsonl')));
+  await expect(said(page)).toHaveText(inView.andOutOfView(1, pending.changesInFile(1, 'a.jsonl')));
   // Held down: no step is left out, and none is made twice.
   for (let left = 0; left < 4; left++) await page.keyboard.press('ControlOrMeta+y');
-  await expect(said(page)).toHaveText(pending.andOutOfView(1, pending.changesInFiles(4, 2)));
+  await expect(said(page)).toHaveText(inView.andOutOfView(1, pending.changesInFiles(4, 2)));
   await expect(line(page, 'b', 1)).toHaveClass(/deleted/);
 
   await press(page, 'ControlOrMeta+s');
   await expect(toast(page, pending.savedFiles(2))).toBeVisible();
-  await expect(said(page)).toHaveText(pending.outOfView(1));
+  await expect(said(page)).toHaveText(inView.outOfView(1));
   expect(files.now('a')).toBe(files.text('a').replace('"n": 0', '"n": 10').replace('"n": 1}', '"n": 11}'));
   expect(files.now('b')).toBe(
     files
@@ -193,6 +193,28 @@ test('Stop in the middle leaves what is done, and the rest as it was', async ({ 
   await expect(toast(page, pending.saved)).toContainText('a.jsonl');
   await expect(said(page)).toHaveText(pending.changesInFiles(2, 2));
   expect([files.now('b'), files.now('c')]).toEqual([files.text('b'), files.text('c')]);
+});
+
+test('nothing that is typed while several files are saved is lost', async ({ page, run }, info) => {
+  test.skip(process.platform !== 'linux', LINUX_ONLY);
+  const files = make(info);
+  await openPage(page, await run({ files: files.paths }));
+  await viewAll(page);
+  for (const name of NAMES) await editValue(page, line(page, name, 0), ['n'], '5');
+  await clickOfLine(page, line(page, 'c', 2), editing.editRecord);
+  await area(page).fill('{"of": "c", "n": 424242}');
+  const held = await hold(files.path('b'));
+  await area(page).press('ControlOrMeta+s');
+  await expect.poll(() => files.now('a')).toBe(files.text('a').replace('"n": 0', '"n": 5'));
+  // The save will still come to this one.
+  await value(line(page, 'c', 1), ['n']).dblclick();
+  await expect(toast(page, editing.waitForSave)).toBeVisible();
+  await expect(field(page)).toHaveCount(0);
+  await held.release();
+  await expect(toast(page, pending.savedFilesWithoutDraft(3))).toBeVisible();
+  await expect(area(page)).toHaveValue('{"of": "c", "n": 424242}');
+  await area(page).press('ControlOrMeta+Enter');
+  await expect(line(page, 'c', 2)).toContainText('"n":424242');
 });
 
 test('another tab, and the page loaded again, have every change where it was', async ({

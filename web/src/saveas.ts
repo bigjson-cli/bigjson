@@ -4,6 +4,7 @@ import { h, say } from './dom.ts';
 import type { FileTab } from './files.ts';
 import { shownText } from './format.ts';
 import { type Dialog, type DialogAction, openDialog } from './layers.ts';
+import { nameAmong } from './paths.ts';
 import type { OpenFile } from './protocol/index.ts';
 import type { Asked, Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -22,6 +23,9 @@ const TRIES = 3;
 
 export const shownName = (name: string): Text => data(shownText(name, SHOWN_NAME));
 
+/** The name of a file, with a folder when another open one has the same. */
+export const nameOfFile = ({ files }: Session, file: FileTab): Text => shownName(nameAmong(file, files));
+
 /** A sentence of the server. A name in it can hold anything. */
 export const sentence = (message: string): Text => told(shownText(message, SHOWN_SENTENCE));
 
@@ -36,7 +40,7 @@ function isNamed(session: Session, file: FileTab): boolean {
   return session.isOneOfSeveral || file !== session.active;
 }
 export function tellOf(session: Session, file: FileTab, text: Text): void {
-  session.tell(isNamed(session, file) ? ofFile(shownName(file.info.name), text) : text);
+  session.tell(isNamed(session, file) ? ofFile(nameOfFile(session, file), text) : text);
 }
 
 // --------------------------------------------------------------- saves of this tab
@@ -67,7 +71,7 @@ export async function runSave(session: Session, file: FileTab, save: () => Promi
     // The yes of another tab, which goes to another session, or the end of bigjson.
     const hasEnded = ['cancelled', 'not_open'].includes(asError(error).code);
     if (hasEnded && !session.changes.hasStopped(file)) {
-      session.tell(pending.closedWhileSaving(shownName(file.info.name)));
+      session.tell(pending.closedWhileSaving(nameOfFile(session, file)));
     }
     throw error;
   } finally {
@@ -97,7 +101,7 @@ export function saveFailed(session: Session, file: FileTab, thrown: unknown, to:
     tellOf(session, file, message);
     return;
   }
-  const name = shownName(file.info.name);
+  const name = nameOfFile(session, file);
   if (code === 'no_space' || code === 'cannot_replace' || code === 'locked') {
     to.saveAs(session.isOneOfSeveral ? ofFile(name, message) : message, file);
     return;

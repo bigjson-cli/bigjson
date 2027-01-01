@@ -604,6 +604,8 @@ describe('the row of the JSON editor', () => {
       rename: () => {},
       hasDraft: () => false,
       holds: () => false,
+      commitName: async () => true,
+      isNaming: false,
     };
     session.attachEditors({ editor, editing: {} as Editing });
     const area = element.querySelector('textarea') as HTMLTextAreaElement;

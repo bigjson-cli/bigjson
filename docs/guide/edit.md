@@ -72,11 +72,11 @@ Each file keeps its own pending changes. With two or more files in view the bar 
 |---|---|
 | **Changes** | The changes of each file stand under its name. A click on one goes to its record, and the other files stay in view |
 | **Undo**, **Redo** | They go through the steps in the order in which you made them, whichever file they were in. Steps of another tab, or from before you loaded the page again, come after yours |
-| **Save** | Writes every file in view that has changes, one after the other. One that cannot be written is asked about at the end, and the others are written |
+| **Save** | Writes every file in view that has changes, one after the other. One that cannot be written is asked about at the end, and the others are written. A file that is still to be written cannot be changed until then |
 | **Stop** | The files that are written stay written. The others keep their pending changes |
 | **Discard all** | Asks with the number of changes and of files, and discards those of the files in view. Each file is one step to undo |
 
-All of these leave a file that is not in view as it is. Put it into view again, and its changes are there.
+All of these leave a file that is not in view as it is. Its changes are there when it is in view again.
 
 ## Save
 

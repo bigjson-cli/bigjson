@@ -37,6 +37,25 @@ export function pathText(steps: ValuePath): string {
 }
 
 /**
+ * The name of an open file. When another one has the same, with so many of its folders that the two
+ * can be told apart: `one/users.jsonl`.
+ */
+export function nameAmong(
+  { info: { name, path } }: { info: { name: string; path: string } },
+  open: readonly { info: { name: string; path: string } }[],
+): string {
+  const others = open.flatMap(({ info }) => (info.name === name && info.path !== path ? [info.path] : []));
+  // That of a copy is not the end of its path, which means nothing to the user.
+  if (others.length === 0 || !path.endsWith(name)) return name;
+  const isSign = (at: number) => path[at] === '/' || path[at] === '\\';
+  for (let at = path.length - name.length - 2; at >= 0; at--) {
+    const end = path.slice(at + 1);
+    if (isSign(at) && !others.some((other) => other.endsWith(path.slice(at)))) return end;
+  }
+  return path;
+}
+
+/**
  * The name of an export of a file, as the server calls a download: without its last
  * extension, whatever it is (a name that is only one stays), then `.filtered` when the view
  * has a filter and `.export` when it has none, then the ending of the format.

@@ -8,9 +8,6 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
-/// status: {here:text} · {count:number} out of view
-pub fn and_out_of_view(count: u64, here: &Text) -> Text { let count = format::number(count); Text::made(format!("{here} · {count} out of view")) }
-
 /// reader: Pending changes
 pub static BAR: Text = Text::fixed("Pending changes");
 
@@ -119,9 +116,6 @@ pub fn lost_in_files(count: u64, files: u64) -> Text { let count = format::count
 /// part: and {count:number} more
 pub fn more_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("and {count} more")) }
 
-/// status: {count:number} more change in a file out of view | {count:number} more changes in files out of view
-pub fn more_out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more change in a file out of view")) } else { Text::made(format!("{count} more changes in files out of view")) } }
-
 /// label: New record
 pub static NEW_RECORD: Text = Text::fixed("New record");
 
@@ -139,9 +133,6 @@ pub fn not_saved(file: impl Display) -> Text { let file = format!("\u{2068}{file
 
 /// empty: No pending changes. Double-click a value to edit it.
 pub static NOTHING: Text = Text::fixed("No pending changes. Double-click a value to edit it.");
-
-/// status: {count:number} change in a file out of view | {count:number} changes in files out of view
-pub fn out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} change in a file out of view")) } else { Text::made(format!("{count} changes in files out of view")) } }
 
 /// label: Path
 pub static PATH: Text = Text::fixed("Path");

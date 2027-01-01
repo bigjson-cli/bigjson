@@ -61,6 +61,13 @@ export function mountPanels(session: Session): void {
     saveAs: openSaveAs,
     drawers,
     commit: () => editing.commit(),
+    async commitAll() {
+      // Something else can have been opened while the one before was on its way.
+      do {
+        if (!(await editor.commitName()) || !(await editing.commit())) return false;
+      } while (editing.isOpen || editor.isNaming);
+      return true;
+    },
     hasDraft: (file) => editor.hasDraft(file),
   });
   mountSidebar(session, { openIndexes, openFilter });

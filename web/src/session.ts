@@ -21,7 +21,7 @@ import { FilterDraft } from './filterdraft.ts';
 import { wordsOf } from './filtertext.ts';
 import { keyOf } from './folds.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
-import { pathInside } from './paths.ts';
+import { nameAmong, pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
   ContainerIndexes,
@@ -500,8 +500,10 @@ export class Session {
           this.emit('changes');
           if (file.pending.saving === null) this.#lookForGone(file);
         }),
+      saving: () => this.emit('changes'),
       tell: (message) => this.tell(message),
-      tellOf: (file, message) => this.tell(this.isOneOfSeveral ? ofFile(file.info.name, message) : message),
+      tellOf: (file, message) =>
+        this.tell(this.isOneOfSeveral ? ofFile(nameAmong(file, this.#files), message) : message),
     };
   }
 

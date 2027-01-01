@@ -105,7 +105,7 @@ network can read the key and the records.
 | Pending changes live in memory only | Save often |
 | Save needs free disk space for a second copy of the file | Keep that much free |
 | On Windows bigjson cannot save in place yet. There and on macOS only automated tests have saved files, and nobody by hand | `Save as…` |
-| With several files in view there is no editing and no export | Show one file |
+| With several files in view there is no bulk change and no export | Show one file |
 | English only, one user | |
 
 All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](docs/guide/performance.md).

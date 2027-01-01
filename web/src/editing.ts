@@ -27,6 +27,8 @@ export interface Editing {
    * change. `false`: the text is not valid, or was refused, so nothing may be saved now.
    */
   commit(): Promise<boolean>;
+  /** A value is being typed, or is on its way. */
+  readonly isOpen: boolean;
   /**
    * `Enter`, a double-click, or `Edit`: a scalar in place, everything else as JSON. `isOfMenu`: the
    * line was kept when a menu was opened, so it can be older than the file.
@@ -464,7 +466,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     const ofAll = session.isOneOfSeveral ? null : session.place;
     const place = line ? session.placeOf(line) : ofAll;
     if (!place) return false;
-    if (place.file.pending.saving === null) return true;
+    if (!changes.isSaving(place.file)) return true;
     session.tell(editing.waitForSave);
     return false;
   }
@@ -571,6 +573,9 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     commit() {
       wanted = null; // no field opens while the file is saved
       return field ? send(field) : (leaving ?? Promise.resolve(true));
+    },
+    get isOpen() {
+      return field !== null || leaving !== null;
     },
     edit(line, path, isOfMenu) {
       if (NOT_EDITED.has(line.kind) || (isOfMenu && isOld(line)) || !mayEdit(line)) return;

@@ -35,7 +35,7 @@ export class FileSteps {
   }
 
   /** The program has made it. What could be brought back in its file is gone. */
-  made(step: FileStep): void {
+  taken(step: FileStep): void {
     step.isMade = true;
     this.#undone = this.#undone.filter(({ file }) => file !== step.file);
   }

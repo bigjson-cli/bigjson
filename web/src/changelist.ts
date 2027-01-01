@@ -2,7 +2,7 @@
 import { h, icon, say, sayAs } from './dom.ts';
 import type { FileTab } from './files.ts';
 import { formatCount, shownText } from './format.ts';
-import { pathText } from './paths.ts';
+import { nameAmong, pathText } from './paths.ts';
 import type { ChangeEntry } from './protocol/index.ts';
 import { shownName } from './saveas.ts';
 import { searchSaid } from './searchbar.ts';
@@ -143,6 +143,7 @@ export class ChangeList {
   }
 
   get reverts(): HTMLButtonElement[] {
+    // not a text: a selector of elements
     return [...this.list.querySelectorAll<HTMLButtonElement>('.change-head .icon-btn')];
   }
 
@@ -218,10 +219,10 @@ export class FileSection {
     );
   }
 
-  /** Its name can be another one after Save as. */
-  name(): void {
+  /** Its name can be another one after Save as, or when a file with the same name is opened. */
+  name(open: readonly FileTab[]): void {
     const { info, pending } = this.changes.file;
-    const name = shownName(info.name);
+    const name = shownName(nameAmong(this.changes.file, open));
     const path = data(info.path);
     sayAs(this.#name, 'title', path);
     if (this.#name.textContent !== name) {

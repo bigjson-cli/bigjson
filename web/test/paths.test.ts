@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pathInside, pathText, suggestedName } from '../src/paths.ts';
+import { nameAmong, pathInside, pathText, suggestedName } from '../src/paths.ts';
 import type { ContainerPath, ValuePath, ViewKind, ViewRecord } from '../src/protocol/index.ts';
 
 const record = (fields: Partial<ViewRecord>): ViewRecord => ({
@@ -56,4 +56,22 @@ it('the name says what it is', () => {
       expect(suggestedName(name, format, false)).toBe(`${stem}.export.${format}`);
     }
   }
+});
+
+it('the name of a file is told from the same name in another folder', () => {
+  const files = (...paths: string[]) =>
+    paths.map((path) => ({ info: { path, name: path.slice(path.search(/[^\\/]*$/)) } }));
+  const names = (...paths: string[]) => {
+    const open = files(...paths);
+    return open.map((file) => nameAmong(file, open));
+  };
+  expect(names('/a/u.jsonl', '/b/v.jsonl')).toEqual(['u.jsonl', 'v.jsonl']);
+  expect(names('/a/u.jsonl', '/b/u.jsonl', '/b/v.jsonl')).toEqual(['a/u.jsonl', 'b/u.jsonl', 'v.jsonl']);
+  expect(names('/a/x/u.jsonl', '/b/x/u.jsonl')).toEqual(['a/x/u.jsonl', 'b/x/u.jsonl']);
+  // One lies above the other.
+  expect(names('/u.jsonl', '/x/u.jsonl', '/a/x/u.jsonl')).toEqual(['/u.jsonl', '/x/u.jsonl', 'a/x/u.jsonl']);
+  expect(names('C:\\a\\u.jsonl', 'C:\\b\\u.jsonl')).toEqual(['a\\u.jsonl', 'b\\u.jsonl']);
+  // A copy has a name of its own.
+  const copies = ['/c/1', '/c/2'].map((path) => ({ info: { path, name: 'stdin' } }));
+  expect(copies.map((file) => nameAmong(file, copies))).toEqual(['stdin', 'stdin']);
 });

@@ -4,9 +4,6 @@
 import { formatCount, formatPercent, plural } from '../format.ts';
 import { made, type Text } from '../text.ts';
 
-/** status: {here:text} · {count:number} out of view */
-export const andOutOfView = (count: number, here: Text): Text => made(`${here} · ${formatCount(count)} out of view`);
-
 /** reader: Pending changes */
 export const bar: Text = /* @__PURE__ */ made(`Pending changes`);
 
@@ -115,9 +112,6 @@ export const lostInFiles = (count: number, files: number): Text => made(`${plura
 /** part: and {count:number} more */
 export const moreFiles = (count: number): Text => made(`and ${formatCount(count)} more`);
 
-/** status: {count:number} more change in a file out of view | {count:number} more changes in files out of view */
-export const moreOutOfView = (count: number): Text => count === 1 ? made(`${formatCount(count)} more change in a file out of view`) : made(`${formatCount(count)} more changes in files out of view`);
-
 /** label: New record */
 export const newRecord: Text = /* @__PURE__ */ made(`New record`);
 
@@ -135,9 +129,6 @@ export const notSaved = (file: string): Text => made(`${`\u2068${file}\u2069`} w
 
 /** empty: No pending changes. Double-click a value to edit it. */
 export const nothing: Text = /* @__PURE__ */ made(`No pending changes. Double-click a value to edit it.`);
-
-/** status: {count:number} change in a file out of view | {count:number} changes in files out of view */
-export const outOfView = (count: number): Text => count === 1 ? made(`${formatCount(count)} change in a file out of view`) : made(`${formatCount(count)} changes in files out of view`);
 
 /** label: Path */
 export const path: Text = /* @__PURE__ */ made(`Path`);

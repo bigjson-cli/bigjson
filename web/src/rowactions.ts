@@ -422,7 +422,8 @@ export function mountRowActions(session: Session): void {
     const record = windows()?.record(line.id);
     const rows = session.editors?.editing;
     if (!view || !record || !rows) return [];
-    const isSaving = placeNow()?.file.pending.saving !== null;
+    const now = placeNow();
+    const isSaving = now !== null && session.changes.isSaving(now.file);
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;
     const isInObject = view.kind === 'object';

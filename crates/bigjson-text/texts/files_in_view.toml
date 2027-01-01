@@ -85,3 +85,20 @@ text = "{file:data} · key number {number:number}"
 [file_failed]
 kind = "error"
 text = "{file:data} cannot be shown: {reason:text}"
+
+[and_out_of_view]
+kind = "status"
+where = "in the bar, when files that are not in view have pending changes, too"
+text = "{here:text} · {count:number} out of view"
+
+[out_of_view]
+kind = "status"
+where = "the same, when only files that are not in view have some"
+one = "{count:number} change in a file out of view"
+other = "{count:number} changes in files out of view"
+
+[more_out_of_view]
+kind = "status"
+where = "the last line of the drawer `Changes`"
+one = "{count:number} more change in a file out of view"
+other = "{count:number} more changes in files out of view"

@@ -26,23 +26,6 @@ kind = "status"
 where = "the same, when several of them have changes"
 text = "{count:number} changes in {files:file}"
 
-[and_out_of_view]
-kind = "status"
-where = "the same, when files that are not in view have changes, too"
-text = "{here:text} · {count:number} out of view"
-
-[out_of_view]
-kind = "status"
-where = "the same, when only files that are not in view have changes"
-one = "{count:number} change in a file out of view"
-other = "{count:number} changes in files out of view"
-
-[more_out_of_view]
-kind = "status"
-where = "the last line of the drawer with several files in view"
-one = "{count:number} more change in a file out of view"
-other = "{count:number} more changes in files out of view"
-
 [changes]
 kind = "action"
 where = "opens and closes the drawer with the changes"
