@@ -3,7 +3,7 @@ release bigjson=db9b6a96b8d8ffed054ca5b2a467f061ef5c7517
 
 ## about
 opening | every way in which data comes into bigjson and leaves it again
-command line | files and folders by name, --from-file, --from-dir, --from-pipe, --as, --yes
+command line | files and folders by name, --from-file, --from-dir, --from-pipe, --as
 dialog "Open files" | `Open…` in the top bar, the plus at the top of the list of files in the sidebar, `Open files…` on the page without a file, or the keys Ctrl or Cmd with O
 drop | files that are dragged anywhere over the page; the dialog "Opening the dropped file" follows
 list of files | in the sidebar: which files are open and which of them are in view; each row has a button that closes its file, and a menu
@@ -15,7 +15,6 @@ export from standard input | `bigjson export -`, on the command line only
 --from-dir | opens the JSON and JSONL files of a folder; it can be given more than once
 --recursive | with --from-dir: also the files of its subfolders
 --from-pipe | reads standard input: as data, or with `=paths` and `=paths0` as a list of paths
---yes | lets a manifest, folders and lists of paths name more than 150 files, at most 500
 --as | the kind of the files of the command line and of the piped data; the `as` of a manifest entry wins over it
 --session | the files of the command line are added to the session, and piped data is copied into its folder
 --clear-cache | alone it does only this, and the program ends; at the start deletes the copies of dropped files and what a crash has left of piped data; piped data that another bigjson writes and a copy that it has open stay
@@ -67,6 +66,7 @@ read_failed | "it is not a regular file" | text files.not_regular
 read_failed | "The system lets bigjson open no more files" | text files.no_handles
 read_failed | "The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
 read_failed | "The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more." | text files.left_out
+too_large | "bigjson opens only the first {max:number} files. The others were left out." | text files.only_first
 read_failed | "The folder does not answer. Is its disk still connected?" | text files.folder_silent
 cancelled | "The request was stopped" | text files.stopped
 cancelled | "Another session was opened meanwhile, so this file was not opened" | text sessions.opened_meanwhile
@@ -105,8 +105,6 @@ no_space | "There is not enough space to copy this file into the session" | text
 write_failed | "This file cannot be copied into the session: {error:system}" | text copies.file_not_copied
 cli | "--from-pipe needs piped data, for example: kubectl logs web | bigjson --from-pipe" | text terminal.nothing_piped
 cli | "bigjson export - needs piped data, for example: kubectl logs web | bigjson export - --query '…'" | text terminal.nothing_piped_export
-cli | "These are {count:file}. Add --yes to open more than {max:number} at once." | text terminal.needs_yes
-cli | "These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
 cli | "None of the files can be opened" | text terminal.no_file_opened
 internal | "{count:number} more problem at the start. The terminal names them all." | text terminal.more_problems_at_start
 internal | "{count:number} more problems at the start. The terminal names them all." | text terminal.more_problems_at_start
@@ -254,16 +252,14 @@ who: the start of the program
 fn: server::prepare; sources::steps; server::open_all; files::Files::open_from
 read: hello [files, openDialog]
 look: the list of files; one file alone is in view: without a session the first that is open, with one the last of those named here that is open
-g1 * cli | a manifest, folders and lists of paths name at most 500 files; plain arguments do not count | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g2 * cli | they name at most 150 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
-g3 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
-g4 * not_found | the file is there | the path | text files.not_found | fn browse::access::Access::resolve
-g5 * is_folder | it is a file, or a folder that is a plain argument | the path | text files.is_folder | fn core::source::SourceFile::open; server::open_all
-g6 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g7 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g8 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g9 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
-g10 * cli | without a session, something that was named is open, or a folder for the dialog | what was named | text terminal.no_file_opened | fn server::prepare
+g1 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
+g2 * not_found | the file is there | the path | text files.not_found | fn browse::access::Access::resolve
+g3 * is_folder | it is a file, or a folder that is a plain argument | the path | text files.is_folder | fn core::source::SourceFile::open; server::open_all
+g4 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g5 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g6 * read_failed | it can be read | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g7 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g8 * cli | without a session, something that was named is open, or a folder for the dialog | what was named | text terminal.no_file_opened | fn server::prepare
 w: settings=<the opened files, first in the list of recent files>
 fx: a folder that is a plain argument opens the dialog there in every page that is loaded, the first one of several (opening); a file that cannot be opened is missing in the open session, and else is told on the page and in the terminal (sessions)
 
@@ -281,8 +277,6 @@ g3 * read_failed | it is a file | the path | text paths.not_a_manifest | fn sour
 g4 * no_permission | it may be read | the file | text files.no_permission | fn sources::manifest
 g5 * read_failed | it can be read and has at most 4 MiB | the file | text paths.not_a_manifest | fn sources::read_short
 g6 * read_failed | it is UTF-8 and JSON, an array with at least one entry, and each entry is a path or an object with `path` and, if wanted, `as`, with no other key | the file | text paths.not_a_manifest | fn sources::read_manifest; sources::read_entry
-g7 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g8 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a manifest that cannot be used is told, and the other sources go on (opening); its files are then opened as under A-1 (opening)
 
@@ -297,8 +291,6 @@ look: the list of files
 g1 * not_found | it is a folder | the path | text paths.not_a_folder | fn browse::folder::real_folder
 g2 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::folder::Browser::json_files
 g3 * not_found | it has a file that ends with .json, .jsonl or .ndjson, with --recursive also in its subfolders | the folder | text paths.no_json_files | fn browse::folder::Browser::json_files
-g4 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g5 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a subfolder that cannot be read is told, and the other folders go on (opening)
 
@@ -314,8 +306,6 @@ g1 * cli | standard input is not a terminal | standard input | text terminal.not
 g2 * read_failed | the list can be read and has at most 4 MiB | standard input | text paths.not_a_list | fn sources::read_short
 g3 * read_failed | on Windows: each path is UTF-8 | standard input | text paths.not_a_list | fn sources::read_list
 g4 * read_failed | it names a file | standard input | text paths.not_a_list | fn sources::read_list
-g5 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g6 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: standard input is read to its end before bigjson serves (opening)
 
@@ -513,7 +503,7 @@ R-7 | A file is open once: another path or symbolic link that leads to it, but n
 R-8 | A path is resolved through links, and the path that comes out is the one that is opened | fn browse::access::Access::resolve
 R-9 | A relative path counts from the folder in which bigjson was started; in a manifest from the folder of the manifest | fn browse::access::Access::real; sources::manifest | at A-1; A-2
 R-10 | The sources of the command line are opened in the order in which they were given | fn cli::Sources::from_arg_matches; server::open_all | at A-1
-R-11 | A file that is named twice is opened and counted once | fn sources::Names::is_new | at A-1; A-2; A-3; A-4
+R-11 | A file that is named twice is opened and counted once | fn sources::Names::take | at A-1; A-2; A-3; A-4
 R-12 | A list of paths has one on each line, without the blank lines; with `=paths0` a zero byte ends each | fn sources::read_list | at A-4
 R-13 | --from-dir takes the files of a folder, also hidden ones, in the order of the dialog; with --recursive it leaves out linked folders, folders that begin with a dot, and node_modules | fn browse::folder::Browser::json_files; browse::folder::is_followed | at A-3
 R-14 | When the system gives no handle for a file, that file and the rest are left out, also when a handle is free again at once; 64 handles are held back for this, and no open file is looked at for changes and no folder begins to be watched meanwhile | fn server::SpareHandles::take; server::open_all; server::prepare; files::failure_of_file; files::watch::Files::pause_watching | at A-1
@@ -569,6 +559,7 @@ R-63 | macOS and Windows select the file in its folder, Linux opens the folder; 
 R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders, nor on a Windows whose `SystemRoot` is no whole path to a folder with the Explorer | fn server::show::find | at A-15
 R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there; when the path of the file has 260 units of UTF-16 or more, the folder is shown alone, and when that one has as many, nothing is started | fn server::show::start_for; server::show::for_explorer; server::show::in_quotes | at A-15
 R-66 | One file of a tab is shown at a time, the next ones wait until its program is started, also when its request was stopped, but at most 10 seconds (g4) | fn session::show::show; session::tab::Tab::new | at A-15
+R-67 | The command line opens the first 150 files that it names, by plain arguments, manifests, folders and lists together, in their order, a folder by name; the others are left out unread, and the terminal and the page say it once | fn sources::steps; sources::Names::take; server::prepare | at A-1; A-2; A-3; A-4
 
 ## effects
 E-1 | a file is opened | with a session it is added to it, on sessions | fn files::Files::try_to_add | at A-1; A-9

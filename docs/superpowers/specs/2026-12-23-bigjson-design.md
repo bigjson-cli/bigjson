@@ -1094,7 +1094,6 @@ While a session is open ([section 14a](#14a-sessions)), the history of `prefs.ge
 | `--from-dir <DIR>` | Open the JSON and JSONL files in this folder; repeatable |
 | `--recursive` | With `--from-dir`: also those in its subfolders |
 | `--from-pipe[=<WHAT>]` | Read standard input. `data`, also when nothing is said: JSON or JSONL to show. `paths`: a list of files to open, one path on each line. `paths0`: the same with a zero byte after each path |
-| `--yes` | Open more than 150 files without asking |
 | `--no-cache` | Do not read or write the index cache |
 | `--clear-cache` | Clear the index cache first, and delete the copies of dropped files |
 | `--session <NAME>` | Open this session, or make it |
@@ -1106,7 +1105,7 @@ While a session is open ([section 14a](#14a-sessions)), the history of `prefs.ge
 
 - A folder in place of a file opens the file dialog there. Without files the page shows its empty screen.
 - **Decisions:** a file that cannot be opened is reported in the terminal and on the page, and the others open. If none of the given files can be opened, bigjson exits with code 1. A wrong option exits with code 2. `--clear-cache` without files clears the cache and exits with code 0.
-- **With `--session`** the files on the command line, and those of `--from-file`, `--from-dir` and `--from-pipe`, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. The limits of 100 and 500 files count only what the command line names. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The option `--as` holds for one run and is not stored; the kind of a file that it gave is.
+- **With `--session`** the files on the command line, and those of `--from-file`, `--from-dir` and `--from-pipe`, are added to the session, and the last of them is on the screen. A file that is in it already is not added twice. The limit of 150 files counts only what the command line names: a session keeps all of its own, up to 500. Without files, the session opens as it was left. That files cannot be opened, even all of them, is no reason to exit: the page shows them as missing. The option `--as` holds for one run and is not stored; the kind of a file that it gave is.
 - `--session` needs a name. **Decision:** `--session` alone does not list the sessions, because the next word on the line could be a file; `--sessions` does. It prints name, files, size and last use, one session on a line, the one used last first.
 - `--session-dir` makes the folder if it is not there. Without `--session` it only sets the folder that the page lists.
 - Exit code 1 with a sentence: the session is open in another bigjson, is damaged, or was made by a newer version; the folder of `--session-dir` cannot be used. Exit code 2: a name that is not allowed.
@@ -1136,16 +1135,15 @@ find . -name '*.json' -print0 | bigjson --from-pipe=paths0
 - **Kind.** `--as` holds for all given files, those of a manifest, a folder and standard input included. The `as` of an item in a manifest wins for that item.
 - **A folder in a manifest or a list** is reported as a file that cannot be opened. Only a plain argument opens the dialog.
 - **Faults.** A manifest, a folder or a list that cannot be used is treated as a file that cannot be opened: it is reported in the terminal and on the page, and the others open. This holds for a manifest that is missing, too large, not JSON, no array or has a wrong item; for a folder that is missing, is no folder, cannot be read or holds no JSON-like file; and for an empty manifest or list. If nothing at all can be opened, bigjson exits with code 1.
-- **150 files. Decision:** if a manifest, folders and a list together name more than 150 files, bigjson opens nothing, says that `--yes` is needed, and exits with code 2. Plain arguments do not count: whoever writes them, or lets the shell fill them in, has them in front of their eyes, and they work as before.
-- **500 files. Decision:** more than 500 files from these sources are refused with code 2, also with `--yes`. Every open file keeps a handle, because a file that is deleted has to stay readable (section 17), and Linux usually allows a program 1,024 of them. Section 20 has the measurements. Looking through folders stops as soon as there are more than 500 files.
-- **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, so there this happens before 500 files, but not with the 150 that need no `--yes`.
+- **150 files. Decision:** the command line opens the first 150 files that it names, in the order of "Order" above: plain arguments, manifests, folders and lists together, a file that is named twice once. A folder given as a plain argument is for the file dialog and is no file; piped data is not counted. A name counts whether or not a file is there. The others are left out and not read, the start is a normal one, and the terminal and the page say once: "bigjson opens only the first 150 files. The others were left out." A folder is not looked through further after the first file that is left out.
+- **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, and the 150 files of the command line fit into them.
 - **Size.** A manifest or a list of paths has at most 4 MiB.
 
 | Exit code | When |
 |---|---|
 | 0 | bigjson was ended with Ctrl+C or by the system, or `--clear-cache` was given alone |
 | 1 | None of the given files can be opened, or the server cannot start |
-| 2 | A wrong option; more than 150 files without `--yes`, or more than 500; `--from-pipe` without piped data |
+| 2 | A wrong option; `--from-pipe` without piped data |
 
 What `--from-pipe` does with data is in section 14, "Standard input".
 
@@ -1451,7 +1449,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | A manifest that cannot be used (`read_failed`; `not_found` and the like as for a file) | "`<path>` is not a manifest: …", with the reason: the place of the JSON error, "it is not an array", "item 3 must be …", "it names no files", or the limit of 4 MiB | Opens the other files |
 | `--from-dir` on something that is no folder, or without a JSON-like file in it (`not_found`) | "`<path>` is not a folder"; "No JSON or JSONL files in `<path>`" | The same |
 | A list of paths that cannot be used (`read_failed`) | "The piped data is not a list of paths: …", with the reason | The same |
-| More than 150 files without `--yes`; more than 500 | In the terminal: how many there are, and what to do | Exits with code 2 |
+| More than 150 files named on the command line (`too_large`) | That only the first 150 are open | Goes on with those |
 | No more file handles while the files of the command line are opened (`read_failed`) | How many files were not opened, and that the system's limit for open files is the reason | Goes on with those that are open |
 | `--from-pipe` with a terminal as standard input | In the terminal: "--from-pipe needs piped data, for example: …" | Exits with code 2 |
 | Standard input cannot be read any further (`read_failed`), or its copy cannot be written (`no_space`, `write_failed`) | The reason, and that what came until then stays open | Ends the reading |
@@ -1820,13 +1818,13 @@ Acceptance:
 | Standard input that is a JSON document opens only when all of it is here | Section 14 |
 | Closing standard input on the page does not end the other program | It waits with its next write. bigjson cannot close its standard input without code that this project forbids. |
 | A pipe that never ends fills the disk | The reading then ends with a message |
-| More than 150 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time. On 2027-01-01, on Linux with a limit of 256 handles: 150 files open, in one folder or each in its own, and need a limit of 226 while they open; in the page at most 171 handles were open |
+| The command line opens the first 150 files that it names | On 2027-01-01, on Linux with a limit of 256 handles: 150 files open, in one folder or each in its own, and need a limit of 226 while they open; in the page at most 171 handles were open. With 100,000 files in one folder the start took 0.15 s and 45 MB at most, against 0.06 s and 14 MB with 150. Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines, without a limit: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time |
 | A manifest or a list of paths has at most 4 MiB | Section 13 |
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
 | A session is open in one bigjson at a time | Section 14a |
 | The view of a session is told up to what a message of 40 MiB takes beside the files, and the page saves at most 32 MiB of places | More stays in the session: see [section 14a](#14a-sessions), "On the disk" |
-| A session has at most 500 files, and its state at most 64 MiB | The same number as for the ways to give many files ([section 13](#13-command-line)), and for the same reason: every open file takes a handle. Further files can be opened but are not remembered. When a session opens and the system gives no more handles, the other files are missing with that reason. |
+| A session has at most 500 files, and its state at most 64 MiB | Every open file takes a handle, and Linux usually allows a program 1,024 of them. Further files can be opened but are not remembered. When a session opens and the system gives no more handles, the other files are missing with that reason. |
 | At most 20 places are remembered for each file | The oldest are dropped |
 | Pending changes are not kept in a session | Approved limit 2 |
 | Field indexes: from 256 MiB on, at most 16 fields in a container, all in one folder of sessions together at most 50 GB | Section 8a. bigjson stops building and never deletes one by itself. |
@@ -2031,4 +2029,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 2, 15 | The preview is the reference for the look | The look (colors, fonts) comes from the owner's design system; the preview stays the reference for layout and behavior | On 2026-12-29 the owner chose a new look |
 | Words used here, 8, 12 to 15, 17 | Messages and help in the words of the phases that built them; "fold" and "unfold" | The words of the dictionary, `crates/bigjson-text/words.toml`; "collapse" and "expand" | One thing has one word on the page, in the terminal and here. The owner decided on collapse and expand on 2026-12-30 |
 | 10, 12, 13, 14a, 17 | `--read-only` and `--root`, with the codes `read_only` and `outside_root` for them, and `readOnly` and `roots` in `hello` | They are gone. `outside_root` is still among the codes, and no answer has it: files of a session that are not opened on sight have `held` or `link` | On 2026-12-30 the owner decided that the command line opens files and has no options that limit what the page may do |
-| 13, 17, 20 | `--yes` above 100 files | `--yes` above 150 files; none above 500, as before | The owner asked for it on 2027-01-01: "let support 150 files" |
+| 13, 17, 20 | `--yes` above 100 files, and none above 500 | No `--yes`: the command line opens the first 150 files that it names and says that the others were left out; a session keeps up to 500 | On 2027-01-01 the owner first asked to "support 150 files", then: "no need --yes, but limit to max first 150 files" |
