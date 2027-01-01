@@ -42,6 +42,13 @@ async function openTab(): Promise<void> {
   await session.start();
   await settle();
 }
+async function reload(): Promise<void> {
+  closePages();
+  session.client.close();
+  giveSizes(); // which went with the page
+  document.body.replaceChildren();
+  await openTab();
+}
 beforeEach(() => giveSizes());
 afterEach(() => {
   for (const { transport } of tabs.splice(0)) transport.close();
@@ -229,16 +236,31 @@ describe('Undo and Redo', () => {
     expect(walks()).toEqual(['undo 2', 'undo 0', 'undo 1', 'undo 1']);
   });
 
+  it('a save ends the steps of its file: what others change there later comes at last', async () => {
+    await open();
+    await view(0);
+    await remove(0);
+    await view(1);
+    await remove(1);
+    press('s');
+    await until(() => toldNow() === pending.saved, 'the message');
+    await settle();
+    await other(1, 1);
+    await view(0, 1);
+    press('z');
+    press('z');
+    await until(() => counts().join() === '0,0,0', 'no change');
+    expect(walks()).toEqual(['undo 0', 'undo 1']);
+  });
+
   it('after a reload of the page nothing is known of the order, and nothing is lost', async () => {
     await open();
     await view(0, 1, 2);
     await remove(1);
     await remove(2);
     await remove(1, 1);
-    closePages();
-    session.client.close();
     backend.sent.length = 0;
-    await openTab();
+    await reload();
     await view(0, 1, 2);
     expect(said()).toBe('3 changes in 2 files');
     expect([isOff('undo'), isOff('redo')]).toEqual([false, true]);
@@ -248,6 +270,13 @@ describe('Undo and Redo', () => {
     for (let left = 0; left < 3; left++) press('z');
     await until(() => counts().join() === '0,0,0', 'no change');
     expect(walks()).toEqual(['undo 1', 'undo 1', 'undo 2']);
+    // A key that comes before the page has heard what can be taken back.
+    await remove(2);
+    await reload();
+    backend.inTurns = true;
+    session.choose({ files: [0, 1, 2].map(idOf), before: null, last: null });
+    press('z');
+    await until(() => counts().join() === '0,0,0', 'no change');
   });
 
   it('a change that is sent after the keys is not taken back by them', async () => {
@@ -384,6 +413,22 @@ describe('the drawer', () => {
     sections()[0]?.querySelector<HTMLElement>('button.change-title')?.click();
     await until(() => toldNow() === pending.recordNotShown, 'the sentence');
     expect(session.inView).toHaveLength(3);
+  });
+
+  it('a click leads also to a file far away that nobody has come to yet', async () => {
+    const names = Array.from({ length: 60 }, (_, at) => `f${String(at).padStart(2, '0')}`);
+    await open(names);
+    await other(50, 1);
+    await view(...names.keys());
+    await review();
+    expect(file(50).place.windows).toBeNull();
+    sections()[0]?.querySelector<HTMLElement>('button.change-title')?.click();
+    await until(() => session.view.current?.file === idOf(50), 'the record');
+    await settle();
+    const { id } = line(50, 1);
+    expect(session.view.current).toMatchObject({ id });
+    expect(session.view.elementOf(line(50, 1))?.textContent).toContain('f50');
+    expect([toldNow(), session.inView.length]).toEqual([null, 60]);
   });
 
   it('asks only for the files that are seen', async () => {

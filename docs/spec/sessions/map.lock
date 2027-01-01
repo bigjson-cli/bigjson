@@ -70,7 +70,7 @@ filterstages#stagesBefore 3f032770df7e0e0c
 folders::Folders::seal 78c421c8756dba64
 indexpanel#mountIndexes 6cfa61b21126899a
 saveas#runSave 246177902d5081ed
-saveas#saveFailed c625f0c3540f6773
+saveas#saveFailed 55d106b877e5b7f9
 saveas#wouldLoseChanges c5c1e0ca25db8da5
 saved_sessions::SavedSessions::build 0e9e23b3046a7b40
 saved_sessions::SavedSessions::check_free 068c57ba02b70a82
@@ -149,7 +149,7 @@ session#Session.#saveSoon 99eddacd25f5b2f7
 session#Session.#sendView 3d2973fa534cc1a4
 session#Session.#show c9ad0f1176dcad0d
 session#Session.#switch 0e6b5da625f19b8a
-session#Session.#takeFiles dbf2f8cc21815154
+session#Session.#takeFiles 7bc6a560acbce4e2
 session#Session.#takeSession c1d453a559a75c41
 session#Session.#takeWanted 11e4a3df7a69b01a
 session#Session.#zoomChoice 701a3433fcb1ef4f

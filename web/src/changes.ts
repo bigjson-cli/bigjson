@@ -677,7 +677,6 @@ export class Changes {
       await this.#run(file, work());
       this.#steps.walked(kind, file.info.id);
       this.#awaitEvent(file, rev);
-      await this.#untilTold(file);
       return file;
     } catch (error) {
       this.#tellError(error, file);

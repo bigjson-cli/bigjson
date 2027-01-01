@@ -8,18 +8,7 @@ import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import {
-  area,
-  bar,
-  clickOfLine,
-  connect,
-  drawer,
-  editValue,
-  field,
-  hold,
-  LINUX_ONLY,
-  toast,
-} from './edits.ts';
+import { area, bar, clickOfLine, drawer, editValue, field, hold, LINUX_ONLY, toast } from './edits.ts';
 import { dialog, expect, openPage, rows, test } from './page.ts';
 
 const NAMES = ['a', 'b', 'c'] as const;
@@ -126,7 +115,8 @@ test('by the keys, and as JSON, in the file of the record', async ({ page, run }
 test('the drawer has each file under its name, and leads to the record', async ({ page, run }, info) => {
   const files = make(info, 400);
   await openPage(page, await run({ files: files.paths }));
-  await viewAll(page).catch(() => {});
+  await page.locator('.all-files .open').click();
+  await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
   await page.locator('#viewport').focus();
   await editValue(page, line(page, 'a', 0), ['n'], '7');
   await page.keyboard.press('End');
@@ -215,16 +205,25 @@ test('another tab, and the page loaded again, have every change where it was', a
   await viewAll(page);
   await editValue(page, line(page, 'a', 0), ['n'], '5');
   await editValue(page, line(page, 'c', 1), ['n'], '6');
-  const socket = await connect(page, program);
-  const { files: open } = (await socket.got('hello', {})) as unknown as {
-    files: { id: number; name: string }[];
-  };
-  const b = open.find(({ name }) => name === 'b.jsonl')?.id as number;
-  await socket.got('change.add', {
-    ...{ file: b, change: { kind: 'set', container: [], id: '0', path: ['n'], text: '50' } },
-  });
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await viewAll(other);
+  await editValue(other, line(other, 'b', 0), ['n'], '50');
   await expect(line(page, 'b', 0)).toContainText('"n":50');
   await expect(said(page)).toHaveText(pending.changesInFiles(3, 3));
+  // The steps of this tab go first, and then that of the other one.
+  for (const [name, n, before] of [
+    ['c', 1, 1],
+    ['a', 0, 0],
+    ['b', 0, 0],
+  ] as const) {
+    await press(page, 'ControlOrMeta+z');
+    await expect(line(page, name, n)).toContainText(`"n":${before}`);
+  }
+  await expect(bar(page)).toHaveCount(0);
+  for (let left = 0; left < 3; left++) await page.keyboard.press('ControlOrMeta+y');
+  await expect(said(page)).toHaveText(pending.changesInFiles(3, 3));
+  await other.close({ runBeforeUnload: false });
   page.on('dialog', (question) => void question.accept());
   await page.reload();
   await viewAll(page);
@@ -235,7 +234,6 @@ test('another tab, and the page loaded again, have every change where it was', a
   await question.getByRole('button', { name: pending.discardAll }).click();
   await expect(bar(page)).toHaveCount(0);
   await expect(line(page, 'b', 0)).toContainText('"n":0');
-  socket.close();
 });
 
 test('the menu has nothing that is not there for several files', async ({ page, run }, info) => {

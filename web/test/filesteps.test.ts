@@ -48,6 +48,15 @@ describe('by hand', () => {
     expect(steps.next('redo', [can(1, true)])).toBeNull();
   });
 
+  it('nor is it brought back in the old order when another tab has taken the new step back', () => {
+    const steps = new FileSteps();
+    made(steps, 1, 2);
+    steps.walked('undo', 2);
+    steps.walked('undo', 1);
+    made(steps, 1);
+    expect(steps.next('redo', [can(1, false, true), can(2, false, true)])).toBe(2);
+  });
+
   it('what another tab has made on top of ours goes before it, and all else of theirs at last', () => {
     const steps = new FileSteps();
     made(steps, 3, 1);
