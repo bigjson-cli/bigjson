@@ -30,11 +30,20 @@ const row = (page: Page, text: string): Locator =>
   page.locator('#viewport .flow .row:not(.k-compact)').filter({ hasText: text });
 const current = (page: Page): Locator => page.locator('#viewport .flow .row.current');
 
+/** The box of what is there. A row that is drawn anew just then has none: it is asked again. */
+async function boxOf(of: Locator): Promise<{ x: number; y: number; height: number }> {
+  let box: Awaited<ReturnType<Locator['boundingBox']>> = null;
+  await expect(async () => {
+    box = await of.boundingBox();
+    expect(box).not.toBeNull();
+  }).toPass();
+  return box as unknown as { x: number; y: number; height: number };
+}
+
 /** Where a vertical line of a row is, in the middle of its height. */
 async function lineOf(of: Locator, level: number): Promise<{ x: number; y: number }> {
-  const guide = await of.locator('.guide').nth(level).boundingBox();
-  const box = await of.boundingBox();
-  if (!guide || !box) throw new Error('The row has no such line');
+  const guide = await boxOf(of.locator('.guide').nth(level));
+  const box = await boxOf(of);
   return { x: guide.x, y: box.y + Math.min(box.height, LINE) / 2 };
 }
 
@@ -45,7 +54,16 @@ async function hoverLine(page: Page, of: Locator, level: number): Promise<{ x: n
   return at;
 }
 
-const topOf = async (of: Locator): Promise<number> => (await of.boundingBox())?.y ?? Number.NaN;
+const topOf = async (of: Locator): Promise<number> => (await boxOf(of)).y;
+
+/**
+ * Expands a closed record, and waits for its rows: the program is asked for them, and until its
+ * answer is there the closed row stays.
+ */
+async function expand(page: Page, number: string): Promise<void> {
+  await record(page, number).locator('.gut .fold').click();
+  await expect(record(page, number)).toHaveClass(/k-open/);
+}
 
 /** Expands the first record, and scrolls until the first line of its list is far above. */
 async function openFar(page: Page): Promise<void> {
@@ -61,7 +79,7 @@ test('the line under the pointer gets stronger, and has an arrow with a name', a
   run,
 }, testInfo) => {
   await openPage(page, await run({ files: [write(testInfo.outputPath('.'))] }));
-  await record(page, '1').locator('.gut .fold').click();
+  await expand(page, '1');
   const before = await screen(page);
   const of = row(page, 'note 5 ');
   const left = (await of.locator('.s').boundingBox())?.x;
@@ -128,7 +146,7 @@ for (const wraps of [false, true]) {
     const path = write(testInfo.outputPath('.'), 'notes.jsonl', 300, 60);
     await openPage(page, await run({ files: [path] }));
     if (wraps) await toggleLook(page);
-    await record(page, '1').locator('.gut .fold').click();
+    await expand(page, '1');
     // Two pages of rows, so that enough of the list is above.
     await wheel(page, wraps ? 100 * LINE : 60 * LINE);
     await screen(page);
@@ -238,7 +256,7 @@ test('a record with enough above it stands under the pointer', async ({ page, ru
   await openPage(page, await run({ files: [path] }));
   await wheel(page, 38 * LINE);
   await screen(page);
-  await record(page, '41').locator('.gut .fold').click();
+  await expand(page, '41');
   await wheel(page, 150 * LINE);
   await screen(page);
   await expect(record(page, '41')).toHaveCount(0);
@@ -250,7 +268,7 @@ test('a record with enough above it stands under the pointer', async ({ page, ru
   expect(Math.abs((await topOf(record(page, '41'))) - stands)).toBeLessThan(1);
 
   // The same when the edge of the view cuts its first line.
-  await record(page, '41').locator('.gut .fold').click();
+  await expand(page, '41');
   const view = (await page.locator('#viewport').boundingBox())?.y ?? 0;
   await wheel(page, (await topOf(record(page, '41'))) - view + LINE / 2);
   await screen(page);

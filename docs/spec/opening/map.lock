@@ -25,7 +25,7 @@ browse::upload::copy_into 3372e63b6ed2ecd7
 browse::upload::last_part 63b5e5e021788ed8
 chosen#listChanged 8f7e6e414fbe97e7
 chosen#toggle 10204fdd2c0fc4a2
-chosen#viewOnly a38fd1752d08303d
+chosen#viewOnly febc2733f477b234
 cli::Sources::from_arg_matches ce881d3e0e83ad97
 cli::Sources::input 0bdd5f44f219a171
 client#ProtocolClient.#lost 231a29bf8ebba695
@@ -40,7 +40,7 @@ drop#hashes b11a59583cea7efe
 drop#mountDrop 349b7603ea36d748
 drop#showDropped 4564c9dc4c1f776d
 export::command::open 9c07e5b9dbca8120
-filelist#mountFileList b4718e106cbfc0a1
+filelist#mountFileList 5ebba77791797ae5
 files#TabPlace.constructor 01a80022bbc93b6c
 files::File::info a1fbd531fc4bc298
 files::Files::add 73b0d67c8d10cc63

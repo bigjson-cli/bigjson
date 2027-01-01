@@ -73,11 +73,13 @@ Both stand side by side where there is room, else one below the other. The reaso
 
 | Click on | What happens |
 |---|---|
-| A file | Only this file is in view. On the file that is in view alone: back to the files before |
+| The name of a file | Only this file is in view, however often it is clicked. `Shift`, `Ctrl` and `⌘` make no difference |
 | The box at its start | The file is added to the view, or taken out of it |
-| `All files`, its name or its box | All files are in view. Once more: back to the files before |
-| A file with `Shift` | Every file from the last clicked one to this one is added |
-| A file with `Ctrl` or `⌘` | The same as its box |
+| A box with `Shift` | Every file from the last clicked one to this one is added |
+| The name `All files` | All files are in view |
+| The box of `All files` | All files are in view. Once more: back to the files before |
+
+The owner took the way back off the names on 2027-01-01: a name chooses, a box adds or takes out.
 
 - One file always stays in view. A click on its box says so in the status bar: `One file always stays in view`.
 - Search, filter, schema check, the chosen kind and an open filter popup with its draft stay as they are. What follows the files: the records, the counts, the list of fields, the suggested filters, and the inferred schema.
@@ -130,7 +132,8 @@ Both stand side by side where there is room, else one below the other. The reaso
 | `Backspace` | the empty search | Take its field away |
 | `↑` `↓`, `Esc` | menu | Move, close |
 | `↑` `↓` | files | Move, on the names or on the boxes |
-| `Enter`, `Space` | the name of a file | View only this file; add it or take it out |
+| `Enter`, `Space` | the name of a file | View only this file |
+| `Space` | the box of a file | Add it or take it out |
 | `Ctrl+A`, `⌘A` | files | View all files |
 
 `F` takes the place of `/` in section 9 of the filter popup.

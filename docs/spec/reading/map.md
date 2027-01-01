@@ -276,7 +276,7 @@ g2 * page | the browser lets the page write to the clipboard | - | text records.
 actor: person
 perm: any
 who: the tab
-screen: the name of a file in the list of files
+screen: the name of a file in the list of files, also with Shift, Ctrl or Cmd; Enter and Space on it
 fn: filelist#mountFileList; chosen#viewOnly; session#Session.choose
 look: the records of this file; its name in the top bar
 
@@ -284,7 +284,7 @@ look: the records of this file; its name in the top bar
 actor: person
 perm: any
 who: the tab
-screen: the empty box of a file; Ctrl or Cmd with a click on its name; the key Space on its name
+screen: the empty box of a file
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is ticked, and the top bar has the number of files
 g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
@@ -293,7 +293,7 @@ g1 * page | two files or more are open | - | text - | fn filelist#mountFileList;
 actor: person
 perm: any
 who: the tab
-screen: the ticked box of a file; Ctrl or Cmd with a click on its name; the key Space on its name
+screen: the ticked box of a file
 fn: filelist#mountFileList; chosen#toggle; session#Session.choose
 look: the box is empty
 g1 * page | another file stays in view | - | text files_in_view.one_stays | fn filelist#mountFileList; chosen#toggle
@@ -304,7 +304,7 @@ actor: person
 perm: any
 who: the tab
 screen: the box and the name of `All files`; the keys Ctrl or Cmd with A in the list of files
-fn: filelist#mountFileList; chosen#viewAll; session#Session.choose
+fn: filelist#mountFileList; chosen#viewAll; chosen#viewEvery; session#Session.choose
 look: "All {files:number} files" in the top bar
 g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
 
@@ -312,7 +312,7 @@ g1 * page | two files or more are open | - | text - | fn filelist#mountFileList;
 actor: person
 perm: any
 who: the tab
-screen: a click with Shift on the box or the name of a file
+screen: a click with Shift on the box of a file
 fn: filelist#mountFileList; chosen#viewRange; session#Session.choose
 look: all files from the one clicked last to this one are ticked
 g1 * page | two files or more are open | - | text - | fn filelist#mountFileList; chosen#canJoin
@@ -429,16 +429,16 @@ R-55 | without `Colors` keys and values have one color | fn dataview#mountDataVi
 R-56 | the menu `More` of the bar stays open when a level, `Collapse all`, `Colors` or `Wrap long lines` is chosen | fn viewmenu#buildMenu | at A-6; A-7
 R-57 | a step of the place line is the name of the file, the key, or "Record {number:number}", with `≈` when the number is estimated and "Record" when it is not known; with several files in view the line is not there | fn files#TabFile.labelOf; session#labelOf; searchbar#mountSearchBar | at A-10; A-11; A-12
 R-58 | inside a file only that list is in view; back at the file itself, the files that were in view before are in view again; choosing several files leaves the list inside | fn session#Session.#zoomChoice; session#Session.choose | at A-10; A-11; A-12
-R-59 | the first click on the name of a file shows it alone; one more click brings back the files that were in view before, and the hint of the name is "Back to the {count:number} files before"; without files before it does nothing, also inside a file | fn chosen#viewOnly; filelist#mountFileList | at A-16
-R-60 | the second click of a double click on a name does nothing | fn filelist#mountFileList | at A-16; A-19
-R-61 | a click on `All files` while all are in view goes back to the files before, else to the file that was clicked last, else to the first one | fn chosen#viewAll | at A-19
+R-59 | a click on the name of a file shows it alone, with or without Shift, Ctrl or Cmd; the hint of the name is "View only this file", and "In view" when the file is alone | fn chosen#viewOnly; filelist#mountFileList | at A-16
+R-60 | a click on the name of the file that is in view alone changes nothing, also inside a file, and neither does one on the name `All files` while all are in view, so the second click of a double click does nothing; the hint of the name `All files` is "View all files", and "In view" then | fn chosen#viewOnly; chosen#viewEvery; filelist#mountFileList | at A-16; A-19
+R-61 | a click on the box of `All files` while all are in view goes back to the files that were in view before all were chosen, else to the file that was clicked last, else to the first one; choosing by the name or the box of a file forgets the files before; inside a list of a file there are none, and back at the file they are there again | fn chosen#viewAll; chosen#viewOnly; chosen#toggle; session#Session.#zoomChoice | at A-19
 R-62 | the box of `All files` has a tick when all files are in view and a dash when several but not all are | fn chosen#allInView | at A-17; A-18; A-19; A-20
-R-63 | a click with Shift adds files and takes none out; the start of the range stays the same for the next one | fn chosen#viewRange | at A-20
+R-63 | a click with Shift on a box adds files and takes none out; the start of the range stays the same for the next one | fn chosen#viewRange | at A-20
 R-64 | a file that is one object stands in view with others as a list does; its rows are its keys, with their own numbers, and what one does with a row goes by the kind of its file | fn chosen#toggle; chosen#viewAll; chosen#viewRange; dataview#Rows.#build; onelist#OneList.constructor | at A-16; A-17; A-19; A-20
 R-65 | one file always stays in view: the box of the last one keeps its tick, and the page says "One file always stays in view" | fn chosen#toggle; filelist#mountFileList | at A-18
-R-66 | with one open file there is no `All files` and no box; a click with Shift or Ctrl or Cmd on its name, the key Space on it and Ctrl or Cmd with A do nothing; and the heading is `File`, without a file `Files`; it follows at once when a file is opened or closed | fn filelist#mountFileList; chosen#canJoin | at A-16; A-17; A-18; A-19; A-20
+R-66 | with one open file there is no `All files` and no box; a click on its name, with or without Shift, Ctrl or Cmd, and Ctrl or Cmd with A change nothing; and the heading is `File`, without a file `Files`; it follows at once when a file is opened or closed | fn filelist#mountFileList; chosen#canJoin; chosen#viewOnly; chosen#viewEvery | at A-16; A-17; A-18; A-19; A-20
 R-67 | a row of the list of files has the name, and below it "{count:record} · {size:bytes}", for a file that is one object "{count:key} · {size:bytes}", or how far its index is; the row `All files` has the sums, in records, or in keys when every file is one object | fn filelist#mountFileList; filelist#recordsAndSize; filelist#countedBy; sidebar#mountFiles
-R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; where `All files` stands, Space ticks or unticks the file of a name and Ctrl or Cmd with A puts all in view | fn filelist#mountFileList | at A-17; A-18; A-19
+R-68 | in the list of files ↑ and ↓ go from box to box or from name to name, and round at the ends; Space and Enter on a name or a box are a click on it; where `All files` stands, Ctrl or Cmd with A puts all in view | fn filelist#mountFileList; chosen#viewEvery | at A-16; A-17; A-18; A-19
 R-69 | `Find a file` looks in the names, without regard to case, also of files that are missing in the session; `Close {count:file}` below the list closes those that are found (opening A-12) | fn filelist#mountFileList | at A-22
 R-70 | when files are closed, those left in view stay; when none is left, the file that follows in the list is shown alone, else the last one; after several were closed at once here, the first one of the list | fn chosen#listChanged; session#Session.closeAll; session#Session.#takeFiles; session#Session.#showAny
 R-71 | the records of several files stand below each other, file after file in the order of the list of files; each file begins with number 1 again | fn onelist#OneList.constructor; joined#Joined.next | at A-1; A-2; A-17; A-19; A-20
@@ -455,7 +455,7 @@ R-81 | a file of the list that cannot be opened has one row, "{file:data} cannot
 R-82 | where more records of a file of the list cannot be read, one row has "{file:data} cannot be shown: {reason:text}" and `Try again`, and the next file follows; scrolling back to it asks again, too; when the user goes to such a place, the reason is also told at the edge of the page | fn joined#Joined.#beyond; joined#Joined.#fail; dataview#Rows.failure; joined#Joined.#noteUnread; joined#Joined.moved | at A-2; A-21
 R-83 | when the rows of a file of the list are out of date and cannot be read again, the page says "{file:data} cannot be shown: {reason:text}" | fn session#Session.#windowFailed | at A-2
 R-84 | a screen reader hears the current line after a key, 200 ms after the last one: its record or key, "collapsed" or "expanded" with the number of its keys or items, or its value; with several files in view the name of the file comes first at the first record of a file, and when the line heard before was one of another file | fn scroller#Scroller.sayCurrent; dataview#mountDataView; scroller#plainText; scroller#foldText | at A-3; A-4
-R-85 | in a window at most 900 pixels wide the sidebar lies over the records and is closed at first; `Toggle sidebar` opens it, and it closes when a file is chosen by its name alone, but not after a box or `All files`; it opens by itself when the window gets wider than that | fn topbar#mountTopbar | at A-16; A-17; A-19
+R-85 | in a window at most 900 pixels wide the sidebar lies over the records and is closed at first; `Toggle sidebar` opens it, and it closes after a click on the name of a file, but not after a box or `All files`; it opens by itself when the window gets wider than that | fn topbar#mountTopbar | at A-16; A-17; A-19
 R-86 | the size of the page decides alone what a narrow window leaves out: the folder in the top bar up to 1100 pixels, the kind, number, size and index in the status bar up to 600 while a search or filter is applied, the word of the button `Filter` up to 520, and the key beside `Open…` up to 480 | fn layout#buildLayout; statusbar#mountStatusBar
 R-87 | while the drawer at the right opens in a window at most 900 pixels wide, the sidebar closes | fn drawers#makeDrawers
 R-88 | where the pointer is a finger, the controls of the search bar, of the lines below it and of its menu are 36 to 40 pixels high, the thumb of the scrollbar takes a finger over 24 pixels, those of the top bar and of the status bar are as they are for a mouse, and the buttons of the rows in the list of files are always seen | fn layout#buildLayout

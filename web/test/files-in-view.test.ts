@@ -296,16 +296,17 @@ describe('the choice', () => {
     expect([files.mock.calls.length, shows.mock.calls.length]).toEqual([1, 0]);
   });
 
-  it('a file that is opened is in view alone, and the click on it leads back', async () => {
+  it('a file that is opened is in view alone, and a click on its name leaves it so', async () => {
     const { session } = await show({ samples: [...SAMPLES, lines('d.jsonl', 3)] }, (backend) => {
       backend.reply = () => undefined;
     });
     await session.close(session.files[3] as FileTab);
     session.choose(viewAll(session.chosen, session.listed));
     await session.openFiles(['/d.jsonl']);
-    expect(session.chosen.files).toEqual([session.active?.info.id]);
+    const alone = [session.active?.info.id];
+    expect(ids(session)).toEqual(alone);
     session.choose(viewOnly(session.chosen, session.active?.info.id ?? 0));
-    expect(ids(session)).toEqual([1, 2, 3]);
+    expect(ids(session)).toEqual(alone);
   });
 
   it('a file that is closed leaves the others in view', async () => {
@@ -341,6 +342,11 @@ describe('the choice', () => {
     expect(ids(session)).toEqual([1]);
     session.zoomTo(['0']);
     expect(ids(session)).toEqual([1]);
+    // Nothing was chosen, so there is nothing to go back to, and a click on the name changes nothing.
+    const inside = session.chosen;
+    expect(inside.before).toBeNull();
+    session.choose(viewOnly(session.chosen, 1));
+    expect([session.chosen, session.place?.path]).toEqual([inside, ['0']]);
     session.zoomTo([]);
     expect(ids(session)).toEqual([1, 2, 3]);
     // Another choice meanwhile is the newer one.
@@ -1157,7 +1163,7 @@ describe('a place in a session', () => {
       ]);
       const [first] = session.files as [FileTab];
       session.choose(viewOnly(session.chosen, first.info.id));
-      session.choose(viewOnly(session.chosen, first.info.id));
+      session.choose(viewAll(session.chosen, session.listed));
       expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
       await mend('a.jsonl');
       expect(inView()).toEqual(['b.jsonl', 'c.jsonl']);
@@ -1512,11 +1518,11 @@ describe('what happens in between', () => {
       ]);
     };
     await reopen('object');
-    // One click shows it alone, and one more leads back.
+    // A click on its name shows it alone, and the box of `All files` brings the others.
     session.choose(viewOnly(session.chosen, id));
     await counted();
     expect(ids(session)).toEqual([id]);
-    session.choose(viewOnly(session.chosen, id));
+    session.choose(viewAll(session.chosen, session.listed));
     await settle();
     await reopen('list');
   });

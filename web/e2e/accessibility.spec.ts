@@ -1610,12 +1610,12 @@ const FILES_IN_VIEW: Action[] = [
   [
     '23',
     'View all files, and go back',
-    'Tab, Enter',
+    'Tab, Enter, Space; Ctrl A',
     async ({ page, use, press }) => {
       await use(allFiles(page));
       await expect(titleOf(page)).toHaveText(inView.allTitle(4));
       await expect(rows(page)).toHaveCount(14);
-      await press('Enter');
+      await use(page.getByRole('checkbox', { name: inView.allInView }), 'Space');
       await expect(titleOf(page)).toHaveText('a.jsonl');
       await press('ControlOrMeta+a');
       await expect(titleOf(page)).toHaveText(inView.allTitle(4));
@@ -1641,7 +1641,7 @@ const FILES_IN_VIEW: Action[] = [
     'Take an object out of the view, and add it',
     'Tab, Space',
     async ({ page, use, press }) => {
-      await use(listedFile(page, 'one.json').locator('.open'), 'Space');
+      await use(boxOf(page, 'one.json'), 'Space');
       await expect(boxOf(page, 'one.json')).not.toBeChecked();
       await expect(rows(page)).toHaveCount(13);
       await press('Space');
@@ -1651,12 +1651,14 @@ const FILES_IN_VIEW: Action[] = [
   ],
   [
     '23',
-    'View one file, and go back',
-    'Tab, Enter',
+    'View one file, and all again',
+    'Tab, Enter; Ctrl A',
     async ({ page, use, press }) => {
       await use(listedFile(page, 'c.jsonl').locator('.open'));
       await expect(titleOf(page)).toHaveText('c.jsonl');
       await press('Enter');
+      await expect(titleOf(page)).toHaveText('c.jsonl');
+      await press('ControlOrMeta+a');
       await expect(titleOf(page)).toHaveText(inView.allTitle(4));
     },
   ],
