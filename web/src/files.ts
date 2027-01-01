@@ -279,6 +279,8 @@ interface Asked {
 export interface Opening extends Asked {
   /** The line that is to keep its place, for "Show in context". */
   readonly held?: LineRef;
+  /** The user has gone to another place since: that line does not have to keep its own. */
+  isLeft?: boolean;
   /** Whether it is there in the end. */
   isOpen: Promise<boolean>;
   /** A key in the search has made it old: the view that goes on with its filter. */

@@ -1971,6 +1971,7 @@ it('a stopped search is not made again when the record on top is gone', async ()
   const events = {
     frame() {},
     current() {},
+    left() {},
     drag() {},
     release() {},
     tip: () => data(''),

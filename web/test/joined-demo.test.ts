@@ -224,6 +224,7 @@ async function show(counts: readonly number[], { filter, prepare }: Options = {}
       if (shown.some((key, i) => expected[at + i] !== key)) wrong.push(shown);
     },
     current: nothing,
+    left: nothing,
     drag: (fraction) => scroller.jump({ fraction }, fraction >= 1 ? -1 : 1, fraction >= 1 ? 'bottom' : 'top'),
     release: nothing,
     tip: () => data(''),

@@ -366,6 +366,8 @@ export class Session {
   readonly #finding = new Map<TabPlace, Promise<void>>();
   /** The newest call of `goToRecord`. */
   #way: symbol | null = null;
+  /** How often the user went to another place with `goTo`. */
+  #jumps = 0;
   /** The user did something in this tab since the session was opened. Only then it saves. */
   #isUsed = false;
   /** What was on the screen when it was last looked at: see `#noteScreen`. */
@@ -632,6 +634,12 @@ export class Session {
   /** Whether the place is on the screen: `place`, or that of another file of the list. */
   isShown(place: Place): boolean {
     return place === this.#place || (this.#isPart(place) && this.#placeOfLine(place.file.info.id) === place);
+  }
+  /** Whether another view is on its way to what is on the screen, or a search waits for the next key. */
+  get isViewComing(): boolean {
+    const place = this.#place;
+    if (!place) return false;
+    return Boolean(place.opening || place.pause) || this.#shownPlaces.some((other) => this.#newsOf(other));
   }
   /** For a line of a place: its file, when there are several in the list. */
   fileIn(place: Place): Pick<LineRef, 'file'> {
@@ -1772,12 +1780,21 @@ export class Session {
     return true;
   }
 
-  /** The same in the list of several files, where the rows find their way themselves. */
+  /**
+   * The same in the list of several files, where the rows find their way themselves. `true` also when
+   * the user has jumped elsewhere meanwhile: nobody has to hear then that the record is not there.
+   */
   async #goToPart(place: TabPlace, id: RecordId, way: symbol): Promise<boolean> {
     this.#moved();
     this.stopGoing();
+    const jumps = this.#jumps;
     const isWanted = () => this.#way === way && this.#isPart(place);
     this.openPart(place);
+    const { id: file } = place.file.info;
+    const line: LineRef = { id, file, key: keyOf([]), path: [], kind: 'compact' };
+    for (const { opening } of this.#shownPlaces) if (opening) opening.isLeft = true;
+    // Now, and not when the view is there: what the user asks for meanwhile comes after it.
+    this.#view.showLine?.(line);
     // One that is opened for another filter meanwhile is waited for, too.
     for (let last = null; place.opening && place.opening !== last; ) {
       last = place.opening;
@@ -1785,10 +1802,10 @@ export class Session {
     }
     if (!isWanted() || !place.windows) return false;
     const { windows } = place;
-    const { id: file } = place.file.info;
-    const line: LineRef = { id, file, key: keyOf([]), path: [], kind: 'compact' };
-    this.#view.showLine?.(line);
-    if (!(await isFound(this.client, windows, id)) || !isWanted()) return false;
+    const isThere = await isFound(this.client, windows, id);
+    if (!isWanted()) return false;
+    if (this.#jumps !== jumps) return true;
+    if (!isThere) return false;
     this.#view.flash(id, file);
     return true;
   }
@@ -2091,7 +2108,7 @@ export class Session {
       return isOpenLater();
     }
     const windows = this.#windowsOf(place, view, limits, isFiltered);
-    const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
+    const isHeld = held !== undefined && (await isLoaded(client, windows, held.id)) && !request.isLeft;
     if (!isWanted() || client.state !== 'open') {
       windows.close();
       // Without a connection nobody else ends it.
@@ -2575,11 +2592,12 @@ export class Session {
       // Whoever asked for the old one has what they wanted when it is on the screen already.
       before.next = Promise.resolve(isShown);
       place.opening = null;
-      if (place === this.#place) this.emit('filter');
     }
     if (isShown) this.#endNews(place, Promise.resolve(true));
     clearTimeout(pause?.timer);
     place.pause = null;
+    // Nobody waits for another view any more.
+    if (isShown && place === this.#place) this.emit('filter');
     pause?.end(isOpen ?? isSearchApplied(place));
   }
 
@@ -3195,6 +3213,7 @@ export class Session {
 
   goTo(target: GoTarget): void {
     this.#moved();
+    this.#jumps++;
     const place = this.#place;
     if (!place) return;
     const waits =
@@ -3203,6 +3222,7 @@ export class Session {
       place.windows?.view.records === null &&
       target.number > place.found;
     this.#setGoing(waits ? { number: target.number } : null);
+    if (place.opening) place.opening.isLeft = true;
     this.#view.goTo(target);
   }
 
