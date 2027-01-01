@@ -13,7 +13,7 @@ command line | --session, --session-dir, --sessions
 --session | opens the session with this name, or makes it; files that are given too are added to it
 --session-dir | the folder of sessions; a relative one counts from the folder of the start; it is made if it is not there
 --sessions | lists the sessions of the folder, one on a line, and ends
---yes | lets a manifest, folders and a list of paths name more than 100 files, at most 500
+--yes | lets a manifest, folders and a list of paths name more than 150 files, at most 500
 --as | the kind of the files of the command line; the session keeps it
 --from-pipe | with a session, the copy of the data belongs to it and stays when bigjson ends; without one it is deleted then
 --clear-cache | empties the index cache, the copies outside of sessions and the downloads, and nothing in a session; without files, --session and --sessions it then ends the program
@@ -238,7 +238,7 @@ look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
 g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
 g3 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
-g4 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g4 * cli | they name at most 150 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
 g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
 g7 * write_failed | the folder of the session can be written | new; session | text sessions.not_saved | fn saved_sessions::SavedSessions::build
@@ -313,7 +313,7 @@ look: the list of --sessions
 g1 * bad_name | the name has 1 to 64 characters, without a control character, `/` and `\` | --session | text sessions.name_length | fn cli::session_name
 g2 is_given internal | the folder of --session-dir is there, or can be made | sessions | text sessions.folder_unusable | fn saved_sessions::SavedSessions::with
 g3 * cli | a manifest, folders and a list of paths name at most 500 files; plain file names do not count | the sources of the command line | text terminal.too_many_files | fn server::prepare
-g4 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
+g4 * cli | they name at most 150 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn server::prepare
 g5 * internal | the folder of sessions is a real folder that can be read | sessions | text sessions.folder_of_sessions_unusable | fn saved_sessions::SavedSessions::names
 g6 * internal | the secret of the user can be read, or made | secret | text terminal.secret_unusable | fn folders::Folders::seal
 g7 * session_damaged | its state can be read | state | text sessions.cannot_be_read | fn saved_sessions::SavedSessions::load

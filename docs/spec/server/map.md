@@ -71,7 +71,7 @@ g2 * cli | the current folder can be used |  | text terminal.no_current_folder |
 g3 * cli | the system names a home folder, when no other data folder is set |  | text terminal.no_home_folder | fn folders::Folders::find_from
 g4 * cli | the system gives threads and a way to hear signals |  | text terminal.cannot_start | fn server::program::run; server::program::serve
 g5 * cli | a manifest, folders and a list of paths name at most 500 files, also with --yes |  | text terminal.too_many_files | fn sources::steps
-g6 * cli | they name at most 100 files, or --yes is given |  | text terminal.needs_yes | fn sources::steps
+g6 * cli | they name at most 150 files, or --yes is given |  | text terminal.needs_yes | fn sources::steps
 g7 * cli | without a session, when files were named: one of them opens, standard input can still open, or a folder was named without --from-dir |  | text terminal.no_file_opened | fn server::prepare
 g8 * cli | the system gives random numbers for the key and the name of the run |  | text terminal.no_random | fn server::secrets
 g9 * cli | the port of --port is free |  | text terminal.port_in_use | fn server::bind

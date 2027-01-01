@@ -1094,7 +1094,7 @@ While a session is open ([section 14a](#14a-sessions)), the history of `prefs.ge
 | `--from-dir <DIR>` | Open the JSON and JSONL files in this folder; repeatable |
 | `--recursive` | With `--from-dir`: also those in its subfolders |
 | `--from-pipe[=<WHAT>]` | Read standard input. `data`, also when nothing is said: JSON or JSONL to show. `paths`: a list of files to open, one path on each line. `paths0`: the same with a zero byte after each path |
-| `--yes` | Open more than 100 files without asking |
+| `--yes` | Open more than 150 files without asking |
 | `--no-cache` | Do not read or write the index cache |
 | `--clear-cache` | Clear the index cache first, and delete the copies of dropped files |
 | `--session <NAME>` | Open this session, or make it |
@@ -1136,16 +1136,16 @@ find . -name '*.json' -print0 | bigjson --from-pipe=paths0
 - **Kind.** `--as` holds for all given files, those of a manifest, a folder and standard input included. The `as` of an item in a manifest wins for that item.
 - **A folder in a manifest or a list** is reported as a file that cannot be opened. Only a plain argument opens the dialog.
 - **Faults.** A manifest, a folder or a list that cannot be used is treated as a file that cannot be opened: it is reported in the terminal and on the page, and the others open. This holds for a manifest that is missing, too large, not JSON, no array or has a wrong item; for a folder that is missing, is no folder, cannot be read or holds no JSON-like file; and for an empty manifest or list. If nothing at all can be opened, bigjson exits with code 1.
-- **100 files. Decision:** if a manifest, folders and a list together name more than 100 files, bigjson opens nothing, says that `--yes` is needed, and exits with code 2. Plain arguments do not count: whoever writes them, or lets the shell fill them in, has them in front of their eyes, and they work as before.
+- **150 files. Decision:** if a manifest, folders and a list together name more than 150 files, bigjson opens nothing, says that `--yes` is needed, and exits with code 2. Plain arguments do not count: whoever writes them, or lets the shell fill them in, has them in front of their eyes, and they work as before.
 - **500 files. Decision:** more than 500 files from these sources are refused with code 2, also with `--yes`. Every open file keeps a handle, because a file that is deleted has to stay readable (section 17), and Linux usually allows a program 1,024 of them. Section 20 has the measurements. Looking through folders stops as soon as there are more than 500 files.
-- **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, so there this happens before 500 files.
+- **Handles.** While it opens the files of the command line, bigjson keeps 64 handles back for its own work. If the system gives no more, the remaining files are not opened, one message says how many, and the server runs with the others. macOS usually allows 256 handles, so there this happens before 500 files, but not with the 150 that need no `--yes`.
 - **Size.** A manifest or a list of paths has at most 4 MiB.
 
 | Exit code | When |
 |---|---|
 | 0 | bigjson was ended with Ctrl+C or by the system, or `--clear-cache` was given alone |
 | 1 | None of the given files can be opened, or the server cannot start |
-| 2 | A wrong option; more than 100 files without `--yes`, or more than 500; `--from-pipe` without piped data |
+| 2 | A wrong option; more than 150 files without `--yes`, or more than 500; `--from-pipe` without piped data |
 
 What `--from-pipe` does with data is in section 14, "Standard input".
 
@@ -1451,7 +1451,7 @@ Messages are full sentences. Each says what happened and what the user can do. `
 | A manifest that cannot be used (`read_failed`; `not_found` and the like as for a file) | "`<path>` is not a manifest: …", with the reason: the place of the JSON error, "it is not an array", "item 3 must be …", "it names no files", or the limit of 4 MiB | Opens the other files |
 | `--from-dir` on something that is no folder, or without a JSON-like file in it (`not_found`) | "`<path>` is not a folder"; "No JSON or JSONL files in `<path>`" | The same |
 | A list of paths that cannot be used (`read_failed`) | "The piped data is not a list of paths: …", with the reason | The same |
-| More than 100 files without `--yes`; more than 500 | In the terminal: how many there are, and what to do | Exits with code 2 |
+| More than 150 files without `--yes`; more than 500 | In the terminal: how many there are, and what to do | Exits with code 2 |
 | No more file handles while the files of the command line are opened (`read_failed`) | How many files were not opened, and that the system's limit for open files is the reason | Goes on with those that are open |
 | `--from-pipe` with a terminal as standard input | In the terminal: "--from-pipe needs piped data, for example: …" | Exits with code 2 |
 | Standard input cannot be read any further (`read_failed`), or its copy cannot be written (`no_space`, `write_failed`) | The reason, and that what came until then stays open | Ends the reading |
@@ -1820,7 +1820,7 @@ Acceptance:
 | Standard input that is a JSON document opens only when all of it is here | Section 14 |
 | Closing standard input on the page does not end the other program | It waits with its next write. bigjson cannot close its standard input without code that this project forbids. |
 | A pipe that never ends fills the disk | The reading then ends with a message |
-| More than 100 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time |
+| More than 150 files from a manifest, folders and a list need `--yes`; more than 500 are refused | Measured on 2026-12-24 on Linux with 4 cores and files of 20 lines: 500 files took 0.2 seconds, 20 MB of memory and 513 handles; 1,000 files 1.3 seconds, 31 MB and 1,013 handles; 10,000 files 34 seconds, and then the server did not answer in time. On 2027-01-01, on Linux with a limit of 256 handles: 150 files open, in one folder or each in its own, and need a limit of 226 while they open; in the page at most 171 handles were open |
 | A manifest or a list of paths has at most 4 MiB | Section 13 |
 | The name that a copy was dropped with is kept up to 255 bytes | Section 12, "Transport". A longer name is cut between characters; this changes only the name shown. |
 | Folders with more than 10,000 entries are listed in part | The path field reaches the others |
@@ -2031,3 +2031,4 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | 2, 15 | The preview is the reference for the look | The look (colors, fonts) comes from the owner's design system; the preview stays the reference for layout and behavior | On 2026-12-29 the owner chose a new look |
 | Words used here, 8, 12 to 15, 17 | Messages and help in the words of the phases that built them; "fold" and "unfold" | The words of the dictionary, `crates/bigjson-text/words.toml`; "collapse" and "expand" | One thing has one word on the page, in the terminal and here. The owner decided on collapse and expand on 2026-12-30 |
 | 10, 12, 13, 14a, 17 | `--read-only` and `--root`, with the codes `read_only` and `outside_root` for them, and `readOnly` and `roots` in `hello` | They are gone. `outside_root` is still among the codes, and no answer has it: files of a session that are not opened on sight have `held` or `link` | On 2026-12-30 the owner decided that the command line opens files and has no options that limit what the page may do |
+| 13, 17, 20 | `--yes` above 100 files | `--yes` above 150 files; none above 500, as before | The owner asked for it on 2027-01-01: "let support 150 files" |

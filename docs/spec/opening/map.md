@@ -15,7 +15,7 @@ export from standard input | `bigjson export -`, on the command line only
 --from-dir | opens the JSON and JSONL files of a folder; it can be given more than once
 --recursive | with --from-dir: also the files of its subfolders
 --from-pipe | reads standard input: as data, or with `=paths` and `=paths0` as a list of paths
---yes | lets a manifest, folders and lists of paths name more than 100 files, at most 500
+--yes | lets a manifest, folders and lists of paths name more than 150 files, at most 500
 --as | the kind of the files of the command line and of the piped data; the `as` of a manifest entry wins over it
 --session | the files of the command line are added to the session, and piped data is copied into its folder
 --clear-cache | alone it does only this, and the program ends; at the start deletes the copies of dropped files and what a crash has left of piped data; piped data that another bigjson writes and a copy that it has open stay
@@ -255,7 +255,7 @@ fn: server::prepare; sources::steps; server::open_all; files::Files::open_from
 read: hello [files, openDialog]
 look: the list of files; one file alone is in view: without a session the first that is open, with one the last of those named here that is open
 g1 * cli | a manifest, folders and lists of paths name at most 500 files; plain arguments do not count | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g2 * cli | they name at most 100 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g2 * cli | they name at most 150 files, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 g3 * not_found | the path is not too long for any system | the path | text paths.too_long | fn browse::access::check_length
 g4 * not_found | the file is there | the path | text files.not_found | fn browse::access::Access::resolve
 g5 * is_folder | it is a file, or a folder that is a plain argument | the path | text files.is_folder | fn core::source::SourceFile::open; server::open_all
@@ -282,7 +282,7 @@ g4 * no_permission | it may be read | the file | text files.no_permission | fn s
 g5 * read_failed | it can be read and has at most 4 MiB | the file | text paths.not_a_manifest | fn sources::read_short
 g6 * read_failed | it is UTF-8 and JSON, an array with at least one entry, and each entry is a path or an object with `path` and, if wanted, `as`, with no other key | the file | text paths.not_a_manifest | fn sources::read_manifest; sources::read_entry
 g7 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g8 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g8 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a manifest that cannot be used is told, and the other sources go on (opening); its files are then opened as under A-1 (opening)
 
@@ -298,7 +298,7 @@ g1 * not_found | it is a folder | the path | text paths.not_a_folder | fn browse
 g2 * no_permission | it can be listed | the folder | text files.no_permission | fn browse::folder::Browser::json_files
 g3 * not_found | it has a file that ends with .json, .jsonl or .ndjson, with --recursive also in its subfolders | the folder | text paths.no_json_files | fn browse::folder::Browser::json_files
 g4 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g5 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g5 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: a subfolder that cannot be read is told, and the other folders go on (opening)
 
@@ -315,7 +315,7 @@ g2 * read_failed | the list can be read and has at most 4 MiB | standard input |
 g3 * read_failed | on Windows: each path is UTF-8 | standard input | text paths.not_a_list | fn sources::read_list
 g4 * read_failed | it names a file | standard input | text paths.not_a_list | fn sources::read_list
 g5 * cli | with the other sources at most 500 files | the sources of the command line | text terminal.too_many_files | fn sources::Steps::add
-g6 * cli | at most 100, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
+g6 * cli | at most 150, or --yes is there | the sources of the command line | text terminal.needs_yes | fn sources::steps
 w: settings=<the opened files, first in the list of recent files>
 fx: standard input is read to its end before bigjson serves (opening)
 
