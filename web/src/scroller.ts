@@ -122,6 +122,8 @@ export interface ScrollerEvents {
   frame(): void;
   /** The current line has changed. */
   current(): void;
+  /** The user goes on from the rows that are here, and not to where the last jump leads. */
+  left(): void;
   /** The thumb was dragged. */
   drag(fraction: number): void;
   release(): void;
@@ -434,6 +436,11 @@ export class Scroller {
   get anchor(): Anchor | null {
     return this.#anchor;
   }
+  /** What was looked for last is not on the screen yet, and can still get there. */
+  get isOnItsWay(): boolean {
+    const isShown = this.#isDrawn && !this.#search && !this.#goInto;
+    return this.#nothing === null && !isShown;
+  }
   /** The place of the thumb. */
   get fraction(): number {
     return this.#fraction;
@@ -464,12 +471,16 @@ export class Scroller {
    * @param source    `null`: they are still to come
    * @param place     where to begin, and the current line
    * @param keepRows  the rows on screen are of the same container: they stay until there are new ones
+   * @param goOn      makes the jump again that was on its way in the rows of before. What the keys
+   *                  behind it do waits for it here, too
    */
   show(
     source: Source | null,
     place: { anchor: Anchor | null; fraction: number; current: LineRef | null },
     keepRows: boolean,
+    goOn?: () => void,
   ): void {
+    const held = this.#search?.held ?? [];
     this.#hush();
     this.#touch.stop();
     this.#source = source;
@@ -508,8 +519,11 @@ export class Scroller {
       this.#isPlaceWaiting = this.#anchor.line > 0;
     };
     if (anchor && source.has(anchor.id)) take(anchor.id);
-    else this.#seek(anchor ? { id: anchor.id } : { fraction }, 1, take);
+    else if (!goOn) this.#seek(anchor ? { id: anchor.id } : { fraction }, 1, take);
     this.schedule();
+    if (!goOn) return;
+    goOn();
+    for (const run of held) run(); // which holds it again
   }
 
   /** The rows of one container must never be seen under the name of another. */
@@ -717,6 +731,7 @@ export class Scroller {
       this.#search = null;
       this.#source.stopSeek();
     }
+    if (!this.#search) this.#on.left();
     this.#again = null;
     this.#source.moved();
     this.#isPlaceWaiting = false;
@@ -897,6 +912,7 @@ export class Scroller {
   showLine(line: LineRef): void {
     const source = this.#source;
     if (!source) return;
+    this.#on.left();
     if (!source.has(line.id)) {
       this.#seek({ id: line.id }, 1, (id) => {
         if (id === line.id) this.showLine(line);
@@ -1484,6 +1500,7 @@ export class Scroller {
   /** Makes a line current, and scrolls just enough to show all of it. */
   select(line: Line): void {
     this.#catchUp();
+    if (!this.#search) this.#on.left();
     this.#setCurrent(line);
     const row = this.#rowOf(line);
     if (row) {

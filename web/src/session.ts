@@ -587,6 +587,12 @@ export class Session {
   isShown(place: Place): boolean {
     return place === this.#place || (this.#isPart(place) && this.#placeOfLine(place.file.info.id) === place);
   }
+  /** Whether another view is on its way to what is on the screen, or a search waits for the next key. */
+  get isViewComing(): boolean {
+    const place = this.#place;
+    if (!place) return false;
+    return Boolean(place.opening || place.pause) || this.#shownPlaces.some((other) => this.#newsOf(other));
+  }
   /** For a line of a place: its file, when there are several in the list. */
   fileIn(place: Place): Pick<LineRef, 'file'> {
     return this.#isPart(place) ? { file: place.file.info.id } : {};
@@ -2021,7 +2027,7 @@ export class Session {
       return isOpenLater();
     }
     const windows = this.#windowsOf(place, view, limits, isFiltered);
-    const isHeld = held !== undefined && (await isLoaded(client, windows, held.id));
+    const isHeld = held !== undefined && (await isLoaded(client, windows, held.id)) && !request.isLeft;
     if (!isWanted() || client.state !== 'open') {
       windows.close();
       // Without a connection nobody else ends it.
@@ -3133,6 +3139,7 @@ export class Session {
       place.windows?.view.records === null &&
       target.number > place.found;
     this.#setGoing(waits ? { number: target.number } : null);
+    if (place.opening) place.opening.isLeft = true;
     this.#view.goTo(target);
   }
 
