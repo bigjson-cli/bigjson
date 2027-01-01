@@ -798,7 +798,8 @@ As the product has them. "Dialog" says whether the shortcuts dialog lists the ke
 | `Esc` | popover, menu, dialog, drawer (focus inside), field card | Close | yes |
 | `↑` `↓` `Home` `End` | menus, recent queries, the list of the Open dialog | Move | yes |
 | `↑` `↓` | the list of files | Move along the names, or along the boxes | no |
-| `Enter`, `Space` | the name of a file | View only this file; add it or take it out | no |
+| `Enter`, `Space` | the name of a file | View only this file | no |
+| `Space` | the box of a file | Add it or take it out | no |
 | `⌘A` / `Ctrl A` | the list of files | View all files | no |
 | `→` / `←` | field / field card | Enter / leave the card | yes |
 
@@ -1648,7 +1649,7 @@ A search and a filter narrow the list together. The applied filter stands on a s
 
 ### The files in view
 
-When two or more files are open, the sidebar list begins with `All files`, and each file has a box, a list or one object. A click on a name views only that file; on the file that is in view alone it goes back to the files before. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`). `All files` views all, and once more goes back. `Shift click` adds every file from the last clicked one; `Ctrl click` / `⌘ click` is the box. A zoom into a list leaves only that file. A file that becomes one object, or a list again, when it is read again stays in view. With one open file the head `File` stands there instead, there is no box, and `Shift click`, `Ctrl click` / `⌘ click`, `Space` and `Ctrl A` / `⌘A` do nothing.
+When two or more files are open, the sidebar list begins with `All files`, and each file has a box, a list or one object. A click on a name views only that file, however often; `Shift`, `Ctrl` and `⌘` make no difference on a name. A box adds its file or takes it out, and one file always stays in view (`One file always stays in view`); `Shift click` on a box adds every file from the last clicked one. The name `All files` views all; its box does so too, and once more goes back to the files before. A zoom into a list leaves only that file. A file that becomes one object, or a list again, when it is read again stays in view. With one open file the head `File` stands there instead, there is no box, and `Ctrl A` / `⌘A` does nothing.
 
 The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. Those of a file that is one object are its keys, with their own numbers. The title says `2 files` or `All 5 files`; the status bar names file and record (`exports.json · record 5`, `redirects.json · key number 2`); the sums are records when one of the files is a list, else keys; the fields are headed `Fields of 2 files`. One search and one filter count for all open files, also for one that is one object; a list inside of a file has its own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
 
@@ -1667,7 +1668,8 @@ While several files are in view, nothing is edited and nothing is exported: `Edi
 | `Enter` | a box of `Tree` | Apply |
 | `Ctrl Z`, `Ctrl Shift Z` | popup | Undo, redo the draft; never the pending changes |
 | `↑` `↓` | the list of files | Move along the names, or along the boxes |
-| `Enter`, `Space` | the name of a file | View only this file; add it or take it out |
+| `Enter`, `Space` | the name of a file | View only this file |
+| `Space` | the box of a file | Add it or take it out |
 | `Ctrl A` / `⌘A` | the list of files | View all files |
 
 At 720px and less the lists of the popup stand below the editor. At 640px and less the rows of `Tree` grow narrower. At 520px and less `Filter` shows only its icon.

@@ -98,22 +98,25 @@ const type = (text: string) => {
 };
 
 describe('a click', () => {
-  it('on a name, and back', () => {
+  it('on a name shows that file alone, however often', () => {
     mount({ chosen: { files: [1, 2], before: null, last: 2 } });
     click(name(3));
     expect(host.chosen.files).toEqual([3]);
     click(name(3));
-    expect(host.chosen.files).toEqual([1, 2]);
+    expect(host.chosen.files).toEqual([3]);
+    click(name(1));
+    click(name(1));
+    expect(host.chosen.files).toEqual([1]);
   });
 
-  it('on a name, twice in a row, is one', () => {
+  it('on a name, twice in a row, is harmless', () => {
     mount({ chosen: { files: [1, 2], before: null, last: 2 } });
     click(name(3));
     click(name(3), { detail: 2 });
     expect(host.chosen.files).toEqual([3]);
   });
 
-  it('on All files, twice in a row, is one', () => {
+  it('on the name of All files, twice in a row, is harmless', () => {
     mount();
     click(name(0));
     click(name(0), { detail: 2 });
@@ -146,26 +149,38 @@ describe('a click', () => {
     expect(host.chosen.files).toEqual([1]);
   });
 
-  it.each([{ ctrlKey: true }, { metaKey: true }])('with %o on a name is one on its box', (keys) => {
-    mount();
-    click(name(2), keys);
-    expect(host.chosen.files).toEqual([1, 2]);
-  });
+  it.each([{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }])(
+    'with %o on a name is a click on the name',
+    (keys) => {
+      mount({ chosen: { files: [1, 2], before: null, last: 1 } });
+      click(name(3), keys);
+      expect(host.chosen.files).toEqual([3]);
+      click(name(3), keys);
+      expect(host.chosen.files).toEqual([3]);
+    },
+  );
 
-  it('with Shift, on a name and on a box', () => {
+  it('with Shift on a box adds the range from the last clicked file', () => {
     mount({ files: [1, 2, 3, 4, 5].map((id) => file(id)) });
-    click(name(3), { shiftKey: true });
+    click(box(3), { shiftKey: true });
     expect(host.chosen.files).toEqual([1, 2, 3]);
     click(box(5), { shiftKey: true });
     expect(host.chosen.files).toEqual([1, 2, 3, 4, 5]);
   });
 
-  it('on All files, its name and its box, and back', () => {
-    mount();
+  it('on the name of All files shows all, and they stay', () => {
+    mount({ chosen: { files: [2], before: null, last: 2 } });
+    click(name(0));
     click(name(0));
     expect(host.chosen.files).toEqual([1, 2, 3]);
+  });
+
+  it('on the box of All files shows all, and back', () => {
+    mount({ chosen: { files: [2, 3], before: null, last: 2 } });
     click(box(0));
-    expect(host.chosen.files).toEqual([1]);
+    expect(host.chosen.files).toEqual([1, 2, 3]);
+    click(box(0));
+    expect(host.chosen.files).toEqual([2, 3]);
   });
 
   it('on the last box: one file always stays', () => {
@@ -198,17 +213,17 @@ describe('what a row shows', () => {
 
     click(name(2));
     expect(checked()).toEqual(['false', 'false', 'true', 'false']);
-    expect([box(2).title, name(2).title]).toEqual([view.oneStays, view.backToFiles(2)]);
+    expect([box(2).title, name(2).title]).toEqual([view.oneStays, view.isInView]);
     expect(names().map((one) => one.getAttribute('aria-current'))).toEqual([null, null, 'true', null]);
 
     click(name(0));
     expect(checked()).toEqual(['true', 'true', 'true', 'true']);
-    expect([box(0).title, name(0).title]).toEqual([view.back, view.back]);
+    expect([box(0).title, name(0).title]).toEqual([view.back, view.isInView]);
   });
 
-  it('that it is in view, when there is no way back', () => {
+  it('that it is in view, when it is alone', () => {
     mount();
-    expect(name(1).title).toBe(view.isInView);
+    expect([name(1).title, name(0).title]).toEqual([view.isInView, view.viewAll]);
   });
 
   it('nothing narrows the list: its size alone', () => {
@@ -260,10 +275,9 @@ describe('a file that is one object', () => {
     click(box(2));
     expect(host.chosen.files).toEqual([1, 2]);
     expect(box(2).getAttribute('aria-checked')).toBe('true');
-    click(name(2), { ctrlKey: true });
+    click(box(2));
     expect(host.chosen.files).toEqual([1]);
-    press(name(2), ' ');
-    expect(host.chosen.files).toEqual([1, 2]);
+    click(box(2));
     click(box(1));
     click(box(2));
     expect([host.chosen.files, host.told]).toEqual([[2], [view.oneStays]]);
@@ -271,13 +285,13 @@ describe('a file that is one object', () => {
 
   it('is one of all files, and in a range', () => {
     mount({ files });
-    click(name(3), { shiftKey: true });
+    click(box(3), { shiftKey: true });
     expect(host.chosen.files).toEqual([1, 2, 3]);
     click(name(2));
     expect(host.chosen.files).toEqual([2]);
     click(name(0));
     expect(host.chosen.files).toEqual([1, 2, 3]);
-    click(name(0));
+    click(box(0));
     expect(host.chosen.files).toEqual([2]);
   });
 
@@ -305,7 +319,6 @@ describe('the heading', () => {
     expect(names()).toHaveLength(1);
     // There is nothing to choose, and nothing to take out.
     click(names()[0], { ctrlKey: true });
-    press(names()[0] as HTMLElement, ' ');
     expect(host.told).toEqual([]);
   });
 
@@ -371,7 +384,6 @@ describe('the heading', () => {
     ['Ctrl click', (on: HTMLElement) => click(on, { ctrlKey: true })],
     ['Cmd click', (on: HTMLElement) => click(on, { metaKey: true })],
     ['Shift click', (on: HTMLElement) => click(on, { shiftKey: true })],
-    ['Space', (on: HTMLElement) => press(on, ' ')],
     ['Ctrl A', (on: HTMLElement) => press(on, 'a', { ctrlKey: true })],
     ['Cmd A', (on: HTMLElement) => press(on, 'a', { metaKey: true })],
   ] as const;
@@ -427,17 +439,15 @@ describe('keys', () => {
     expect(name(11).textContent).toContain('file-29.json');
   });
 
-  it('Space on a name is its box; on All files and on a box it is a click', () => {
+  it('Space and Enter on a name, and on a box, are left to the browser: they are a click', () => {
     mount();
-    expect(press(name(2), ' ')).toBe(true);
-    expect(host.chosen.files).toEqual([1, 2]);
-    press(name(2), ' ', { repeat: true });
-    expect(host.chosen.files).toEqual([1, 2]);
-    expect([press(name(0), ' '), press(box(2), ' '), press(name(2), 'Enter')]).toEqual([false, false, false]);
-    // Firefox makes a click of the key that goes up.
+    for (const element of [name(0), name(2), box(2)]) {
+      expect([press(element, ' '), press(element, 'Enter')]).toEqual([false, false]);
+    }
+    expect(host.chosen.files).toEqual([1]);
     const up = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
     name(2).dispatchEvent(up);
-    expect(up.defaultPrevented).toBe(true);
+    expect(up.defaultPrevented).toBe(false);
   });
 
   it.each([{ ctrlKey: true }, { metaKey: true }])(

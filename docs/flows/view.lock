@@ -58,8 +58,9 @@ view-all.jpg constant WIDTH d71464c84884a8a5
 view-all.jpg function chosen#canJoin 00d73973e5d8a497
 view-all.jpg function chosen#toggle cc95bf7c632415b4
 view-all.jpg function chosen#viewAll db04727675f2e01d
-view-all.jpg function chosen#viewOnly 19edc69fa67a6b75
-view-all.jpg function filelist#mountFileList 6e30942e50103042
+view-all.jpg function chosen#viewEvery e27c76d55b2d316f
+view-all.jpg function chosen#viewOnly cf2d0291925a1c30
+view-all.jpg function filelist#mountFileList da54494d5e44a09c
 view-all.jpg function session#Session.choose 4d117235c94dc05e
 view-all.jpg text files_in_view.one_stays d329d001ac2da807
 view-alone.jpg constant BADGES ab9018553eb047ae
@@ -122,9 +123,10 @@ view-alone.jpg constant WIDTH d71464c84884a8a5
 view-alone.jpg function chosen#canJoin 00d73973e5d8a497
 view-alone.jpg function chosen#toggle cc95bf7c632415b4
 view-alone.jpg function chosen#viewAll db04727675f2e01d
-view-alone.jpg function chosen#viewOnly 19edc69fa67a6b75
+view-alone.jpg function chosen#viewEvery e27c76d55b2d316f
+view-alone.jpg function chosen#viewOnly cf2d0291925a1c30
 view-alone.jpg function chosen#viewRange fd1f1325a65d82c7
-view-alone.jpg function filelist#mountFileList 6e30942e50103042
+view-alone.jpg function filelist#mountFileList da54494d5e44a09c
 view-alone.jpg function session#Session.choose 4d117235c94dc05e
 view-border.jpg constant BARS 1c9b0ea2a1524f94
 view-border.jpg constant BLANKS 7485097b3f9aa446
@@ -571,7 +573,7 @@ view-expanded.jpg function folds#FoldState.setOpen 2b8aa62943a152d9
 view-expanded.jpg function guides#mountGuides 354487b743ddf207
 view-expanded.jpg function paths#pathInside dc7c1dc10b33a3af
 view-expanded.jpg function rowactions#mountRowActions 6742a2ef1302d818
-view-expanded.jpg function session#Session.#zoomChoice 968a4dc3723acadc
+view-expanded.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-expanded.jpg function session#Session.toggleFold 91434e77fb5def85
 view-expanded.jpg function session#Session.zoomIn 4d7b012c3f346f2e
 view-expanded.jpg function session#Session.zoomTo 990096e8b2ee1a09
@@ -837,7 +839,7 @@ view-inside.jpg function rowactions#mountRowActions 6742a2ef1302d818
 view-inside.jpg function searchbar#insidesOf fcd670c571730654
 view-inside.jpg function searchbar#mountSearchBar 993903fd33b03c11
 view-inside.jpg function searchbar#sizeOf d381f9fd9e590f69
-view-inside.jpg function session#Session.#zoomChoice 968a4dc3723acadc
+view-inside.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-inside.jpg function session#Session.up 68b1a58d1bac58fe
 view-inside.jpg function session#Session.zoomIn 4d7b012c3f346f2e
 view-inside.jpg function session#Session.zoomTo 990096e8b2ee1a09
@@ -937,7 +939,7 @@ view-large.png function folds#FoldState.setOpen 2b8aa62943a152d9
 view-large.png function guides#mountGuides 354487b743ddf207
 view-large.png function paths#pathInside dc7c1dc10b33a3af
 view-large.png function rowactions#mountRowActions 6742a2ef1302d818
-view-large.png function session#Session.#zoomChoice 968a4dc3723acadc
+view-large.png function session#Session.#zoomChoice e0f0ceffb445f20e
 view-large.png function session#Session.toggleFold 91434e77fb5def85
 view-large.png function session#Session.zoomIn 4d7b012c3f346f2e
 view-large.png function session#Session.zoomTo 990096e8b2ee1a09
@@ -995,7 +997,7 @@ view-last.jpg constant STATES 8ec55523c97d78c1
 view-last.jpg constant UI_VIEWS_KEPT c4169829f599fc9d
 view-last.jpg function chosen#canJoin 00d73973e5d8a497
 view-last.jpg function chosen#toggle cc95bf7c632415b4
-view-last.jpg function filelist#mountFileList 6e30942e50103042
+view-last.jpg function filelist#mountFileList da54494d5e44a09c
 view-last.jpg function session#Session.choose 4d117235c94dc05e
 view-last.jpg text files_in_view.one_stays d329d001ac2da807
 view-levels.png constant CHANGES 859c5b3ea3ce3d46
@@ -1124,7 +1126,7 @@ view-line.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-line.jpg function paths#pathInside dc7c1dc10b33a3af
 view-line.jpg function paths#pathText 48f0f0334ee05ff4
 view-line.jpg function rowactions#mountRowActions 6742a2ef1302d818
-view-line.jpg function session#Session.#zoomChoice 968a4dc3723acadc
+view-line.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-line.jpg function session#Session.copyText 1bcf51030c794320
 view-line.jpg function session#Session.copyValue 20b02ca7f06ca9ea
 view-line.jpg function session#Session.toggleFold 91434e77fb5def85
@@ -1298,8 +1300,8 @@ view-object.png constant SLOW_OPENING 15b6cfbd62e03cdb
 view-object.png constant START_COMMAND 3b353f98653af1da
 view-object.png constant STATES 8ec55523c97d78c1
 view-object.png constant UI_VIEWS_KEPT c4169829f599fc9d
-view-object.png function chosen#viewOnly 19edc69fa67a6b75
-view-object.png function filelist#mountFileList 6e30942e50103042
+view-object.png function chosen#viewOnly cf2d0291925a1c30
+view-object.png function filelist#mountFileList da54494d5e44a09c
 view-object.png function searchbar#insidesOf fcd670c571730654
 view-object.png function searchbar#mountSearchBar 993903fd33b03c11
 view-object.png function searchbar#sizeOf d381f9fd9e590f69
@@ -1546,8 +1548,8 @@ view-phone.png constant SLOW_OPENING 15b6cfbd62e03cdb
 view-phone.png constant START_COMMAND 3b353f98653af1da
 view-phone.png constant STATES 8ec55523c97d78c1
 view-phone.png constant UI_VIEWS_KEPT c4169829f599fc9d
-view-phone.png function chosen#viewOnly 19edc69fa67a6b75
-view-phone.png function filelist#mountFileList 6e30942e50103042
+view-phone.png function chosen#viewOnly cf2d0291925a1c30
+view-phone.png function filelist#mountFileList da54494d5e44a09c
 view-phone.png function session#Session.choose 4d117235c94dc05e
 view-some.jpg constant BADGES ab9018553eb047ae
 view-some.jpg constant BESIDE aff4ef4d0e485533
@@ -1609,9 +1611,10 @@ view-some.jpg constant WIDTH d71464c84884a8a5
 view-some.jpg function chosen#canJoin 00d73973e5d8a497
 view-some.jpg function chosen#toggle cc95bf7c632415b4
 view-some.jpg function chosen#viewAll db04727675f2e01d
-view-some.jpg function chosen#viewOnly 19edc69fa67a6b75
+view-some.jpg function chosen#viewEvery e27c76d55b2d316f
+view-some.jpg function chosen#viewOnly cf2d0291925a1c30
 view-some.jpg function chosen#viewRange fd1f1325a65d82c7
-view-some.jpg function filelist#mountFileList 6e30942e50103042
+view-some.jpg function filelist#mountFileList da54494d5e44a09c
 view-some.jpg function session#Session.choose 4d117235c94dc05e
 view-some.jpg text files_in_view.one_stays d329d001ac2da807
 view-there.jpg constant CLOSED_TOGETHER b4592657a3065544

@@ -224,12 +224,12 @@ test('Go to record and a click on a file lead where they say', async ({ page, ru
   await expect(position).toHaveText(inView.recordOf('two.jsonl', 10_008));
   expect(await top()).toBe(lineOf('two.jsonl', 10_008));
 
-  // A click on a file shows it alone, with the same filter, and once more leads back.
+  // A click on a file shows it alone, with the same filter, and the box of `All files` leads back.
   await openAlone(page, 'three.jsonl');
   await expect(rows(page)).toHaveCount(2);
   expect(await shown(page)).toEqual([lineOf('three.jsonl', 8), lineOf('three.jsonl', 208)]);
   await expect(page.locator('#search-count')).toHaveText(/^2 match/);
-  await fileRow(page, 'three.jsonl').locator('.open').click();
+  await page.getByRole('checkbox', { name: inView.allInView }).click();
   await expect(page.locator('#file-name')).toHaveText(inView.allTitle(3));
   await expect(page.locator('#search-count')).toHaveText(/^210 match/);
   await openAlone(page, 'two.jsonl');

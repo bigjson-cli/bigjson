@@ -153,7 +153,7 @@ session#Session.#switch 0e6b5da625f19b8a
 session#Session.#takeFiles dbf2f8cc21815154
 session#Session.#takeSession c1d453a559a75c41
 session#Session.#takeWanted 11e4a3df7a69b01a
-session#Session.#zoomChoice cf83d3945ddd0a73
+session#Session.#zoomChoice 701a3433fcb1ef4f
 session::saved::Current::change_history f676e83aa4850dea
 session::saved::Current::has_changed 40bf1d943df1d7ca
 session::saved::Current::is_held b0fc4310523585b5

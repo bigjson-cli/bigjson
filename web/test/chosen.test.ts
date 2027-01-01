@@ -10,6 +10,7 @@ import {
   toggle,
   touched,
   viewAll,
+  viewEvery,
   viewOnly,
   viewRange,
 } from '../src/chosen.ts';
@@ -23,24 +24,33 @@ const chosen = (files: number[], before: number[] | null = null, last: number | 
 });
 
 describe('what a click does', () => {
-  it('on a file: only it, and back', () => {
+  it('on the name of a file: only it', () => {
+    expect(viewOnly(chosen([1, 2, 4], null, 1), 2)).toEqual(chosen([2], null, 2));
+  });
+
+  it('on the name of the file in view alone: it stays, whatever was in view before', () => {
     const one = viewOnly(chosen([1, 2, 4], null, 1), 2);
-    expect(one).toEqual(chosen([2], [1, 2, 4], 2));
-    expect(viewOnly(one, 2)).toEqual(chosen([1, 2, 4], null, 2));
+    expect(viewOnly(one, 2)).toBe(one);
+    const withBefore = chosen([2], [1, 2, 4], 2);
+    expect(viewOnly(withBefore, 2)).toBe(withBefore);
   });
 
-  it('on another file than the one in view alone: only it, and back to the one before', () => {
-    const other = viewOnly(chosen([1], [1, 2], 1), 4);
-    expect(other).toEqual(chosen([4], [1], 4));
-    expect(viewOnly(other, 4)).toEqual(chosen([1], null, 4));
+  it('on another file than the one in view alone: only that one', () => {
+    const other = viewOnly(chosen([1], null, 1), 4);
+    expect(other).toEqual(chosen([4], null, 4));
+    expect(viewOnly(other, 4)).toBe(other);
   });
 
-  it('on the one in view alone, with nothing before: nothing changes', () => {
-    const now = chosen([2], null, 2);
-    expect(viewOnly(now, 2)).toBe(now);
+  it('on a file forgets what was in view before all were', () => {
+    const all = viewAll(chosen([2, 4], null, 4), FIVE);
+    expect(viewOnly(all, 3)).toEqual(chosen([3], null, 3));
   });
 
-  it('on a file while nothing is in view: no way back to nothing', () => {
+  it('on the file in view alone, as the last click of all', () => {
+    expect(viewOnly(chosen([2], null, 4), 2)).toEqual(chosen([2], null, 2));
+  });
+
+  it('on a file while nothing is in view', () => {
     expect(viewOnly(NONE, 2)).toEqual(chosen([2], null, 2));
   });
 
@@ -50,23 +60,36 @@ describe('what a click does', () => {
     expect(toggle(two as Chosen, 2, FIVE)).toEqual(chosen([4], null, 2));
   });
 
-  it('on All files: all, and back', () => {
+  it('on the box of All files: all, and back', () => {
     const all = viewAll(chosen([2, 4], null, 4), FIVE);
     expect(all).toEqual(chosen([1, 2, 3, 4, 5], [2, 4], 4));
     expect(viewAll(all, FIVE)).toEqual(chosen([2, 4], null, 4));
   });
 
-  it('on All files when all came into view one by one: the last clicked one alone', () => {
+  it('on the box of All files when all came into view one by one: the last clicked one alone', () => {
     expect(viewAll(chosen([1, 2, 3, 4, 5], null, 4), FIVE)).toEqual(chosen([4], null, 4));
     // Nobody has clicked, or that file is closed: the first one.
     expect(viewAll(chosen([1, 2, 3, 4, 5]), FIVE).files).toEqual([1]);
     expect(viewAll(chosen([1, 2, 3, 4, 5], null, 9), FIVE).files).toEqual([1]);
   });
 
-  it('on All files when that is one file, or nothing is in view', () => {
+  it('on the box of All files when that is one file, or nothing is in view', () => {
     const one = chosen([1], null, 1);
     expect(viewAll(one, lists(1))).toBe(one);
     expect(viewAll(NONE, FIVE)).toEqual(chosen([1, 2, 3, 4, 5]));
+  });
+
+  it('on the name of All files: all, and once more they stay', () => {
+    const all = viewEvery(chosen([2, 4], null, 4), FIVE);
+    expect(all).toEqual(chosen([1, 2, 3, 4, 5], [2, 4], 4));
+    expect(viewEvery(all, FIVE)).toBe(all);
+    // The box leads back all the same.
+    expect(viewAll(all, FIVE)).toEqual(chosen([2, 4], null, 4));
+  });
+
+  it('on the name of All files when all came into view one by one: they stay', () => {
+    const all = chosen([1, 2, 3, 4, 5], null, 4);
+    expect(viewEvery(all, FIVE)).toBe(all);
   });
 
   it('with Shift: every file from the last clicked one is added, in both directions', () => {
@@ -75,8 +98,8 @@ describe('what a click does', () => {
     expect(viewRange(chosen([1]), 4, FIVE)).toEqual(chosen([1, 4], null, 4));
   });
 
-  it('with Shift, and nothing is added: the way back stays', () => {
-    const now = chosen([2], [1, 2, 3], 2);
+  it('with Shift, and nothing is added: the way back of the box stays', () => {
+    const now = chosen([1, 2, 3, 4, 5], [2], 2);
     expect(viewRange(now, 2, FIVE)).toBe(now);
   });
 });
@@ -126,7 +149,7 @@ describe('files come and go', () => {
 });
 
 // The functions `look`, `pickOnly`, `toggle`, `pickAll` and `range` of `design/parts/SimpleView.html`,
-// without what they draw. One line is changed: see `pickOnly`.
+// and what a click on the name of `All files` does there, without what they draw.
 class Preview {
   seen = new Set([0]);
   before: Set<number> | null = null;
@@ -145,10 +168,7 @@ class Preview {
   }
   pickOnly(i: number): void {
     this.anchor = i;
-    if (this.seen.size === 1 && this.seen.has(i)) {
-      if (this.before) this.#look(this.before);
-      // In the preview the last argument is `seen.size > 1`: it forgets a single file.
-    } else this.#look([i], true);
+    this.#look([i]);
   }
   toggle(i: number): boolean {
     this.anchor = i;
@@ -163,6 +183,9 @@ class Preview {
   pickAll(): void {
     if (this.seen.size === this.#count) this.#look(this.before ?? [this.anchor]);
     else this.#look(Array(this.#count).keys(), true);
+  }
+  nameAll(): void {
+    if (this.seen.size < this.#count) this.pickAll();
   }
   range(i: number): void {
     const [from, to] = [this.anchor, i].sort((a, b) => a - b) as [number, number];
@@ -186,8 +209,8 @@ it('random clicks do what the preview does', () => {
     const steps: string[] = [];
     for (let step = 0; step < 40; step++) {
       const id = random(count);
-      const what = random(4);
-      steps.push(`${['only', 'box', 'all', 'shift'][what]} ${id}`);
+      const what = random(5);
+      steps.push(`${['only', 'box', 'all box', 'shift', 'all name'][what]} ${id}`);
       if (what === 0) {
         preview.pickOnly(id);
         now = viewOnly(now, id);
@@ -198,9 +221,12 @@ it('random clicks do what the preview does', () => {
       } else if (what === 2) {
         preview.pickAll();
         now = viewAll(now, listed);
-      } else {
+      } else if (what === 3) {
         preview.range(id);
         now = viewRange(now, id, listed);
+      } else {
+        preview.nameAll();
+        now = viewEvery(now, listed);
       }
       const { seen, before, anchor } = preview;
       expect(now, steps.join(', ')).toEqual(chosen([...seen], before && [...before], anchor));

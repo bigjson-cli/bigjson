@@ -1118,7 +1118,7 @@ describe('the files in view', () => {
     name(3)?.click();
     expect(title()).toEqual(['c.jsonl', '/c.jsonl']);
     expect($('file-format').hidden).toBe(false);
-    expect(session.chosen.before).toEqual([1, 2, 3]);
+    expect(session.chosen.before).toBeNull();
   });
 
   it('the news of the counts come with the others: the empty screen is there first', async () => {
