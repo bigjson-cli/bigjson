@@ -301,6 +301,8 @@ export class Scroller {
   #isDrawn = false;
   /** It is not, only because a row was held where `#layout` has it, and no frame was drawn since. */
   #isHeld = false;
+  /** The user has gone to the anchor, and no frame was drawn since: `#layout` tells nothing of it. */
+  #isNew = false;
   /** Where the place waits, see `Source.waits`, and what stood behind that row. */
   #waiting: { at: RecordId; behind: RecordId } | null = null;
   /** Pixels that were asked for and are not walked yet. */
@@ -489,6 +491,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#isDrawn = false;
     this.#isHeld = false;
+    this.#isNew = false;
     this.#halt();
     this.#toEnd = false;
     this.#dir = 1;
@@ -566,19 +569,23 @@ export class Scroller {
    * Runs `change`, which alters lines or their look, and keeps the place: the line
    * at the top stays there, or the nearest one around it if it was folded away.
    * With `pin` that line keeps its place on screen instead, or stands so many pixels lower: what is
-   * above the records can have gone.
+   * above the records can have gone. `isNews`: the user does nothing now, it is the edit of `pin` that
+   * is told. Where they have gone since, or are on the way to, is not left for it.
    */
-  update(change: () => void, pin?: LineRef, lower = 0): void {
+  update(change: () => void, pin?: LineRef, lower = 0, isNews = false): void {
     const top = this.#lineAtAnchor();
-    const pinned = pin && this.#rowOf(pin);
+    const isGoing = isNews && (this.#isNew || this.#goInto !== null || this.#wheel !== 0);
+    const pinned = pin && !isGoing ? this.#rowOf(pin) : null;
     change();
     this.#count = undefined;
-    this.#goInto = null;
+    if (!isGoing) this.#goInto = null;
     const { anchor } = this;
     const source = this.#source;
     if (!source || !anchor || !source.has(anchor.id)) return;
-    this.#toEnd = false;
-    this.#dir = 1; // what is opened grows downwards
+    if (!isGoing) {
+      this.#toEnd = false;
+      this.#dir = 1; // what is opened grows downwards
+    }
     if (pin && pinned && source.has(pin.id)) {
       this.#on.left(); // here and not in `mark`, which can come late, behind a newer jump
       this.#halt();
@@ -586,7 +593,9 @@ export class Scroller {
       const found = findLine(lines, pin);
       // A key that has another name now stands where it stood, and not where its record begins.
       const isRenamed = lines[found]?.key !== pin.key && pinned.index < lines.length;
-      this.#place(pin.id, isRenamed ? pinned.index : found, pinned.y + lower);
+      const index = isRenamed ? pinned.index : found;
+      if (isNews) this.#place(pin.id, index, pinned.y);
+      else this.#goTo(pin.id, index, pinned.y + lower);
     } else if (top) {
       const lines = source.lines(anchor.id);
       const line = findLine(lines, top);
@@ -607,7 +616,8 @@ export class Scroller {
     const source = this.#source;
     if (!source) return;
     this.#count = undefined;
-    const held = hold === undefined ? undefined : this.#layout.rows.find(({ id }) => id === hold);
+    const isHolding = hold !== undefined && !this.#isNew;
+    const held = isHolding ? this.#layout.rows.find(({ id }) => id === hold) : undefined;
     if (held && this.#anchor && source.has(held.id)) {
       // What has come above it is part of the way up, and nobody has seen it.
       if (this.#wheel < 0) this.#wheel = Math.min(0, this.#wheel + Math.max(0, held.y));
@@ -809,7 +819,7 @@ export class Scroller {
       this.#halt();
       this.#dir = dir;
       if (to === 'top' || to === 'select') {
-        this.#place(id, 0, 0);
+        this.#goTo(id, 0, 0);
         if (to === 'top' && 'fraction' in from) this.#enter(id, from.fraction);
         if (to !== 'select') return;
         this.#setCurrent(lines[0] as Line);
@@ -818,7 +828,7 @@ export class Scroller {
       }
       this.#toEnd = to === 'bottom';
       const room = to === 'bottom' ? 0 : LINE;
-      this.#place(id, last, this.#height - room - this.#heightOf(lines[last] as Line));
+      this.#goTo(id, last, this.#height - room - this.#heightOf(lines[last] as Line));
     };
     this.#seek(from, dir, found, isByKey ? [] : null);
     this.schedule();
@@ -847,7 +857,7 @@ export class Scroller {
     else if (lines.length === 1) return;
     // A share that was worked out from a line can come out a little too low.
     const line = Math.floor(((fraction - from) / (to - from)) * lines.length + 1e-6);
-    this.#place(id, Math.min(lines.length - 1, line), 0);
+    this.#goTo(id, Math.min(lines.length - 1, line), 0);
   }
 
   /**
@@ -863,7 +873,7 @@ export class Scroller {
     if (waited && source.has(waited) && source.lines(waited).some(hasFailed)) {
       // Without its text the list has fewer lines, and the place is another one. The reason stays in sight.
       this.#goInto = null;
-      this.#place(waited, 0, 0);
+      this.#goTo(waited, 0, 0);
       return true;
     }
     const { id, index, part, share } = count.at(fraction * this.#lastTop(count));
@@ -872,7 +882,7 @@ export class Scroller {
       if (waited === undefined) {
         this.#fraction = fraction;
         this.#seek({ fraction }, 1, (found) => {
-          this.#place(found, 0, 0);
+          this.#goTo(found, 0, 0);
           this.#goInto = () => void this.goToShare(fraction, null);
         });
       }
@@ -895,7 +905,7 @@ export class Scroller {
     const isRead = !lines.some(isWaiting);
     // The text can be on its way: then there are fewer lines than were counted.
     const line = isRead ? Math.min(index, lines.length - 1) : Math.floor(share * lines.length);
-    this.#place(id, line, 0);
+    this.#goTo(id, line, 0);
     if (isRead) {
       this.#walk(part * this.#heightOf(lines[line] as Line));
       // Texts of others can come before the next frame: the thumb is where one has gone all the same.
@@ -916,7 +926,7 @@ export class Scroller {
     if (!source.has(line.id)) {
       this.#seek({ id: line.id }, 1, (id) => {
         if (id === line.id) this.showLine(line);
-        else this.#place(id, 0, 0); // it is gone
+        else this.#goTo(id, 0, 0); // it is gone
       });
       return;
     }
@@ -935,7 +945,7 @@ export class Scroller {
     const index = findLine(lines, line);
     this.#straighten();
     this.#setCurrent(lines[index] as Line);
-    this.#place(line.id, index, Math.round(this.#height / 3));
+    this.#goTo(line.id, index, Math.round(this.#height / 3));
     this.schedule();
   }
 
@@ -944,7 +954,14 @@ export class Scroller {
     this.#anchor = { id, line, px: 0 };
     this.#isDrawn = false;
     this.#isHeld = false;
+    this.#isNew = false;
     this.#walk(-y);
+  }
+
+  /** The same for a place that the user has asked for. */
+  #goTo(id: RecordId, line: number, y: number): void {
+    this.#place(id, line, y);
+    this.#isNew = true;
   }
 
   /** The line after or before a line, across records. */
@@ -1126,6 +1143,7 @@ export class Scroller {
       this.#layout = this.#fill();
     }
     if (this.#layout.tail === 'end') this.#toEnd = false;
+    this.#isNew = false;
     return isAboveWaited;
   }
 
@@ -1510,7 +1528,7 @@ export class Scroller {
       this.#source.moved();
       this.#halt();
       this.#straighten();
-      this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
+      this.#goTo(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
     }
     this.schedule();
   }

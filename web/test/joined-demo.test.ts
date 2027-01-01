@@ -7,7 +7,14 @@ import { Joined, type Part } from '../src/joined.ts';
 import { ROOT } from '../src/jsontext.ts';
 import { UI_FILES_AHEAD, UI_VIEWS_KEPT } from '../src/limits.ts';
 import { Line } from '../src/lines.ts';
-import type { Direction, Limits, OpenFile, RecordId, WindowFrom } from '../src/protocol/index.ts';
+import type {
+  Direction,
+  Limits,
+  OpenFile,
+  RecordId,
+  RequestMessage,
+  WindowFrom,
+} from '../src/protocol/index.ts';
 import { rowKey, splitKey } from '../src/rowkey.ts';
 import { type Listed, Scroller, type Source } from '../src/scroller.ts';
 import { data, type Text } from '../src/text.ts';
@@ -515,6 +522,34 @@ it('the end stays the end when records take the place of a row above it', async 
   await until(() => !list.keys().includes('2/unread'), 'the records');
   await settle();
   expect(list.keys()).toEqual(list.all.slice(-20));
+});
+
+it('records that take the place of a row do not undo a jump that no frame has shown', async () => {
+  const list = await show([100, 1_000, 5]);
+  const isOfSecond = (message: object) =>
+    'view' in message && message.view === list.places.get('2')?.source?.windows.view.id;
+  const isRead = (message: RequestMessage) => message.op === 'view.window' && isOfSecond(message);
+  list.backend.reply = (message) => (isRead(message) ? failure('internal') : undefined);
+  list.start();
+  await until(() => list.keys().length > 20, 'the first rows');
+  list.scroller.jump({ fraction: 1 }, -1, 'bottom');
+  await until(() => list.keys().includes('2/unread') && list.keys().length === 20, 'the end');
+  await settle();
+  list.backend.reply = (message) => (isRead(message) ? 'hold' : undefined);
+  list.joined.moved();
+  list.scroller.schedule();
+  await settle();
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frames.push(frame));
+  list.scroller.jump({ fraction: 0 }, 1, 'top');
+  await settle();
+  expect(list.scroller.anchor?.id).toBe(list.all[0]);
+  list.backend.release();
+  await settle();
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame));
+  for (const frame of frames) frame();
+  await settle();
+  expect(list.keys()[0]).toBe(list.all[0]);
 });
 
 /** Files of 100, 1,000 and 100 records. A window beside those of the second one that are here fails one way. */
