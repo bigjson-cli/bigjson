@@ -103,7 +103,7 @@ The owner took the way back off the names on 2027-01-01: a name chooses, a box a
 **What the program needs**
 
 - **[filled in]** One filter and one search for the whole view, where today each list of each file has its own. A list over several files.
-- **[filled in]** The files in view are counted first, the others after them, in the background and up to 8 at a time. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
+- **[filled in]** The files in view are counted first, from that of the first row on, the others after them, in the background and up to 8 at a time. A count that is not known yet shows `…`, and it is kept until the filter or the file changes. A filter that an index answers is counted at once.
 - **Decision (owner):** a file that is one object has a box as every other, and stands in the list with the others: its keys are its records. The sums say `records` when one of the files is a list, else `keys`.
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.

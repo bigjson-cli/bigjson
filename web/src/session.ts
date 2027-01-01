@@ -764,7 +764,8 @@ export class Session {
       ...{ id: info.id, rev: pending.rev },
       reading: `${readings} ${info.kind} ${info.size}`,
     }));
-    this.tallies.look(specOf(wanted) && keyOfWanted(wanted), files, this.#choice.files);
+    const top = this.#active?.info.id ?? null;
+    this.tallies.look(specOf(wanted) && keyOfWanted(wanted), files, this.#choice.files, top);
   }
 
   /** Shows a message: the topic `notice`. */

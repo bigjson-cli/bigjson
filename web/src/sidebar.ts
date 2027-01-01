@@ -404,16 +404,23 @@ function mountFields(session: Session, to: SidebarActions): void {
 
   search.oninput = showFields;
   list.addEventListener('scroll', () => card.close());
-  session.on('place profile', showFields);
-  session.on('files', () => {
-    // Told also for a file that grows, or whose indexes do. The fields are the same then.
+  /** The fields that are listed are still those of what is in view. */
+  function areSame(): boolean {
     const { fields } = session;
-    const isSame =
+    return (
       placeOf(fields) === shown?.place &&
       fields.profile === shown.fields.profile &&
       fields.refused === shown.fields.refused &&
-      fields.files === shown.fields.files;
-    if (!isSame) showFields();
+      fields.files === shown.fields.files
+    );
+  }
+  session.on('place profile', () => {
+    // With several files in view this is told for each one that gets to the top of the list.
+    if (session.fields.files < 2 || !areSame()) showFields();
+  });
+  session.on('files', () => {
+    // Told also for a file that grows, or whose indexes do. The fields are the same then.
+    if (!areSame()) showFields();
   });
 }
 

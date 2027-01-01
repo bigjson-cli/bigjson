@@ -215,6 +215,8 @@ export class Joined implements Source {
   #asked = new Set<Part>();
   readonly #host: JoinedHost;
   #wish: Wish | null = null;
+  /** The file to which the last search has led, until its rows are on the screen. */
+  #goal: Part | null = null;
   #digits = 3;
   /** See `countIn`. */
   #numbered: number | null = null;
@@ -264,7 +266,8 @@ export class Joined implements Source {
    * not close this one: it would be opened again at once, and another one closed for it, for ever.
    */
   needs(part: Part): boolean {
-    return this.#needed.has(part) || this.#asked.has(part) || this.#parts[this.#wish?.at ?? -1] === part;
+    const isGoal = part === this.#goal || part === this.#parts[this.#wish?.at ?? -1];
+    return isGoal || this.#needed.has(part) || this.#asked.has(part);
   }
 
   /** The gap that a row stands for, while its file is as it was then. */
@@ -829,6 +832,7 @@ export class Joined implements Source {
     this.#wish = null;
     this.#nothing.delete(this.#parts[wish.at] as Part);
     this.#found(wish.at);
+    this.#goal = this.#parts[wish.at] as Part;
     wish.found(rowKey(this.#parts[wish.at] as Part, id));
   }
 
@@ -887,19 +891,18 @@ export class Joined implements Source {
 
   look(top: RowKey, bottom: RowKey, dir: Direction): void {
     const [first, last] = [this.#of(top), this.#of(bottom)];
-    let shown = 0;
     for (let at = first.at; at <= last.at; at++) {
       const part = this.#parts[at];
       const source = this.#source(part);
       if (!part || !source || part.isEmpty || this.#wasEmpty(part)) continue;
       this.#asked.add(part);
-      shown += 1;
+      if (part === this.#goal) this.#goal = null;
       const from = at === first.at ? this.#recordAt(at, first.id) : this.#edgeOf(at, 1);
       const to = at === last.at ? this.#recordAt(at, last.id) : this.#edgeOf(at, -1);
       const [one, other] = [from ?? to, to ?? from];
       if (one && other && source.has(one) && source.has(other)) source.look(one, other, dir);
     }
-    this.#fetchAhead(dir === 1 ? last.at : first.at, dir, shown);
+    this.#fetchAhead(first.at, last.at, dir);
     const above = this.#parts[first.at];
     this.#top = above ? rowKey(above, first.id) : top;
     for (const rows of [this.#unread, this.#gaps[1], this.#gaps[-1]]) {
@@ -938,15 +941,29 @@ export class Joined implements Source {
 
   /**
    * Opens the files that come next and looks for their first records, so that nobody waits at a
-   * border. While they are counted only the next one: most of them may have nothing. With many
-   * files on the screen there are fewer, as only so many views are kept.
+   * border. While they are counted only the next one: most of them may have nothing. At an end of
+   * the list those on the other side come next, but not while anything here is looked for: that
+   * would have to share the cores with them. As many also when more files are on the screen than
+   * views are kept: one after the other, the rows of a list with few matches would come one by one.
    */
-  #fetchAhead(at: number, dir: Direction, shown: number): void {
-    let left = Math.max(1, Math.min(UI_FILES_AHEAD, UI_VIEWS_KEPT - shown));
-    for (let next = at + dir; this.#parts[next] && left > 0; next += dir) {
-      if (next !== at + dir && this.#waitsForCount(next)) return;
-      if (this.#edge(next, dir) !== 'none') left -= 1;
+  #fetchAhead(first: number, last: number, dir: Direction): void {
+    let left = UI_FILES_AHEAD;
+    let isComing = !this.#hasEnded(first, -1) || !this.#hasEnded(last, 1);
+    for (const way of [dir, opposite(dir)]) {
+      if (way !== dir && isComing) return;
+      const at = way === 1 ? last : first;
+      for (let next = at + way; this.#parts[next] && left > 0; next += way) {
+        if (next !== at + way && this.#waitsForCount(next)) return;
+        const edge = this.#edge(next, way);
+        if (edge === 'none') continue;
+        left -= 1;
+        isComing ||= edge === 'pending' || !this.#hasEnded(next, way);
+      }
     }
+  }
+
+  #hasEnded(at: number, dir: Direction): boolean {
+    return this.#source(this.#parts[at])?.hasEnded?.(dir) ?? true;
   }
 
   get note(): Source['note'] {
@@ -954,6 +971,9 @@ export class Joined implements Source {
     const open = this.#open;
     const waited = this.#wish?.asked ?? open.find(({ seeking }) => seeking);
     return waited?.note || open.find(({ note }) => note !== '')?.note || records.searching;
+  }
+  get isNarrowed(): boolean {
+    return this.#open.some(({ isNarrowed }) => isNarrowed);
   }
   get isPartly(): boolean {
     return this.#open.some(({ isPartly }) => isPartly);

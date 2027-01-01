@@ -271,7 +271,7 @@ describe('files open ahead', () => {
     expect(file(list, 2).seeks).toBe(1);
   });
 
-  it('fewer when many files are on the screen, and one at the least', () => {
+  it('as many when many files are on the screen, or the rows would come one by one', () => {
     const list = listOf(Array.from({ length: 60 }, () => 1));
     list.find(TOP);
     list.walk('f0/0', 1);
@@ -280,7 +280,58 @@ describe('files open ahead', () => {
       return list.files.filter((one) => list.joined.needs(one)).length - shown;
     };
     expect(UI_VIEWS_KEPT).toBe(24);
-    expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 7, 4, 1, 1]);
+    expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 8, 8, 8, 8]);
+  });
+
+  it('at an end of the list those on the other side, when nothing here is looked for any more', () => {
+    const list = listOf(Array.from({ length: 40 }, () => 1));
+    list.find(END, -1);
+    const look = () => list.joined.look('f39/0', 'f39/0', 1);
+    look();
+    list.world.run();
+    // The last file can still have more.
+    expect(opened(list)).toEqual([39]);
+    source(list, 39).ended = { 1: true, [-1]: false };
+    look();
+    list.world.run();
+    expect(opened(list)).toEqual([39]);
+    source(list, 39).ended = { 1: true, [-1]: true };
+    look();
+    list.world.run();
+    expect(opened(list)).toEqual(Array.from({ length: 9 }, (_, i) => 31 + i));
+    const other = listOf(Array.from({ length: 40 }, () => 1));
+    other.find(TOP);
+    other.walk('f0/0', 1);
+    for (const one of other.files.slice(0, 2)) one.close();
+    other.joined.look('f2/0', 'f4/0', -1);
+    // The two above are on their way: first these.
+    const needs = () => other.files.flatMap((one, at) => (other.joined.needs(one) ? [at] : []));
+    expect(needs()).toEqual([0, 1, 2, 3, 4]);
+    other.world.run();
+    other.joined.look('f2/0', 'f4/0', -1);
+    other.world.run();
+    for (const at of [0, 1]) source(other, at).ended = { 1: true, [-1]: true };
+    for (let i = 0; i < 2; i++) other.joined.look('f2/0', 'f4/0', -1);
+    expect(needs()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('the file to which a jump has led is needed until it is drawn', () => {
+    const list = listOf(Array.from({ length: 40 }, () => 1));
+    list.find(TOP);
+    for (let i = 0; i < 2; i++) list.joined.look('f0/0', 'f0/0', 1);
+    let found = '';
+    list.joined.seek(END, -1, (id) => {
+      found = id ?? '';
+    });
+    list.world.run();
+    expect(found).toBe('f39/0');
+    expect(list.joined.needs(file(list, 39))).toBe(true);
+    // Until the next frame a look can still be one at the rows from before.
+    for (let i = 0; i < 2; i++) list.joined.look('f0/0', 'f0/0', 1);
+    expect(list.joined.needs(file(list, 39))).toBe(true);
+    list.joined.look('f39/0', 'f39/0', 1);
+    for (let i = 0; i < 2; i++) list.joined.look('f0/0', 'f0/0', 1);
+    expect(list.joined.needs(file(list, 39))).toBe(false);
   });
 
   it('a file with nothing between two others is not needed', () => {
@@ -310,11 +361,11 @@ describe('files open ahead', () => {
     list.joined.seek({ fraction: 0.5 }, 1, () => {});
     expect(needed()).toEqual([15]);
     list.world.run();
-    expect(needed()).toEqual([]);
+    expect(needed()).toEqual([15]); // it is not on the screen yet
     list.joined.next('f15/0', -1);
     list.world.run();
     list.joined.next('f15/0', -1);
-    expect(needed()).toEqual([14]);
+    expect(needed()).toEqual([14, 15]);
     for (let i = 0; i < 2; i++) list.joined.look('f15/0', 'f15/0', 1);
     expect(needed()).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23]);
   });
