@@ -219,6 +219,22 @@ describe('a double click', () => {
     }
   });
 
+  it('does not press the arrow that has come under the pointer', async () => {
+    const page = await show();
+    const arrow = () => page.row(1).querySelector('.fold') as Element;
+    await page.twice(page.num(1), arrow);
+    expect(page.textOf(1)).toBe('{');
+    await page.twice(page.part(0, ['n']), arrow);
+    expect(page.input()?.value).toBe('12');
+  });
+
+  it('edits the value of the first click also when the rows have moved by it', async () => {
+    const page = await show();
+    await page.click(page.num(1));
+    await page.twice(page.part(2, ['n']), () => page.part(3, ['level']));
+    expect(page.input()?.value).toBe('1');
+  });
+
   it('on a value in an open record draws nothing anew before the field is there', async () => {
     const page = await show();
     await page.click(page.num(1));
@@ -255,6 +271,61 @@ describe('a double click', () => {
     expect(page.input()?.value).toBe('1');
     expect(page.current()).toBe('"first": 1,');
   });
+});
+
+describe('a double click in a record that is not sent whole', () => {
+  const numbers = (count: number) => `[${Array.from({ length: count }, (_, n) => n + 100_000).join()}]`;
+  const pad = `"pad":"${'x'.repeat(1_100_000)}"`;
+
+  it('opens the list around the value', async () => {
+    const page = await show([`{"list":${numbers(60_000)},${pad}}`, ...TEXTS]);
+    await page.twice(page.part(0, ['list', 1]), () => page.row(0));
+    await until(() => page.input() !== null, 'the field');
+    expect(page.input()?.value).toBe('100001');
+    expect(page.current()).toBe('100001,');
+    expect(page.viewport.querySelectorAll('.covered')).toHaveLength(1);
+  });
+
+  it('edits what the closed record has shown, when the list can only be zoomed into', async () => {
+    const page = await show([`{"list":${numbers(200_000)},${pad}}`, ...TEXTS]);
+    await page.twice(page.part(0, ['list', 1]), () => page.row(0));
+    await until(() => page.input() !== null, 'the field');
+    expect(page.input()?.value).toBe('100001');
+    expect(page.current()).toBe('{');
+    expect(page.input()?.classList.contains('away')).toBe(false);
+  });
+
+  it('does so when its text cannot be read, too', async () => {
+    const page = await show([`{"first":1,"text":"${'made up '.repeat(2000)}"}`, ...TEXTS]);
+    page.backend.reply = ({ op }) =>
+      op === 'record.get' ? { ev: 'error', code: 'internal', message: 'no' } : undefined;
+    await page.twice(page.part(0, ['first']), () => page.row(0));
+    await until(() => page.input() !== null, 'the field');
+    expect(page.input()?.value).toBe('1');
+  });
+
+  it('opens no field when a key has come before the text', async () => {
+    const page = await show([`{"first":1,"text":"${'made up '.repeat(2000)}"}`, ...TEXTS]);
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    page.viewport.focus();
+    await page.twice(page.part(0, ['first']), () => page.row(0));
+    page.viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    page.backend.release();
+    await until(() => page.rows().some((row) => row.textContent?.includes('"first": 1')), 'the text');
+    await settle();
+    expect(page.input()).toBeNull();
+  });
+});
+
+it('a deleted record is expanded, and not edited', async () => {
+  const page = await show();
+  const line = page.session.view.lineAt(page.row(1));
+  await page.session.changes.add({ kind: 'delete', container: [], id: line?.id ?? '' });
+  await settle();
+  await page.twice(page.part(1, ['n']), () => page.row(1));
+  expect(page.textOf(1)).toBe('{');
+  expect(page.input()).toBeNull();
+  expect(page.notices).toContain(editing.isDeleted);
 });
 
 describe('a selection', () => {

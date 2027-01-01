@@ -691,7 +691,7 @@ test.describe('a picked value is brought into the view', () => {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press(',');
     await isSeen(page);
-    await picked(page).click();
+    await picked(page).click(ONLY_CURRENT);
     // The row is drawn anew.
     await toggleLook(page, 'Colors');
     await isSeen(page);
