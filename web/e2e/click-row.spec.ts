@@ -27,8 +27,12 @@ async function isOnItsLine(page: Page, line: string, text: string): Promise<void
   await expect(current(page)).toContainText(line);
   await expect(current(page).locator('.covered')).toHaveCount(1);
   await expect(field(page)).toBeInViewport({ ratio: 1 });
-  const [own, row] = await Promise.all([field(page).boundingBox(), current(page).boundingBox()]);
-  expect(Math.abs((own?.y ?? 0) - (row?.y ?? 0))).toBeLessThan(LINE);
+  // A row that is drawn anew just then has no box: it is asked again.
+  await expect(async () => {
+    const [own, row] = await Promise.all([field(page).boundingBox(), current(page).boundingBox()]);
+    if (!own || !row) throw new Error('not on the page');
+    expect(Math.abs(own.y - row.y)).toBeLessThan(LINE);
+  }).toPass();
 }
 
 test('a click expands a row and collapses it, and the row stays where it is', async ({
