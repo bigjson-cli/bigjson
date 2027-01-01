@@ -190,7 +190,7 @@ session::windows::or_changed 9ffb657e4d9fd00c
 session::windows::place f93d3a9276c0c37c
 session::windows::rows_from 48267beb276689e7
 session::windows::rows_or_ahead 83973634598c3c8a
-sidebar#mountFields 62c5257ee944d12f
+sidebar#mountFields 46b1ef74224687c8
 sidebar#mountFiles 5106e549ba1008f2
 statusbar#mountStatusBar 7b6b340f2a934441
 statusbar#parseTarget f4081b8f85dd8004

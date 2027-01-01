@@ -110,7 +110,7 @@ session::tally::One::count 192bf0cf5dd50b88
 session::tally::One::look_again 46e49fc9c41b4d17
 session::windows::or_changed 9ffb657e4d9fd00c
 sidebar#fieldCard 72ee463c4a64c82e
-sidebar#mountFields 62c5257ee944d12f
+sidebar#mountFields 46b1ef74224687c8
 statusbar#mountStatusBar 7b6b340f2a934441
 tallies#Tallies.look 9afea1cecb288940
 tallies#Tallies.of 1b950d87f289be4f

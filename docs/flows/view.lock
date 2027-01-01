@@ -1308,7 +1308,7 @@ view-object.png function searchbar#sizeOf d381f9fd9e590f69
 view-object.png function session#Session.choose 4d117235c94dc05e
 view-object.png function session#Session.goTo 5808bd97212572a8
 view-object.png function session#Session.zoomTo 990096e8b2ee1a09
-view-object.png function sidebar#mountFields 0cf86b5738469594
+view-object.png function sidebar#mountFields 0b6fc5f2b30665f6
 view-object.png text files.cannot_be_read 382a086e0b13815d
 view-object.png text files.changed 6abd9e9ea744330b
 view-object.png text files.file_not_open e5917183190c359f
