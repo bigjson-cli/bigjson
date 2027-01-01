@@ -2118,7 +2118,7 @@ export class Session {
             search: wanted.search,
             ...(wanted.searchIn && { searchIn: wanted.searchIn }),
           }),
-          ...{ highlights: view.highlights ?? [] },
+          highlights: view.highlights ?? [],
         }
       : null;
     place.count = early.count ?? null;

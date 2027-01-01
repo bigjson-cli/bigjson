@@ -792,7 +792,7 @@ view-gone.png function session#Session.#find 92db4f0c03c18300
 view-gone.png function session#Session.#findAgain c28f427bfe6ee717
 view-gone.png function session#Session.#found 63010ff22630b3e6
 view-gone.png function session#Session.#open 9cfd9711d14d7673
-view-gone.png function session#Session.#opened 0f02e63784454472
+view-gone.png function session#Session.#opened 9396ce54dca28684
 view-gone.png text files.cannot_be_read 382a086e0b13815d
 view-gone.png text files.changed 6abd9e9ea744330b
 view-gone.png text files.file_not_open e5917183190c359f
@@ -1423,7 +1423,7 @@ view-only.jpg constant UNREAD 681d217e0e8c71bf
 view-only.jpg constant UNSEEN 740e13eb8581c434
 view-only.jpg constant WAYS 4683da40b9ffc33d
 view-only.jpg function session#Session.#open 9cfd9711d14d7673
-view-only.jpg function session#Session.#opened 0f02e63784454472
+view-only.jpg function session#Session.#opened 9396ce54dca28684
 view-only.jpg function windows#Windows.#ask 6b39055ca5aa1ab1
 view-only.jpg function windows#Windows.#fetch ea33d8527f879302
 view-only.jpg function windows#Windows.complete 29432fa94419eebe
