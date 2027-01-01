@@ -98,6 +98,14 @@ export function mountPresses(host: HTMLElement, rows: PressedRows): Presses {
     },
     true,
   );
+  // The user has taken the row away from under the pointer.
+  host.addEventListener(
+    'wheel',
+    () => {
+      pressed = null;
+    },
+    { capture: true, passive: true },
+  );
   for (const type of ['click', 'dblclick'] as const) {
     host.addEventListener(
       type,

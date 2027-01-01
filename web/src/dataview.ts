@@ -1324,13 +1324,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       true,
     );
   }
-  host.addEventListener(
-    'keydown',
-    () => {
-      wanted = null;
-    },
-    true,
-  );
+  // The user goes on without it.
+  for (const type of ['keydown', 'wheel'] as const) {
+    host.addEventListener(
+      type,
+      () => {
+        wanted = null;
+      },
+      { capture: true, passive: true },
+    );
+  }
 
   /** A click on a line, beside all that acts on its own: it does what the arrow of the line does. */
   function clickOn(line: Line, target: Element, event: MouseEvent): void {

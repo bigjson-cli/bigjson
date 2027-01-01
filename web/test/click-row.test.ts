@@ -177,6 +177,11 @@ describe('the current line after a click on a value of a closed record', () => {
     await page.click(page.part(1, ['f40']));
     expect(page.textOf(0)).toBe(TEXTS[1]);
     expect(page.current()).toBe('{');
+    // Also when its row is drawn already, just below the screen of 20 lines.
+    await page.click(page.row(1));
+    await page.click(page.part(1, ['f19']));
+    expect(page.rows().some((row) => row.textContent?.includes('"f19": 19'))).toBe(true);
+    expect(page.current()).toBe('{');
   });
 });
 
@@ -302,6 +307,19 @@ describe('a double click in a record that is not sent whole', () => {
     await page.twice(page.part(0, ['first']), () => page.row(0));
     await until(() => page.input() !== null, 'the field');
     expect(page.input()?.value).toBe('1');
+  });
+
+  it('opens no field when the wheel was turned before the text', async () => {
+    const page = await show([`{"first":1,"text":"${'made up '.repeat(2000)}"}`, ...TEXTS]);
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await page.twice(page.part(0, ['first']), () => page.row(0));
+    const wheel = new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true });
+    Object.defineProperty(wheel, 'ctrlKey', { value: false });
+    page.viewport.dispatchEvent(wheel);
+    page.backend.release();
+    await until(() => page.rows().some((row) => row.textContent?.includes('"first": 1')), 'the text');
+    await settle();
+    expect(page.input()).toBeNull();
   });
 
   it('opens no field when a key has come before the text', async () => {
@@ -435,6 +453,31 @@ describe('a press whose row is drawn anew before the button is let go', () => {
     await settle();
     expect(page.textOf(1)).toBe('{');
     expect(page.currentLine()).toBeNull();
+  });
+
+  it('is none when the wheel was turned meanwhile', async () => {
+    const page = await show();
+    await hold(page, page.num(1));
+    const wheel = new WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true });
+    Object.defineProperty(wheel, 'ctrlKey', { value: false });
+    page.viewport.dispatchEvent(wheel);
+    page.fire('mouseup', page.viewport);
+    await settle();
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+  });
+
+  it.each([
+    ['has moved away from the pointer', 44, '{'],
+    ['stands where it was', 0, '{"n":1,"level":"info"}'],
+  ])('with a click of the browser between two rows, when its row %s', async (_, top, text) => {
+    const page = await show();
+    const row = page.row(1);
+    page.fire('mousedown', page.num(1));
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top, height: 22 } as DOMRect);
+    page.fire('mouseup', page.num(0));
+    page.fire('click', row.parentElement as Element);
+    await settle();
+    expect(page.textOf(1)).toBe(text);
   });
 
   it('is none after a drag', async () => {

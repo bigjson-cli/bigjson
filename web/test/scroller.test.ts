@@ -1630,6 +1630,21 @@ describe('what a screen reader is told', () => {
     expect(status(shown).textContent).toBe('');
   });
 
+  it('a click that expands or collapses says nothing', async () => {
+    const shown = await showSmall();
+    vi.useFakeTimers();
+    const click = async (kind: string) => {
+      shown.key('ArrowDown'); // the last thing that was used is a key, as for a screen reader
+      shown.click(shown.rows()[3]?.querySelector('.num'));
+      await wait();
+      expect(shown.line(3).kind).toBe(kind);
+      expect(shown.place().current).toEqual(shown.line(3));
+      expect(status(shown).textContent).toBe('');
+    };
+    await click('open');
+    await click('compact');
+  });
+
   it('home and go to are said when they were done by key', async () => {
     const shown = await showSmall();
     vi.useFakeTimers();
