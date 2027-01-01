@@ -146,6 +146,37 @@ it('the files that fill the screen are opened together, and each of them once', 
   expect(views()).toBeLessThanOrEqual(files + 1 + 8);
 });
 
+it('each row is looked at for its marks once in a frame, and not once for each file', async () => {
+  const { shown, count } = await filtered('first');
+  // One that is never ready: the marks wait for it.
+  vi.stubGlobal(
+    'Worker',
+    class {
+      terminate(): void {}
+    },
+  );
+  await count(FILES);
+  const all = Element.prototype.querySelectorAll;
+  let [looked, frames] = [0, 0];
+  vi.spyOn(Element.prototype, 'querySelectorAll').mockImplementation(function (this: Element, what: string) {
+    const found = all.call(this, what);
+    if (what.includes('data-path')) looked += found.length;
+    if (what === '.row' && this.matches('.flow')) frames += 1;
+    return found as NodeListOf<Element>;
+  });
+  void shown.session.setFilter('hit == true and $raw matches /hit/');
+  await until(() => shown.session.place?.filter?.text.includes('matches') === true, 'the filter');
+  await settle();
+  await count(0);
+  [looked, frames] = [0, 0];
+  shown.resize({});
+  await settle();
+  const marked = shown.rows().flatMap((row) => [...all.call(row, '[data-path], .raw')]).length;
+  expect(marked).toBeGreaterThan(0);
+  expect(frames).toBeGreaterThan(0);
+  expect(looked).toBe(marked * frames);
+});
+
 it('in one file, too, what was found stays while more is looked for', async () => {
   const sample = fileOf(Array.from({ length: 1_000 }, (_, n) => `{"f":0,"n":${n}}`));
   const shown = await showView({ samples: [sample] });
