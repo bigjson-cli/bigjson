@@ -21,7 +21,6 @@ import { FilterDraft } from './filterdraft.ts';
 import { wordsOf } from './filtertext.ts';
 import { keyOf } from './folds.ts';
 import { SESSION_VIEW_DELAY, SESSION_VIEW_INTERVAL } from './limits.ts';
-import { EDITS_SEVERAL_FILES } from './onelist.ts';
 import { pathInside } from './paths.ts';
 import type {
   AnalyzeAnswer,
@@ -71,6 +70,7 @@ import { fieldIn, isSameField } from './searchfield.ts';
 import { chainOf } from './stages.ts';
 import { type Sum, Tallies } from './tallies.ts';
 import { data, type Text, told } from './text.ts';
+import { ofFile } from './texts/banners.ts';
 import * as editing from './texts/editing.ts';
 import { fileFailed } from './texts/files_in_view.ts';
 import * as filterBar from './texts/filter_bar.ts';
@@ -119,6 +119,17 @@ export interface FieldsInView {
   /** The records of these files, as far as they are known. */
   readonly total: number;
 }
+
+/** Which files have pending changes, or had some that can be brought back or taken back. */
+export interface ChangedFiles {
+  /** Of those in view, in their order. */
+  readonly inView: readonly FileTab[];
+  readonly away: readonly FileTab[];
+}
+const NO_CHANGES: ChangedFiles = { inView: [], away: [] };
+
+const hasNews = ({ count, undoable, redoable, saving }: FileTab['pending']): boolean =>
+  count > 0 || undoable || redoable || saving !== null;
 
 /** How a view is opened, when it is not only for another search or filter. */
 type To = Pick<Opening, 'held'>;
@@ -176,7 +187,7 @@ export interface DataView {
   /** `null` when the line is not on screen. */
   elementOf(line: LineRef): HTMLElement | null;
   /** Marks a record for a moment (900 ms; without movement when the system asks for that). */
-  flash(id: RecordId): void;
+  flash(id: RecordId, file?: FileId): void;
   /** Makes a line current, and shows it a third of the way down, also when it is far away. */
   showLine?(line: LineRef): void;
   /** Makes a line current, and scrolls just enough to show it. Nothing when it is not here. */
@@ -278,6 +289,13 @@ export class Session {
   #orphan: Opening | null = null;
   /** Which files are in view. The active one is among them. */
   #choice: Chosen = NONE;
+  /** Those of `changedFiles`. Most often there is none, and nobody looks through all files for it. */
+  readonly #changed = new Set<TabFile>();
+  #changedVersion = 0;
+  /** What was found last, and for which choice and version. */
+  #changedNow: ChangedFiles & { of?: { files: readonly FileId[]; version: number } } = NO_CHANGES;
+  /** The places of the files in view for that choice. */
+  #order: ReadonlyMap<FileId, number> = new Map();
   #given = NOT_GIVEN;
   /** A file of the session that is open was open here. */
   #hasBegun = false;
@@ -483,6 +501,7 @@ export class Session {
           if (file.pending.saving === null) this.#lookForGone(file);
         }),
       tell: (message) => this.tell(message),
+      tellOf: (file, message) => this.tell(this.isOneOfSeveral ? ofFile(file.info.name, message) : message),
     };
   }
 
@@ -529,6 +548,31 @@ export class Session {
   /** The files in view, in the order of the list. */
   get inView(): readonly FileTab[] {
     return this.#choice.files.flatMap((id) => this.#fileOf(id) ?? []);
+  }
+  /** See `ChangedFiles`. While nothing is changed, it costs nothing, however many files are open. */
+  get changedFiles(): ChangedFiles {
+    const { files } = this.#choice;
+    const { of } = this.#changedNow;
+    if (this.#changed.size === 0) return NO_CHANGES;
+    if (of?.files === files && of.version === this.#changedVersion) return this.#changedNow;
+    if (of?.files !== files) this.#order = new Map(files.map((id, at) => [id, at]));
+    const placeOf = ({ info }: FileTab) => this.#order.get(info.id) ?? -1;
+    const all = [...this.#changed];
+    this.#changedNow = {
+      inView: all.filter((file) => placeOf(file) >= 0).sort((a, b) => placeOf(a) - placeOf(b)),
+      away: all.filter((file) => placeOf(file) < 0),
+      of: { files, version: this.#changedVersion },
+    };
+    return this.#changedNow;
+  }
+  /** Another number when one of them may say something else. */
+  get changedVersion(): number {
+    return this.#changedVersion;
+  }
+  #noteChanges(file: TabFile): void {
+    this.#changedVersion += 1;
+    if (hasNews(file.pending)) this.#changed.add(file);
+    else this.#changed.delete(file);
   }
   /**
    * The fields of what is in view: of the files together, or of the list on the screen. As long as
@@ -624,10 +668,6 @@ export class Session {
       if (!place || !count?.done || count.cancelled || isBroken || !windows) return null;
       return this.#hasOldView(place) ? null : count;
     });
-  }
-  /** Without it the page says why, in place of changing a record. */
-  get canEditRows(): boolean {
-    return this.canEdit && (EDITS_SEVERAL_FILES || !this.isOneOfSeveral);
   }
   /** The view of the filter popup that was used last. */
   get filterView(): FilterView {
@@ -1149,7 +1189,7 @@ export class Session {
         if (known !== before[index]) isNew = true;
         if (!known) {
           isNew = true;
-          const file = new TabFile(info, this.#depth, this.#scope);
+          const file = new TabFile(info, this.#depth, this.#scope, (one) => this.#noteChanges(one));
           this.#arrived.add(file);
           return file;
         }
@@ -1195,6 +1235,9 @@ export class Session {
       for (const file of before) {
         if (this.#files.includes(file)) continue;
         this.#arrived.delete(file);
+        this.changes.closed(file);
+        this.#changed.delete(file);
+        this.#changedVersion += 1;
         const root = file.knownPlace([]);
         if (root) this.#orphan = this.#newsOf(root) ?? this.#orphan;
         for (const place of file.places) this.#drop(place);
@@ -1697,14 +1740,18 @@ export class Session {
   }
 
   /**
-   * Shows a list of the active file with this record in sight, and makes it the current one.
+   * Shows a list of a file, or of the active one, with this record in sight, and makes it the current
+   * one. With several files in view it is shown among them, unless it is in a list inside of its file.
    * `false`: it is not there, the filter hides it, or the user has gone elsewhere.
    */
-  async goToRecord(container: ContainerPath, id: RecordId): Promise<boolean> {
-    const file = this.#active;
+  async goToRecord(container: ContainerPath, id: RecordId, of?: FileTab): Promise<boolean> {
+    const file = of ? this.#fileOf(of.info.id) : this.#active;
     const way = Symbol('record');
     this.#way = way;
     if (!file) return false;
+    if (container.length === 0 && this.#isPart(file.place)) return this.#goToPart(file.place, id, way);
+    if (file !== this.#active) this.standAt(file);
+    if (file !== this.#active) return false;
     this.zoomTo(container);
     const { place } = file;
     const isWanted = () => this.#way === way && this.#place === place;
@@ -1720,6 +1767,27 @@ export class Session {
     if (!isThere || !isWanted()) return false;
     this.#view.showLine?.(line);
     this.#view.flash(id);
+    return true;
+  }
+
+  /** The same in the list of several files, where the rows find their way themselves. */
+  async #goToPart(place: TabPlace, id: RecordId, way: symbol): Promise<boolean> {
+    this.#moved();
+    this.stopGoing();
+    const isWanted = () => this.#way === way && this.#isPart(place);
+    this.openPart(place);
+    // One that is opened for another filter meanwhile is waited for, too.
+    for (let last = null; place.opening && place.opening !== last; ) {
+      last = place.opening;
+      await last.isOpen;
+    }
+    if (!isWanted() || !place.windows) return false;
+    const { windows } = place;
+    const { id: file } = place.file.info;
+    const line: LineRef = { id, file, key: keyOf([]), path: [], kind: 'compact' };
+    this.#view.showLine?.(line);
+    if (!(await isFound(this.client, windows, id)) || !isWanted()) return false;
+    this.#view.flash(id, file);
     return true;
   }
 

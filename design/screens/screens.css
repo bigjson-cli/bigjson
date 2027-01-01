@@ -2215,6 +2215,48 @@ code.after {
   align-items: center;
   gap: 8px;
 }
+.changes-body:has(.changes-file) {
+  scroll-padding-top: 32px; 
+}
+.changes-body .changes-file {
+  margin: 0;
+}
+.changes-body .changes-file + .changes-file {
+  margin-top: 12px;
+}
+.changes-head {
+  position: sticky;
+  top: -8px; 
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 -12px 4px;
+  padding: 6px 12px;
+  background: var(--bg-raised);
+}
+.changes-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+.changes-count {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.changes-body .changes-away {
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
 .lost-names {
   margin: 0;
   padding-left: 18px;

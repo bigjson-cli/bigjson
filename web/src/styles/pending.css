@@ -114,6 +114,50 @@ code.after {
   gap: 8px;
 }
 
+/* With several files in view: the changes of each, under its name, which stays while they scroll. */
+.changes-body:has(.changes-file) {
+  scroll-padding-top: 32px; /* what gets the focus is not under a name */
+}
+.changes-body .changes-file {
+  margin: 0;
+}
+.changes-body .changes-file + .changes-file {
+  margin-top: 12px;
+}
+.changes-head {
+  position: sticky;
+  top: -8px; /* the space above the first one */
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 -12px 4px;
+  padding: 6px 12px;
+  background: var(--bg-raised);
+}
+.changes-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+.changes-count {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.changes-body .changes-away {
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 /* ------------------------------------------- the questions, and `Save as` */
 .lost-names {
   margin: 0;

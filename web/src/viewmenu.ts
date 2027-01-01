@@ -6,7 +6,6 @@ import type { BulkAction } from './protocol/index.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as bulkEdit from './texts/bulk_edit.ts';
-import * as editing from './texts/editing.ts';
 import * as layout from './texts/layout.ts';
 import * as viewBar from './texts/view_bar.ts';
 
@@ -107,8 +106,7 @@ function buildMenu(
 
   const exportLabel = label();
   const exports = entry('menuitem', leaveFor(actions.exportRecords));
-  const exportReason = h('span.hint');
-  exports.append(exportLabel, exportReason);
+  exports.append(exportLabel);
 
   let areChangesShown = false;
   const bulkLabel = label();
@@ -151,8 +149,14 @@ function buildMenu(
     return { name, it };
   });
 
+  /** Below what is done with the records. */
+  const rule = h('hr');
+
   function draw(): void {
-    const { place, canEdit, canEditBulk, canExport, look } = session;
+    const { place, canEdit, canEditBulk, canExport, isOneOfSeveral, look } = session;
+    const hadFocusHere = [exports, bulk, changes].some((it) => it.contains(document.activeElement));
+    // They are about one file. With several in view there is nothing to say of them.
+    for (const it of [exports, bulk, rule]) it.hidden = isOneOfSeveral;
     const isNarrowed = Boolean(place?.filter);
     const count = place?.count ?? null;
     const found = count?.matched ?? 0;
@@ -163,12 +167,11 @@ function buildMenu(
     turn(exports, Boolean(canExport && place?.windows && (!isNarrowed || found > 0)));
     const isCounted = canExport && isNarrowed && isWhole && found > 0;
     say(exportLabel, isCounted ? viewBar.exportRecords(found) : viewBar.exportDialog);
-    say(exportReason, canExport ? '' : editing.oneFileFirst);
 
     const isSaving = Boolean(place && place.file.pending.saving !== null);
     const canChange = Boolean(canEditBulk && place?.windows && isNarrowed && found > 0 && !isSaving);
     if (!canChange) areChangesShown = false;
-    bulk.hidden = !canEdit;
+    bulk.hidden ||= !canEdit;
     turn(bulk, canChange);
     say(bulkLabel, canChange && isWhole ? viewBar.bulkEditRecords(found) : viewBar.bulkEdit);
     say(reason, reasonNow());
@@ -176,6 +179,7 @@ function buildMenu(
     const hadFocus = changes.contains(document.activeElement);
     changes.hidden = !areChangesShown;
     if (hadFocus && changes.hidden) bulk.focus();
+    if (hadFocusHere && isOneOfSeveral) levels[0]?.level.focus();
 
     const folds = session.placesInView.map((one) => one.folds);
     for (const { depth, level } of levels) {
@@ -191,8 +195,7 @@ function buildMenu(
 
   /** Why nothing can be changed. Not said where the reason is on the screen: nothing matches, or it is saved. */
   function reasonNow(): Text | '' {
-    const { place, isOneOfSeveral } = session;
-    if (isOneOfSeveral) return editing.oneFileFirst;
+    const { place } = session;
     if (!place?.filter) return viewBar.narrowFirst;
     const isCounting = !place.isBroken && !place.count?.done && !place.count?.cancelled;
     return isCounting && !place.count?.matched ? viewBar.stillCounting : '';
@@ -204,7 +207,7 @@ function buildMenu(
     exports,
     bulk,
     changes,
-    h('hr'),
+    rule,
     h(
       'div.levels',
       { role: 'group', 'aria-label': viewBar.expandLevels },

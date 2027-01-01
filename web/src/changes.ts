@@ -3,6 +3,7 @@
 import { type Client, RequestError } from './client.ts';
 import { h } from './dom.ts';
 import type { FileTab, LineRef, Place, TabFile, TabPlace } from './files.ts';
+import { FileSteps, type StepKind } from './filesteps.ts';
 import type {
   Answers,
   BulkAction,
@@ -77,6 +78,8 @@ export interface ChangeHost {
   /** Topic `changes`: the pending changes, the editor, a save. */
   changed(file: TabFile): void;
   tell(message: Text): void;
+  /** The same about one file: it is named when several are in view. */
+  tellOf(file: TabFile, message: Text): void;
 }
 
 const asError = (error: unknown): RequestError =>
@@ -94,6 +97,10 @@ interface Saving {
 
 /** `save.progress` follows the answer at once. If none has come for so many milliseconds, none will. */
 const EVENT_PATIENCE = 5_000;
+/** The same for `changes.updated` after a step. Then there was no step to make. */
+const STEP_PATIENCE = 200;
+/** So many files are asked at once what they can take back. The program takes 256 requests of a tab. */
+const ASKED_TOGETHER = 32;
 
 /** What was known of a file when the connection was lost. */
 interface Known {
@@ -137,6 +144,17 @@ export class Changes {
   readonly #stopped = new WeakSet<FileTab>();
   /** The answer to a save has led on the places of these views, and its event is still to come. */
   readonly #moved = new WeakMap<TabFile, string>();
+  /** In which file each step of this tab was. */
+  readonly #steps = new FileSteps();
+  /** The steps over several files that are not made yet. What comes after them waits. */
+  #line: Promise<unknown> | null = null;
+  /**
+   * The change state that a file has at least by now: each step of this tab that was answered is one.
+   * Its event can come before the answer or after it.
+   */
+  readonly #due = new WeakMap<TabFile, number>();
+  /** Who waits until the events are there. */
+  readonly #waiting = new WeakMap<TabFile, (() => void)[]>();
   #preview: AbortController | null = null;
   /** The place that has the editor. */
   #edited: TabPlace | null = null;
@@ -164,11 +182,17 @@ export class Changes {
     const file = this.#host.fileOf(event.file);
     if (!file) return;
     const { rev, count, undoable, redoable, touched } = event;
-    this.#isBehind.delete(file);
+    const { rev: before } = file.pending;
+    // A new step leaves nothing to bring back. Nobody here has sent one.
+    const isOfOthers = this.#isTold(file) && !this.#running.get(file)?.size;
+    if (isOfOthers && rev === before + 1 && !redoable) this.#steps.madeElsewhere(file.info.id);
+    if (!file.isPendingKnown && before > 0 && rev > before + 1) this.#steps.forget(file.info.id);
     file.isPendingKnown = true;
-    if (rev > file.pending.rev) {
+    if (rev > before) {
       file.pending = { ...file.pending, rev, count, undoable, redoable, entries: null, older: 0 };
-    }
+    } else if (rev === before) file.pending = { ...file.pending, count };
+    this.#isBehind.delete(file);
+    if (this.#isTold(file)) this.#isNow(file);
     const pin = this.#pins.get(file);
     if (pin?.isAnswered) this.#pins.delete(file);
     // Also when a list has told the numbers already: it does not say which records are others.
@@ -257,9 +281,34 @@ export class Changes {
     file.pending = { ...NOTHING_PENDING, rev: file.pending.rev };
     file.isPendingKnown = true;
     this.#eras.set(file, Symbol('era'));
-    this.#isBehind.delete(file);
+    this.#steps.forget(file.info.id);
+    this.#isNow(file);
     this.#pins.delete(file);
     this.#listed.delete(file);
+  }
+
+  /** What is known of the file is what the program has. */
+  #isNow(file: TabFile): void {
+    this.#isBehind.delete(file);
+    this.#due.delete(file);
+    const waiting = this.#waiting.get(file) ?? [];
+    this.#waiting.delete(file);
+    for (const go of waiting) go();
+  }
+
+  #isTold(file: TabFile): boolean {
+    return file.pending.rev >= (this.#due.get(file) ?? 0);
+  }
+
+  /** The program has made a step. `before`: the state that was known when it was sent. */
+  #awaitEvent(file: TabFile, before: number): void {
+    this.#due.set(file, Math.max(before, this.#due.get(file) ?? 0) + 1);
+  }
+
+  /** The file is closed. */
+  closed(file: TabFile): void {
+    this.#steps.forget(file.info.id);
+    this.#isNow(file);
   }
 
   /**
@@ -296,6 +345,7 @@ export class Changes {
       // It does not say. A draft on the wrong record is worse than one that is lost.
       isSame = file.info.size === info.size && (count === 0 || file.info.pending > 0);
     }
+    if (!isSame) this.#steps.forget(file.info.id);
     if (!isSame) this.#host.restart(file);
     else if (pending.rev !== rev) void this.#lookForEdited(file, null);
     return isSame;
@@ -358,6 +408,42 @@ export class Changes {
     file.isPendingKnown = false;
     this.#eras.set(file, Symbol('era'));
     void this.#ask(file);
+  }
+
+  /**
+   * Asks each file that has changes what can be taken back and brought back, when this tab has not heard
+   * of it. Not for the changes themselves: there can be many, and nobody has asked to see them.
+   */
+  async know(files: readonly FileTab[]): Promise<void> {
+    const unknown = files.flatMap((file) => {
+      const tab = this.#host.fileOf(file.info.id);
+      return tab && !tab.isPendingKnown && tab.pending.count > 0 ? [tab] : [];
+    });
+    for (let at = 0; at < unknown.length; at += ASKED_TOGETHER) {
+      await Promise.all(unknown.slice(at, at + ASKED_TOGETHER).map((file) => this.#askState(file)));
+    }
+  }
+
+  #askState(file: TabFile): Promise<void> {
+    const running = this.#asked.get(file);
+    if (running) return running;
+    const work = this.#page(file, 0)
+      .then(({ rev, undoable, redoable }) => {
+        if (file.isPendingKnown || !this.#isOpen(file)) return;
+        this.#lookForSteps(file, rev);
+        file.isPendingKnown = true;
+        file.pending = { ...file.pending, rev: Math.max(rev, file.pending.rev), undoable, redoable };
+        this.#host.changed(file);
+      })
+      .catch(() => {})
+      .finally(() => this.#asked.delete(file));
+    this.#asked.set(file, work);
+    return work;
+  }
+
+  /** The state of a file is known again: in another one nobody knows what became of the steps. */
+  #lookForSteps(file: TabFile, rev: number): void {
+    if (!file.isPendingKnown && rev !== file.pending.rev) this.#steps.forget(file.info.id);
   }
 
   /** Until an event tells it. What fails here is asked for again when somebody looks the next time. */
@@ -463,8 +549,23 @@ export class Changes {
 
   /** All that changes a file goes this way, so nothing overtakes what waits. */
   async #sent<O extends 'change.add' | Step>(file: TabFile, op: O, fields: Fields<O>): Promise<Answers[O]> {
+    // The steps before it can lead to this file, and would take it back.
+    if (this.#line) await this.#line;
     if (this.#trusts.has(file)) await this.#untilSure(file);
-    return this.#request(file, op, fields);
+    const isNew = op !== 'change.undo' && op !== 'change.redo';
+    const step = isNew ? this.#steps.begin(file.info.id) : null;
+    const { rev } = file.pending;
+    try {
+      const answer = await this.#request(file, op, fields);
+      const isMade = !('seq' in answer) || answer.seq > 0;
+      if (isMade) this.#awaitEvent(file, rev);
+      if (step && isMade) this.#steps.made(step);
+      else if (step) this.#steps.dropped(step);
+      return answer;
+    } catch (error) {
+      if (step) this.#steps.dropped(step);
+      throw error;
+    }
   }
 
   /**
@@ -525,15 +626,86 @@ export class Changes {
     return this.#host.client.request('bulk.preview', { view: viewOf(place), action }, newest.signal);
   }
 
-  /** Says whether the server has taken it, as `redo`. */
+  /** In the file on the screen. Says whether the server has taken it, as `redo`. */
   undo(): Promise<boolean> {
-    return this.#step('change.undo');
+    return this.#walk('undo');
   }
   redo(): Promise<boolean> {
-    return this.#step('change.redo');
+    return this.#walk('redo');
   }
-  async discard(): Promise<void> {
-    await this.#step('change.discard');
+  async #walk(kind: StepKind): Promise<boolean> {
+    const file = this.#host.active;
+    const isThere = kind === 'undo' ? file?.pending.undoable : file?.pending.redoable;
+    const isTaken = await this.#step(`change.${kind}`, {}, file ?? undefined);
+    if (file && isTaken && isThere) this.#steps.walked(kind, file.info.id);
+    return isTaken;
+  }
+
+  /**
+   * One step over several files: that of this tab which was made last, whichever of them it was in,
+   * and when there is none left, one whose order nobody knows here. The steps go one after the other,
+   * each when it is known what the one before it has left: so each is made once, however fast the keys
+   * come. Gives the file, or `null` when there is no step or it was refused.
+   */
+  stepAmong(kind: StepKind, inView: () => readonly FileTab[]): Promise<FileTab | null> {
+    // What was sent before this key has to be made before. What is sent after it waits for it.
+    const before = [this.#line, ...this.#host.files.flatMap((file) => [...(this.#running.get(file) ?? [])])];
+    const step = Promise.allSettled(before).then(() => this.#stepNow(kind, inView));
+    this.#line = step;
+    void step.then(() => {
+      if (this.#line === step) this.#line = null;
+    });
+    return step;
+  }
+
+  async #stepNow(kind: StepKind, inView: () => readonly FileTab[]): Promise<FileTab | null> {
+    const open = () => inView().flatMap(({ info }) => this.#host.fileOf(info.id) ?? []);
+    await Promise.all(open().map((file) => this.#untilTold(file)));
+    await this.know(open());
+    const states = open().map(({ info: { id }, pending: { undoable, redoable } }) => ({
+      ...{ id, undoable, redoable },
+    }));
+    const id = this.#steps.next(kind, states);
+    const file = id === null ? null : this.#host.fileOf(id);
+    if (!file || !this.#mayChange(file)) return null;
+    try {
+      const { rev } = file.pending;
+      const work = async () => {
+        if (this.#trusts.has(file)) await this.#untilSure(file);
+        await this.#request(file, `change.${kind}`, { file: file.info.id });
+      };
+      await this.#run(file, work());
+      this.#steps.walked(kind, file.info.id);
+      this.#awaitEvent(file, rev);
+      await this.#untilTold(file);
+      return file;
+    } catch (error) {
+      this.#tellError(error, file);
+      return null;
+    }
+  }
+
+  /** Waits for the event of the last change that this tab has made in a file. */
+  async #untilTold(file: TabFile): Promise<void> {
+    if (this.#isTold(file)) return;
+    let patience: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve) => {
+      this.#waiting.set(file, [...(this.#waiting.get(file) ?? []), resolve]);
+      patience = setTimeout(resolve, STEP_PATIENCE);
+    });
+    clearTimeout(patience);
+    if (this.#isTold(file) || !this.#isOpen(file)) return;
+    // There was nothing to do, or its event is late. The program knows what can be done now.
+    const now = await this.#page(file, 0).catch(() => null);
+    if (!now || this.#isTold(file) || now.rev < file.pending.rev) return;
+    const { undoable, redoable } = now;
+    file.pending = { ...file.pending, undoable, redoable };
+    if (now.rev === file.pending.rev) this.#isNow(file);
+  }
+
+  /** In the file on the screen, or in this one. */
+  async discard(of?: FileTab): Promise<void> {
+    await this.#step('change.discard', {}, of);
   }
   /** `rev`: the change state in which the user has seen the change, or the record that it is about. */
   async revert(seq: number, rev?: number, of?: FileTab): Promise<void> {
@@ -549,7 +721,7 @@ export class Changes {
       this.#isBehind.add(file);
       return true;
     } catch (error) {
-      this.#tellError(error);
+      this.#tellError(error, file);
       return false;
     }
   }
@@ -632,6 +804,7 @@ export class Changes {
       older = answer.older ?? 0;
       rev = answer.rev;
       const { undoable, redoable } = answer;
+      this.#lookForSteps(file, rev);
       file.pending = {
         ...{ ...file.pending, undoable, redoable, entries, entriesRev: rev, older },
         ...{ count: entries.length + older, rev: Math.max(rev, file.pending.rev) },
@@ -644,6 +817,19 @@ export class Changes {
   }
 
   // -------------------------------------------------------------------- saving
+
+  /** Whether there is something to save. A change of this tab counts as soon as it is made. */
+  hasChanges(file: FileTab): boolean {
+    const tab = this.#host.fileOf(file.info.id);
+    return tab !== null && (tab.pending.count > 0 || !this.#isTold(tab));
+  }
+
+  /** Waits until all that this tab has changed in these files is made, and it is known what they have. */
+  async untilMade(files: readonly FileTab[]): Promise<void> {
+    if (this.#line) await this.#line;
+    const open = files.flatMap(({ info }) => this.#host.fileOf(info.id) ?? []);
+    await Promise.all(open.map((file) => this.#settled(file).then(() => this.#untilTold(file))));
+  }
 
   /** Rejects with a `RequestError`: the dialog that follows depends on its code. */
   async save(file: FileTab, force = false): Promise<void> {
@@ -690,6 +876,7 @@ export class Changes {
     const tab = this.#host.fileOf(file.info.id);
     if (!tab) return null;
     refuseWhileSaving(tab);
+    if (this.#line) await this.#line;
     await this.#settled(tab);
     refuseWhileSaving(tab);
     return this.#isOpen(tab) ? tab : null;
@@ -816,9 +1003,11 @@ export class Changes {
   }
 
   /** `bad_request` is a fault of the page: the client has logged it. */
-  #tellError(error: unknown): void {
+  #tellError(error: unknown, file?: TabFile): void {
     const { code, message } = asError(error);
-    if (code !== 'bad_request') this.#host.tell(message);
+    if (code === 'bad_request') return;
+    if (file) this.#host.tellOf(file, message);
+    else this.#host.tell(message);
   }
 }
 

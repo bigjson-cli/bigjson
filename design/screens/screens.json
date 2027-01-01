@@ -43,6 +43,7 @@
       { "name": "InsertRecord", "title": "A new record" },
       { "name": "Pending", "title": "Changes that are not saved yet" },
       { "name": "Changes", "title": "The list of changes" },
+      { "name": "ChangesFiles", "title": "The changes of two files in view, and one out of view" },
       { "name": "Discard", "title": "The question before changes are lost" },
       { "name": "BulkMenu", "title": "Change all matching records" },
       { "name": "BulkEdit", "title": "Set a field in all matches" },

@@ -401,6 +401,26 @@ const STEPS: Record<string, Steps> = {
       await demo.leave();
     },
   ],
+  ChangesFiles: [
+    COUNTING,
+    async (demo) => {
+      // The one that goes out of view.
+      await demo.line(2, 'Delete record');
+      await demo.click('#files .file:has-text("users.jsonl") .open', 900);
+      await demo.click('#files .file:has-text("clickstream") .tickbox', 900);
+      await demo.filter('id <= 5 or user_id < 500', 2_000);
+      await demo.page.dblclick('#viewport .row:nth-child(2) .code .s >> nth=1');
+      await demo.wait(400);
+      await demo.type('"renamed"');
+      await demo.press('Enter', 700);
+      await demo.line(8, 'Delete record');
+      await demo.line(3, 'Delete record');
+      await demo.leave();
+      await demo.wait(9000);
+      await demo.click('#pending-review', 700);
+      await demo.leave();
+    },
+  ],
   Discard: [
     '',
     async (demo) => {

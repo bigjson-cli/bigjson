@@ -8,6 +8,9 @@ use std::fmt::Display;
 
 use crate::{Text, format};
 
+/// status: {here:text} · {count:number} out of view
+pub fn and_out_of_view(count: u64, here: &Text) -> Text { let count = format::number(count); Text::made(format!("{here} · {count} out of view")) }
+
 /// reader: Pending changes
 pub static BAR: Text = Text::fixed("Pending changes");
 
@@ -34,6 +37,12 @@ pub static CANNOT_BE_APPLIED: Text = Text::fixed("This file changed on the disk.
 
 /// action: Changes
 pub static CHANGES: Text = Text::fixed("Changes");
+
+/// status: {count:number} change in {file:apart} | {count:number} changes in {file:apart}
+pub fn changes_in_file(count: u64, file: impl Display) -> Text { let is_one = count == 1; let count = format::number(count); let file = format!("\u{2068}{file}\u{2069}"); if is_one { Text::made(format!("{count} change in {file}")) } else { Text::made(format!("{count} changes in {file}")) } }
+
+/// status: {count:number} changes in {files:file}
+pub fn changes_in_files(count: u64, files: u64) -> Text { let count = format::number(count); let files = format::counted(files, "file", "files"); Text::made(format!("{count} changes in {files}")) }
 
 /// question: Close {file:apart}?
 pub fn close_file(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Close {file}?")) }
@@ -64,6 +73,9 @@ pub static DISCARD_AND_RELOAD: Text = Text::fixed("Discard changes and reload");
 
 /// action: Discard changes and switch
 pub static DISCARD_AND_SWITCH: Text = Text::fixed("Discard changes and switch");
+
+/// warning: This discards {count:change} in {files:file}. The files on the disk stay as they are.
+pub fn discard_in_files(count: u64, files: u64) -> Text { let count = format::counted(count, "pending change", "pending changes"); let files = format::counted(files, "file", "files"); Text::made(format!("This discards {count} in {files}. The files on the disk stay as they are.")) }
 
 /// warning: This discards {count:change} to {file:apart}. The file on the disk stays as it is.
 pub fn discard_text(count: u64, file: impl Display) -> Text { let count = format::counted(count, "pending change", "pending changes"); let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("This discards {count} to {file}. The file on the disk stays as it is.")) }
@@ -107,6 +119,9 @@ pub fn lost_in_files(count: u64, files: u64) -> Text { let count = format::count
 /// part: and {count:number} more
 pub fn more_files(count: u64) -> Text { let count = format::number(count); Text::made(format!("and {count} more")) }
 
+/// status: {count:number} more change in a file out of view | {count:number} more changes in files out of view
+pub fn more_out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more change in a file out of view")) } else { Text::made(format!("{count} more changes in files out of view")) } }
+
 /// label: New record
 pub static NEW_RECORD: Text = Text::fixed("New record");
 
@@ -124,6 +139,9 @@ pub fn not_saved(file: impl Display) -> Text { let file = format!("\u{2068}{file
 
 /// empty: No pending changes. Double-click a value to edit it.
 pub static NOTHING: Text = Text::fixed("No pending changes. Double-click a value to edit it.");
+
+/// status: {count:number} change in a file out of view | {count:number} changes in files out of view
+pub fn out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} change in a file out of view")) } else { Text::made(format!("{count} changes in files out of view")) } }
 
 /// label: Path
 pub static PATH: Text = Text::fixed("Path");
@@ -181,6 +199,12 @@ pub static SAVED: Text = Text::fixed("Saved");
 
 /// notification: Saved as {file:apart}
 pub fn saved_as(file: impl Display) -> Text { let file = format!("\u{2068}{file}\u{2069}"); Text::made(format!("Saved as {file}")) }
+
+/// notification: Saved {files:file}
+pub fn saved_files(files: u64) -> Text { let files = format::counted(files, "file", "files"); Text::made(format!("Saved {files}")) }
+
+/// notification: Saved {files:file}, but not the record that you are editing. Apply it and save again.
+pub fn saved_files_without_draft(files: u64) -> Text { let files = format::counted(files, "file", "files"); Text::made(format!("Saved {files}, but not the record that you are editing. Apply it and save again.")) }
 
 /// notification: Saved, but not the record that you are editing. Apply it and save again.
 pub static SAVED_WITHOUT_DRAFT: Text = Text::fixed("Saved, but not the record that you are editing. Apply it and save again.");

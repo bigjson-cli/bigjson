@@ -12,8 +12,36 @@ text = "{count:change}"
 
 [bar_of]
 kind = "status"
-where = "the same with several files in view: it is about the file of the first row"
+where = "above the records or in the bar, with several files in view: which of them it is about"
 text = "{file:data} · {state:text}"
+
+[changes_in_file]
+kind = "status"
+where = "in the bar with several files in view, when one of them has changes"
+one = "{count:number} change in {file:apart}"
+other = "{count:number} changes in {file:apart}"
+
+[changes_in_files]
+kind = "status"
+where = "the same, when several of them have changes"
+text = "{count:number} changes in {files:file}"
+
+[and_out_of_view]
+kind = "status"
+where = "the same, when files that are not in view have changes, too"
+text = "{here:text} · {count:number} out of view"
+
+[out_of_view]
+kind = "status"
+where = "the same, when only files that are not in view have changes"
+one = "{count:number} change in a file out of view"
+other = "{count:number} changes in files out of view"
+
+[more_out_of_view]
+kind = "status"
+where = "the last line of the drawer with several files in view"
+one = "{count:number} more change in a file out of view"
+other = "{count:number} more changes in files out of view"
 
 [changes]
 kind = "action"
@@ -61,6 +89,11 @@ text = "Writing a new copy… {share:percent0}"
 kind = "notification"
 text = "Saved"
 
+[saved_files]
+kind = "notification"
+where = "a save of several files in view. One file is named instead."
+text = "Saved {files:file}"
+
 [closed_while_saving]
 kind = "notification"
 where = "a save of this tab that ended with a yes in another tab, or with bigjson. It can be done by then: nobody has told."
@@ -70,6 +103,11 @@ text = "{file:apart} is no longer open. Check whether it was saved."
 kind = "notification"
 where = "a save, or Save as, while the JSON editor has a text that was not applied"
 text = "Saved, but not the record that you are editing. Apply it and save again."
+
+[saved_files_without_draft]
+kind = "notification"
+where = "the same, after a save of several files in view"
+text = "Saved {files:file}, but not the record that you are editing. Apply it and save again."
 
 [draft_not_saved]
 kind = "notification"
@@ -87,6 +125,11 @@ text = "Discard all changes?"
 [discard_text]
 kind = "warning"
 text = "This discards {count:change} to {file:apart}. The file on the disk stays as it is."
+
+[discard_in_files]
+kind = "warning"
+where = "the same, when several files in view have changes"
+text = "This discards {count:change} in {files:file}. The files on the disk stay as they are."
 
 [nothing]
 kind = "empty"

@@ -5,7 +5,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page, TestInfo } from '@playwright/test';
 import * as common from '../src/texts/common.ts';
-import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
@@ -237,18 +236,18 @@ test('Go to record and a click on a file lead where they say', async ({ page, ru
   expect(await top()).toContain('"of":"two.jsonl"');
 });
 
-test('an export writes one file, and says so while several are in view', async ({ page, run }, testInfo) => {
+test('an export writes one file, and the menu has none while several are in view', async ({
+  page,
+  run,
+}, testInfo) => {
   const files = write(testInfo);
   await page.goto((await run({ files: NAMES.map((name) => files[name]) })).url);
   await openAlone(page, 'one.jsonl');
   await page.locator('.all-files .open').click();
   await applyFilter(page, 'n < 40');
   await expect(page.locator('.all-files .matches')).toHaveText(/^117 match · /);
-  const entry = await menuEntry(page, new RegExp(`^${viewBar.exportDialog}`));
-  await expect(entry).toHaveAttribute('aria-disabled', 'true');
-  await expect(entry).toContainText(editing.oneFileFirst);
-  await entry.click({ force: true });
-  await expect(page.getByRole('dialog', { name: /^Export/ })).toHaveCount(0);
+  await expect(await menuEntry(page, viewBar.collapseAll)).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^(Export|Bulk edit)/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   await openAlone(page, 'three.jsonl');

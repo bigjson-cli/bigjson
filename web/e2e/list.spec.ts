@@ -4,7 +4,6 @@ import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as banners from '../src/texts/banners.ts';
 import * as common from '../src/texts/common.ts';
-import * as editing from '../src/texts/editing.ts';
 import * as inViewTexts from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
@@ -47,9 +46,10 @@ test('shows the records of all files as one list', async ({ page, run }, testInf
   await borders.first().hover();
   await expect(position).toHaveText(inViewTexts.recordOf('b.jsonl', 1_994));
 
-  // Nothing is changed here yet, and the page says why.
+  // A value is edited where it stands.
   await borders.first().locator('[data-path=\'["n"]\']').last().dblclick();
-  await expect(page.getByText(editing.oneFileToEdit)).toBeVisible();
+  await expect(viewport.locator('.value-input')).toHaveValue('1993');
+  await page.keyboard.press('Escape');
   await expect(viewport.locator('.value-input')).toHaveCount(0);
 
   // Another file takes the place of the second one.

@@ -40,6 +40,8 @@ export interface Editing {
   rename(line: LineRef, path: ValuePath): void;
   remove(line: LineRef): void;
   restore(line: LineRef): void;
+  /** Whether a value of a record of this place is being typed, or is on its way. */
+  holds(place: Place): boolean;
 }
 
 /** What the data view and the row actions ask `Session.editors` for. */
@@ -130,6 +132,8 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   let field: Field | null = null;
   /** The value of a field that was left, until the server has it. */
   let leaving: Promise<boolean> | null = null;
+  /** Where that was. */
+  let left: Place | null = null;
   /** The newest value that was asked for. */
   let wanted: symbol | null = null;
 
@@ -205,6 +209,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     close(own);
     if (!sent) return;
     leaving = sent;
+    left = own.place;
     void sent.then(() => {
       if (leaving === sent) leaving = null;
     });
@@ -452,18 +457,13 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
 
   // -------------------------------------------------------------- whole records
 
-  /** With several files in view nothing is edited, and the user hears why. */
-  function mayEditRows(): boolean {
-    if (!session.canEditRows) session.tell(editing.oneFileToEdit);
-    return session.canEditRows;
-  }
+  const mayEdit = (line: LineRef): boolean => changes.mayEdit(line);
 
-  const mayEdit = (line: LineRef): boolean => mayEditRows() && changes.mayEdit(line);
-
-  /** Without a line it is about the place itself. */
+  /** Without a line it is about the place itself. Of several files nobody knows which one is meant. */
   function mayChange(line: LineRef | null): boolean {
-    const place = line ? session.placeOf(line) : session.place;
-    if (!place || !mayEditRows()) return false;
+    const ofAll = session.isOneOfSeveral ? null : session.place;
+    const place = line ? session.placeOf(line) : ofAll;
+    if (!place) return false;
     if (place.file.pending.saving === null) return true;
     session.tell(editing.waitForSave);
     return false;
@@ -596,7 +596,8 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
       if (!isOld(line)) void remove(changes.seen(line));
     },
     restore(line) {
-      if (!isOld(line) && mayEditRows()) void restore(changes.seen(line));
+      if (!isOld(line)) void restore(changes.seen(line));
     },
+    holds: (place) => field?.place === place || (leaving !== null && left === place),
   };
 }

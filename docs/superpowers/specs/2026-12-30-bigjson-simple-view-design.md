@@ -107,7 +107,8 @@ The owner took the way back off the names on 2027-01-01: a name chooses, a box a
 - **Decision (owner):** a file that is one object has a box as every other, and stands in the list with the others: its keys are its records. The sums say `records` when one of the files is a list, else `keys`.
 - **[filled in]** To zoom into a list of a record leaves only that file in view. `Backspace` brings the files back.
 - **[filled in]** Bulk edit and export take what is listed, from every file in view. A bulk edit is one step to undo. Whether an export makes one file or several is settled with the export to several files.
-- **Release 1:** editing, `Bulk edit…` and `Export…` are off while several files are in view, with the reason `show one file first`. They come with Release 2.
+- **Release 1:** records are edited with several files in view. On 2027-01-01 the owner asked for it: "should also support edit when select mutltiple file, because it only mutate the original file". Each change goes to the file of its record. The bar, `Changes`, `Undo`, `Redo`, `Save` and `Discard all` are for all files in view: [UI reference](2026-12-23-bigjson-ui-reference.md), "Editing several files".
+- **Release 1:** `Bulk edit…` and `Export…` are not in the menu while several files are in view, and nothing is said in their place. The owner, on 2027-01-01: "please also hide features that not ready". They come with Release 2.
 - **Release 1:** after several files were opened at once, one of them is in view, and `All files` shows them all.
 - **[filled in]** The session keeps which files are in view.
 - A file that is one object has the same search and the same filter as all other files: a choice of files never changes them. Only a list inside of a file has its own. The session keeps the search and the filter once, for all files.

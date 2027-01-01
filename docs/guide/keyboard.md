@@ -53,7 +53,7 @@ With the mouse, a click on the arrow of a line collapses or expands it. In a lon
 | `Ctrl Shift Z`, `Ctrl Y` | Redo |
 | `Ctrl S` | Save |
 
-While several files are shown, there is no editing: show one file to edit its records.
+With several files in view, **Undo**, **Redo** and **Save** are for all of them.
 
 ## General
 

@@ -4,7 +4,7 @@ Nothing in your file changes until you press **Save**. Every change waits in a l
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
-While several files are shown, there is no editing: show one file to edit its records. **Edit**, **Bulk edit** and **Export…** are off and say `show one file first`. Enter, a double click and **Restore** say `Show one file to edit its records`. Pending changes stay as they are while you look at more files.
+With [several files in view](files.md#one-some-or-all-files-at-once) every record is edited where it stands, and only its own file changes: see [Several files at once](#several-files-at-once). Only a bulk change needs one file in view.
 
 ## Change one value
 
@@ -40,7 +40,7 @@ A bulk change does one thing to every record that the filter lets through:
 | Rename a field | The field gets the new name. A field that has that name already is removed |
 | Delete the records | The record is marked deleted |
 
-Search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter it is off and says `search or filter first`.
+Show one file, and search or filter first: those are the records that change. Then the button **⋮** (**More**) above the records has **Bulk edit**, or **Bulk edit 28 records**, which opens **Set a field…**, **Remove a field…**, **Rename a field…** and **Delete matching records…**. Without a search or a filter it is off and says `search or filter first`.
 
 The dialog names the search and the filter that choose the records.
 
@@ -63,6 +63,20 @@ The bar below the records counts the pending changes. **Changes** opens the list
 A record that was changed and no longer matches the filter stays listed with `no longer matches`, until the filter is applied again.
 
 Pending changes live in memory. **They are lost if bigjson is killed or crashes.** The page asks before you close the tab, and Ctrl+C in the terminal names the files with pending changes and waits for a second Ctrl+C. When you close the terminal, or the connection to a server ends, bigjson ends without asking. Pending changes are not kept in a [session](sessions.md).
+
+## Several files at once
+
+Each file keeps its own pending changes. With two or more files in view the bar counts them together, such as `4 changes in 2 files`, or names the one file that has some: `3 changes in users.jsonl`. When files that are not in view have changes, ` · 2 out of view` stands behind it.
+
+| In the page | With several files in view |
+|---|---|
+| **Changes** | The changes of each file stand under its name. A click on one goes to its record, and the other files stay in view |
+| **Undo**, **Redo** | They go through the steps in the order in which you made them, whichever file they were in. Steps of another tab, or from before you loaded the page again, come after yours |
+| **Save** | Writes every file in view that has changes, one after the other. One that cannot be written is asked about at the end, and the others are written |
+| **Stop** | The files that are written stay written. The others keep their pending changes |
+| **Discard all** | Asks with the number of changes and of files, and discards those of the files in view. Each file is one step to undo |
+
+All of these leave a file that is not in view as it is. Put it into view again, and its changes are there.
 
 ## Save
 

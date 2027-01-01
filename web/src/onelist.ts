@@ -12,12 +12,6 @@ import type { Text } from './text.ts';
 import { fileFailed } from './texts/files_in_view.ts';
 import type { Windows } from './windows.ts';
 
-/**
- * Whether records can be changed while several files are in view. The rows can do it. Undo, Save, the
- * bar and the drawer still speak of one file: part n5 turns this on when they know several.
- */
-export const EDITS_SEVERAL_FILES: boolean = false;
-
 /** The records of one file, as the list has them. */
 export interface PartRows extends Source {
   readonly windows: Windows;
@@ -145,12 +139,23 @@ export class OneList<R extends PartRows> {
   #trim(): void {
     for (const part of this.#opened) {
       if (this.#opened.size <= UI_VIEWS_KEPT) return;
-      if (this.joined.needs(part) || part.place.editor || part.place === this.#session.place) continue;
+      if (this.joined.needs(part) || this.#isHeld(part.place)) continue;
       part.rows?.stop();
       part.rows = null;
       this.#opened.delete(part);
       this.#session.closePart(part.place);
     }
+  }
+
+  /** What is typed in a file would be lost with its view. */
+  #isHeld(place: Place): boolean {
+    const { editors } = this.#session;
+    return Boolean(
+      place === this.#session.place ||
+        place.editor ||
+        editors?.editing.holds(place) ||
+        editors?.editor.holds(place),
+    );
   }
 
   /** The key at which the list goes on when it was at this one in other files. `null`: at its end. */

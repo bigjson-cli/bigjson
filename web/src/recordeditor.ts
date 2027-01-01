@@ -33,6 +33,8 @@ export interface RecordEditor {
   rename(line: LineRef, path: ValuePath): void;
   /** Whether it is open in a list of this file, on a text that was changed and not applied. */
   hasDraft(file: FileTab): boolean;
+  /** Whether a name in a record of this place is being typed. */
+  holds(place: Place): boolean;
 }
 
 /** The text area is as high as its lines, at least and at most so many. */
@@ -582,6 +584,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
       return root;
     },
     rename,
+    holds: (place) => naming?.place === place,
     hasDraft: ({ places }) =>
       places.some((place) => {
         const { editor } = place;

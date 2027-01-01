@@ -1405,10 +1405,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return line && refOf(line);
     },
     elementOf: (line) => scroller.elementOf(lineOf(line)),
-    flash(id) {
+    flash(id, file) {
       // not a text: a media query
       const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      scroller.flash(list ? list.keyOf({ id }, place) : id, isCalm ? 'found' : 'flash');
+      scroller.flash(
+        list ? list.keyOf({ id, ...(file !== undefined && { file }) }, place) : id,
+        isCalm ? 'found' : 'flash',
+      );
     },
     showLine: (line) => scroller.showLine(lineOf(line)),
     select(line) {

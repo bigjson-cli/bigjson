@@ -545,7 +545,8 @@ export class TabFile implements FileTab {
   readonly view: Scope;
   indexed = 0;
   found = 0;
-  pending: Pending = NOTHING_PENDING;
+  #pending: Pending = NOTHING_PENDING;
+  readonly #note: (file: TabFile) => void;
   /** This tab has heard what is pending. Before that it knows only the number in `info`. */
   isPendingKnown = false;
   late: string | null = null;
@@ -566,13 +567,25 @@ export class TabFile implements FileTab {
   readonly #places = new Map<string | TabPlace, TabPlace>();
   readonly #labels = new Map<string, Label>();
 
-  /** @param depth  how deep records open at first */
-  constructor(info: OpenFile, depth: number, view = new Scope()) {
+  /**
+   * @param depth  how deep records open at first
+   * @param note  called with each new `pending`: so nobody has to look through all files for it
+   */
+  constructor(info: OpenFile, depth: number, view = new Scope(), note: (file: TabFile) => void = () => {}) {
     this.info = info;
+    this.#note = note;
     this.view = view;
     this.#place = this.placeAt([], depth);
     this.#takeRecords(info.records);
     this.#takePending();
+  }
+
+  get pending(): Pending {
+    return this.#pending;
+  }
+  set pending(pending: Pending) {
+    this.#pending = pending;
+    this.#note(this);
   }
 
   get place(): TabPlace {
