@@ -22,7 +22,7 @@ core::cond::pattern::Pattern::new 91786b55bb6d9e06
 core::profile::suggest::Suggestions::field b1600831fd272de5
 core::profile::suggest::Suggestions::finish 50d700ee87e9e417
 core::profile::suggest::Suggestions::values e7e0600afd1b44b6
-dataview#mountDataView 9367608e17981295
+dataview#mountDataView bb9c371c653c8700
 export::command::export 6618b21f6d52131b
 export::command::names_of 0343e1780f010190
 export::command::placed 935d48a11ea0406b
@@ -75,7 +75,7 @@ render#foundNote 994bc6c6027056f5
 render#keyNote ac76d56b85fe46c8
 render#renderLine 4c0a451606bd4b3c
 render#showFound 8af134ae0d391a7d
-rowactions#mountRowActions 1820cfa4d0b9a8e4
+rowactions#mountRowActions 61d6f5d65a2c3960
 saved_sessions::content::search_in_with_room ab304d8f986c52f0
 savestate#ofScope ba0d6dbdcf5a42a2
 savestate#viewOf 78075c36e3e2593d

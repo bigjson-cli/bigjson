@@ -86,6 +86,12 @@ class Demo {
     await this.wait(time);
   }
 
+  /** Makes a line the current one, and picks a value. With Alt a click expands nothing. */
+  async pick(selector: string): Promise<void> {
+    await this.page.click(selector, { modifiers: ['Alt'] });
+    await this.wait(300);
+  }
+
   /** The pointer rests where nothing is under it that answers. */
   async leave(x = 640, y = 790): Promise<void> {
     await this.page.mouse.move(x, y);
@@ -148,8 +154,8 @@ class Demo {
   }
 
   async makeChanges(): Promise<void> {
-    await this.page.dblclick('#viewport .row:nth-child(2) .code .s >> nth=1');
-    await this.wait(400);
+    await this.pick('#viewport .row:nth-child(2) .code .s >> nth=1');
+    await this.press('Enter', 400);
     await this.type('"warn"');
     await this.press('Enter', 700);
     await this.line(5, 'Delete record');
@@ -187,7 +193,7 @@ class Demo {
 
   async schema(drawer?: string): Promise<void> {
     if (drawer) {
-      await this.click('#viewport .row:nth-child(1) .code');
+      await this.pick('#viewport .row:nth-child(1) .code');
       await this.press('i', 700);
       await this.put(drawer, '#drawer', 'instead');
     }
@@ -240,7 +246,7 @@ class Demo {
 type Steps = [address: string, steps: (demo: Demo) => Promise<void>];
 
 const STEPS: Record<string, Steps> = {
-  Main: ['', (demo) => demo.click('#viewport .row:nth-child(3) .code')],
+  Main: ['', (demo) => demo.pick('#viewport .row:nth-child(3) .code')],
   Unfolded: [
     '',
     async (demo) => {
@@ -281,7 +287,7 @@ const STEPS: Record<string, Steps> = {
   GoTo: [
     '',
     async (demo) => {
-      await demo.click('#viewport .row:nth-child(4) .code');
+      await demo.pick('#viewport .row:nth-child(4) .code');
       await demo.press('g');
       await demo.type('420000');
     },
@@ -604,7 +610,7 @@ const STEPS: Record<string, Steps> = {
   FieldSearch: [
     COUNTING,
     async (demo) => {
-      await demo.click('#viewport .row:nth-child(2) [data-path=\'["service"]\']');
+      await demo.pick('#viewport .row:nth-child(2) [data-path=\'["service"]\']');
       await demo.click('.row-actions button:first-child');
       await demo.type('BILL', 1100);
     },

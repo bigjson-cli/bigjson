@@ -113,6 +113,15 @@ The owner took the way back off the names on 2027-01-01: a name chooses, a box a
 - A file that is one object has the same search and the same filter as all other files: a choice of files never changes them. Only a list inside of a file has its own. The session keeps the search and the filter once, for all files.
 - The menu of a file stays at the end of its row.
 
+## 7a. A click on a row
+
+**The owner, 2027-01-01:** "when I click on row, it should expand instead of edit mode", and then: "double click can open expand and edit".
+
+- A click on a line with an arrow expands or collapses it, and makes it the current line. A line without an arrow is only made current.
+- A double click on a value opens its editor. On a collapsed record it expands the record and edits the value that was clicked first, in its own line.
+- Selecting text expands nothing. `Enter` edits, and `→` and `←` expand and collapse, as before.
+- The details are in the [UI reference](2026-12-23-bigjson-ui-reference.md), section 4, "Current line and pointer". **[filled in]** When the line of a clicked value is not on the screen, the first line of the record is the current one.
+
 ## 8. Where the rest goes
 
 - **The suggested filters** are in the filter popup.

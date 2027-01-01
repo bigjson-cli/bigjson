@@ -34,6 +34,7 @@ import {
   matches,
   menuEntry,
   numbers,
+  ONLY_CURRENT,
   openBulkChange,
   openCode,
   openExport,
@@ -440,7 +441,7 @@ test('an object is searched, and all files have one search', async ({ page, run 
   await search(page, 'met at');
   await expect(found).toHaveText(/^1 match/);
   // Out of what was found, to all members around it.
-  await rows(page).first().locator('.num').click();
+  await rows(page).first().locator('.num').click(ONLY_CURRENT);
   await page
     .getByRole('group', { name: records.lineActions })
     .getByRole('button', { name: common.more })
@@ -782,7 +783,7 @@ test('filters by a value and shows it in context', async ({ page, run }) => {
   await goTo(page, '200');
   await record(page, '205').hover();
   const group = page.getByRole('group', { name: records.lineActions });
-  await record(page, '205').locator('.gut').click();
+  await record(page, '205').locator('.gut').click(ONLY_CURRENT);
   await group.getByRole('button', { name: records.filterByThis }).click();
   // Without a picked value the menu says so; a click on a value picks it.
   await page.keyboard.press('Escape');

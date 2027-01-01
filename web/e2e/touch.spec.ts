@@ -103,13 +103,39 @@ test('a tap opens a record, and a swipe from the same place does not', async ({ 
   await expect(record(page, '20')).toHaveText(/\{$/);
 });
 
+test('a tap on a row expands it, and one that stops the rows does not', async ({ page, run }, testInfo) => {
+  const program = await run({ files: [write(testInfo.outputPath('.'), 'a.jsonl', 4_000)] });
+  await page.goto(program.url);
+  await expect(record(page, '1')).toBeVisible();
+  const hand = await handOn(page);
+  const open = page.locator('#viewport .flow .row.k-open');
+  await hand.swipe([200, 700], [200, 200], true);
+  await hand.down([200, 400]);
+  await hand.lift();
+  await screen(page);
+  // It was still under way, or the tap would have been one.
+  expect(await topNumber(page)).toBeGreaterThan(20);
+  await expect(open).toHaveCount(0);
+  await expect(page.locator('#viewport .row.current')).toHaveCount(0);
+  await hand.swipe([200, 400], [200, 300]);
+  await expect(open).toHaveCount(0);
+  // Behind the time in which two taps would be a double one.
+  await page.waitForTimeout(600);
+  await hand.down([200, 400]);
+  await hand.lift();
+  await expect(open).toHaveCount(1);
+  await expect(page.locator('#viewport .row.current')).toHaveCount(1);
+  await expect(page.locator('.value-input')).toHaveCount(0);
+});
+
 test('a tap after a flick to an end of the list is a tap', async ({ page, run }, testInfo) => {
   const program = await run({ files: [write(testInfo.outputPath('.'), 'a.jsonl', 2_000)] });
   await page.goto(program.url);
   await expect(record(page, '1')).toBeVisible();
   const hand = await handOn(page);
   const tapOn = async (number: string) => {
-    const box = await record(page, number).boundingBox();
+    // On its number: a tap on a value would lead to the line of the value.
+    const box = await record(page, number).locator('.num').boundingBox();
     if (!box) throw new Error('no row');
     await hand.down([box.x + box.width / 2, box.y + box.height / 2]);
     await hand.lift();

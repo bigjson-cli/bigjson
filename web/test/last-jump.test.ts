@@ -3,6 +3,7 @@
 // for give way to those of another search or filter.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
+import type { Editors } from '../src/editing.ts';
 import type { FileTab } from '../src/files.ts';
 import { failure, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -372,6 +373,80 @@ describe('what the user does after the jump', () => {
     shown.backend.release();
     await settle();
     expect(top(shown)).toBe(before);
+  });
+
+  /** A click as the mouse makes it: `detail` counts those that come fast one after the other. */
+  function press(shown: Shown, part: () => Element | null | undefined, times = 1): void {
+    for (let detail = 1; detail <= times; detail++) {
+      const about = { detail, button: 0, bubbles: true, cancelable: true };
+      // The row can have been drawn anew since the first one.
+      for (const type of detail === 2 ? ['click', 'dblclick'] : ['click'])
+        (part() ?? shown.host).dispatchEvent(new MouseEvent(type, about));
+    }
+  }
+  const codeOf = (shown: Shown, row: number) => shown.rows()[row]?.querySelector('.code');
+
+  it.each([
+    ['a click that expands a record', (shown: Shown) => press(shown, () => codeOf(shown, 3)), 'open'],
+    [
+      'a click on the arrow',
+      (shown: Shown) => press(shown, () => shown.rows()[3]?.querySelector('.fold')),
+      'open',
+    ],
+    [
+      'a click on a row without an arrow',
+      async (shown: Shown) => {
+        shown.session.toggleFold(shown.line(3));
+        await settle();
+        shown.key('Home');
+        await settle();
+        press(shown, () => codeOf(shown, 4));
+      },
+      'open',
+    ],
+  ])('%s ends it', async (_, go, kind) => {
+    const shown = await amongMatches(['a'], 'search');
+    await emptying(shown);
+    shown.key('Home');
+    await settle();
+    const first = top(shown);
+    const { id } = shown.line(3);
+    await go(shown);
+    await settle();
+    expect(shown.line(3)).toMatchObject({ id, kind });
+    const current = shown.place().current?.key;
+    shown.backend.release();
+    await settle();
+    expect(top(shown)).toBe(first);
+    expect(shown.place().current?.key).toBe(current);
+  });
+
+  it('a double click that waits for its line ends it', async () => {
+    // The text of a record is so long that it is asked for when the record is expanded.
+    const long = fileOf(
+      Array.from({ length: 90 }, (_, n) => {
+        const plan = n % 3 === 1 ? 'gold' : 'free';
+        return `{"f":"a","n":${n},"p":"${plan}","t":"${'made up '.repeat(2_000)}"}`;
+      }),
+    );
+    const shown = await showView({ samples: [long] });
+    open.push(shown);
+    const edit = vi.fn();
+    shown.session.attachEditors({ editing: { edit } } as unknown as Editors);
+    void shown.session.setSearch('gold', { isNow: true });
+    await settle();
+    await emptying(shown);
+    shown.key('Home');
+    await settle();
+    expect(top(shown)).toBe('a1');
+    shown.backend.reply = ({ op }) => (op === 'view.open' || op === 'record.get' ? 'hold' : undefined);
+    press(shown, () => shown.rows()[3]?.querySelector('[data-path]:not(.p)'), 2);
+    await settle();
+    expect(shown.host.querySelector('.k-waiting')).not.toBeNull();
+    expect(edit).not.toHaveBeenCalled();
+    shown.backend.release();
+    await settle();
+    expect(top(shown)).toBe('a1');
   });
 
   it('a line that is shown for another reason ends it', async () => {

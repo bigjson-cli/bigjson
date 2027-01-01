@@ -7,7 +7,7 @@ import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
-import { expect, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
+import { expect, ONLY_CURRENT, openPage, record, rows, screen, test, wheel, zoomIntoOrders } from './page.ts';
 import { generate } from './program.ts';
 
 test('zooms in and back', async ({ page, run }) => {
@@ -88,7 +88,7 @@ test('row actions', async ({ page, run, browserName }) => {
     await zoomIntoOrders(page);
   });
   await test.step(records.copyValue, async () => {
-    await second.locator('[data-path=\'["customer","name"]\']').click();
+    await second.locator('[data-path=\'["customer","name"]\']').click(ONLY_CURRENT);
     await actions.getByRole('button', { name: records.copyValue }).click();
     await copied(order.customer.name);
   });

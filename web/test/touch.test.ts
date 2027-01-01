@@ -358,6 +358,9 @@ describe('when the rows cannot go on', () => {
     fling(shown, by);
     await draw(4);
     expect(tap(shown)).toBe(true);
+    shown.session.foldAll(false); // the tap has expanded a record
+    await still();
+    expect(depth(shown)).toBe(at);
     fling(shown, by);
     expect(glides()).toBe(true);
     await draw(20);

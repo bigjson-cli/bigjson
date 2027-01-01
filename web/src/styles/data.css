@@ -36,6 +36,10 @@
 .row.current {
   background: var(--bg-hover);
 }
+/* A click on a row does what its arrow does, so the arrow answers to the pointer anywhere on it. */
+.row:has(.fold[data-act]) {
+  cursor: default;
+}
 /* Where "Show in context" has led. With reduced motion it is `found`, and stands still. */
 .row.found {
   background: var(--accent-soft);
@@ -81,7 +85,7 @@
   margin-left: 2px;
   color: var(--text-faint);
 }
-.fold:not(.none):hover {
+.row:hover .fold[data-act] {
   color: var(--text);
 }
 .fold .i {
