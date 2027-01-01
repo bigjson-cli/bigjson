@@ -4,7 +4,7 @@
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
-import { expect, rows, test } from './page.ts';
+import { expect, ONLY_CURRENT, rows, test } from './page.ts';
 
 let vite: ViteDevServer;
 let url: string;
@@ -82,7 +82,7 @@ async function openDemo(page: Page): Promise<void> {
 
 /** `Enter` on the line of the first record. */
 async function edit(page: Page): Promise<void> {
-  await first(page).click({ position: { x: 2, y: 8 } });
+  await first(page).click({ ...ONLY_CURRENT, position: { x: 2, y: 8 } });
   await page.keyboard.press('Enter');
   await expect(area(page)).toBeFocused();
 }
@@ -139,7 +139,7 @@ test('a record is edited, a draft stays, a new one is written', async ({ page })
 
 test('a key gets a new name', async ({ page }) => {
   await openDemo(page);
-  await first(page).click({ position: { x: 2, y: 8 } });
+  await first(page).click({ ...ONLY_CURRENT, position: { x: 2, y: 8 } });
   await page.keyboard.press('ArrowRight');
   await rows(page).nth(2).hover();
   await more(page).click();
@@ -164,14 +164,14 @@ test('of two keys with one name the one of the line gets the new name', async ({
     .click();
   await expect(first(page)).toContainText('"a":1');
   // The whole name counts, on one line, too: the second one is picked there.
-  await first(page).locator(`[data-path='["a"]']`).nth(1).click();
+  await first(page).locator(`[data-path='["a"]']`).nth(1).click(ONLY_CURRENT);
   await more(page).click();
   await page.getByRole('menuitem', { name: 'Rename key…' }).click();
   await page.getByRole('textbox', { name: 'New key' }).fill('c');
   await page.keyboard.press('Enter');
   await expect(first(page)).toContainText('{"a":1,"b":2,"c":3}');
   // And the first one on a line of its own, now that `a` is there once.
-  await first(page).click({ position: { x: 2, y: 8 } });
+  await first(page).click({ ...ONLY_CURRENT, position: { x: 2, y: 8 } });
   await page.keyboard.press('ArrowRight');
   await rows(page).nth(1).hover();
   await more(page).click();

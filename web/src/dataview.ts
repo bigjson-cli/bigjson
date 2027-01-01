@@ -5,16 +5,35 @@ import type { Editor } from './changes.ts';
 import { allInView, viewAll } from './chosen.ts';
 import { h, say } from './dom.ts';
 import { type AppliedFilter, inFile, type LineRef, type Place } from './files.ts';
+import { keyOf } from './folds.ts';
 import { formatCount, formatPercent } from './format.ts';
 import { mountGuides } from './guides.ts';
-import { buildLines, editorLine, errorLine, findLine, type Line } from './lines.ts';
+import {
+  arrowAction,
+  buildLines,
+  editorLine,
+  errorLine,
+  findLine,
+  type Line,
+  occurrenceOf,
+  valueLine,
+} from './lines.ts';
 import { Marks } from './marks.ts';
 import { OneList } from './onelist.ts';
-import type { Direction, FileId, IndexProgress, RecordId, ViewRecord, WindowFrom } from './protocol/index.ts';
-import { numberText, renderLine, showFound } from './render.ts';
+import { mountPresses } from './presses.ts';
+import type {
+  Direction,
+  FileId,
+  IndexProgress,
+  RecordId,
+  ValuePath,
+  ViewRecord,
+  WindowFrom,
+} from './protocol/index.ts';
+import { nthOf, numberText, renderLine, showFound } from './render.ts';
 import { splitKey } from './rowkey.ts';
 import { reloadFile } from './saveas.ts';
-import { type Listed, Scroller, type Source } from './scroller.ts';
+import { isWaiting, type Listed, Scroller, type Source } from './scroller.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import type { DataView, GoTarget, Session } from './session.ts';
 import { data, type Text } from './text.ts';
@@ -868,6 +887,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     stopListening();
     place = next;
     drag = null;
+    wanted = null;
     edited = next.editor;
     isHidden = false;
     const { windows } = next;
@@ -884,6 +904,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         shown?.changed();
         scroller.changed();
         reveal();
+        findWanted();
       }),
       // What the thumb waits for does not come any more.
       windows.onFailure(() => scroller.recount(true)),
@@ -972,6 +993,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (part) rows = part.rows;
     scroller.changed(hold);
     reveal();
+    findWanted();
   }
 
   function applyLook(): void {
@@ -1201,21 +1223,137 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     }
   }
 
-  /** This series of clicks has collapsed something at a vertical line. */
-  let hasCollapsed = false;
-  // Other rows are under the pointer then, and the rest of a double click was not meant for them:
-  // it would open their editor. A new series begins with `detail` 1.
+  // ----------------------------------------------------------------- clicks
+
+  /** A value under the pointer: the `nth` of those with its path in its record. */
+  interface Clicked {
+    id: RecordId;
+    path: ValuePath;
+    nth: number;
+  }
+  const presses = mountPresses(host);
+  /**
+   * The clicks that come fast one after the other, from the first one on. `value`: what a double click
+   * edits, as it was under the pointer at the first one: other rows can be there since. `isDone`: what
+   * comes now has no meaning any more. A new series begins with `detail` 1.
+   */
+  let series: { value: Clicked | null; isDone: boolean } | null = null;
+  /** A value whose line is looked for. The text of its record can be on its way. */
+  let wanted: (Clicked & { isEdited: boolean; focus: Element | null }) | null = null;
+
+  /** With its brackets a list or an object is a value, too. */
+  function valueAt(line: Line, target: Element): Clicked | null {
+    const part = target.closest<HTMLElement>('[data-path]');
+    if (!part) return null;
+    const nth = line.kind === 'compact' ? nthOf(part) : occurrenceOf(line);
+    return { id: line.id, path: JSON.parse(part.dataset.path ?? '[]'), nth };
+  }
+  /** What a double click edits. A bracket is no value there. */
+  const editedAt = (line: Line, target: Element): Clicked | null =>
+    target.closest('[data-path]')?.classList.contains('p') ? null : valueAt(line, target);
+
+  /** Expands the next thing around a value that hides its line. `false`: nothing can be expanded. */
+  function openAround({ id, path }: Clicked, head: Line): boolean {
+    const lines = source()?.lines(id) ?? [];
+    const around = lines[findLine(lines, { ...refOf(head), key: keyOf(path), path })];
+    if (!around || around.isOpen) return false;
+    if (around.kind === 'stub' && around.action === 'open') {
+      act(around, 'open', false);
+      return true;
+    }
+    if (around.kind !== 'compact' && around.kind !== 'folded') return false;
+    update(() => {
+      const folds = placeOf(around)?.folds;
+      for (let depth = around.at.depth; depth < path.length; depth++)
+        folds?.setOpen(recordOf(around), path.slice(0, depth), true);
+    }, refOf(head));
+    return true;
+  }
+
+  /** Goes to the line of the value that was clicked, as soon as it is here. */
+  function findWanted(): void {
+    const own = wanted;
+    if (!own) return;
+    const linesNow = () => (source()?.has(own.id) ? (source()?.lines(own.id) ?? []) : []);
+    let line = valueLine(linesNow(), own.path, own.nth);
+    // What is around it is expanded level by level.
+    for (let level = 0; own.isEdited && level <= own.path.length; level++) {
+      const [head] = linesNow();
+      if (line || !head || !openAround(own, head)) break;
+      line = valueLine(linesNow(), own.path, own.nth);
+    }
+    if (!line && linesNow().some(isWaiting)) return;
+    wanted = null;
+    if (!own.isEdited) {
+      if (line) scroller.mark(line);
+      return;
+    }
+    const [head] = linesNow();
+    if (!head || document.activeElement !== own.focus) return; // the user is elsewhere by now
+    scroller.select(line ?? head);
+    // It is too large to be expanded here, or cannot be read: what the closed record has shown counts.
+    if (line) session.editors?.editing.edit(refOf(line), line.path);
+    else session.editors?.editing.edit({ ...refOf(head), kind: 'compact' }, own.path);
+  }
+
+  function editClicked(value: Clicked): void {
+    series = { value: null, isDone: true };
+    getSelection()?.removeAllRanges();
+    wanted = { ...value, isEdited: true, focus: document.activeElement };
+    findWanted();
+  }
+
+  // Other rows can be under the pointer after the first click. The rest of a double click was not
+  // meant for them.
   for (const type of ['mousedown', 'click', 'dblclick'] as const) {
     host.addEventListener(
       type,
       (event) => {
-        if (event.detail <= 1) hasCollapsed = false;
-        if (!hasCollapsed) return;
+        if (event.detail <= 1) {
+          series = null;
+          wanted = null;
+        }
+        if (!series?.isDone) return;
         event.preventDefault(); // it would select a word
         event.stopImmediatePropagation(); // `rowactions.ts` listens, too
+        if (type === 'dblclick' && series.value) editClicked(series.value);
       },
       true,
     );
+  }
+  host.addEventListener(
+    'keydown',
+    () => {
+      wanted = null;
+    },
+    true,
+  );
+
+  /** A click on a line, beside all that acts on its own: it does what the arrow of the line does. */
+  function clickOn(line: Line, target: Element, event: MouseEvent): void {
+    const press = presses.of(event);
+    if (press === 'drag') return;
+    const action = arrowAction(line);
+    const isFirst = event.detail <= 1;
+    if (!isFirst && series) return;
+    series = { value: isFirst ? editedAt(line, target) : null, isDone: false };
+    if (!isFirst || press !== 'click' || event.altKey || !action) {
+      scroller.select(line);
+      return;
+    }
+    series.isDone = true;
+    const clicked = valueAt(line, target);
+    // The row is drawn anew, and what has the focus in it would take it along.
+    if (host.contains(document.activeElement)) host.focus();
+    if (action === 'zoom') scroller.mark(line);
+    act(line, action, false);
+    if (action === 'zoom') return;
+    const lines = source()?.lines(line.id) ?? [];
+    const now = lines[findLine(lines, line)];
+    if (now) scroller.mark(now);
+    if (!clicked || line.kind !== 'compact') return;
+    wanted = { ...clicked, isEdited: false, focus: null };
+    findWanted();
   }
 
   host.addEventListener('click', (event) => {
@@ -1223,28 +1361,28 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     const line = isOff() ? null : scroller.lineAt(target);
     if (!line || line.kind === 'editor') return;
     const action = target.closest<HTMLElement>('[data-act]')?.dataset.act;
-    if (action) {
-      // The row is drawn anew, and a button in it would take the focus along.
-      if (host.contains(document.activeElement)) host.focus();
-      const hit = guides.hit(target);
-      if (!hit) act(line, action, event.altKey);
-      // The first click of two can have expanded what stands here now.
-      else if (event.detail <= 1) {
-        collapse(hit.parent, hit.y);
-        hasCollapsed = true;
-      }
-    } else if (getSelection()?.isCollapsed ?? true) {
-      scroller.select(line);
+    if (!action) {
+      clickOn(line, target, event);
+      return;
+    }
+    series ??= { value: null, isDone: false };
+    // The row is drawn anew, and a button in it would take the focus along.
+    if (host.contains(document.activeElement)) host.focus();
+    const hit = guides.hit(target);
+    if (!hit) act(line, action, event.altKey);
+    // The first click of two can have expanded what stands here now.
+    else if (event.detail <= 1) {
+      collapse(hit.parent, hit.y);
+      series.isDone = true;
     }
   });
 
   host.addEventListener('dblclick', (event) => {
-    const value = (event.target as Element).closest<HTMLElement>('[data-path]');
-    const line = value && !isOff() ? scroller.lineAt(value) : null;
-    // A bracket is no value.
-    if (!line || !value || value.classList.contains('p')) return;
-    getSelection()?.removeAllRanges();
-    session.editors?.editing.edit(refOf(line), JSON.parse(value.dataset.path ?? '[]'));
+    const target = event.target as Element;
+    const line = isOff() ? null : scroller.lineAt(target);
+    if (!line) return;
+    const value = series ? series.value : editedAt(line, target);
+    if (value) editClicked(value);
   });
 
   // --------------------------------------------------------------- the keys

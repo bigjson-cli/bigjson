@@ -51,9 +51,9 @@ async function goTo(shown: Shown, target: Parameters<Shown['session']['goTo']>[0
   shown.session.goTo(target);
   await settle();
 }
-/** Clicks on a row, not on something that acts. */
+/** Clicks on a row, not on something that acts. With Alt, which leaves a record as it is. */
 async function select(shown: Shown, index: number): Promise<void> {
-  shown.click(shown.rows()[index]);
+  shown.click(shown.rows()[index], { altKey: true });
   await settle();
 }
 async function press(shown: Shown, key: string, more?: KeyboardEventInit): Promise<KeyboardEvent> {
@@ -1614,19 +1614,19 @@ describe('what a screen reader is told', () => {
   it('the pointer says nothing', async () => {
     const shown = await showSmall();
     vi.useFakeTimers();
-    shown.click(shown.rows()[3]);
+    shown.click(shown.rows()[3], { altKey: true });
     await wait();
     expect(shown.place().current?.id).toBe(idOf(shown, 3));
     expect(status(shown).textContent).toBe('');
     // What a key was about to say, or has said, is not about the new line.
     shown.key('ArrowDown');
-    shown.click(shown.rows()[8]);
+    shown.click(shown.rows()[8], { altKey: true });
     await wait();
     expect(status(shown).textContent).toBe('');
     shown.key('ArrowDown');
     await wait();
     expect(status(shown).textContent).toBe('Record 10, collapsed, 3 keys');
-    shown.click(shown.rows()[8]);
+    shown.click(shown.rows()[8], { altKey: true });
     expect(status(shown).textContent).toBe('');
   });
 
@@ -1821,9 +1821,15 @@ describe('clicks', () => {
     const shown = await showSmall();
     await select(shown, 3);
     const line = shown.line(3);
-    vi.stubGlobal('getSelection', () => ({ isCollapsed: false }));
-    await select(shown, 5);
-    expect(shown.place().current).toEqual(line);
+    const text = shown.rows()[5]?.querySelector('.code') as Element;
+    getSelection()?.selectAllChildren(text);
+    for (const altKey of [true, false]) {
+      shown.click(text, { altKey });
+      await settle();
+      expect(shown.place().current).toEqual(line);
+      expect(shown.line(5).kind).toBe('compact');
+    }
+    getSelection()?.removeAllRanges();
   });
 
   it('alt click unfolds fully', async () => {

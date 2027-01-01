@@ -1,0 +1,348 @@
+// @vitest-environment happy-dom
+// A click on a line does what its arrow does, and a double click edits the value of the first click.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mountDataView } from '../src/dataview.ts';
+import type { SampleFile } from '../src/demo/data.ts';
+import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
+import { $ } from '../src/dom.ts';
+import { keyOf } from '../src/folds.ts';
+import { buildLayout } from '../src/layout.ts';
+import { mountPanels } from '../src/panels.ts';
+import type { ValuePath } from '../src/protocol/index.ts';
+import { Session } from '../src/session.ts';
+import * as editing from '../src/texts/editing.ts';
+import { TestBackend, testClient, until } from './backend.ts';
+import { settle } from './connect.ts';
+import { closePages } from './panels-page.ts';
+import { fileOf, giveSizes } from './view.ts';
+
+const open: Session[] = [];
+afterEach(() => {
+  getSelection()?.removeAllRanges();
+  closePages();
+  for (const { client } of open.splice(0)) client.close();
+});
+
+const TEXTS = [
+  '{"level":"error","n":12,"user":{"id":7,"at":{"x":{"y":5}}},"tags":["a",1],"none":[]}',
+  '{"n":1,"level":"info"}',
+  '17',
+  '{"a":1,"b":2,"a":3}',
+  ...Array.from({ length: 60 }, (_, n) => `{"n":${n},"level":"info"}`),
+];
+
+async function show(texts: readonly string[] | SampleFile[] = TEXTS, options: DemoOptions = {}) {
+  vi.unstubAllGlobals();
+  giveSizes();
+  document.body.replaceChildren();
+  const samples = typeof texts[0] === 'string' ? [fileOf(texts as string[])] : (texts as SampleFile[]);
+  const backend = new TestBackend(new DemoServer({ samples, sessions: [], ...options }));
+  buildLayout(document.body);
+  const session = new Session(testClient(backend));
+  open.push(session);
+  session.attach(mountDataView($('viewport'), session));
+  mountPanels(session);
+  const notices: (string | null)[] = [];
+  session.on('notice', () => notices.push(session.notice));
+  await session.start();
+  const viewport = $('viewport');
+  const rows = () => [...viewport.querySelectorAll<HTMLElement>('.flow .row')];
+  await until(() => rows().length > 0, 'the rows');
+  await settle();
+  const fire = (type: string, element: Element, init: MouseEventInit = {}) =>
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, ...init }));
+  /** One press of a series, as the browser tells of it. */
+  const press = (element: Element, detail = 1, init: MouseEventInit = {}) => {
+    for (const type of ['mousedown', 'mouseup', 'click']) fire(type, element, { detail, ...init });
+    if (detail === 2) fire('dblclick', element, { detail, ...init });
+  };
+  const textOf = (row: number) => rows()[row]?.querySelector('.code')?.textContent;
+  return {
+    ...{ session, backend, viewport, rows, fire, press, textOf, notices },
+    row: (at: number) => rows()[at] as HTMLElement,
+    part: (row: number, path: ValuePath, at = 0) =>
+      rows()[row]?.querySelectorAll<HTMLElement>(`[data-path='${keyOf(path)}']`)[at] as HTMLElement,
+    num: (row: number) => rows()[row]?.querySelector('.num') as HTMLElement,
+    current: () => viewport.querySelector('.flow .row.current .code')?.textContent,
+    currentLine: () => session.place?.current,
+    input: () => viewport.querySelector<HTMLInputElement>('.value-input'),
+    /** Two presses at one place: under the second one stands `second`. */
+    twice: async (first: Element, second: () => Element) => {
+      press(first);
+      await settle();
+      press(second(), 2);
+      await settle();
+    },
+    click: async (element: Element, init: MouseEventInit = {}) => {
+      press(element, 1, init);
+      await settle();
+    },
+  };
+}
+
+describe('a click on a line', () => {
+  it('expands a closed record and collapses an open one, and makes it the current line', async () => {
+    const page = await show();
+    await page.click(page.num(1));
+    expect([0, 1, 2, 3].map(page.textOf)).toEqual([
+      TEXTS[0]?.replaceAll(' ', ''),
+      '{',
+      '"n": 1,',
+      '"level": "info"',
+    ]);
+    expect(page.current()).toBe('{');
+    await page.click(page.row(1));
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+    expect(page.current()).toBe('{"n":1,"level":"info"}');
+  });
+
+  it('does it for a list or an object inside of a record, too', async () => {
+    const page = await show();
+    await page.click(page.num(0));
+    const at = page.rows().findIndex((row) => row.textContent?.includes('"at"'));
+    expect(page.textOf(at)).toBe('"at": {…}1 key');
+    await page.click(page.row(at).querySelector('.k') as Element);
+    expect(page.textOf(at)).toBe('"at": {');
+    expect(page.current()).toBe('"at": {');
+    await page.click(page.row(at));
+    expect(page.textOf(at)).toBe('"at": {…}1 key');
+  });
+
+  it('only makes a line without an arrow the current one', async () => {
+    const page = await show();
+    await page.click(page.num(1));
+    const before = page.rows().map((row) => row.textContent);
+    for (const at of [2, 4, 5]) {
+      await page.click(page.row(at));
+      expect(page.currentLine()?.key).toBe(page.session.view.lineAt(page.row(at))?.key);
+      expect(page.rows().map((row) => row.textContent)).toEqual(before);
+    }
+  });
+
+  it('with Alt expands nothing: that is for the arrow alone', async () => {
+    const page = await show();
+    await page.click(page.num(1), { altKey: true });
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+    expect(page.current()).toBe('{"n":1,"level":"info"}');
+  });
+
+  it('does nothing twice on the arrow', async () => {
+    const page = await show();
+    await page.click(page.row(1).querySelector('.fold') as Element);
+    expect(page.textOf(1)).toBe('{');
+    await page.click(page.row(1).querySelector('.fold') as Element);
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+  });
+
+  it('zooms into a list that is too large to expand in its place', async () => {
+    const big = `{"small":1,"big":[${Array.from({ length: 40_000 }, (_, n) => `"item number ${n} of them"`).join()}]}`;
+    const sample: SampleFile = { ...fileOf([big]), kind: 'json', name: 'one.json' };
+    const page = await show([sample]);
+    const line = () =>
+      page.rows().find((row) => row.classList.contains('k-lazy') || row.classList.contains('k-stub'));
+    if (!line()) await page.click(page.num(0));
+    await until(() => line() !== undefined, 'the large list');
+    await page.click(line()?.querySelector('.k') as Element);
+    await until(() => page.session.place?.path.length !== 0, 'the list');
+    expect(page.session.place?.path).toContain('big');
+  });
+});
+
+describe('the current line after a click on a value of a closed record', () => {
+  it.each<[string, ValuePath, string]>([
+    ['a value', ['n'], '"n": 12,'],
+    ['a value inside', ['user', 'id'], '"id": 7,'],
+    ['an item', ['tags', 1], '1'],
+    ['the bracket of a list', ['tags'], '"tags": ['],
+    ['a value that is not among the lines', ['user', 'at', 'x', 'y'], '{'],
+  ])('is that of %s', async (_, path, text) => {
+    const page = await show();
+    await page.click(page.part(0, path));
+    expect(page.textOf(0)).toBe('{');
+    expect(page.current()).toBe(text);
+  });
+
+  it('is that of the one that was clicked, when a name is there twice', async () => {
+    const page = await show();
+    await page.click(page.part(3, ['a'], 0));
+    expect(page.current()).toBe('"a": 1,');
+    await page.click(page.row(3));
+    await page.click(page.part(3, ['a'], 1));
+    expect(page.current()).toBe('"a": 3');
+  });
+
+  it('is the head when that line is below the screen, and nothing is scrolled', async () => {
+    const long = `{${Array.from({ length: 50 }, (_, n) => `"f${n}":${n}`).join()}}`;
+    const page = await show([TEXTS[1] as string, long, ...TEXTS]);
+    await page.click(page.part(1, ['f40']));
+    expect(page.textOf(0)).toBe(TEXTS[1]);
+    expect(page.current()).toBe('{');
+  });
+});
+
+describe('a double click', () => {
+  it('on a value of a closed record edits it in its own line, whatever stands under the pointer then', async () => {
+    const page = await show();
+    await page.twice(page.part(0, ['user', 'id']), () => page.part(1, ['level']) ?? page.row(1));
+    expect(page.input()?.value).toBe('7');
+    expect(page.current()).toBe('"id": 7,');
+    expect(page.viewport.querySelector('.covered')?.closest('.row')).toBe(
+      page.viewport.querySelector('.row.current'),
+    );
+  });
+
+  it('opens what the value is in', async () => {
+    const page = await show();
+    await page.twice(page.part(0, ['user', 'at', 'x', 'y']), () => page.row(0));
+    expect(page.input()?.value).toBe('5');
+    expect(page.current()).toBe('"y": 5');
+  });
+
+  it('brings a value below the screen into sight', async () => {
+    const long = `{${Array.from({ length: 50 }, (_, n) => `"f${n}":${n}`).join()}}`;
+    const page = await show([long, ...TEXTS]);
+    await page.twice(page.part(0, ['f40']), () => page.row(0));
+    expect(page.input()?.value).toBe('40');
+    expect(page.current()).toBe('"f40": 40,');
+    expect(page.input()?.classList.contains('away')).toBe(false);
+  });
+
+  it('on a bracket, the number or beside the text is one click', async () => {
+    const page = await show();
+    for (const first of [() => page.part(1, []), () => page.num(1), () => page.row(1)]) {
+      await page.twice(first(), () => page.row(1));
+      expect(page.textOf(1)).toBe('{');
+      expect(page.input()).toBeNull();
+      await page.twice(page.row(1), () => page.part(1, ['n']));
+      expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+      expect(page.input()).toBeNull();
+    }
+  });
+
+  it('on a value in an open record draws nothing anew before the field is there', async () => {
+    const page = await show();
+    await page.click(page.num(1));
+    const before = page.rows();
+    const value = page.part(2, ['n']);
+    await page.twice(value, () => value);
+    expect(page.input()?.value).toBe('1');
+    expect(page.rows()).toEqual(before);
+  });
+
+  it('on a record that is a value alone edits it', async () => {
+    const page = await show();
+    await page.twice(page.part(2, []), () => page.part(2, []));
+    expect(page.input()?.value).toBe('17');
+  });
+
+  it('of three and more clicks is the last that does something', async () => {
+    const page = await show();
+    await page.twice(page.part(1, ['n']), () => page.row(1));
+    const shown = page.rows().map((row) => row.textContent);
+    for (const detail of [3, 4, 5]) page.press(page.row(1).querySelector('.fold') as Element, detail);
+    await settle();
+    expect(page.rows().map((row) => row.textContent)).toEqual(shown);
+    expect(page.input()?.value).toBe('1');
+  });
+
+  it('on a record whose text is still to come edits the value when it is here', async () => {
+    const long = `{"first":1,"text":"${'made up '.repeat(2000)}","last":2}`;
+    const page = await show([long, ...TEXTS]);
+    page.press(page.part(0, ['first']));
+    page.press(page.row(0), 2);
+    await settle();
+    await until(() => page.input() !== null, 'the field');
+    expect(page.input()?.value).toBe('1');
+    expect(page.current()).toBe('"first": 1,');
+  });
+});
+
+describe('a selection', () => {
+  const select = (from: Node, to: Node) => {
+    getSelection()?.setBaseAndExtent(from, 0, to, to.textContent?.length ?? 0);
+  };
+
+  it('that was dragged toggles nothing', async () => {
+    const page = await show();
+    const value = page.part(1, ['level']);
+    page.fire('mousedown', value);
+    select(value.firstChild as Node, value.firstChild as Node);
+    page.fire('mouseup', value);
+    page.fire('click', value);
+    await settle();
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+  });
+
+  it('that a click ends toggles nothing, and the next click does', async () => {
+    const page = await show();
+    const value = page.part(0, ['level']).firstChild as Node;
+    select(value, value);
+    page.fire('mousedown', page.num(1));
+    getSelection()?.removeAllRanges();
+    page.fire('mouseup', page.num(1));
+    page.fire('click', page.num(1));
+    await settle();
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+    expect(page.current()).toBe('{"n":1,"level":"info"}');
+    await page.click(page.num(1));
+    expect(page.textOf(1)).toBe('{');
+  });
+
+  it('that the browser leaves there goes with the click', async () => {
+    const page = await show();
+    const value = page.part(0, ['level']).firstChild as Node;
+    select(value, value);
+    await page.click(page.num(1));
+    expect(getSelection()?.isCollapsed).toBe(true);
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+    await page.click(page.num(1));
+    expect(page.textOf(1)).toBe('{');
+  });
+
+  it('elsewhere on the page is no matter', async () => {
+    const page = await show();
+    const word = document.createElement('p');
+    word.textContent = 'a word';
+    document.body.append(word);
+    select(word.firstChild as Node, word.firstChild as Node);
+    await page.click(page.num(1));
+    expect(page.textOf(1)).toBe('{');
+  });
+
+  it('a drag that has selected nothing toggles nothing', async () => {
+    const page = await show();
+    const row = page.num(1);
+    page.fire('mousedown', row, { clientX: 10, clientY: 10 });
+    page.fire('mousemove', row, { clientX: 60, clientY: 10, buttons: 1 });
+    page.fire('mousemove', row, { clientX: 11, clientY: 10, buttons: 1 });
+    page.fire('mouseup', row, { clientX: 11, clientY: 10 });
+    page.fire('click', row, { clientX: 11, clientY: 10 });
+    await settle();
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+  });
+});
+
+it('a value that is being typed is kept when another record is clicked', async () => {
+  const page = await show();
+  await page.twice(page.part(2, []), () => page.part(2, []));
+  const input = page.input() as HTMLInputElement;
+  input.value = '18';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await page.click(page.num(1));
+  expect(page.backend.requests('change.add').map(({ change }) => change)).toMatchObject([{ text: '18' }]);
+  expect(page.textOf(1)).toBe('{');
+  expect(page.input()).toBeNull();
+});
+
+it('with several files in view a double click expands, and says that nothing is edited', async () => {
+  const two = ['a.jsonl', 'b.jsonl'].map((name) => ({ ...fileOf(TEXTS.slice(0, 2)), name }));
+  const page = await show(two);
+  page.session.choose({ files: page.session.files.map(({ info }) => info.id), before: null, last: null });
+  await until(() => page.rows().length === 4, 'both files');
+  await settle();
+  await page.twice(page.part(3, ['n']), () => page.row(3));
+  expect(page.textOf(3)).toBe('{');
+  expect(page.textOf(2)).toBe(TEXTS[0]);
+  expect(page.input()).toBeNull();
+  expect(page.notices).toContain(editing.oneFileToEdit);
+});

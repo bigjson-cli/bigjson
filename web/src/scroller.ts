@@ -173,7 +173,7 @@ interface Search {
 
 const NO_ROWS: Layout = { rows: [], tail: null, bottom: 0 };
 
-const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
+export const isWaiting = ({ kind, reason }: Line) => kind === 'waiting' && reason === undefined;
 
 const hasFailed = ({ kind, reason }: Line) => kind === 'waiting' && reason !== undefined;
 
@@ -1496,6 +1496,16 @@ export class Scroller {
       this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
     }
     this.schedule();
+  }
+
+  /** Makes a line current where it stands. One that is not on the screen is left alone: `false`. */
+  mark(line: Line): boolean {
+    this.#catchUp();
+    const row = this.#rowOf(line);
+    if (!row || row.y >= this.#height || row.y + row.height <= 0) return false;
+    this.#setCurrent(line);
+    this.schedule();
+    return true;
   }
 
   /** Scrolls just enough to show the line in which a part of a row begins. */

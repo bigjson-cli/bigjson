@@ -13,6 +13,7 @@ import { around, foundAt } from './found.ts';
 import { type At, pathOf, ROOT, type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import {
   type Action,
+  arrowAction,
   closedTokens,
   isFirstLine,
   isNewRecord,
@@ -307,9 +308,8 @@ function bar(line: Line, record: ViewRecord | null): HTMLElement | null {
 }
 
 function arrow(line: Line): HTMLElement {
-  if (!line.foldable) return h('i.fold.none');
-  // A stub is not there yet, so its arrow does what the stub does.
-  const act: Action = line.kind === 'stub' || line.kind === 'lazy' ? (line.action ?? 'fold') : 'fold';
+  const act = arrowAction(line);
+  if (!act) return h('i.fold.none');
   const element = h('i.fold', { 'data-act': act }, icon('chevron'));
   element.classList.toggle('open', line.isOpen);
   return element;
@@ -423,6 +423,20 @@ function closedToken(token: Token, ink: Ink): HTMLElement {
   if (token.kind === 'comma' || token.kind === 'colon') element.classList.add('gap');
   if (isPartOfValue(token)) element.dataset.path = keyOf(pathOf(token.at));
   return element;
+}
+
+/** Every part of a closed record with a path, in the order of the line. */
+export const partsOf = (row: Element) => [...row.querySelectorAll<HTMLElement>('[data-path]')];
+
+/** Which of the values with its path a part of a closed record is: their order is that of the text. */
+export function nthOf(part: HTMLElement): number {
+  const row = part.closest('.row');
+  if (!row) return 1;
+  // A list or an object has a part for each of its brackets.
+  const isStart = ({ dataset, textContent }: HTMLElement) =>
+    dataset.path === part.dataset.path && !['}', ']'].includes(textContent ?? '');
+  const parts = partsOf(row);
+  return Math.max(1, parts.slice(0, parts.indexOf(part) + 1).filter(isStart).length);
 }
 
 function valueToken(line: Line, token: Token, ink: Ink): HTMLElement {

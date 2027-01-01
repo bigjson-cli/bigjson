@@ -550,6 +550,9 @@ kbd {
 .row.current {
   background: var(--bg-hover);
 }
+.row:has(.fold[data-act]) {
+  cursor: default;
+}
 .row.found {
   background: var(--accent-soft);
 }
@@ -594,7 +597,7 @@ kbd {
   margin-left: 2px;
   color: var(--text-faint);
 }
-.fold:not(.none):is(:hover, [data-hover]) {
+.row:is(:hover, [data-hover]) .fold[data-act] {
   color: var(--text);
 }
 .fold .i {

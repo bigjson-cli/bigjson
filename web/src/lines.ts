@@ -160,6 +160,25 @@ export function findLine(lines: readonly Line[], { key, path }: LineRef): number
   return nearest;
 }
 
+/** What a click on the arrow of a line does, or on the line. `null`: it has none. */
+export function arrowAction({ kind, foldable, action }: Line): Action | null {
+  if (!foldable) return null;
+  // A stub is not there yet, so its arrow does what the stub does.
+  return kind === 'stub' || kind === 'lazy' ? (action ?? 'fold') : 'fold';
+}
+
+/** Lines beside a value that have its path. */
+const BESIDE_VALUE: ReadonlySet<LineKind> = new Set<LineKind>([
+  ...(['close', 'more', 'waiting', 'gone', 'syntax-error', 'editor'] as const),
+]);
+
+/** The line of the `nth` value with this path, if it is among the lines. */
+export function valueLine(lines: readonly Line[], path: ValuePath, nth: number): Line | null {
+  const isOfValue = ({ at, kind }: Line) =>
+    at.depth === path.length && !BESIDE_VALUE.has(kind) && isOnPath(at, path);
+  return lines.filter(isOfValue)[nth - 1] ?? null;
+}
+
 /** The place is that of the path, or of a value around it. */
 export function isOnPath(at: At, path: ValuePath): boolean {
   if (at.depth > path.length) return false;

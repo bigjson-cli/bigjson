@@ -7,6 +7,7 @@ import * as common from '../src/texts/common.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import type { Op } from '../src/transport.ts';
+import { ONLY_CURRENT } from './page.ts';
 import type { Program } from './program.ts';
 
 /** More stops than the page has. */
@@ -65,12 +66,12 @@ export async function chooseOfLine(page: Page, name: string): Promise<void> {
 
 /** An entry of the menu `More` of a line, with the pointer. */
 export async function clickOfLine(page: Page, line: Locator, name: string): Promise<void> {
-  // At its bracket or its name, which does nothing. Only the first line of a record has a number.
+  // At its bracket or its name. Only the first line of a record has a number.
   // Left of them can be a vertical line, which collapses what it belongs to.
   await line
     .locator('.code > :is(.k, .p)')
     .first()
-    .click({ position: { x: 2, y: 8 } });
+    .click({ ...ONLY_CURRENT, position: { x: 2, y: 8 } });
   await page
     .getByRole('group', { name: records.lineActions })
     .getByRole('button', { name: common.more })
@@ -78,14 +79,15 @@ export async function clickOfLine(page: Page, line: Locator, name: string): Prom
   await page.getByRole('menuitem', { name }).click();
 }
 
-/** Writes another value into a line, with the pointer. */
+/** Writes another value into a line. A closed record stays closed: a double click would expand it. */
 export async function editValue(
   page: Page,
   line: Locator,
   path: (string | number)[],
   text: string,
 ): Promise<void> {
-  await value(line, path).dblclick();
+  await value(line, path).click(ONLY_CURRENT);
+  await page.keyboard.press('Enter');
   await expect(field(page)).toBeFocused();
   await field(page).fill(text);
   await field(page).press('Enter');

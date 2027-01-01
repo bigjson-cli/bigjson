@@ -46,9 +46,9 @@ function isStill(before: readonly Drawn[], now: readonly Drawn[], slack: number)
 }
 
 /** The ends of a selection. `null`: no text is selected. */
-type Selected = readonly unknown[] | null;
+export type Selected = readonly unknown[] | null;
 
-function selected(): Selected {
+export function selected(): Selected {
   const now = getSelection();
   if (!now || now.isCollapsed) return null;
   return [now.anchorNode, now.anchorOffset, now.focusNode, now.focusOffset];

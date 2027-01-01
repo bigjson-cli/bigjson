@@ -22,6 +22,7 @@ import {
   expect,
   goTo,
   matches,
+  ONLY_CURRENT,
   openExport,
   openPage,
   record,
@@ -398,7 +399,7 @@ test('every shortcut', async ({ page, run }) => {
   await test.step('Esc and Backspace in the empty search take its field away', async () => {
     const field = page.locator('#search-in');
     for (const key of ['Escape', 'Backspace']) {
-      await rows(page).first().locator('[data-path]:not(.p)').first().click();
+      await rows(page).first().locator('[data-path]:not(.p)').first().click(ONLY_CURRENT);
       await page.getByRole('group', { name: records.lineActions }).getByRole('button').first().click();
       await expect(page.locator('#search')).toBeFocused();
       await expect(field).toBeVisible();
@@ -439,6 +440,10 @@ test('every shortcut of the group Edit', async ({ page, run }, testInfo) => {
     await page.keyboard.type('"b"');
     await press('Escape');
     await expect(field(page)).toHaveCount(0);
+    // The record was expanded for it: to its first line, and collapsed.
+    await expect(current(page)).toContainText('"text": "a"');
+    await press('ArrowLeft');
+    await press('ArrowLeft');
     await expect(first).toContainText('"text":"a"');
     await pendingIs(page, 1);
   });
@@ -448,7 +453,7 @@ test('every shortcut of the group Edit', async ({ page, run }, testInfo) => {
       ['Escape', '{"n":2}'],
       ['ControlOrMeta+Enter', '{"n":22}'],
     ] as const) {
-      await record(page, '2').locator('.num').click();
+      await record(page, '2').locator('.num').click(ONLY_CURRENT);
       await press('Enter');
       await expect(area(page)).toBeFocused();
       await area(page).fill('{"n":22}');
@@ -518,14 +523,14 @@ test('a picked value beyond the edge is seen', async ({ page, run }, testInfo) =
   }
   // A click is on what can be seen, so it moves nothing: neither back …
   const moved = await box(name);
-  await record(page, '1').locator('.n').nth(1).click();
+  await record(page, '1').locator('.n').nth(1).click(ONLY_CURRENT);
   await expect(picked(page)).toHaveText(['2']);
   expect(await box(name)).toEqual(moved);
   // … nor on, when the value goes on behind the edge.
   await page.keyboard.press('ArrowDown');
   await record(page, '1')
     .locator('.s')
-    .click({ position: { x: 5, y: 5 } });
+    .click({ ...ONLY_CURRENT, position: { x: 5, y: 5 } });
   await expect(picked(page)).toHaveText([/^"x/]);
   expect(await box(name)).toEqual(start);
   await page.keyboard.press('.');
@@ -700,7 +705,7 @@ test.describe('a picked value is brought into the view', () => {
     const text = `{"text":"${'x'.repeat(60)}","last":2}`;
     await open(page, run({ files: [linesOf(testInfo.outputPath('click.jsonl'), [text])] }));
     const code = record(page, '1').locator('.code');
-    await code.locator('.n').click();
+    await code.locator('.n').click(ONLY_CURRENT);
     await isSeen(page);
     // A click is not followed when the page gets narrow.
     await page.setViewportSize({ width: 560, height: 720 });
