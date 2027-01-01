@@ -71,8 +71,6 @@ export interface Source {
    * stands between the two is on its way.
    */
   waits?(id: RecordId, dir: Direction): boolean;
-  /** Only the records that match are in it: the next one is looked for, and that can take minutes. */
-  readonly isNarrowed?: boolean;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
   /**
@@ -301,8 +299,6 @@ export class Scroller {
   #waiting: { at: RecordId; behind: RecordId } | null = null;
   /** Pixels that were asked for and are not walked yet. */
   #wheel = 0;
-  /** The last record that is here, where the way down has ended, and since when. */
-  #stuck: { at: RecordId; since: number } | null = null;
   #dir: Direction = 1;
   /** The last line goes to the bottom as soon as it is certain which one that is. */
   #toEnd = false;
@@ -1082,7 +1078,6 @@ export class Scroller {
     const source = this.#source as Source;
     const anchor = this.#anchor as Anchor;
     let isAboveWaited = false;
-    let walked = 0;
     // Lines may have become fewer or lower since the anchor was set.
     anchor.line = Math.min(anchor.line, source.lines(anchor.id).length - 1);
     if (anchor.px >= this.#heightOf(source.lines(anchor.id)[anchor.line] as Line)) anchor.px = 0;
@@ -1092,10 +1087,8 @@ export class Scroller {
       const pixels = this.#hasNews(anchor) ? 0 : this.#wheel;
       this.#wheel = 0;
       isAboveWaited = this.#walk(pixels);
-      walked = pixels - this.#wheel;
     }
     this.#layout = this.#fill();
-    if (this.#stays(walked)) this.#layout = this.#fill();
     // The view ends with the last line, never below it.
     const over = this.#layout.bottom - this.#height;
     if (this.#layout.tail === 'end' && (over < 0 || (over > 0 && this.#toEnd))) {
@@ -1104,29 +1097,6 @@ export class Scroller {
     }
     if (this.#layout.tail === 'end') this.#toEnd = false;
     return isAboveWaited;
-  }
-
-  /**
-   * After a way down of so many pixels: while more matches are looked for, the last one that was
-   * found stays at the bottom of the view, and does not leave it. The rest of the way is kept for what
-   * comes next, but not for long: a search can take minutes, and what it finds would fly by unseen.
-   * Says whether the place is another one now.
-   */
-  #stays(walked: number): boolean {
-    const { tail, bottom, rows } = this.#layout;
-    const last = rows.at(-1);
-    const back = Math.max(0, Math.min(walked, this.#height - bottom));
-    if (!this.#source?.isNarrowed || tail !== 'pending' || !last || back + this.#wheel <= 0) {
-      this.#stuck = null;
-      return false;
-    }
-    this.#walk(-back, false);
-    this.#wheel += back;
-    const now = performance.now();
-    if (this.#stuck?.at !== last.id) this.#stuck = { at: last.id, since: now };
-    if (now - this.#stuck.since >= PATIENCE) this.#wheel = 0;
-    else this.#wakeAfter(this.#stuck.since);
-    return back > 0;
   }
 
   /** Lines from the anchor down until the view, and a little more, is full. */

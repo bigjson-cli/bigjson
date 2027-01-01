@@ -109,21 +109,6 @@ describe('the files in view are counted first', () => {
     expect(host.asked).toEqual([[3, 5, 1, 2, 4]]);
   });
 
-  it('from the one at the top on, and then back from it', () => {
-    tallies.look('a', [file(1), file(2), file(3), file(4), file(5)], [1, 2, 3, 5], 3);
-    expect(host.asked).toEqual([[3, 5, 2, 1, 4]]);
-  });
-
-  it('wherever one is, of more than 500 files the same ones', () => {
-    const files = Array.from({ length: 600 }, (_, at) => file(at + 1));
-    const ids = files.map(({ id }) => id);
-    tallies.look('a', files, ids, 400);
-    expect(host.asked[0]?.toSorted((a, b) => a - b)).toEqual(ids.slice(0, 500));
-    expect(host.asked[0]?.slice(0, 2)).toEqual([400, 401]);
-    tallies.look('b', files, ids, 550);
-    expect(host.asked[1]).toEqual(ids.slice(0, 500).toReversed());
-  });
-
   it('a file that comes into view goes before those that are not', async () => {
     const files = [file(1), file(2), file(3), file(4)];
     await begin('a', files, [1]);

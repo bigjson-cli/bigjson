@@ -271,7 +271,7 @@ describe('files open ahead', () => {
     expect(file(list, 2).seeks).toBe(1);
   });
 
-  it('as many when many files are on the screen, or the rows would come one by one', () => {
+  it('fewer when many files are on the screen, and one at the least', () => {
     const list = listOf(Array.from({ length: 60 }, () => 1));
     list.find(TOP);
     list.walk('f0/0', 1);
@@ -280,20 +280,7 @@ describe('files open ahead', () => {
       return list.files.filter((one) => list.joined.needs(one)).length - shown;
     };
     expect(UI_VIEWS_KEPT).toBe(24);
-    expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 8, 8, 8, 8]);
-  });
-
-  it('at an end of the list those on the other side', () => {
-    const list = listOf(Array.from({ length: 40 }, () => 1));
-    list.find(END, -1);
-    list.joined.look('f39/0', 'f39/0', 1);
-    list.world.run();
-    expect(opened(list)).toEqual(Array.from({ length: 9 }, (_, i) => 31 + i));
-    const other = listOf(Array.from({ length: 40 }, () => 1));
-    other.find(TOP);
-    other.joined.look('f2/0', 'f4/0', -1);
-    other.world.run();
-    expect(opened(other)).toEqual([0, 1, 5, 6, 7, 8, 9, 10]);
+    expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 7, 4, 1, 1]);
   });
 
   it('a file with nothing between two others is not needed', () => {

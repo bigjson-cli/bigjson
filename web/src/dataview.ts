@@ -99,13 +99,10 @@ class Rows implements Source {
     this.#marks = place.filter && new Marks(place.filter, undefined, tell, windows.view.kind);
   }
 
-  /** Its rows are in these elements, or are these elements. */
-  drawn(...own: readonly HTMLElement[]): void {
-    this.#marks?.look(...own);
-  }
-
-  get hasSearch(): boolean {
-    return Boolean(this.#marks?.search);
+  /** Rows were drawn into this element. */
+  drawn(host: HTMLElement): void {
+    this.#marks?.look(host);
+    if (this.#marks?.search) showFound(host);
   }
 
   /** Other rows are shown instead of these. */
@@ -483,10 +480,6 @@ class Rows implements Source {
     return this.windows.view.records === null && (file.info.kind === 'json' || path.length > 0);
   }
 
-  get isNarrowed(): boolean {
-    return this.#place.filter !== null;
-  }
-
   get stopped(): boolean {
     return this.windows.stopped !== null;
   }
@@ -676,11 +669,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   function drawn(flow: HTMLElement): void {
     if (!list) {
       rows?.drawn(flow);
-      if (rows?.hasSearch) showFound(flow);
       return;
     }
-    // With few matches in each, many files are on the screen: each looks at its own rows only.
-    const files = new Map<Rows, HTMLElement[]>();
+    const files = new Set<Rows>();
     let above: string | null = null;
     for (const row of flow.querySelectorAll<HTMLElement>('.row')) {
       const line = scroller.lineAt(row);
@@ -689,10 +680,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       row.classList.toggle('file-start', above !== null && above !== file);
       above = file;
       const own = rowsOf(line);
-      if (own) files.set(own, [...(files.get(own) ?? []), row]);
+      if (own) files.add(own);
     }
-    for (const [own, drawnRows] of files) own.drawn(...drawnRows);
-    if ([...files.keys()].some(({ hasSearch }) => hasSearch)) showFound(flow);
+    for (const own of files) own.drawn(flow);
   }
 
   /** `Session.place` is that of the first row. */

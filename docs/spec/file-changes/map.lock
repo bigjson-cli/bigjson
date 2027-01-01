@@ -70,7 +70,7 @@ saveas#lostOf 908ad3fcbbd908a9
 saveas#reloadFile 0f04fd4b47a7765a
 saveas#saveFailed c625f0c3540f6773
 session#Session.#changedOnDisk 57e74a6d0ba8b794
-session#Session.#countFiles e98275cc157944bc
+session#Session.#countFiles 19d7ffe9dcb3839a
 session#Session.#find 86a3421d719554f9
 session#Session.#focused 633ad85f1b02cfcc
 session#Session.#found 123494a13315b787
@@ -110,8 +110,8 @@ session::tally::One::count 192bf0cf5dd50b88
 session::tally::One::look_again 46e49fc9c41b4d17
 session::windows::or_changed 9ffb657e4d9fd00c
 sidebar#fieldCard 72ee463c4a64c82e
-sidebar#mountFields 46b1ef74224687c8
+sidebar#mountFields 62c5257ee944d12f
 statusbar#mountStatusBar 7b6b340f2a934441
-tallies#Tallies.look 9afea1cecb288940
+tallies#Tallies.look 23fea6145b8b68cd
 tallies#Tallies.of 1b950d87f289be4f
 tallies#Tallies.sum 59c6b70a83d138e3

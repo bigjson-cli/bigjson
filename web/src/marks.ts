@@ -584,18 +584,16 @@ export class Marks {
     else this.#waiting.set(element, waiting);
   }
 
-  /** To be called when rows were drawn. Only what is on screen is looked at; the `hosts` hold the rows. */
-  look(...hosts: readonly ParentNode[]): void {
+  /** To be called when rows were drawn. Only what is on screen is looked at; `host` holds the rows. */
+  look(host: ParentNode): void {
     this.#left = TURN_STEPS;
     if (this.#isStopped || !(this.#isTried || this.#hasLate)) return;
     this.#queue = new Map();
     this.#late = [];
-    for (const host of hosts) {
-      for (const element of host.querySelectorAll<HTMLElement>('[data-path], .raw')) {
-        const waiting = this.#waiting.get(element);
-        if (waiting?.search) this.#late.push(element);
-        else if (waiting) this.#enqueue(element, waiting);
-      }
+    for (const element of host.querySelectorAll<HTMLElement>('[data-path], .raw')) {
+      const waiting = this.#waiting.get(element);
+      if (waiting?.search) this.#late.push(element);
+      else if (waiting) this.#enqueue(element, waiting);
     }
     if (this.#late.length > 0) this.#turn ??= setTimeout(() => this.#nextTurn(), 0);
     this.#next();
