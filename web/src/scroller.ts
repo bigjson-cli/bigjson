@@ -73,6 +73,8 @@ export interface Source {
   waits?(id: RecordId, dir: Direction): boolean;
   /** Only the records that match are in it: the next one is looked for, and that can take minutes. */
   readonly isNarrowed?: boolean;
+  /** Nothing is listed beyond the records that are here, and nothing is looked for there any more. */
+  hasEnded?(dir: Direction): boolean;
   /** Where a place in a record is in the bytes of the container; `share` is the part of the record above it. */
   fraction(id: RecordId, share: number): number;
   /**
@@ -301,8 +303,10 @@ export class Scroller {
   #waiting: { at: RecordId; behind: RecordId } | null = null;
   /** Pixels that were asked for and are not walked yet. */
   #wheel = 0;
-  /** The last record that is here, where the way down has ended, and since when. */
-  #stuck: { at: RecordId; since: number } | null = null;
+  /** The part of them that is left of a way down, because what was found so far has ended. */
+  #rest = 0;
+  /** When the user has moved last. */
+  #movedAt = 0;
   #dir: Direction = 1;
   /** The last line goes to the bottom as soon as it is certain which one that is. */
   #toEnd = false;
@@ -383,7 +387,7 @@ export class Scroller {
     this.#touch = new Touch(host, {
       moveBy: (pixels) => this.moveBy(pixels),
       stop: () => {
-        this.#wheel = 0;
+        this.#halt();
       },
       rows: () => this.#layout.rows,
     });
@@ -475,7 +479,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#isDrawn = false;
     this.#isHeld = false;
-    this.#wheel = 0;
+    this.#halt();
     this.#toEnd = false;
     this.#dir = 1;
     this.#nothing = null;
@@ -531,7 +535,7 @@ export class Scroller {
     const isSearching = this.#search !== null;
     this.#search = null;
     this.#anchor = null;
-    this.#wheel = 0;
+    this.#halt();
     this.#nothing = 'empty';
     if (isSearching) this.#source.stopSeek();
     this.schedule();
@@ -563,7 +567,7 @@ export class Scroller {
     this.#toEnd = false;
     this.#dir = 1; // what is opened grows downwards
     if (pin && pinned && source.has(pin.id)) {
-      this.#wheel = 0;
+      this.#halt();
       const lines = source.lines(pin.id);
       const found = findLine(lines, pin);
       // A key that has another name now stands where it stood, and not where its record begins.
@@ -640,7 +644,7 @@ export class Scroller {
     this.#anchor = null;
     this.#isDrawn = false;
     this.#isHeld = false;
-    this.#wheel = 0;
+    this.#halt();
     this.#seek({ fraction: this.#inBytes }, 1, (id) => this.#place(id, 0, 0));
   }
 
@@ -719,6 +723,8 @@ export class Scroller {
     this.#goInto = null;
     this.#toEnd = false;
     this.#last = 'scrolled';
+    if (pixels < 0) this.#dropRest();
+    this.#movedAt = performance.now();
     this.#wheel += pixels;
     this.#dir = pixels > 0 ? 1 : -1;
     this.schedule();
@@ -778,14 +784,14 @@ export class Scroller {
    */
   jump(from: WindowFrom, dir: Direction, to: 'top' | 'select' | 'bottom' | 'above-note'): void {
     if (!this.#source) return;
-    this.#wheel = 0;
+    this.#halt();
     this.#toEnd = false;
     this.#isPlaceWaiting = false;
     const isByKey = this.#isByKey;
     const found = (id: RecordId) => {
       const lines = this.#source?.lines(id) ?? [];
       const last = lines.length - 1;
-      this.#wheel = 0;
+      this.#halt();
       this.#dir = dir;
       if (to === 'top' || to === 'select') {
         this.#place(id, 0, 0);
@@ -866,7 +872,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#goInto = null;
     this.#toEnd = false;
-    this.#wheel = 0;
+    this.#halt();
     this.#dir = 1;
     const lines = source.lines(id);
     this.#straighten();
@@ -907,7 +913,7 @@ export class Scroller {
     this.#isPlaceWaiting = false;
     this.#goInto = null;
     this.#toEnd = false;
-    this.#wheel = 0;
+    this.#halt();
     this.#dir = 1;
     const lines = source.lines(line.id);
     const index = findLine(lines, line);
@@ -1083,6 +1089,7 @@ export class Scroller {
     const anchor = this.#anchor as Anchor;
     let isAboveWaited = false;
     let walked = 0;
+    this.#dropOldRest();
     // Lines may have become fewer or lower since the anchor was set.
     anchor.line = Math.min(anchor.line, source.lines(anchor.id).length - 1);
     if (anchor.px >= this.#heightOf(source.lines(anchor.id)[anchor.line] as Line)) anchor.px = 0;
@@ -1109,24 +1116,34 @@ export class Scroller {
   /**
    * After a way down of so many pixels: while more matches are looked for, the last one that was
    * found stays at the bottom of the view, and does not leave it. The rest of the way is kept for what
-   * comes next, but not for long: a search can take minutes, and what it finds would fly by unseen.
-   * Says whether the place is another one now.
+   * comes at once: see `#dropOldRest`. Says whether the place is another one now.
    */
   #stays(walked: number): boolean {
-    const { tail, bottom, rows } = this.#layout;
-    const last = rows.at(-1);
+    const { tail, bottom } = this.#layout;
     const back = Math.max(0, Math.min(walked, this.#height - bottom));
-    if (!this.#source?.isNarrowed || tail !== 'pending' || !last || back + this.#wheel <= 0) {
-      this.#stuck = null;
-      return false;
-    }
+    if (!this.#source?.isNarrowed || tail !== 'pending') return false;
     this.#walk(-back, false);
     this.#wheel += back;
-    const now = performance.now();
-    if (this.#stuck?.at !== last.id) this.#stuck = { at: last.id, since: now };
-    if (now - this.#stuck.since >= PATIENCE) this.#wheel = 0;
-    else this.#wakeAfter(this.#stuck.since);
+    this.#rest = Math.max(0, this.#wheel);
     return back > 0;
+  }
+
+  /** A search can take minutes, and what it finds would fly by unseen. */
+  #dropOldRest(): void {
+    if (performance.now() - this.#movedAt >= PATIENCE) this.#dropRest();
+    this.#rest = 0;
+  }
+
+  /** The user goes on in another way. */
+  #dropRest(): void {
+    this.#wheel -= this.#rest;
+    this.#rest = 0;
+  }
+
+  /** Nothing is left to walk. */
+  #halt(): void {
+    this.#wheel = 0;
+    this.#rest = 0;
   }
 
   /** Lines from the anchor down until the view, and a little more, is full. */
@@ -1461,6 +1478,7 @@ export class Scroller {
   /** Several keys may come before the next frame. Each has to see what the one before it did. */
   #catchUp(): void {
     if (this.#wheel || !this.#isDrawn) this.#frame();
+    this.#dropRest();
   }
 
   /** Makes a line current, and scrolls just enough to show all of it. */
@@ -1473,7 +1491,7 @@ export class Scroller {
     } else if (this.#source?.has(line.id)) {
       this.#again = null;
       this.#source.moved();
-      this.#wheel = 0;
+      this.#halt();
       this.#straighten();
       this.#place(line.id, findLine(this.#source.lines(line.id), line), this.#height / 3);
     }

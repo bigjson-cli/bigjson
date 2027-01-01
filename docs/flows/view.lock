@@ -641,8 +641,8 @@ view-go-bad.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go-bad.jpg constant UNREAD 681d217e0e8c71bf
 view-go-bad.jpg constant WAYS 4683da40b9ffc33d
 view-go-bad.jpg function dataview#mountDataView c7e6faed98e08491
-view-go-bad.jpg function scroller#Scroller.goToShare 171fed62fd2732d1
-view-go-bad.jpg function scroller#Scroller.jump e298c3a534233773
+view-go-bad.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
+view-go-bad.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-go-bad.jpg function session#Session.goTo 5808bd97212572a8
 view-go-bad.jpg function statusbar#mountStatusBar ce8e88e72c00b370
 view-go-bad.jpg function statusbar#parseTarget 6a51ac7ad8a20dcd
@@ -702,8 +702,8 @@ view-go.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-go.jpg constant UNREAD 681d217e0e8c71bf
 view-go.jpg constant WAYS 4683da40b9ffc33d
 view-go.jpg function dataview#mountDataView c7e6faed98e08491
-view-go.jpg function scroller#Scroller.goToShare 171fed62fd2732d1
-view-go.jpg function scroller#Scroller.jump e298c3a534233773
+view-go.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
+view-go.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-go.jpg function session#Session.goTo 5808bd97212572a8
 view-go.jpg function statusbar#mountStatusBar ce8e88e72c00b370
 view-go.jpg function statusbar#parseTarget 6a51ac7ad8a20dcd
@@ -1667,8 +1667,8 @@ view-there.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 view-there.jpg constant UNREAD 681d217e0e8c71bf
 view-there.jpg constant WAYS 4683da40b9ffc33d
 view-there.jpg function dataview#mountDataView c7e6faed98e08491
-view-there.jpg function scroller#Scroller.goToShare 171fed62fd2732d1
-view-there.jpg function scroller#Scroller.jump e298c3a534233773
+view-there.jpg function scroller#Scroller.goToShare 5c7399a8600214c6
+view-there.jpg function scroller#Scroller.jump cc53efa06053dfe6
 view-there.jpg function session#Session.goTo 5808bd97212572a8
 view-there.jpg function statusbar#mountStatusBar ce8e88e72c00b370
 view-there.jpg function statusbar#parseTarget 6a51ac7ad8a20dcd

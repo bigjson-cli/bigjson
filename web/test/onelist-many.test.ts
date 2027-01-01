@@ -114,6 +114,82 @@ it('what was found stays on the screen when one scrolls on, and nothing flies by
   expect(seen(shown)).toHaveLength(20);
 });
 
+/** A clock that stands still until the test moves it on. */
+function clock() {
+  let now = performance.now();
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  return (ms: number) => {
+    now += ms;
+  };
+}
+
+it('the whole way is gone when the matches come at once', async () => {
+  const { shown, count } = await filtered('first');
+  await count(8);
+  clock();
+  shown.wheel(10 * LINE);
+  await settle();
+  await count(40);
+  expect(seen(shown)).toEqual(ALL.slice(10, 30));
+});
+
+it('the rest of the way ends soon after the last move, however fast matches come', async () => {
+  const { shown, count } = await filtered('first');
+  await count(40);
+  await until(() => seen(shown).length === 20, 'a full screen');
+  const goOn = clock();
+  shown.wheel(3_000);
+  const tops: (string | undefined)[] = [];
+  for (let turn = 0; turn < 12; turn++) {
+    await settle();
+    goOn(100);
+    await count(8);
+    tops.push(seen(shown)[0]);
+  }
+  // It goes on for 150 ms.
+  expect(tops[0]).toBe(ALL[10]);
+  for (const top of tops) expect(top).toBe(ALL[10]);
+});
+
+it.each([
+  ['a move the other way', (shown: Shown) => shown.wheel(-2 * LINE)],
+  ['a key that goes to a line', (shown: Shown) => shown.key('ArrowDown')],
+  ['a jump', (shown: Shown) => shown.key('Home')],
+])('%s ends the rest of the way at once', async (_, act) => {
+  const { shown, count } = await filtered('first');
+  await count(40);
+  await until(() => seen(shown).length === 20, 'a full screen');
+  clock();
+  shown.wheel(3_000);
+  await settle();
+  act(shown);
+  await settle();
+  const top = ALL.indexOf(seen(shown)[0] as string);
+  for (let turn = 0; turn < 5; turn++) {
+    await count(8);
+    expect(ALL.indexOf(seen(shown)[0] as string)).toBe(top);
+  }
+});
+
+it('in several files, too, a row says what was found behind its end', async () => {
+  const wide = 'x'.repeat(300);
+  const samples = ['a', 'b'].map((name) => ({
+    ...fileOf([`{"f":"${name}","text":"${wide}needle"}`]),
+    name: `${name}.jsonl`,
+  }));
+  const shown = await showView({ samples });
+  open.push(shown);
+  const { session } = shown;
+  session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null });
+  await settle();
+  const box = { top: 0, left: 0, right: 800, width: 800, height: LINE } as DOMRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(box);
+  // Where the letters of the match stand: far to the right of the page.
+  vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue({ left: 2_000, width: 50 } as DOMRect);
+  void session.setSearch('needle');
+  await until(() => shown.host.querySelectorAll('.found-at').length === 2, 'what was found');
+});
+
 it('one in the middle of the files gets the matches around that place first', async () => {
   const { shown, top, order, count } = await filtered({ fraction: 0.5 });
   expect(top).toBeGreaterThan(50);
