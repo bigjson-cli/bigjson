@@ -538,7 +538,11 @@ test('a close, a reload and a second save while a save runs', async ({ page, con
   await expect(file(second, 'a.jsonl')).toBeVisible();
   // Nor can it be changed.
   await record(second, '2').locator(`[data-path='["n"]']`).first().dblclick();
+  await expect(record(second, '2')).toHaveClass(/k-open/);
+  await expect(second.getByRole('textbox', { name: editing.newValue })).toHaveCount(0);
   await expect(second.locator('#pending-text')).toContainText(pending.writing(0));
+  await record(second, '2').locator('.num').click();
+  await expect(record(second, '2')).toHaveClass(/k-compact/);
 
   // The browser asks before the page is left. With a no nothing happens, and with a yes the save
   // goes on without its tab.
