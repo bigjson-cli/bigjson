@@ -308,3 +308,31 @@ it('scrolling to other files while they are counted does not begin the count ane
   expect(session.active).not.toBe(active);
   expect(backend.count('tally.open')).toBe(before);
 });
+
+it('while the last file is still looked through, the one before it is not opened', async () => {
+  const samples = ['a', 'b'].map((name, file) => ({
+    ...fileOf(Array.from({ length: 1_000 }, (_, n) => `{"f":${file},"n":${n}}`)),
+    name: `${name}.jsonl`,
+  }));
+  const shown = await showView({ samples });
+  open.push(shown);
+  const { session, backend } = shown;
+  const [a, b] = session.files.map(({ info }) => info.id);
+  session.choose({ files: session.files.map(({ info }) => info.id), before: null, last: null });
+  await settle();
+  session.goTo({ fraction: 0.75 });
+  await settle();
+  expect(session.active?.info.id).toBe(b);
+  // The first window comes, and behind it the search goes on.
+  backend.reply = (message) =>
+    message.op === 'view.window' && !message.inclusive
+      ? { records: [], end: 'pending', checked: 100, rev: 0 }
+      : undefined;
+  await session.setFilter('n >= 0');
+  await until(() => session.place?.windows?.records.length === 200, 'the first window');
+  await settle();
+  expect(seen(shown)).toHaveLength(20);
+  const opened = backend.requests('view.open').filter(({ spec }) => spec);
+  expect(opened.map(({ file }) => file)).toContain(b);
+  expect(opened.map(({ file }) => file)).not.toContain(a);
+});
