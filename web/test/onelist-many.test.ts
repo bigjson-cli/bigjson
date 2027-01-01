@@ -125,6 +125,27 @@ it('one in the middle of the files gets the matches around that place first', as
   expect(seen(shown)).toEqual(ALL.slice(from, from + 20));
 });
 
+it('one at the end of the files gets the last matches first', async () => {
+  const { shown, top, order, count } = await filtered('last');
+  expect(top).toBeGreaterThan(120);
+  expect(order[0]).toBe(top);
+  expect(order.indexOf(top - 1)).toBe(FILES - top);
+  await count(40);
+  expect(seen(shown)).toEqual(ALL.slice(-20));
+});
+
+it('the files that fill the screen are opened together, and each of them once', async () => {
+  const { shown, count } = await filtered('first', 60 * LINE);
+  const { backend } = shown;
+  const views = () => backend.requests('view.open').filter(({ spec }) => spec).length;
+  await count(FILES);
+  await until(() => seen(shown).length === 60, 'a full screen');
+  await settle();
+  expect(seen(shown)).toEqual(ALL.slice(0, 60));
+  const files = new Set(ALL.slice(0, 60).map((key) => Number.parseInt(key, 10))).size;
+  expect(views()).toBeLessThanOrEqual(files + 1 + 8);
+});
+
 it('in one file, too, what was found stays while more is looked for', async () => {
   const sample = fileOf(Array.from({ length: 1_000 }, (_, n) => `{"f":0,"n":${n}}`));
   const shown = await showView({ samples: [sample] });
