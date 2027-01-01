@@ -1645,7 +1645,7 @@ export class Session {
     const before = this.#choice;
     if (isInside && before.files.length > 1) {
       this.#zoomedFrom = before;
-      this.#choice = { files: [id], before: before.files, last: id };
+      this.#choice = { files: [id], before: null, last: id };
     } else if (!isInside && this.#zoomedFrom) {
       this.#choice = listChanged(this.#zoomedFrom, this.listed, id);
       this.#zoomedFrom = null;

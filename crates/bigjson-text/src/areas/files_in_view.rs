@@ -23,9 +23,6 @@ pub fn all_title(files: u64) -> Text { let files = format::number(files); Text::
 /// hint: Back to the files before
 pub static BACK: Text = Text::fixed("Back to the files before");
 
-/// hint: Back to the {count:number} file before | Back to the {count:number} files before
-pub fn back_to_files(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("Back to the {count} file before")) } else { Text::made(format!("Back to the {count} files before")) } }
-
 /// title: Fields of {files:number} files
 pub fn fields_of(files: u64) -> Text { let files = format::number(files); Text::made(format!("Fields of {files} files")) }
 

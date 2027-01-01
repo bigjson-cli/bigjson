@@ -330,7 +330,7 @@ describe('a file that is read again', () => {
   });
 });
 
-it('a click on a name and `All files` lead there and back', async () => {
+it('a click on a name shows one file, and the box of `All files` all and back', async () => {
   await open(REDIRECTS, EXPORTS);
   const now = () => [inView().length, rows().length];
   session.choose(viewAll(session.chosen, session.listed));
@@ -340,6 +340,9 @@ it('a click on a name and `All files` lead there and back', async () => {
   await settle();
   expect([inView(), rows().length]).toEqual([['redirects.json'], 2]);
   session.choose(viewOnly(session.chosen, 1));
+  await settle();
+  expect(now()).toEqual([1, 2]);
+  session.choose(viewAll(session.chosen, session.listed));
   await settle();
   expect(now()).toEqual([2, 6]);
   session.choose(viewAll(session.chosen, session.listed));
