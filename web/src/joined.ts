@@ -215,6 +215,8 @@ export class Joined implements Source {
   #asked = new Set<Part>();
   readonly #host: JoinedHost;
   #wish: Wish | null = null;
+  /** The file to which the last search has led, until its rows are on the screen. */
+  #goal: Part | null = null;
   #digits = 3;
   /** See `countIn`. */
   #numbered: number | null = null;
@@ -264,7 +266,8 @@ export class Joined implements Source {
    * not close this one: it would be opened again at once, and another one closed for it, for ever.
    */
   needs(part: Part): boolean {
-    return this.#needed.has(part) || this.#asked.has(part) || this.#parts[this.#wish?.at ?? -1] === part;
+    const isGoal = part === this.#goal || part === this.#parts[this.#wish?.at ?? -1];
+    return isGoal || this.#needed.has(part) || this.#asked.has(part);
   }
 
   /** The gap that a row stands for, while its file is as it was then. */
@@ -829,6 +832,7 @@ export class Joined implements Source {
     this.#wish = null;
     this.#nothing.delete(this.#parts[wish.at] as Part);
     this.#found(wish.at);
+    this.#goal = this.#parts[wish.at] as Part;
     wish.found(rowKey(this.#parts[wish.at] as Part, id));
   }
 
@@ -892,6 +896,7 @@ export class Joined implements Source {
       const source = this.#source(part);
       if (!part || !source || part.isEmpty || this.#wasEmpty(part)) continue;
       this.#asked.add(part);
+      if (part === this.#goal) this.#goal = null;
       const from = at === first.at ? this.#recordAt(at, first.id) : this.#edgeOf(at, 1);
       const to = at === last.at ? this.#recordAt(at, last.id) : this.#edgeOf(at, -1);
       const [one, other] = [from ?? to, to ?? from];
