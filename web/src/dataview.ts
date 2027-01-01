@@ -1098,7 +1098,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     scroller.select(line);
   }
 
-  function update(change: () => void, pin?: LineRef, lower?: number): void {
+  function update(change: () => void, pin?: LineRef, lower?: number, isNews?: boolean): void {
     scroller.update(
       () => {
         change();
@@ -1108,6 +1108,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       },
       pin && lineOf(pin),
       lower,
+      isNews,
     );
   }
 

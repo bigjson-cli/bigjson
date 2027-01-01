@@ -169,8 +169,11 @@ export interface DataView {
    * gone, or could not be opened.
    */
   part?(place: Place): void;
-  /** Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. */
-  update(change: () => void, pin?: LineRef, lower?: number): void;
+  /**
+   * Runs a change of folds or look and keeps the top line, or `pin`, where it is on screen. `isNews`:
+   * an edit of `pin` is told, and the user can have gone elsewhere since.
+   */
+  update(change: () => void, pin?: LineRef, lower?: number, isNews?: boolean): void;
   goTo(target: GoTarget): void;
   /** Gives the focus to the rows. */
   focus(): void;
@@ -530,7 +533,7 @@ export class Session {
       if (!this.isShown(place)) {
         windows.refresh(rev, touched);
       } else {
-        if (pin) this.#view.update(() => windows.refresh(rev, touched), pin);
+        if (pin) this.#view.update(() => windows.refresh(rev, touched), pin, 0, true);
         else windows.refresh(rev, touched);
         if (pin && windows.isOutdated) this.#pins.set(windows, pin);
         // Without a record nobody looks at it. There can be one now.
@@ -2277,7 +2280,7 @@ export class Session {
       if (pin && !windows.isOutdated) {
         this.#pins.delete(windows);
         // Before the data view draws them: it knows still where the line was.
-        this.#view.update(nothing, pin);
+        this.#view.update(nothing, pin, 0, true);
       }
       if (place !== this.#place) return;
       if (records !== windows.view.records || end !== windows.view.end) {
