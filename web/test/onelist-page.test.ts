@@ -60,18 +60,15 @@ const itemsOf = (menu: Element | null) =>
     hint: it.querySelector('.hint')?.textContent ?? '',
     isOff: it.disabled || it.getAttribute('aria-disabled') === 'true',
   }));
-const EDITS = [
-  'Edit',
-  'Edit record as JSON',
-  'Rename key…',
-  'Insert record below',
-  'Duplicate record',
-  'Delete record',
-];
+const EDITS = ['Edit', 'Rename key…', 'Insert record below', 'Duplicate record', 'Delete record'];
 
-it('the menu of a row has the same entries as with one file', async () => {
+it.each([
+  ['a whole record', false, EDITS],
+  ['a value', true, [...EDITS.slice(0, 1), 'Edit record as JSON', ...EDITS.slice(1)]],
+])('the menu of a row has the same entries as with one file: %s', async (_, isPicked, edits) => {
   const entries = async (row: number) => {
     await select(row);
+    if (isPicked) $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true }));
     button('More').click();
     const items = itemsOf(document.querySelector('.popover .menu'));
     button('More').click(); // closes it
@@ -79,7 +76,8 @@ it('the menu of a row has the same entries as with one file', async () => {
   };
   await show(1);
   const alone = await entries(1);
-  expect(alone.filter(({ text }) => EDITS.includes(text ?? '')).map(({ text }) => text)).toEqual(EDITS);
+  expect(alone.map(({ text }) => text).filter((text) => edits.includes(text ?? ''))).toEqual(edits);
+  expect(alone.some(({ text }) => text === 'Edit record as JSON')).toBe(isPicked);
   await show(0, 1);
   expect(await entries(4)).toEqual(alone);
 });

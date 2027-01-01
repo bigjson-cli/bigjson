@@ -14,7 +14,7 @@ import { CHANGE_TEXT_MAX_BYTES } from './limits.ts';
 import { occurrenceOf } from './lines.ts';
 import type { RecordId, ValuePath, ViewRecord } from './protocol/index.ts';
 import type { RecordEditor } from './recordeditor.ts';
-import { findValue } from './rowactions.ts';
+import { editsOf, findValue } from './rowactions.ts';
 import type { Session } from './session.ts';
 import { data, type Text } from './text.ts';
 import * as editing from './texts/editing.ts';
@@ -431,19 +431,20 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
   }
 
   async function editValue(line: LineRef, path: ValuePath): Promise<void> {
+    const edits = editsOf(session, line, path);
+    if (edits.as === 'zoom') {
+      session.tell(editing.zoomToEdit);
+      return;
+    }
     const own = Symbol('value');
     wanted = own;
-    const { value, times, isUnclear } = findValue(session, line, path);
-    if (!value) return; // behind the end of a line that is cut
-    const isOther = occurrenceOf(line) !== times;
-    const isPart = value.is === 'part' && value.kind !== 'string';
-    const isFull = value.is === 'text' && /^[[{]/.test(value.text);
-    if (value.is === 'broken' || isPart || isFull || isUnclear || isOther) {
+    if (edits.as === 'unknown') return;
+    if (edits.as === 'record') {
       editor.open(line);
       return;
     }
-    if (value.is === 'text') {
-      open(line, path, value.text);
+    if (edits.as === 'field') {
+      open(line, path, edits.text);
       return;
     }
     const place = session.placeOf(line);
@@ -579,8 +580,7 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     },
     edit(line, path, isOfMenu) {
       if (NOT_EDITED.has(line.kind) || (isOfMenu && isOld(line)) || !mayEdit(line)) return;
-      if (line.kind === 'lazy') session.tell(editing.zoomToEdit);
-      else void editValue(changes.seen(line), path);
+      void editValue(changes.seen(line), path);
     },
     editRecord(line) {
       if (!isOld(line) && mayEdit(line)) editor.open(changes.seen(line));
