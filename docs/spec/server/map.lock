@@ -37,7 +37,6 @@ folders::Folders::find 0d8db5f9a2ff0d1b
 folders::Folders::find_from 6fc90086bb20742a
 saveas#wouldLoseChanges c5c1e0ca25db8da5
 server::Running::stop_within 928e173629a412d4
-server::StartError::exit_code 955ac2c6acfe8262
 server::access::Host::cookie_name ba28077a7e7dba04
 server::access::Hosts::check 4298bd83b020f22c
 server::access::Hosts::is_here e64ac74a1763e258
@@ -61,7 +60,7 @@ server::in_short 2cada5744337dc7f
 server::list_sessions e6cbaa70202fc8a5
 server::open_all 1314cdae8772851e
 server::open_session d359afca7a07ac00
-server::prepare 4d268d75a2e13580
+server::prepare e6d5a09e31ab81c4
 server::program::Ending::hear 17be4080b19ea1bb
 server::program::Interrupts::listen cd31361617ebdbdc
 server::program::after_naming 1e83c01af2e04a52
@@ -76,7 +75,7 @@ server::program::printable 788da789637350bd
 server::program::question_about 0cc63b80ff1d84cb
 server::program::run d7d30f5bba07f8ea
 server::program::say_problem d7a1dfa1835225e1
-server::program::serve e0dcb44e7e105327
+server::program::serve 62468bed72babff8
 server::secrets b059b0ef6691b675
 server::show::start e8d9190c62cbef78
 server::start_with 47b7e2f5a9e874af
@@ -100,4 +99,3 @@ session::tally::One::counted cbee295a36ca522f
 session::tally::One::open af067f3d187f2dfb
 session::tally::open 4f690ed0d8163239
 session::tally::run 43661975623deaa3
-sources::steps e176f44f3eee8433

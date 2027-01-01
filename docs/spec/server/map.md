@@ -35,8 +35,6 @@ cli | "bigjson cannot start: {error:system}" | text terminal.cannot_start
 cli | "No file at {path}" | text files.not_found
 cli | "{path} is not a folder" | text paths.not_a_folder
 cli | "You are not allowed to read {path}" | text files.no_permission
-cli | "These are {count:file}. Add --yes to open more than {max:number} at once." | text terminal.needs_yes
-cli | "These are more than {max:file}. That is the most that bigjson opens at once from a manifest, a folder or a list." | text terminal.too_many_files
 cli | "None of the files can be opened" | text terminal.no_file_opened
 cli | "The system gives no random numbers: {error:system}" | text terminal.no_random
 cli | "Port {port:plain} is in use. Choose another with --port." | text terminal.port_in_use
@@ -70,13 +68,11 @@ g1 * cli | with --from-pipe, standard input is not a terminal |  | text terminal
 g2 * cli | the current folder can be used |  | text terminal.no_current_folder | fn folders::Folders::find
 g3 * cli | the system names a home folder, when no other data folder is set |  | text terminal.no_home_folder | fn folders::Folders::find_from
 g4 * cli | the system gives threads and a way to hear signals |  | text terminal.cannot_start | fn server::program::run; server::program::serve
-g5 * cli | a manifest, folders and a list of paths name at most 500 files, also with --yes |  | text terminal.too_many_files | fn sources::steps
-g6 * cli | they name at most 100 files, or --yes is given |  | text terminal.needs_yes | fn sources::steps
-g7 * cli | without a session, when files were named: one of them opens, standard input can still open, or a folder was named without --from-dir |  | text terminal.no_file_opened | fn server::prepare
-g8 * cli | the system gives random numbers for the key and the name of the run |  | text terminal.no_random | fn server::secrets
-g9 * cli | the port of --port is free |  | text terminal.port_in_use | fn server::bind
-g10 * cli | without --port, one of the ports 4191 to 4290 is free |  | text terminal.no_free_port | fn server::bind
-g11 * cli | the address and port can be bound; a port of --port that the system forbids is refused here |  | text terminal.address_unusable | fn server::bind
+g5 * cli | without a session, when files were named: one of them opens, standard input can still open, or a folder was named without --from-dir |  | text terminal.no_file_opened | fn server::prepare
+g6 * cli | the system gives random numbers for the key and the name of the run |  | text terminal.no_random | fn server::secrets
+g7 * cli | the port of --port is free |  | text terminal.port_in_use | fn server::bind
+g8 * cli | without --port, one of the ports 4191 to 4290 is free |  | text terminal.no_free_port | fn server::bind
+g9 * cli | the address and port can be bound; a port of --port that the system forbids is refused here |  | text terminal.address_unusable | fn server::bind
 fx: prints one link for each address (server); opens the first link in the browser (server)
 
 ### A-2 none "Show the help or the version"
@@ -179,8 +175,8 @@ R-6 | standard output gets each link; "Press Ctrl+C to stop bigjson" follows onl
 R-7 | without --no-open the first link is opened; when that fails, standard output says "Open this link in your browser: {url}" | fn server::program::announce | at A-1
 R-8 | an interrupt before the link is printed ends the start with code 0, without a question | fn server::program::serve | at A-1
 R-9 | exit code 0: a clean end after an interrupt, also when changes were lost or the session could not be written; and --help and --version | fn server::program::serve; export::command::refuse_words | at A-2; A-9; A-10; A-11
-R-10 | exit code 1: the port cannot be had, no file can be opened, and the other reasons that stop a start | fn server::StartError::exit_code; server::program::fail | at A-1
-R-11 | exit code 2: --from-pipe without piped data, too many files, and words of the command line that cannot be read | fn server::StartError::exit_code; server::program::run; export::command::refuse_words | at A-1
+R-10 | exit code 1: the port cannot be had, no file can be opened, and the other reasons that stop a start | fn server::program::serve; server::program::fail | at A-1
+R-11 | exit code 2: --from-pipe without piped data, and words of the command line that cannot be read | fn server::program::run; export::command::refuse_words | at A-1
 R-12 | the key is 16 random bytes written as 32 hex digits, new at every start | fn server::access::Token::new; server::secrets | at A-1; A-3
 R-13 | every request is checked first for one `Host` header that names this computer: `localhost`, 127.0.0.1, [::1] or an address that a link names; else status 403 and "This request does not come from the page of bigjson, so it is refused" | fn server::access::Hosts::check; server::access::Hosts::read; server::access::Hosts::is_here | at A-3; A-4
 R-14 | the port in `Host` can be any number, and none means 80 | fn server::access::Hosts::read | at A-3
@@ -241,7 +237,7 @@ E-4 | the end | the open session is written and let go (sessions) | fn files::re
 E-5 | a lost connection that is not made again | pages with pending changes say "Pending changes are lost" (file-changes) | fn changes#Changes.constructor | at A-7
 E-6 | the start | with --clear-cache, and without files, --session and --sessions, the cache is cleared and bigjson ends, with code 1 when that fails; with one of them it goes on (storage) | fn server::program::run | at A-1
 E-7 | the start | with --sessions the sessions are listed and bigjson ends without a server (sessions) | fn server::program::run; server::list_sessions | at A-1
-E-8 | the start | the folder of sessions is opened before the count of files (g5), and the session of --session behind it (g6); either can stop the start with code 1 (sessions) | fn server::prepare; server::open_session | at A-1
+E-8 | the start | the folder of sessions is opened before the sources of the command line are read, and the session of --session behind them; either can stop the start with code 1 (sessions) | fn server::prepare; server::open_session | at A-1
 E-9 | `export` as the first word | no server starts (export) | fn cli::Command::try_from_words
 
 ## fields

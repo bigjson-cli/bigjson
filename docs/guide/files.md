@@ -91,11 +91,7 @@ ls -t logs/*.jsonl | bigjson --from-pipe=paths
 git ls-files -z '*.json' | bigjson --from-pipe=paths0
 ```
 
-`--from-file`, `--from-dir` and `--from-pipe` open up to 100 files without asking. For more, add `--yes`. bigjson does not open more than 500 of them.
-
-```sh
-bigjson --from-dir logs --yes
-```
+The command line opens at most 150 files, however they are named. They are the first 150 in the order in which you give them; those of a folder count by name, the folder's own files before those of its subfolders. The others are left out, and bigjson says so in the terminal and on the page.
 
 ## One, some or all files at once
 

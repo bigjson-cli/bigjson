@@ -14,8 +14,7 @@ use std::time::{Duration, SystemTime};
 use axum::Router;
 use bigjson_core::cancel::Cancel;
 use bigjson_core::limits::{
-    FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX,
-    SOURCE_FILES_UNASKED_MAX, START_FAILURES_TOLD,
+    FIRST_PORT, LAST_PORT, PIPE_START_WAIT, RESERVED_HANDLES, SOURCE_FILES_MAX, START_FAILURES_TOLD,
 };
 use bigjson_text::{Text, files as files_texts, format, sessions as sessions_texts, terminal};
 use tokio::net::TcpListener;
@@ -57,7 +56,7 @@ use crate::protocol::{ErrorCode, FileKind, SessionInfo, SessionState};
 use crate::saved_sessions::{Locked, SavedSessions, State, same_name};
 use crate::session::saved::{Current, no_locks};
 use crate::session::switch::Sessions;
-use crate::sources::{self, Step, TooMany};
+use crate::sources::{self, Step};
 
 /// How long each step of [`Running::stop`] waits for what does not end by
 /// itself. What still runs then hangs in the system.
@@ -313,8 +312,6 @@ pub enum StartError {
     NoFreePort,
     /// The reason for each file is inside.
     NoFileOpened(Vec<Failure>),
-    NeedsYes(usize),
-    TooManyFiles,
     /// No home folder, an address that is not of this computer, a session that
     /// cannot be opened.
     Other(Failure),
@@ -328,26 +325,13 @@ impl StartError {
             Self::PortInUse(port) => terminal::port_in_use(u64::from(*port)),
             Self::NoFreePort => terminal::no_free_port(u64::from(FIRST_PORT), u64::from(LAST_PORT)),
             Self::NoFileOpened(_) => terminal::NO_FILE_OPENED.clone(),
-            Self::NeedsYes(files) => {
-                terminal::needs_yes(*files as u64, SOURCE_FILES_UNASKED_MAX as u64)
-            }
-            Self::TooManyFiles => terminal::too_many_files(SOURCE_FILES_MAX as u64),
             Self::Other(failure) => failure.text().clone(),
-        }
-    }
-
-    /// 2 when other options are needed, as clap does for wrong ones.
-    #[must_use]
-    pub fn exit_code(&self) -> u8 {
-        match self {
-            Self::NeedsYes(_) | Self::TooManyFiles => 2,
-            Self::PortInUse(_) | Self::NoFreePort | Self::NoFileOpened(_) | Self::Other(_) => 1,
         }
     }
 }
 
 /// The whole program without `export`: `main` calls it with the options of
-/// [`Command::Serve`](crate::cli::Command::Serve). A [`StartError`] gives its [`exit_code`](StartError::exit_code).
+/// [`Command::Serve`](crate::cli::Command::Serve). A [`StartError`] ends it with the code 1.
 #[must_use]
 pub fn run(options: Options) -> ExitCode {
     program::run(options)
@@ -394,18 +378,13 @@ fn prepare(
     let browser = Browser::new(folders.clone(), access.clone());
     // Also without a session: what a crash has left in their folder is deleted.
     let sessions = open_sessions(&folders, options.session_dir.as_deref())?;
-    let steps = sources::steps(
+    let sources::Found { steps, is_cut } = sources::steps(
         &options.sources,
         options.kind,
         &browser,
         &folders.start,
         &mut io::stdin(),
     );
-    let steps = steps.map_err(|too_many| match too_many {
-        TooMany::Unasked(count) => StartError::NeedsYes(count),
-        TooMany::Refused => StartError::TooManyFiles,
-    })?;
-    // Nothing is made before the number of files is known to be right.
     let session = options.session.as_deref();
     let session = session.map(|name| open_session(&sessions, name, &store));
     let session = session.transpose().map_err(StartError::Other)?;
@@ -429,6 +408,11 @@ fn prepare(
     } = open_all(steps, options.kind, &files, &browser, &store, &pipe, &hooks);
     // The spare handles are back.
     drop(paused);
+    if is_cut {
+        // First, so that it is not among those that are only counted.
+        let text = files_texts::only_first(SOURCE_FILES_MAX as u64);
+        failures.insert(0, Failure::said(ErrorCode::TooLarge, text));
+    }
     said.extend(said_on_the_page);
     let has_named = !options.sources.list.is_empty();
     if current.is_none() && has_named && !is_any_open && open_dialog.is_none() {
