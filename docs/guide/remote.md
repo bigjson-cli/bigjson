@@ -63,4 +63,4 @@ bigjson runs until you press Ctrl+C. `-v` or `--verbose` says what it does, neve
 |---|---|
 | 0 | bigjson was ended, or `--clear-cache` was given alone |
 | 1 | None of the given files can be opened and there is no `--session`, or bigjson cannot start, for example because the port of `--port` is in use |
-| 2 | A wrong option, too many files, or `--from-pipe` without piped data |
+| 2 | A wrong option, or `--from-pipe` without piped data |
