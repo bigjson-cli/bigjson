@@ -213,6 +213,7 @@ export class FakeSource implements Source {
     if (this.ids.length > 0 && this.here[1] === 0) this.ended[-1] = false;
     this.file.tell();
   }
+  hasEnded = (dir: Direction): boolean => this.ended[dir];
   look(top: RecordId, bottom: RecordId, dir: Direction): void {
     this.looks.push([top, bottom, dir]);
   }

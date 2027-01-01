@@ -283,17 +283,36 @@ describe('files open ahead', () => {
     expect([10, 16, 17, 20, 24, 40].map(ahead)).toEqual([8, 8, 8, 8, 8, 8]);
   });
 
-  it('at an end of the list those on the other side', () => {
+  it('at an end of the list those on the other side, when nothing here is looked for any more', () => {
     const list = listOf(Array.from({ length: 40 }, () => 1));
     list.find(END, -1);
-    list.joined.look('f39/0', 'f39/0', 1);
+    const look = () => list.joined.look('f39/0', 'f39/0', 1);
+    look();
+    list.world.run();
+    // The last file can still have more.
+    expect(opened(list)).toEqual([39]);
+    source(list, 39).ended = { 1: true, [-1]: false };
+    look();
+    list.world.run();
+    expect(opened(list)).toEqual([39]);
+    source(list, 39).ended = { 1: true, [-1]: true };
+    look();
     list.world.run();
     expect(opened(list)).toEqual(Array.from({ length: 9 }, (_, i) => 31 + i));
     const other = listOf(Array.from({ length: 40 }, () => 1));
     other.find(TOP);
+    other.walk('f0/0', 1);
+    for (const one of other.files.slice(0, 2)) one.close();
+    other.joined.look('f2/0', 'f4/0', -1);
+    // The two above are on their way: first these.
+    const needs = () => other.files.flatMap((one, at) => (other.joined.needs(one) ? [at] : []));
+    expect(needs()).toEqual([0, 1, 2, 3, 4]);
+    other.world.run();
     other.joined.look('f2/0', 'f4/0', -1);
     other.world.run();
-    expect(opened(other)).toEqual([0, 1, 5, 6, 7, 8, 9, 10]);
+    for (const at of [0, 1]) source(other, at).ended = { 1: true, [-1]: true };
+    for (let i = 0; i < 2; i++) other.joined.look('f2/0', 'f4/0', -1);
+    expect(needs()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   it('a file with nothing between two others is not needed', () => {

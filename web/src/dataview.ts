@@ -487,6 +487,10 @@ class Rows implements Source {
     return this.#place.filter !== null;
   }
 
+  hasEnded(dir: Direction): boolean {
+    return this.windows.hasEnded(dir);
+  }
+
   get stopped(): boolean {
     return this.windows.stopped !== null;
   }

@@ -937,18 +937,28 @@ export class Joined implements Source {
   /**
    * Opens the files that come next and looks for their first records, so that nobody waits at a
    * border. While they are counted only the next one: most of them may have nothing. At an end of
-   * the list those on the other side come next. As many also when more files are on the screen than
+   * the list those on the other side come next, but not while anything here is looked for: that
+   * would have to share the cores with them. As many also when more files are on the screen than
    * views are kept: one after the other, the rows of a list with few matches would come one by one.
    */
   #fetchAhead(first: number, last: number, dir: Direction): void {
     let left = UI_FILES_AHEAD;
+    let isComing = !this.#hasEnded(first, -1) || !this.#hasEnded(last, 1);
     for (const way of [dir, opposite(dir)]) {
+      if (way !== dir && isComing) return;
       const at = way === 1 ? last : first;
       for (let next = at + way; this.#parts[next] && left > 0; next += way) {
         if (next !== at + way && this.#waitsForCount(next)) return;
-        if (this.#edge(next, way) !== 'none') left -= 1;
+        const edge = this.#edge(next, way);
+        if (edge === 'none') continue;
+        left -= 1;
+        isComing ||= edge === 'pending' || !this.#hasEnded(next, way);
       }
     }
+  }
+
+  #hasEnded(at: number, dir: Direction): boolean {
+    return this.#source(this.#parts[at])?.hasEnded?.(dir) ?? true;
   }
 
   get note(): Source['note'] {
