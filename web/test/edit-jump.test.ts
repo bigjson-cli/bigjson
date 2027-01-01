@@ -94,6 +94,9 @@ const JUMPS: Record<string, Jump> = {
   'a number': ({ session }) => session.goTo({ number: 110 }),
   'a place on the scrollbar': ({ session }) => session.goTo({ fraction: 0.8 }),
   'a record of the drawer': (shown) => void shown.session.goToRecord([], '0', shown.session.files.at(-1)),
+  'a page': (shown) => void shown.key('PageDown'),
+  'the wheel': (shown) => void shown.wheel(20 * LINE),
+  'the wheel, upwards': (shown) => void shown.wheel(-20 * LINE),
 };
 
 const placeOf = (shown: Shown) => {
@@ -155,6 +158,7 @@ describe('an edited row keeps its place', () => {
       await settle();
       shown.session.goTo({ number: 31 });
     },
+    'after the wheel': (shown) => void shown.wheel(7 * LINE),
     'after a place on the scrollbar': ({ session }) => session.goTo({ fraction: 0.3 }),
     'after a record of the drawer': async (shown) => {
       void shown.session.goToRecord([], shown.line(8).id);

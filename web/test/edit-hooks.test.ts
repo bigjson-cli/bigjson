@@ -149,7 +149,7 @@ it('what the changes can ask of the session', async () => {
   expect(ofInside).toHaveBeenCalledExactlyOnceWith(5, ['0']);
   expect(ofTwo).not.toHaveBeenCalled();
   host.refresh(two, 6, null, pin);
-  expect(update).toHaveBeenCalledExactlyOnceWith(expect.any(Function), pin);
+  expect(update).toHaveBeenCalledExactlyOnceWith(expect.any(Function), pin, 0, true);
   expect(ofTwo).toHaveBeenCalledExactlyOnceWith(6, null);
   expect(ofOne).toHaveBeenCalledOnce();
   expect(ofInside).toHaveBeenCalledOnce();

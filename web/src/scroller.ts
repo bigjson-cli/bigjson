@@ -570,11 +570,11 @@ export class Scroller {
    * at the top stays there, or the nearest one around it if it was folded away.
    * With `pin` that line keeps its place on screen instead, or stands so many pixels lower: what is
    * above the records can have gone. `isNews`: the user does nothing now, it is the edit of `pin` that
-   * is told. Where they have gone since is not left for it.
+   * is told. Where they have gone since, or are on the way to, is not left for it.
    */
   update(change: () => void, pin?: LineRef, lower = 0, isNews = false): void {
     const top = this.#lineAtAnchor();
-    const isGoing = isNews && (this.#isNew || this.#goInto !== null);
+    const isGoing = isNews && (this.#isNew || this.#goInto !== null || this.#wheel !== 0);
     const pinned = pin && !isGoing ? this.#rowOf(pin) : null;
     change();
     this.#count = undefined;
