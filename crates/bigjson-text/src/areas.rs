@@ -17,7 +17,6 @@ pub mod filter_popup;
 pub mod filter_syntax;
 pub mod filters;
 pub mod help_dialog;
-pub mod index_panel;
 pub mod indexes;
 pub mod json;
 pub mod layout;

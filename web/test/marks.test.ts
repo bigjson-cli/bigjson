@@ -154,7 +154,7 @@ describe('the work of the marks', () => {
   });
 
   it('a name takes from the places of its line', () => {
-    const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+    const marks = new Marks({ text: '', search: 'x', highlights: [] });
     const element = document.createElement('span');
     const line = { left: 3 };
     marks.putName(element, 'x x x x x', line);
@@ -164,7 +164,7 @@ describe('the work of the marks', () => {
   it('a search takes turns too', () => {
     const search = 'needle \u00e9';
     const text = `"${'x\\n'.repeat(400_000)}needle \\u00e9"`;
-    const marks = new Marks({ text: '', search, highlights: [plain(search, true)], unindexed: [] });
+    const marks = new Marks({ text: '', search, highlights: [plain(search, true)] });
     vi.useFakeTimers();
     const host = document.createElement('div');
     const element = document.createElement('span');
@@ -258,7 +258,6 @@ describe('the work of the marks', () => {
 const filterOf = (...highlights: Highlight[]): AppliedFilter => ({
   text: 'a filter',
   highlights,
-  unindexed: [],
 });
 const noWorker = (): MarkWorker => {
   throw new Error('no worker is wanted');

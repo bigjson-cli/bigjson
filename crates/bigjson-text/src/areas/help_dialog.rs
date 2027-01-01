@@ -71,9 +71,6 @@ pub static GROUP_GENERAL: Text = Text::fixed("General");
 /// title: Move
 pub static GROUP_MOVE: Text = Text::fixed("Move");
 
-/// help: Indexes of the list on screen
-pub static INDEXES: Text = Text::fixed("Indexes of the list on screen");
-
 /// help: Into the card of a field and back
 pub static INTO_CARD: Text = Text::fixed("Into the card of a field and back");
 

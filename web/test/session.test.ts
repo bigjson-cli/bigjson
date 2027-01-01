@@ -267,7 +267,7 @@ describe('a list that the index has not reached', () => {
     backend.reply = (message) => {
       const isOfList = 'container' in message && message.container.length > 0;
       // As the program: whatever is asked about the list, but its stages.
-      if (isOfList && ['index.list', 'profile.get'].includes(message.op) && !isReached) {
+      if (isOfList && message.op === 'profile.get' && !isReached) {
         return failure('container_gone');
       }
       if (message.op === 'stages.get' && isOfList) return treeOf();
@@ -569,7 +569,7 @@ describe('how often a list is asked for that the index has not reached', () => {
     const page = await start({ samples, indexing: { steps, step } }, (backend) => {
       backend.reply = (message) => {
         const isOfList = 'container' in message && message.container.length > 0;
-        const isMeant = isOfList && ['view.open', 'index.list', 'profile.get'].includes(message.op);
+        const isMeant = isOfList && ['view.open', 'profile.get'].includes(message.op);
         if (!isMeant || says === 'nothing') return undefined;
         return says === 'hold' ? 'hold' : failure('container_gone');
       };
@@ -605,7 +605,6 @@ describe('how often a list is asked for that the index has not reached', () => {
     await next(7);
     expect((session.place as TabPlace).waiting).not.toBeNull();
     expect(opened()).toBe(2);
-    expect(backend.count('index.list')).toBeLessThan(5);
     expect(backend.count('profile.get')).toBeLessThan(6);
     expect(notices.every((notice) => notice === NOT_READ_YET)).toBe(true);
     await next();
@@ -618,11 +617,10 @@ describe('how often a list is asked for that the index has not reached', () => {
     const { session, say, next, zoom, path } = await onLateList();
     say('gone');
     await zoom();
-    expect([session.place?.path, session.indexes, session.place?.profile]).toEqual([path, null, null]);
+    expect([session.place?.path, session.place?.profile]).toEqual([path, null]);
     say('nothing');
     await next(11);
     await isOpen(session);
-    expect(session.indexes).not.toBeNull();
     expect(session.place?.profile).not.toBeNull();
   });
 

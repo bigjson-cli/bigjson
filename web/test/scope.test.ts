@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { InScope, Scope } from '../src/scope.ts';
 
-const applied = (text: string, unindexed: string[] = []) => ({ text, highlights: [], unindexed });
+const applied = (text: string) => ({ text, highlights: [] });
 
 it('search and filter stay when another file is in view', () => {
   const view = new Scope();
@@ -39,7 +39,7 @@ it('it is known whether another file has a view of what is applied', () => {
   expect(known()).toEqual([false, false]);
   orders.filter = applied('a == 1');
   expect(known()).toEqual([false, true]);
-  users.filter = applied('a == 1', ['a']);
+  users.filter = applied('a == 1');
   expect(known()).toEqual([true, true]);
   // Of another one nobody knows it, nor of one that a session brings.
   users.filter = applied('b == 1');
@@ -48,32 +48,22 @@ it('it is known whether another file has a view of what is applied', () => {
   expect(known()).toEqual([false, false]);
 });
 
-it('the fields without an index are those of each file', () => {
-  const view = new Scope();
-  const [orders, users] = [new InScope(view), new InScope(view)];
-  orders.filter = applied('a == 1 and b == 2', ['a', 'b']);
-  // Its own view has not answered yet.
-  expect(users.filter?.unindexed).toEqual([]);
-  users.filter = applied('a == 1 and b == 2', ['b']);
-  expect(orders.filter?.unindexed).toEqual(['a', 'b']);
-  expect(users.filter?.unindexed).toEqual(['b']);
-  users.filter = applied('c == 3', ['c']);
-  expect(orders.filter).toEqual(applied('c == 3'));
-});
-
 it('the same filter is the same object, so that nobody draws it again', () => {
   const [orders, users] = [new Scope()].flatMap((view) => [new InScope(view), new InScope(view)]);
   if (!orders || !users) throw new Error('two places');
-  orders.filter = applied('a == 1', ['a']);
+  orders.filter = applied('a == 1');
   expect(orders.filter).toBe(orders.filter);
   expect(users.filter).toBe(users.filter);
+  // Each file has its own: when the marks of one are given up, the other keeps its marks.
+  expect(users.filter).toEqual(orders.filter);
+  expect(users.filter).not.toBe(orders.filter);
 });
 
 it('a search beside the same filter is another filter', () => {
   const view = new Scope();
   const [orders, users] = [new InScope(view), new InScope(view)];
-  orders.filter = applied('a == 1', ['a']);
-  users.filter = { ...applied('a == 1', ['a']), search: 'Ann' };
+  orders.filter = applied('a == 1');
+  users.filter = { ...applied('a == 1'), search: 'Ann' };
   expect(orders.filter).toEqual({ ...applied('a == 1'), search: 'Ann' });
 });
 
@@ -83,7 +73,7 @@ it('who has applied something new is told, and nobody for the same again', () =>
   const told: InScope[] = [];
   view.onApplied = (by) => told.push(by);
   orders.filter = applied('a == 1');
-  users.filter = applied('a == 1', ['a']);
+  users.filter = applied('a == 1');
   expect(told).toEqual([orders]);
   users.filter = null;
   orders.filter = null;

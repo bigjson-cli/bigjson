@@ -122,7 +122,7 @@ actor: person
 api: file.reload
 perm: any
 who: any tab
-screen: `Reload` in the disk banner of a file that changed, not of one that was deleted, or in the dialog of a save that failed; in the menu of a file in the sidebar `Reopen as JSON` for a JSON Lines file and `Reopen as JSONL` for a JSON file, that also on a syntax error of a JSON file
+screen: `Reload` in the disk banner of a file that changed, not of one that was deleted, or in the dialog of a save that failed; `Reopen as JSONL` on a syntax error of a JSON file
 fn: session::requests::Context::reload; files::Files::read_again; files::Files::put_back
 read: file.reload [file]
 look: the records are read again and the banner goes
@@ -136,7 +136,7 @@ g7 * read_failed | it is a regular file, and no pipe or device | the path | text
 g8 * no_permission | the file may be read | the path | text files.no_permission | fn core::source::SourceFile::open
 g9 * changed | the file is not cut while its first and last bytes are read | the file | text files.changed | fn core::source::SourceFile::open
 g10 * encoding | it is UTF-8 text | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
-w: FileReload.drop=<the state of the changes that the user was asked about>; FileReload.as=<the other kind, only with `Reopen as`>
+w: FileReload.drop=<the state of the changes that the user was asked about>; FileReload.as=<the other kind, only with `Reopen as JSONL`>
 ev: files.updated
 fx: ends all views of the file in all tabs (records); discards its pending changes and their undo history (editing); closes the record editor, and says that its text is lost (editing); the banner that another program still writes to the old file goes (saving); ends its filters, and applies the filter of a list again when it is shown (filters); ends its indexes on fields, and follows what the session kept (indexes)
 
@@ -175,7 +175,7 @@ R-17 | a look that comes at the end of a save waits for it, so the new file of t
 R-18 | what is added to a last line without an end waits for a step that is being made | fn files::watch::Files::grow | at T-1; T-4
 R-19 | the page asks before it discards pending changes; when the server says `busy` because changes came meanwhile, it asks again | fn saveas#dropChanges | at T-8
 R-20 | a refused read leaves the old state of the file open, with its banner | fn files::Files::read_again | at T-8
-R-21 | the kind stays unless `Reopen as` names another one; with another kind no list of before is kept | fn files::Files::read_for; files#TabFile.take | at T-8
+R-21 | the kind stays unless the request names another one; with another kind no list of before is kept | fn files::Files::read_for; files#TabFile.take | at T-8
 R-22 | the places stay: the file itself, with the record at the top, and the lists inside of it that were shown; the search and the filter stay too, also when the file is one object now, or a list again; the views are opened anew, and not before the page knows what the file is now | fn session#Session.#reloaded; session#Session.#open | at T-8
 R-23 | the request ends when the file is closed meanwhile, and the file is checked for a save and for pending changes again after it was read | fn session::requests::Context::begin_anew; files::Files::put_back | at T-8
 R-24 | a change, an undo, a redo, a discard or the taking back of a single change that is asked for while this tab has the file read again waits for the answer: when the file was read again it is not sent, and the page says "The file was saved or read again, so nothing was changed. Try again."; when that was refused it is sent | fn changes#Changes.#sent; changes#Changes.#untilSure; changes#Changes.trust; session#Session.reload; session#Session.#holdBack | at T-8
@@ -211,7 +211,7 @@ E-25 | with several files in view one of them has grown or is read again | the f
 E-26 | none of several files in view can be read, as after they were cut to nothing | the list of fields and the suggested filters keep what they have for these files, and after another choice of files they say the reason, "The file changed since it was opened"; the fields come when one of them is read again (schema, filters) | fn commonfields#CommonFields.#ask; commonfields#CommonFields.heard; session#Session.#loadProfile | at T-2
 E-27 | the file has grown or is read again while a search or a filter is applied | its matches are counted again for the list of files, in every tab, and the sums of the files in view with them (filters) | fn session::tally::One::look_again; tallies#Tallies.look; session#Session.#countFiles | at T-1; T-8
 E-28 | the file has changed | a finished count in its row stays; one that still ran, or a later one that finds other bytes, ends with "cannot be counted" in the row, until the file is read again or another filter counts it; the status bar has the sum of the others without a share then, unless the view of the file has counted it to its end (filters) | fn session::tally::One::count; tallies#Tallies.of; tallies#Tallies.sum; filelist#wordsOf; statusbar#mountStatusBar | at T-2; T-3; T-4; T-5
-E-29 | one of several files in view is one object after it was read again, with `Reload` or `Reopen as`, or a list again | it stays in view with the others in every tab, and its rows are its keys then, or its records (files) | fn session#Session.#reloaded; session#Session.#takeFiles; chosen#listChanged | at T-8
+E-29 | one of several files in view is one object after it was read again, with `Reload` or `Reopen as JSONL`, or a list again | it stays in view with the others in every tab, and its rows are its keys then, or its records (files) | fn session#Session.#reloaded; session#Session.#takeFiles; chosen#listChanged | at T-8
 E-30 | with several files in view the view of a file cannot be opened, or records of it cannot be read | one row stands in their place, with the name of the file: "{file:data} cannot be shown: {reason:text}", and with `Try again`; when the user has gone to such a place, as with a number of a record, a message says it too (records) | fn onelist#ListPart.failed; dataview#Rows.failure; joined#Joined.#fail; session#Session.#openFailed
 
 ## fields

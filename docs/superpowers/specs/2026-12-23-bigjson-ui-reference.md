@@ -20,7 +20,7 @@ The page is a grid of three rows: top bar 40px, main area (the rest), status bar
 |---|---|---|
 | Top bar | 40px high, padding 0 8px, gap 8px, raised background, bottom border | Sidebar toggle, wordmark, divider, folder + file name, format badge, spacer, `Open…`, help, theme |
 | Main area | Columns: sidebar 252px, content the rest | With the sidebar closed: one column |
-| Sidebar | 252px, raised background, right border | Files head 34px; file rows 42px each; drop hint (dashed box, margin 8px 12px 4px); Fields head 34px with top border and 8px margin above; field search 26px; field list takes the rest and scrolls; field rows 24px |
+| Sidebar | 252px, raised background, right border | Files head 34px; file rows 42px each; Fields head 34px with top border and 8px margin above; field search 26px; field list takes the rest and scrolls; field rows 24px |
 | Content | Column: filter bar, suggestion strip, view bar, data view, pending bar | |
 | Filter bar | Min height 44px, padding 7px 8px, raised background | One row, controls 28px high: mode switch, query box (fills) or schema bar, `Bulk edit`. Error line below the row, 12px, left margin 146px. A 2px accent progress line runs along the bottom edge while counting |
 | Suggestion strip | 34px; 22px when collapsed | Label, chips (scroll sideways, no scrollbar, right 32px fade out), collapse button |
@@ -54,7 +54,7 @@ Stacking order (low to high): data notes (2), scrollbar (3), row actions (4), in
 | 900px and less | The sidebar overlays the data (252px, shadow) instead of taking a column. It starts closed. Opening a file from the list closes it |
 | Crossing 900px | The sidebar closes on getting narrow and opens on getting wide, whatever it was before |
 
-With no file open, these are hidden: top-bar file name and badge, filter bar, suggestion strip, view bar, data view, pending bar, status bar groups, field list, Fields head and field search. The sidebar keeps the Files head and the drop hint. The status bar keeps only `Preview · sample data`.
+With no file open, these are hidden: top-bar file name and badge, filter bar, suggestion strip, view bar, data view, pending bar, status bar groups, field list, Fields head and field search. The sidebar keeps the Files head. The status bar keeps only `Preview · sample data`.
 
 ---
 
@@ -688,7 +688,7 @@ All toast texts are in section 11. A toast raised while a dialog is open is plac
 - Head `Files` with the number of open files.
 - Row: name; info `FORMAT · N records · SIZE` or `FORMAT · indexing N%`. A billion or more is written `1.2 billion`. The record figure is the file's own, not changed by pending edits.
 - A 6px yellow dot (tooltip `Has pending changes`) marks a file with pending changes.
-- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. Its first entry shows the file in its folder (`file.show`), in the words of the system on which bigjson runs: `Show in Finder`, `Show in Explorer` or `Open the folder`, with a divider below it. It is left out when the server does not offer it (`showsFile` in `hello`) and for a copy that bigjson keeps. For a JSONL file the menu has `Reopen as JSON`, for a document `Reopen as JSONL`. The entry reloads the file as the other kind (`file.reload` with `as`). The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. Below a divider, `Close the others` closes all other files. It is left out when there are none. Phase 2x adds `Indexes…` as its last entry, after a divider: it makes the file active and opens the panel of section 16 for the file itself.
+- **The file's menu [product]**: opened by `More` in the file's row in the sidebar. It has one entry, which shows the file in its folder (`file.show`), in the words of the system on which bigjson runs: `Show in Finder`, `Show in Explorer` or `Open the folder`. Where the server does not offer it (`showsFile` in `hello`), and for a copy that bigjson keeps, the row has no button `More`. The menu behaves like every other menu (section 3, "Popovers and menus"): `↑` `↓` move, `Esc` closes it and gives the focus back to the button. **Since 2027-01-01** `Reopen as JSON`, `Reopen as JSONL` and `Close the others` are not in it any more: the owner wants a switch for the format, which is not designed yet. `Reopen as JSONL` stays on the row of a syntax error.
 - **Many files [product]**: with more than 20 open files, a search input `Find a file` stands above the list (like `Find a field`). The list then shows the files whose name contains the text, without regard to case, or `No matching file`; the number in the head stays the total. While there is a text and something is found, the button `Close N files` below the list closes the files that are listed. With 20 files or fewer the input is gone and its text is dropped. The list takes at most 45% of the sidebar and scrolls; a file that becomes active is scrolled into view. When a row that has the focus is closed, the focus goes to the row of the active file; if the search hides that one, to the next listed row, or the last one, or else to the search input.
 - **Closing piped data [product]**: it stands in the list as `stdin`, and is closed only after a question, because it cannot be opened again: title `Close stdin?`, text `bigjson stops reading the piped data.` (only while more can arrive) and `The copy of stdin is deleted. The piped data cannot be opened again.`, buttons `Cancel`, `Close and delete`. When other files are to be closed with it: title `Close stdin and N other files?`, and the further line `The other files stay on the disk as they are` (for one: `The other file stays on the disk as it is`).
 - **Close**: with no pending changes, at once. Otherwise: title `Close FILE?`, text `It has 1 pending change. It will be lost. The file on the disk stays as it is.` / `It has N pending changes. They will be lost. The file on the disk stays as it is.`, buttons `Cancel`, `Close without saving`. Closing the active file activates the file now at that position (or the last). Closing drops all state of the file.
@@ -765,7 +765,6 @@ As the product has them. "Dialog" says whether the shortcuts dialog lists the ke
 | `?` | global | Shortcuts dialog | yes |
 | `G` or `g` | global | Go to | yes |
 | `Backspace` | global, when zoomed | Back to the parent list | yes |
-| `I` or `i` | global | Indexes of the list on the screen, or closes the panel | yes |
 | `Shift S` | global, also without a file | All sessions | yes |
 | `⌘O` / `Ctrl O` | global, also while typing | Open files | yes |
 | `⌘S` / `Ctrl S` | global, also while typing | Save | yes |
@@ -818,7 +817,7 @@ Shortcuts dialog (title `Keyboard shortcuts`, button `Close`, 2 columns), with t
 | Move | Previous, next line: `↑ ↓` · Next, previous value of a record: `. ,` · Page down (Shift: up): `Space` · Page up, down: `PgUp PgDn` · First, last record: `Home End` · Go to a record or percentage: `G` · Back to the parent list: `Backspace` |
 | Collapse and expand | Expand, collapse: `→ ←` · Expand a record fully: `Shift →` · Expand a record fully: `⌥ click` / `Alt click` |
 | Edit | Edit the current value: `Enter` · Edit a value: `Double-click` · Apply the new value: `Enter` · Leave the value as it is: `Esc` · Apply the new JSON of a record: `⌘Enter` / `Ctrl Enter` · Leave the record as it is: `Esc` · Undo: `⌘Z` / `Ctrl Z` · Redo: `⇧⌘Z` / `Ctrl Shift Z` · Redo: `⌘Y` / `Ctrl Y` · Save: `⌘S` / `Ctrl S` |
-| General | Open files: `⌘O` / `Ctrl O` · Export, in the export dialog: `⌘Enter` / `Ctrl Enter` · All sessions: `Shift S` · Indexes of the list on screen: `I` · This list: `?` · Add a filter with "and": `Shift click` · Add a filter with "and": `Shift Enter` · Close a menu, dialog or card: `Esc` · Move in a menu or the file list: `↑ ↓ Home End` · Into the card of a field and back: `→ ←` |
+| General | Open files: `⌘O` / `Ctrl O` · Export, in the export dialog: `⌘Enter` / `Ctrl Enter` · All sessions: `Shift S` · This list: `?` · Add a filter with "and": `Shift click` · Add a filter with "and": `Shift Enter` · Close a menu, dialog or card: `Esc` · Move in a menu or the file list: `↑ ↓ Home End` · Into the card of a field and back: `→ ←` |
 
 Below them stand four sentences about writing a filter inside of a query.
 
@@ -830,7 +829,7 @@ Below them stand four sentences about writing a filter inside of a query.
 
 **Page and top bar**: `bigjson · preview` · `Toggle sidebar` · `Open…` · `Keyboard shortcuts` · `Switch theme`
 
-**Sidebar**: `Files` · `Open files` · `Drop files anywhere to open` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Show in Finder`, `Show in Explorer`, `Open the folder`, `Reopen as JSON`, `Reopen as JSONL`, `Close the others`, `Find a file`, `No matching file`, `Close N files` (all ten **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Filters` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
+**Sidebar**: `Files` · `Open files` · `Fields` · `Find a field` · `No matching field` · `Reading a sample…` · `Has pending changes` · `More`, `Show in Finder`, `Show in Explorer`, `Open the folder`, `Find a file`, `No matching file`, `Close N files` (all seven **[product]**) · `Close` · `Close FILE` · `indexing N%` · `records` · `billion` · `Types seen` · `In numbers` · `Top values` · `Filters` · `minimum` · `median` · `p95` · `maximum` · `≈P look like FORMAT` · `of the strings ` · `About PATH` (card label)
 
 **Filter bar**: `Filter` · `Schema check` · `Filter records, such as level == "error" and latency_ms > 500` · `Zoom into a list to filter its records` · `Enter to apply` · `N so far` · `1 match · P`, `N matches · P` · `Clear the filter` · `Clear` · `Recent filters` · `Filter syntax` · `Bulk edit` · `Filters you use appear here` · `Add star` · `Keep at the top` · `Remove star` · `Click to use it. Shift click to add it with "and".` · `MESSAGE (column N)`
 
@@ -931,7 +930,7 @@ This section says what the product does, for the whole page. The schema check is
 | Popovers, field card | `role="dialog"` with a label, not modal |
 | Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. |
 | Dialogs | a native modal `dialog`, `aria-label` its title, `aria-describedby` the sentences with which it begins |
-| Drawer | `aside`, labeled with its panel: `Changes`, `Indexes`; not modal |
+| Drawer | `aside`, labeled with its panel: `Changes`; not modal |
 | Stars | `aria-pressed`, named `Add star` or `Remove star` |
 | Filter as a tree | each level is a `role="group"` named by what it asks for: `all must pass`, `one is enough`, `not all pass`, `none passes`. The boxes are `combobox` with the names `Field`, `Comparison`, `Value` |
 | Completion | `role="listbox"`, label `Completions`; rows `role="option"` with `aria-selected`; the field names the row in `aria-activedescendant` |
@@ -1161,6 +1160,8 @@ The command is pasted into a shell, and somebody else may have chosen the name. 
 
 ## 16. The panel `Indexes` **[product]**
 
+**Not on the page since 2027-01-01.** The owner wants one set of indexed fields for a session, for all its files; that is not designed yet. Until then the page makes no index on a field and tells of none: the drawer, its key, its entry in the menu of a file, the line in the field card, the progress in the sidebar, and the word and the offer in the status bar are gone. What follows is how they were. The program and the protocol still have them, and a session that has such indexes goes on using them: the page only says that they are deleted when their file is closed (section 15), and what they take (section 17).
+
 A drawer (section 1, "Drawer") for the container on the screen. Opened by `Indexes…` in the file's `More` menu, by `Index this field` in the field card, by the hint in the status bar, or by `I`.
 
 ```text
@@ -1245,6 +1246,7 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 - `Clear` works at once and without a question: everything that it clears is built again when it is needed. Only for copies it asks: `Delete the copies (SIZE)?`, `Copies of dropped files are deleted. Your own files stay as they are.` A button is disabled when there is nothing to clear.
 - While it works: `Clearing…`. Then the row shows `0 B`, and a toast says `Freed SIZE`.
 - Before the sizes are there: `Adding up…`.
+- `Indexes on fields: …` is shown only when a session has some from before (section 16).
 
 ---
 
@@ -1255,13 +1257,12 @@ A drawer (section 1, "Drawer") for the container on the screen. Opened by `Index
 | Key | Where | Action | Dialog |
 |---|---|---|---|
 | `Shift S` | global, not while typing | All sessions | yes |
-| `I` or `i` | global, not while typing | Indexes of the list on the screen, or closes the panel | yes |
 
-They stand in the shortcuts dialog under `General`, after `Open files`. Every other control here is a button, a menu, a list or an input, and works by the rules of section 3. All of it can be done without a pointer.
+It stands in the shortcuts dialog under `General`, after `Open files`. Every other control here is a button, a menu, a list or an input, and works by the rules of section 3. All of it can be done without a pointer.
 
-**Narrow windows.** At 900px and less the session button shows only its icon (`i-layers`) and the arrow; its label for screen readers stays the full text. At 380px every dialog is as wide as the window minus 32px, the rows of `Sessions` and `Storage` put their figures on a second line, and the drawer `Indexes` covers the content.
+**Narrow windows.** At 900px and less the session button shows only its icon (`i-layers`) and the arrow; its label for screen readers stays the full text. At 380px every dialog is as wide as the window minus 32px, the rows of `Sessions` and `Storage` put their figures on a second line, and a drawer covers the content.
 
-**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Index this field` · `Indexed` · `Continue` · `Rebuild all…` · `Remove from the session`.
+**Words that are not above**: `Session` (label of the button for screen readers: `Session: NAME`, `Session: none`) · `Save as session…` · `New session…` · `All sessions…` · `Leave the session` · `Opening NAME…` · `The session cannot be saved: REASON` (toast, once) · `The session NAME is open in another bigjson` · `The session NAME cannot be read: REASON` · `Session NAME was saved` · `Renamed to NAME` · `Deleted NAME` · `Remove from the session`.
 
 **Roles**
 
@@ -1270,10 +1271,9 @@ They stand in the shortcuts dialog under `General`, after `Open files`. Every ot
 | Session button | `aria-haspopup="menu"`, `aria-expanded` |
 | List in `Sessions` | `role="listbox"`, rows `role="option"` with `aria-selected`; the state of a row is a part of its text |
 | A file that is not there | a button with the name and the reason; not `aria-disabled`, because it opens a menu |
-| Progress of an index | `role="progressbar"` with `aria-valuenow`, labeled with the field. Changes are not announced; the end is, through one `role="status"` for the panel: `level is indexed` |
 | Errors in the dialogs | `role="alert"` |
 
-**What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Indexes are built in the steps of the option `indexing`, and never change a result. Sizes are made up, and stable.
+**What the demo server shows.** Three sessions, kept in memory: `api errors` with the samples `events` and `users`, `march import` with `orders`, and `old audit`, which is open elsewhere. Files are indexed in the steps of the option `indexing`. No session has an index on a field. Sizes are made up, and stable.
 
 ---
 
@@ -1571,7 +1571,7 @@ Each has `Cancel` first. The number of the changes is that of the moment; when a
 | `Discard all` | `Discard all changes?` | `This discards N pending changes to FILE. The file on the disk stays as it is.` | `Discard all`. It can be undone |
 | Closing a file | `Close FILE?` | `It has N pending changes. They will be lost. The file on the disk stays as it is.` The last sentence, here and below, only when no file was deleted on the disk | `Close without saving` |
 | Closing several | `Close N files?` | `N pending changes in N files will be lost`, the names of the first three, `and N more`, `The files on the disk stay as they are` | `Close without saving` |
-| `Reload`, `Reopen as …`, building an index again | `Read FILE again?` | `It has N pending changes. They will be lost.` | `Discard changes and reload` |
+| `Reload`, `Reopen as JSONL` | `Read FILE again?` | `It has N pending changes. They will be lost.` | `Discard changes and reload` |
 | Opening, making or leaving a session | `Discard the changes and switch?` | the sentence of the server, such as `FILE has pending changes. Discard them and switch?` | `Discard changes and switch` |
 | The same while a file is saved | `Stop the save and switch?` | `FILE is being saved. Stop the save, discard the changes and switch?` | `Stop the save and switch` |
 | Leaving the page | | the browser asks, in its own words | |

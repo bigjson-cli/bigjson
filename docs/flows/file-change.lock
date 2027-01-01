@@ -232,11 +232,9 @@ file-change-in-place.png constant COUNTED_TOPICS 8075c047a44fb188
 file-change-in-place.png constant CURLY 6b77f00ab085ad6c
 file-change-in-place.png constant DIRECTION 861e57bcd3a4744c
 file-change-in-place.png constant EVENT_PATIENCE 670012e1fdcb5895
-file-change-in-place.png constant FIELDS_MAX 5d81fcb54f6515c7
 file-change-in-place.png constant FILES_WITHOUT_SEARCH 1799877a1adb521d
 file-change-in-place.png constant FOCUS_PAUSE 15b6cfbd62e03cdb
 file-change-in-place.png constant GROWTH_PAUSE 002c63fb81228c09
-file-change-in-place.png constant INDEXES_HELPED fdd4b5447b26feb2
 file-change-in-place.png constant KEPT_FILTERS 1799877a1adb521d
 file-change-in-place.png constant NONE 44765984c9f377d3
 file-change-in-place.png constant NOTHING 0bd8096531355811
@@ -248,7 +246,6 @@ file-change-in-place.png constant SCREEN_TOPICS 1b224a15ab95262f
 file-change-in-place.png constant SEARCH_PAUSE 4093544199442c1e
 file-change-in-place.png constant SESSION_VIEW_DELAY 695df1cb3f427132
 file-change-in-place.png constant SESSION_VIEW_INTERVAL 24863013be3ce431
-file-change-in-place.png constant SLOW_COUNT 15b6cfbd62e03cdb
 file-change-in-place.png constant SLOW_OPENING 15b6cfbd62e03cdb
 file-change-in-place.png constant START_COMMAND 3b353f98653af1da
 file-change-in-place.png constant TALLY_FILES_MAX d1b57199a006f75d
@@ -419,11 +416,9 @@ file-change-replaced.png constant COUNTED_TOPICS 8075c047a44fb188
 file-change-replaced.png constant CURLY 6b77f00ab085ad6c
 file-change-replaced.png constant DIRECTION 861e57bcd3a4744c
 file-change-replaced.png constant EVENT_PATIENCE 670012e1fdcb5895
-file-change-replaced.png constant FIELDS_MAX 5d81fcb54f6515c7
 file-change-replaced.png constant FILES_WITHOUT_SEARCH 1799877a1adb521d
 file-change-replaced.png constant FOCUS_PAUSE 15b6cfbd62e03cdb
 file-change-replaced.png constant GROWTH_PAUSE 002c63fb81228c09
-file-change-replaced.png constant INDEXES_HELPED fdd4b5447b26feb2
 file-change-replaced.png constant KEPT_FILTERS 1799877a1adb521d
 file-change-replaced.png constant NONE 44765984c9f377d3
 file-change-replaced.png constant NOTHING 0bd8096531355811
@@ -435,7 +430,6 @@ file-change-replaced.png constant SCREEN_TOPICS 1b224a15ab95262f
 file-change-replaced.png constant SEARCH_PAUSE 4093544199442c1e
 file-change-replaced.png constant SESSION_VIEW_DELAY 695df1cb3f427132
 file-change-replaced.png constant SESSION_VIEW_INTERVAL 24863013be3ce431
-file-change-replaced.png constant SLOW_COUNT 15b6cfbd62e03cdb
 file-change-replaced.png constant SLOW_OPENING 15b6cfbd62e03cdb
 file-change-replaced.png constant START_COMMAND 3b353f98653af1da
 file-change-replaced.png constant TALLY_FILES_MAX d1b57199a006f75d
@@ -448,12 +442,10 @@ file-change-several.jpg constant CURLY 6b77f00ab085ad6c
 file-change-several.jpg constant DIRECTION 861e57bcd3a4744c
 file-change-several.jpg constant ENDING 0019191629d6ecaf
 file-change-several.jpg constant EVENT_PATIENCE 670012e1fdcb5895
-file-change-several.jpg constant FIELDS_MAX 5d81fcb54f6515c7
 file-change-several.jpg constant FILES_WITHOUT_SEARCH 1799877a1adb521d
 file-change-several.jpg constant FOCUS_PAUSE 15b6cfbd62e03cdb
 file-change-several.jpg constant FORMATS 17259236daba3bbc
 file-change-several.jpg constant GROWTH_PAUSE 002c63fb81228c09
-file-change-several.jpg constant INDEXES_HELPED fdd4b5447b26feb2
 file-change-several.jpg constant KEPT_FILTERS 1799877a1adb521d
 file-change-several.jpg constant LABEL_SHOWN 66744cee198a5e9e
 file-change-several.jpg constant MISSING b2602e31bea65867
@@ -477,7 +469,6 @@ file-change-several.jpg constant SESSION_VIEW_INTERVAL 24863013be3ce431
 file-change-several.jpg constant SHOWN_NAME 5ddb2c7aeb885caa
 file-change-several.jpg constant SHOWN_QUERY 4093544199442c1e
 file-change-several.jpg constant SHOWN_SENTENCE 695df1cb3f427132
-file-change-several.jpg constant SLOW_COUNT 15b6cfbd62e03cdb
 file-change-several.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 file-change-several.jpg constant START_COMMAND 3b353f98653af1da
 file-change-several.jpg constant STEP_PATIENCE 66744cee198a5e9e

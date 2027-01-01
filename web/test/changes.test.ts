@@ -882,22 +882,15 @@ it('a reload that would lose changes', async () => {
   expect(backend.requests('file.reload').at(-1)).toMatchObject({ drop: 3 });
   expect(busy).toHaveBeenCalledOnce();
   expect(one.pending).toMatchObject({ count: 0, undoable: false, entries: null, rev: 3 });
-
-  answers['index.rebuild'] = () => failure('busy');
-  await expect(session.rebuildIndexes()).rejects.toMatchObject({ code: 'busy' });
-  updated(5, 2);
-  answers['index.rebuild'] = () => ({ ok: true });
-  await session.rebuildIndexes(5);
-  expect(backend.requests('index.rebuild').map((message) => message.drop)).toEqual([undefined, 5]);
-  expect(one.pending.count).toBe(0);
 });
 
 describe('a change while this tab reads the file again', () => {
-  it.each(['file.reload', 'index.rebuild'] as const)('%s', async (op) => {
+  it('is not made', async () => {
+    const op = 'file.reload';
     const { session, changes, one, backend, sent, answer, refuse, notices } = await show();
     const reply = backend.reply;
     backend.reply = (message) => (message.op === op ? 'hold' : reply?.(message));
-    const again = () => (op === 'file.reload' ? session.reload(one) : session.rebuildIndexes());
+    const again = () => session.reload(one);
     const first = again();
     // On the server the ids of the rows on the screen may lead to other records by now.
     const added = changes.add(set('0'));
@@ -913,8 +906,7 @@ describe('a change while this tab reads the file again', () => {
 
     await until(() => Boolean(one.place.windows), 'the new view');
     await settle();
-    const second = again();
-    second.catch(() => {});
+    void again();
     void changes.add(set('0'));
     await settle();
     expect(sent()).toEqual([]);

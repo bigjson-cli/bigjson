@@ -13,15 +13,6 @@ export const countedIn = (elapsed: number): Text => made(`counted in ${formatSec
 /** status: Counting… {percent:plain}% */
 export const counting = (percent: number): Text => made(`Counting… ${percent}%`);
 
-/** hint: Answered from the index on {fields} */
-export const fromIndexOn = (fields: string): Text => made(`Answered from the index on ${fields}`);
-
-/** hint: Answered from indexes */
-export const fromIndexes: Text = /* @__PURE__ */ made(`Answered from indexes`);
-
-/** hint: Answered from the indexes on {fields} */
-export const fromIndexesOn = (fields: string): Text => made(`Answered from the indexes on ${fields}`);
-
 /** error: Enter a number, a percentage, first or last */
 export const goBad: Text = /* @__PURE__ */ made(`Enter a number, a percentage, first or last`);
 
@@ -45,15 +36,6 @@ export const goTo: Text = /* @__PURE__ */ made(`Go to`);
 
 /** reader: Go to record */
 export const goToRecord: Text = /* @__PURE__ */ made(`Go to record`);
-
-/** action: Index {field} */
-export const indexField = (field: string): Text => made(`Index ${field}`);
-
-/** action: Index {count:number} fields */
-export const indexFields = (count: number): Text => made(`Index ${formatCount(count)} fields`);
-
-/** status: · index */
-export const indexMark: Text = /* @__PURE__ */ made(`· index`);
 
 /** part: indexed */
 export const indexed: Text = /* @__PURE__ */ made(`indexed`);

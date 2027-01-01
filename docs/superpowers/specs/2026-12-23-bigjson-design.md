@@ -242,7 +242,7 @@ Order of steps when a file is opened:
 - An empty file is JSONL with no records, unless `--as` or the UI's choice says otherwise. A file that holds only a byte-order mark counts as empty.
 - A zero byte among the first 4 bytes gives the message for UTF-16 or UTF-32 when the pattern of zero bytes fits one of them, otherwise "This file is not text. bigjson reads UTF-8 only."
 
-So a one-line `.jsonl` file is JSONL with one record, and a `.jsonl` file with a broken first line stays JSONL. Without such an extension, both are taken for a document. The UI offers "Reopen as JSONL" and "Reopen as JSON" in the file's menu ([UI reference](2026-12-23-bigjson-ui-reference.md), sections 3 and 8), and "Reopen as JSONL" also in the error row of a document.
+So a one-line `.jsonl` file is JSONL with one record, and a `.jsonl` file with a broken first line stays JSONL. Without such an extension, both are taken for a document. The UI offers "Reopen as JSONL" in the error row of a document ([UI reference](2026-12-23-bigjson-ui-reference.md), section 4). Until 2027-01-01 the file's menu had it too, with "Reopen as JSON"; a switch for the format takes their place later. Until then `--as` decides in all other cases.
 
 ### JSONL index
 
@@ -421,6 +421,8 @@ The filter works on each member's value, and `$key` is its name.
 **Decision:** an object with 1,000 members or fewer also reports its members. A reported member is its record id, its name, the type of its value, and the number of items or members of that value (unknown while the index is inside it). The sidebar then lists them, and the strip offers "Zoom in", as in the preview. A larger object is profiled like a list.
 
 ## 8a. Field indexes
+
+**Not on the page since 2027-01-01:** the owner wants one set of indexed fields for a session, for all its files, which is not designed yet. Until then nothing on the page makes, shows or rebuilds an index on a field. The program and the protocol have them as described here, and a session with such indexes goes on using them.
 
 A filter reads the whole container. With an index on the fields that it names, it reads only what the index kept of them. An index is made only when the user asks for it, and it is kept in a session ([section 14a](#14a-sessions)).
 
@@ -1394,7 +1396,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 | Schema keywords | A short list | All of draft 2020-12, without outside references |
 | Export | A toast, no file | A file at a path, or a download |
 | Breadcrumb and Backspace | One level; Backspace goes to the file | Every level; Backspace goes up one |
-| Menu for a file | None | A button `More` in the file's row in the sidebar, before its `×`. The menu has "Reopen as JSON" for a JSONL file and "Reopen as JSONL" for a document. |
+| Menu for a file | None | A button `More` in the file's row in the sidebar, before its `×`. The menu shows the file in its folder. |
 | Zoom | Only into marked lists | "Zoom in" in the More menu for any array or object that is not empty |
 | Rename a key, insert at the start | Not offered | "Rename key…" in the More menu; "Insert record above" on the first record |
 | Filter history, theme, wrap, colors, depth, collapsed suggestion strip | Lost on reload, except the theme, which the browser stores | All stored by the server and kept between runs; history has "Clear history" |
@@ -1411,11 +1413,11 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 
 - **Browsers:** the current and the previous version of Chrome, Edge, Firefox and Safari.
 - **Accessibility:** everything reachable by keyboard (shortcuts are in the UI reference), roles as in the preview, text contrast at WCAG AA, reduced motion respected.
-- **The list of open files** ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). **Decision:** files that came from the command line, in whatever way, are closed and joined by others like any file. The menu of a file has `Close the others`. With more than 20 open files, `Find a file` above the list shows those whose name contains a text, without regard to case; the number of files stays the total. While it holds a text, `Close N files` closes the files that are listed. The list scrolls to the file that becomes active. Closing changes nothing on the disk, so only standard input is asked about (section 14).
+- **The list of open files** ([UI reference](2026-12-23-bigjson-ui-reference.md), section 8). **Decision:** files that came from the command line, in whatever way, are closed and joined by others like any file. With more than 20 open files, `Find a file` above the list shows those whose name contains a text, without regard to case; the number of files stays the total. While it holds a text, `Close N files` closes the files that are listed. The list scrolls to the file that becomes active. Closing changes nothing on the disk, so only standard input is asked about (section 14).
 - **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
 - **Copying** a record or value larger than 16 MiB is refused with a hint to export.
 - **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
-- **Sessions and indexes** are not in the preview. Their screens are in the UI reference, sections 15 to 18: a menu for the session in the top bar, the dialog `Sessions`, the panel `Indexes` of a file, and the dialog `Storage`. New modules: `savestate`, `sessionspanel`, `indexpanel`, `storagepanel`.
+- **Sessions and indexes** are not in the preview. Their screens are in the UI reference, sections 15 to 18: a menu for the session in the top bar, the dialog `Sessions`, and the dialog `Storage`. New modules: `savestate`, `sessionspanel`, `storagepanel`. The panel `Indexes` is not on the page since 2027-01-01 (section 8a).
 - **Version. Decision:** if `hello` reports another version than the page was built for, the page reloads once.
 
 ## 16. Distribution

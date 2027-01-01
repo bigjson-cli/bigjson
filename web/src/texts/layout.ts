@@ -39,9 +39,6 @@ export const dropFormats: Text = /* @__PURE__ */ made(`JSON, JSONL, NDJSON · an
 /** empty: Drop JSON or JSONL files here */
 export const dropHere: Text = /* @__PURE__ */ made(`Drop JSON or JSONL files here`);
 
-/** hint: Drop files anywhere to open */
-export const dropHint: Text = /* @__PURE__ */ made(`Drop files anywhere to open`);
-
 /** status: Drop to open */
 export const dropToOpen: Text = /* @__PURE__ */ made(`Drop to open`);
 

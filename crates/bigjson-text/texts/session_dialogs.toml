@@ -2,12 +2,12 @@
 
 [save_as_session]
 kind = "action"
-where = "in the menu, and in the drawer `Indexes`"
+where = "in the menu"
 text = "Save as session…"
 
 [storage]
 kind = "action"
-where = "in the menu, and in the drawer `Indexes`"
+where = "in the menu"
 text = "Storage…"
 
 [now]

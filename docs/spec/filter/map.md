@@ -21,8 +21,8 @@ command line | `bigjson export` with --filter
 ## objects
 file | all open files share one search and one filter, also one that is one object
 list inside of a file | has a search and a filter of its own, which are there again when it is shown again
-session | keeps search, filter and history; one with stages of an older version makes one filter of those of the file on the screen, and of those of a list inside of a file when it is shown; those of the other files are only offered in `Recent` (sessions:E-14, R-84)
-index | answers a filter without reading the file where it can (indexes:R-39)
+session | keeps search, filter and history; one with stages of an older version makes one filter of those of the file on the screen, and of those of a list inside of a file when it is shown; those of the other files are only offered in `Recent` (sessions:E-14, R-83)
+index | answers a filter without reading the file where it can (indexes:R-35)
 history | the applied filters, at most 200 without a star (storage:A-10)
 export, bulk edit | take the records that search and filter have left
 pending changes | records are tested as they are now, with their changes
@@ -474,7 +474,7 @@ R-37 | the status bar says "Counting… {percent:plain}%", "Counting stopped at 
 R-38 | with several files in view, search field and status bar have the sum of these files, without the time; the share is left out when a file cannot be counted, and the others count | fn tallies#Tallies.sum; statusbar#mountStatusBar; searchbar#countOf | at A-21; A-22
 R-39 | the row of a file says "{count:number} match · {size:bytes}", "0 match", "…" while it is counted, or "cannot be counted"; `All files` has the sum of those that can be counted; of a file that is one object the keys are counted | fn filelist#wordsOf; tallies#Tallies.of; tallies#Tallies.all | at A-22
 R-40 | the files in view are counted first, from that of the first row on the screen to the last one and then back from it, 8 at a time, and of all files the first 500; a file that cannot be read does not stop the others; the counts of the last 20 searches and filters are kept as long as the files are the same | fn tallies#Tallies.look; session::tally::run | at A-22
-R-41 | the fields of the sidebar are of the list on the screen; with several files in view "Fields of {files:number} files", of one sample over the first 500 of them, in which the records of an object are the values of its keys; after another choice the fields of the one before stay until the answer; the card has no line about an index then | fn session#Session.fields; commonfields#CommonFields.look; sidebar#mountFields; sidebar#indexLine | at A-13; A-14; A-23
+R-41 | the fields of the sidebar are of the list on the screen; with several files in view "Fields of {files:number} files", of one sample over the first 500 of them, in which the records of an object are the values of its keys; after another choice the fields of the one before stay until the answer | fn session#Session.fields; commonfields#CommonFields.look; sidebar#mountFields | at A-13; A-14; A-23
 R-42 | a row of a field has its path, its type or "mix", and the share of the records that have it when that is not all; "Only a part of the fields is listed" when there are more; the box "Find a field" keeps those with this text in their path, or says "No matching field" | fn sidebar#mountFields | at A-13; A-23
 R-43 | the card of a field opens when the pointer or the focus has rested on it for 350 milliseconds: the types, minimum, median, p95 and maximum of numbers, the format of texts, up to 6 values and up to 4 filters | fn sidebar#fieldCard; sidebar#content; sidebar#conditionsOf | at A-14
 R-44 | of an object with at most 1,000 keys the sidebar lists the keys, without a card, and a click goes to the key (reading) | fn sidebar#mountFields | at A-13
@@ -496,10 +496,8 @@ R-56 | a search or a filter that another file shows, and that the server refuses
 E-1 | a filter is applied | it goes first into the history, of the open session or else of the user; when that has no room, the filter is applied all the same (storage) | fn session#Session.#remember | at A-5; A-12; A-14
 E-2 | a search or a filter is applied | with one file in view `Export…` and `Bulk edit` in the menu `More` take the records that are left; with several the menu has neither (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
 E-3 | a search or a filter is applied while a session is open | the session keeps both, the search with its field, for all files together, and for each list inside of a file; a draft is not kept (sessions) | fn savestate#viewOf | at A-1; A-5; A-6
-E-4 | a count took more than 1 second, and the filter reads fields that could have an index | the status bar offers "Index {field}" or "Index {count:number} fields" (indexes) | fn statusbar#mountStatusBar | at A-21
-E-5 | indexes have answered at least half of the count of one file | "· index" stands behind the count (indexes) | fn statusbar#mountStatusBar | at A-21
-E-6 | the file on the disk is another one | a running count stops, and the list of files says "cannot be counted" for the file, at once when it was being counted, else with the next search or filter (file-changes) | fn session::filter::tell_failure; session::tally::One::count | at A-21; A-22
-E-7 | the connection is lost | search and filter stay in the page, and the records are opened with them when it is back (server) | fn session#Session.#connectionChanged | at A-1; A-5
+E-4 | the file on the disk is another one | a running count stops, and the list of files says "cannot be counted" for the file, at once when it was being counted, else with the next search or filter (file-changes) | fn session::filter::tell_failure; session::tally::One::count | at A-21; A-22
+E-5 | the connection is lost | search and filter stay in the page, and the records are opened with them when it is back (server) | fn session#Session.#connectionChanged | at A-1; A-5
 
 ## fields
 View.highlights | list of Highlight | what is marked in the records

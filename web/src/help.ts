@@ -55,7 +55,6 @@ const shortcuts = (): Group[] => [
       [data(keyLabel('O')), helpDialog.openFiles], // not a text: the name of a key
       [data(keyLabel('Enter')), helpDialog.exportKeys], // not a text: the name of a key
       [data('Shift S'), helpDialog.allSessions], // not a text: the name of a key
-      [data('I'), helpDialog.indexes], // not a text: the name of a key
       [data('?'), helpDialog.thisList], // not a text: the name of a key
       [helpDialog.shiftClick, helpDialog.addWithAnd],
       [data('Shift Enter'), helpDialog.addWithAnd], // not a text: the name of a key
@@ -116,13 +115,12 @@ export interface Actions {
 }
 
 /**
- * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `I`, `⌘S`,
- * `⌘Z` and `⇧⌘Z`.
+ * What `help.ts` gets besides `openFiles` and `goTo`, for the keys `F`, `Shift S`, `⌘S`, `⌘Z`
+ * and `⇧⌘Z`.
  */
 export interface HelpActions {
   openFilter(): void;
   openSessions(): void;
-  openIndexes(): void;
   /** `⌘S` / `Ctrl S`, also while typing and without a file. */
   save(): void;
   undo(): void;
@@ -155,7 +153,6 @@ export function mountHelp(session: Session, actions: Actions & HelpActions, sign
     if (event.key === '?') return openHelp;
     // With Caps Lock, `Shift S` gives a small letter.
     if (event.key.toLowerCase() === 's' && event.shiftKey) return actions.openSessions;
-    if (event.key === 'i' || event.key === 'I') return session.active ? actions.openIndexes : null;
     if (event.key === '/') return session.active ? focusSearch : null;
     if (event.key === 'f' || event.key === 'F') return session.active ? actions.openFilter : null;
     if (event.key === 'g' || event.key === 'G') return session.active ? actions.goTo : null;

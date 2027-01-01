@@ -3,23 +3,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { $, h } from '../src/dom.ts';
 import { type DrawerPanel, type Drawers, makeDrawers } from '../src/drawers.ts';
-import { indexPanel } from '../src/indexpanel.ts';
 import { buildLayout } from '../src/layout.ts';
 import { data } from '../src/text.ts';
-import { title } from '../src/texts/index_panel.ts';
-import { until } from './backend.ts';
-import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
-
-/** The drawer of the newest page, or of the newest test. */
-const made = vi.hoisted(() => ({ drawers: null as unknown }));
-vi.mock('../src/drawers.ts', async (original) => {
-  const real = await original<typeof import('../src/drawers.ts')>();
-  const makeDrawers = () => {
-    made.drawers = real.makeDrawers();
-    return made.drawers;
-  };
-  return { ...real, makeDrawers };
-});
+import { closePages, press, setWidth } from './panels-page.ts';
 
 let drawers: Drawers;
 let opener: HTMLButtonElement;
@@ -205,35 +191,4 @@ it('a narrow sidebar makes room', () => {
   main.classList.remove('no-side');
   drawers.open(a);
   expect(toggle).toHaveBeenCalledTimes(2);
-});
-
-it('the indexes share the drawer', async () => {
-  const { session, backend } = await openPage();
-  const indexes = indexPanel(session);
-  const page = made.drawers as Drawers;
-  const a = panel('A');
-  indexes.open();
-  expect(shown()?.[0]).toBe(title);
-  button('Rebuild all…', $('drawer')).hidden = false;
-  button('Rebuild all…', $('drawer')).click();
-  await until(() => document.querySelector('dialog') !== null, 'the question');
-  page.open(a);
-  // What was opened from the panel closes, and nothing of it comes back by itself.
-  expect(document.querySelector('dialog')).toBeNull();
-  const asked = backend.count('storage.get');
-  session.emit('connection');
-  expect([shown(), backend.count('storage.get')]).toEqual([['A', 'A'], asked]);
-  indexes.open();
-  expect(a.leave).toHaveBeenCalledOnce();
-  expect(shown()?.[0]).toBe(title);
-  expect($('drawer').querySelector('h2')?.textContent).toBe(title);
-  expect($('drawer').contains(a.inside)).toBe(false);
-  expect($('drawer').contains(document.activeElement)).toBe(true);
-  // Chosen in a menu, which has given the focus back to its button: it stays open.
-  $('view-menu').focus();
-  indexes.open();
-  expect(shown()?.[0]).toBe(title);
-  expect($('drawer').contains(document.activeElement)).toBe(true);
-  indexes.open();
-  expect(shown()).toBeNull();
 });

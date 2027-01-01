@@ -12,7 +12,7 @@ import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as records from '../src/texts/records.ts';
 import * as sidebar from '../src/texts/sidebar.ts';
-import { area, field, pendingIs, toast, value } from './edits.ts';
+import { area, editValue, field, pendingIs, toast, value } from './edits.ts';
 import {
   answered,
   applied,
@@ -73,7 +73,6 @@ const LISTED = [
   /O$/,
   /Enter$/,
   'Shift S',
-  'I',
   '?',
   helpDialog.shiftClick,
   'Shift Enter',
@@ -149,13 +148,6 @@ test('every shortcut', async ({ page, run }) => {
     await expect(dialog('Sessions')).toBeVisible();
     await press('Escape');
     await expect(dialog('Sessions')).toHaveCount(0);
-  });
-
-  await test.step('I opens the indexes, and closes them', async () => {
-    await press('i');
-    await expect(page.locator('#drawer')).toBeVisible();
-    await press('i');
-    await expect(page.locator('#drawer')).toBeHidden();
   });
 
   await zoomIntoOrders(page);
@@ -801,15 +793,15 @@ test('the drawer keeps the focus on a switch', async ({ page, run }, testInfo) =
   await openPage(page, await run({ args: ['--session', 'first'] }));
   const drawer = page.locator('#drawer');
   const list = page.getByRole('dialog', { name: 'Sessions' });
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('i');
-  // The file is small, so there is no field to type into.
+  await editValue(page, record(page, '1'), ['name'], '"changed"');
+  await page.locator('#pending-review').click();
   await expect(drawer.getByRole('button', { name: 'Close' })).toBeFocused();
   await page.keyboard.press('Shift+S');
   await expect(list.getByRole('option', { name: /^first/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(list.getByRole('option', { name: /^second/ })).toBeFocused();
   await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: pending.discardAndSwitch }).click();
   await expect(record(page, '1')).toContainText('"second"');
   await expect(list).toHaveCount(0);
   await expect(drawer).toBeHidden();

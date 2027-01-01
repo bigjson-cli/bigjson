@@ -10,8 +10,8 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Text must be UTF-8. A UTF-8 byte-order mark is kept | Convert the file first |
 | A JSON document is read from its start on one core, and you cannot scroll past the part read so far | A JSONL file has neither limit |
 | A record above 1 MiB opens in parts. A value above 256 KiB inside it shows its size and count; a text above 1 MiB shows its first 4 KiB | **Zoom in**, or copy the value |
-| The format of a file can be guessed wrong when a JSONL file has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | **Reopen as JSONL**, or `--as jsonl` |
-| A change in the middle of a file is not noticed when size and time are the same, or when the file also grew | Rebuild the indexes in a [session](sessions.md), or start with `--clear-cache` |
+| The format of a file can be guessed wrong when a JSONL file has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | Start with `--as jsonl`. Where the first line is broken, **Reopen as JSONL** stands beside the error |
+| A change in the middle of a file is not noticed when size and time are the same, or when the file also grew | In a [session](sessions.md#where-records-start), close the file and open it again. Without one, start with `--clear-cache` |
 | The command line opens at most 150 files: the first ones that it names | Name fewer, or open further ones with **Open…** on the page |
 | A folder with more than 10,000 files and folders is listed in part | Type the path |
 
@@ -57,12 +57,11 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | A JSON array leaves broken records out, and says how many | JSONL keeps them |
 | A table from the records takes their fields from a sample | Name the columns with a query |
 
-## Sessions, indexes and piped data
+## Sessions and piped data
 
 | Limit | What to do |
 |---|---|
 | A session is open in one bigjson at a time, has at most 500 files and 20 places for each file | |
-| Indexes on fields: lists of 256 MiB or more, at most 16 fields in a list, 50 GB for all in one folder of sessions | |
 | A session is not encrypted | It holds paths, filters and values of the files |
 | The copy of piped data is deleted when bigjson ends | Use a session, or **Save as…** |
 | Piped data that never ends fills the disk, and the reading then stops with a message | |

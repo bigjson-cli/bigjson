@@ -61,9 +61,6 @@ export const lineActions: Text = /* @__PURE__ */ made(`Actions for this line`);
 /** part: … +{size:bytes} */
 export const moreBytes = (size: number): Text => made(`… +${formatBytes(size)}`);
 
-/** error: No file is open */
-export const noFileOpen: Text = /* @__PURE__ */ made(`No file is open`);
-
 /** error: These records are not open */
 export const notOpen: Text = /* @__PURE__ */ made(`These records are not open`);
 

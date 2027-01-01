@@ -9,9 +9,6 @@ import type { SearchIn, SessionWanted } from './protocol/index.ts';
 import { isSameField } from './searchfield.ts';
 import type { Search } from './wanted.ts';
 
-/** A filter as it holds for every file: what has no index is another thing in each. */
-type ScopeFilter = Omit<AppliedFilter, 'unindexed'>;
-
 /** A longer search is not sent: the server makes one expression of it, which has a limit too. */
 export const SEARCH_MAX = 50_000;
 
@@ -26,7 +23,7 @@ export class Scope {
   /** `null`: the search in the field is applied, or on its way. */
   pause: Pause | null = null;
   /** `null`: all records are shown. */
-  filter: ScopeFilter | null = null;
+  filter: AppliedFilter | null = null;
   /** The lists that had a view with this filter: the server can refuse it in another one alone. */
   readonly shownBy = new Set<InScope>();
   /** The draft of the filter popup. */
@@ -40,7 +37,7 @@ export class Scope {
   /** Why the newest filter was not applied. */
   refused: Refused | null = null;
   /** One of its lists shows another search or filter: the views of the others are old now. */
-  onApplied: (by: InScope, before: ScopeFilter | null) => void = () => {};
+  onApplied: (by: InScope, before: AppliedFilter | null) => void = () => {};
 
   /** What a session remembers of it. */
   restore({ search = '', searchIn, filter = '' }: SessionWanted): void {
@@ -69,10 +66,11 @@ export class InScope {
   /** The search that the server has refused here, and why. It is not asked again. */
   refusedSearch: (Search & { readonly message: string }) | null = null;
   /**
-   * The filter with what is of this list alone, as long as it is that of the scope. Not `#own`: a
-   * test that compares places looks at copies of them.
+   * The filter as an object of this list alone, as long as it is that of the scope: the marks of one
+   * file can be given up, and those of another not. Not `#own`: a test that compares places looks at
+   * copies of them.
    */
-  private own: { readonly of: ScopeFilter | null; readonly filter: AppliedFilter | null } = {
+  private own: { readonly of: AppliedFilter | null; readonly filter: AppliedFilter | null } = {
     ...{ of: null, filter: null },
   };
 
@@ -165,7 +163,7 @@ export class InScope {
   get filter(): AppliedFilter | null {
     const of = this.scope.filter;
     // Another file has set it, and the view of this one has not answered yet.
-    if (this.own.of !== of) this.own = { of, filter: of && { ...of, unindexed: [] } };
+    if (this.own.of !== of) this.own = { of, filter: of && { ...of } };
     return this.own.filter;
   }
   set filter(filter: AppliedFilter | null) {
@@ -177,10 +175,8 @@ export class InScope {
       before?.text !== filter.text ||
       before.search !== filter.search ||
       !isSameField(before.searchIn ?? null, filter.searchIn ?? null)
-    ) {
-      const { unindexed: _, ...ofAll } = filter;
-      scope.filter = ofAll;
-    }
+    )
+      scope.filter = { ...filter };
     this.own = { of: scope.filter, filter };
     if (scope.filter !== before) scope.shownBy.clear();
     if (filter) scope.shownBy.add(this);

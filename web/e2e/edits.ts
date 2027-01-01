@@ -144,6 +144,29 @@ export async function connect(page: Page, program: Program): Promise<Socket> {
   };
 }
 
+/** Gives the open session an index on a field of its first file, as an earlier page did. */
+export async function indexField(page: Page, program: Program, field: string): Promise<void> {
+  const socket = await connect(page, program);
+  await socket.got('index.create', { file: 1, container: [], fields: [field] });
+  socket.close();
+  await isIndexed(page, program, field);
+}
+
+/** Waits until the index on a field of the first file is ready. */
+export async function isIndexed(page: Page, program: Program, field: string): Promise<void> {
+  const socket = await connect(page, program);
+  try {
+    const states = async () => {
+      const { fields } = await socket.got('index.list', { file: 1, container: [] });
+      return fields.filter(({ path }) => path === field).map(({ state }) => state);
+    };
+    // A file that was written just now has to be on the disk first.
+    await expect.poll(states, { timeout: 90_000 }).toEqual(['ready']);
+  } finally {
+    socket.close();
+  }
+}
+
 export interface Held {
   release(): Promise<void>;
 }

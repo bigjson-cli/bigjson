@@ -24,7 +24,7 @@ function look(tab: TabFile, path: (string | number)[], id = '7'): void {
 function tabs(): [TabFile, TabFile] {
   const [one, two] = [file(1, 'one.json'), file(2, 'two.json')];
   look(one, []);
-  one.place.filter = { text: 'a == 1', highlights: [], unindexed: ['a'] };
+  one.place.filter = { text: 'a == 1', highlights: [] };
   one.place.draft = 'a == 1 and';
   for (let n = 0; n < 25; n++) look(two, ['0', n], String(n));
   two.place.draft = 'only typed';
@@ -181,7 +181,7 @@ it('a query goes with its place', () => {
 it('a search goes with its list, and only the applied one', () => {
   const tab = file(1, 'one.json');
   look(tab, ['0']);
-  tab.place.filter = { text: '', search: ' red', highlights: [], unindexed: [] };
+  tab.place.filter = { text: '', search: ' red', highlights: [] };
   tab.place.search = ' red and more';
   const view = viewOf([tab], tab);
   const anchor = { id: '7', line: 1, px: 2.5 };
@@ -194,9 +194,9 @@ it('a search goes with its list, and only the applied one', () => {
   expect(viewOf([after], after)).toEqual(view);
 
   // With a filter both are there. Without a search none is told.
-  after.place.filter = { text: 'a == 1', search: ' red', highlights: [], unindexed: [] };
+  after.place.filter = { text: 'a == 1', search: ' red', highlights: [] };
   expect(viewOf([after], after).places[0]).toMatchObject({ filter: 'a == 1', search: ' red' });
-  after.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
+  after.place.filter = { text: 'a == 1', highlights: [] };
   expect(viewOf([after], after).places[0]).not.toHaveProperty('search');
   // Anybody can have written the state: blanks alone are none.
   after.restore([{ file: '/one.json', container: ['0'], search: '  ', fraction: 0.5 }], 2);
@@ -206,7 +206,7 @@ it('a search goes with its list, and only the applied one', () => {
 it('a search of whole files is that of the files in view', () => {
   const tab = file(1, 'one.json');
   look(tab, []);
-  tab.place.filter = { text: 'a == 1', search: ' red', highlights: [], unindexed: [] };
+  tab.place.filter = { text: 'a == 1', search: ' red', highlights: [] };
   const view = viewOf([tab], tab);
   expect(view.wanted).toEqual({ search: ' red', filter: 'a == 1' });
   expect(view.places[0]).toMatchObject({ filter: 'a == 1' });
@@ -226,7 +226,7 @@ it('a search of whole files is that of the files in view', () => {
 
 it('the filter of the file is never dropped, or an older bigjson has changed it', () => {
   const tab = file(1, 'one.json');
-  tab.place.filter = { text: 'a == 1', highlights: [], unindexed: [] };
+  tab.place.filter = { text: 'a == 1', highlights: [] };
   for (let n = 0; n < 25; n++) look(tab, ['0', n]);
   const whole = (view: SessionView) => view.places.filter(({ container }) => container.length === 0);
   expect(viewOf([tab], tab).places).toHaveLength(20);
@@ -253,7 +253,7 @@ it('what a session wants of the files in view', () => {
 
 it('the filter of the file comes before its other lists when there is no room for all', () => {
   const tab = file(1, 'one.json');
-  const large = { text: `a ==${'\v'.repeat(1024 * 1024 - 100)}1`, highlights: [], unindexed: [] };
+  const large = { text: `a ==${'\v'.repeat(1024 * 1024 - 100)}1`, highlights: [] };
   tab.place.filter = large;
   for (let n = 0; n < 7; n++) {
     look(tab, [String(n)]);
@@ -318,7 +318,7 @@ describe('a save fits into a message', () => {
     const tab = file(id, name);
     for (const [n, isLarge] of large.entries()) {
       look(tab, [String(n)]);
-      if (isLarge) Object.assign(tab.place, { filter: { text, highlights: [], unindexed: [] } });
+      if (isLarge) Object.assign(tab.place, { filter: { text, highlights: [] } });
     }
     return tab;
   };
@@ -359,7 +359,7 @@ it('the file on the screen comes first also when it stands last', () => {
     const tab = file(at + 1, name);
     for (let n = 0; n < 4; n++) {
       look(tab, [String(n)]);
-      Object.assign(tab.place, { filter: { text, highlights: [], unindexed: [] } });
+      Object.assign(tab.place, { filter: { text, highlights: [] } });
     }
     return tab;
   }) as [TabFile, TabFile];

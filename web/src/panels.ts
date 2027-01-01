@@ -12,7 +12,6 @@ import { filterLists } from './filterlists.ts';
 import { isToldInPopup, mountFilterPopup } from './filterpopup.ts';
 import { filterTree } from './filtertree.ts';
 import { mountHelp } from './help.ts';
-import { mountIndexes } from './indexpanel.ts';
 import { resetLayers, toast } from './layers.ts';
 import { mountOpenFiles } from './openfiles.ts';
 import { mountPending } from './pending.ts';
@@ -42,8 +41,6 @@ export function mountPanels(session: Session): void {
   // The top bar stays the first of the panels: the sidebar relies on it when the last file
   // is closed. So these look for what is mounted further down only when they are called.
   const openSessions = () => sessions.open();
-  const openIndexes = () => indexes.open();
-  const addIndexes = (fields: readonly string[]) => indexes.add(fields);
   mountTopbar(session, { openSessions }, signal);
   const popup = mountFilterPopup(session, { tree: filterTree, lists: filterLists });
   const openFilter = (field?: string) => popup.open(field === undefined ? {} : { field });
@@ -70,8 +67,8 @@ export function mountPanels(session: Session): void {
     },
     hasDraft: (file) => editor.hasDraft(file),
   });
-  mountSidebar(session, { openIndexes, openFilter });
-  const { goTo } = mountStatusBar(session, { openIndexes, addIndexes });
+  mountSidebar(session, { openFilter });
+  const { goTo } = mountStatusBar(session);
   const { open: openFiles } = mountOpenFiles(session);
   mountDrop(session, signal);
   mountBanners(session, openSaveAs);
@@ -79,8 +76,7 @@ export function mountPanels(session: Session): void {
   const storage = mountStorage(session);
   const openStorage = () => storage.open();
   const sessions = mountSessions(session, { openStorage }, signal);
-  const indexes = mountIndexes(session, { openStorage, saveAs: () => sessions.saveAs(), drawers });
-  const open = { openFilter: () => openFilter(), openSessions, openIndexes };
+  const open = { openFilter: () => openFilter(), openSessions };
   const others = { ...open, ...pending, editing };
   mountHelp(session, { openFiles, goTo, ...others }, signal);
 }

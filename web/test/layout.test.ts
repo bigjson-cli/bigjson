@@ -12,7 +12,6 @@ import { h } from '../src/dom.ts';
 import { type Editing, mountEditing } from '../src/editing.ts';
 import { mountFilterPopup } from '../src/filterpopup.ts';
 import { mountHelp } from '../src/help.ts';
-import { mountIndexes } from '../src/indexpanel.ts';
 import { buildLayout, text as inMarkup } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 import { mountPending } from '../src/pending.ts';
@@ -39,7 +38,6 @@ vi.mock('../src/drop.ts', () => ({ mountDrop: vi.fn() }));
 vi.mock('../src/editing.ts', () => ({ mountEditing: vi.fn() }));
 vi.mock('../src/filterpopup.ts', () => ({ mountFilterPopup: vi.fn() }));
 vi.mock('../src/help.ts', () => ({ mountHelp: vi.fn() }));
-vi.mock('../src/indexpanel.ts', () => ({ mountIndexes: vi.fn() }));
 // The strict doors take their other functions from it.
 vi.mock('../src/layers.ts', async (original) => ({
   ...(await original<typeof import('../src/layers.ts')>()),
@@ -117,7 +115,7 @@ describe('the layout', () => {
     const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
     const added = [
       ...['empty-command'],
-      ...['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'i-layers'],
+      ...['session-button', 'go-on', 'i-layers'],
       ...['pending-stop', 'search-bar', 'lines', 'i-search', 'i-dots'],
     ];
     expect(ids.toSorted()).toEqual([...wanted, ...added].toSorted());
@@ -138,9 +136,17 @@ describe('the layout', () => {
     expect(document.getElementById('st-filter')).toMatchObject({ hidden: true });
   });
 
-  it('the elements of sessions and indexes wait', () => {
+  it('the fields follow the list of files in the sidebar', () => {
     buildLayout(document.body);
-    for (const id of ['session-button', 'go-on', 'st-from-index', 'st-index-hint', 'drawer']) {
+    const sidebar = document.querySelector('.sidebar');
+    expect([...(sidebar?.children ?? [])].map(({ id, className }) => id || className)).toEqual([
+      ...['files', 'side-head fields-head', 'field-search', 'fields'],
+    ]);
+  });
+
+  it('the elements of sessions, and the drawer, wait', () => {
+    buildLayout(document.body);
+    for (const id of ['session-button', 'go-on', 'drawer']) {
       expect(document.getElementById(id), id).toMatchObject({ hidden: true });
     }
     const button = document.getElementById('session-button');
@@ -234,7 +240,7 @@ it('both pages link the eighteen style sheets, in the same order', () => {
     'filelist',
     'filter',
     'sessions',
-    'indexes',
+    'drawer',
     'export',
     'editing',
     'recordeditor',
@@ -272,7 +278,7 @@ it('`h` sets properties, attributes and texts, and makes no HTML out of a text',
 
 it('every way leads to its place', () => {
   const open = {
-    ...{ sessions: vi.fn(), indexes: vi.fn(), storage: vi.fn(), saveAs: vi.fn(), add: vi.fn() },
+    ...{ sessions: vi.fn(), storage: vi.fn() },
     ...{
       save: vi.fn(),
       undo: vi.fn(),
@@ -287,7 +293,7 @@ it('every way leads to its place', () => {
   const attachEditors = vi.fn();
   const session = { attachEditors, on: vi.fn() } as unknown as Session;
   const mounts = {
-    ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions, mountIndexes },
+    ...{ mountTopbar, mountSidebar, mountStatusBar, mountStorage, mountSessions },
     ...{ mountExport, mountBulkEdit, mountSaveAs, mountPending },
     ...{ mountRecordEditor, mountEditing, mountBanners, mountFilterPopup, mountSearchBar, mountViewMenu },
   };
@@ -298,11 +304,7 @@ it('every way leads to its place', () => {
   });
   vi.mocked(mountSessions).mockImplementation(() => {
     early.push('sessions');
-    return { open: open.sessions, saveAs: open.saveAs };
-  });
-  vi.mocked(mountIndexes).mockImplementation(() => {
-    early.push('indexes');
-    return { open: open.indexes, add: open.add };
+    return { open: open.sessions };
   });
   vi.mocked(mountExport).mockImplementation(() => ({ open: open.exports }));
   vi.mocked(mountBulkEdit).mockImplementation(() => ({ open: open.bulk }));
@@ -327,20 +329,13 @@ it('every way leads to its place', () => {
     return Object.entries(open).flatMap(([key, { mock }]) => mock.calls.map((call) => [key, ...call]));
   };
   expect(leads(mountTopbar, 'openSessions')).toEqual([['sessions']]);
-  expect(leads(mountSidebar, 'openIndexes')).toEqual([['indexes']]);
   expect(leads(mountSidebar, 'openFilter', 'level')).toEqual([['filter', { field: 'level' }]]);
   expect(leads(mountHelp, 'openFilter')).toEqual([['filter', {}]]);
   expect(leads(mountViewMenu, 'exportRecords')).toEqual([['exports']]);
   expect(leads(mountViewMenu, 'bulkEdit', 'rename')).toEqual([['bulk', 'rename']]);
   expect(mountSearchBar).toHaveBeenCalledWith(session, popup);
-  expect(leads(mountStatusBar, 'openIndexes')).toEqual([['indexes']]);
-  expect(leads(mountStatusBar, 'addIndexes', ['level'])).toEqual([['add', ['level']]]);
   expect(leads(mountSessions, 'openStorage')).toEqual([['storage']]);
-  expect(leads(mountIndexes, 'openStorage')).toEqual([['storage']]);
-  expect(leads(mountIndexes, 'saveAs')).toEqual([['saveAs']]);
-  expect(vi.mocked(mountIndexes).mock.calls[0]?.[1].drawers).toBe('the drawers');
   expect(leads(mountHelp, 'openSessions')).toEqual([['sessions']]);
-  expect(leads(mountHelp, 'openIndexes')).toEqual([['indexes']]);
   for (const name of ['save', 'undo', 'redo']) expect(leads(mountHelp, name)).toEqual([[name]]);
   expect(leads(mountPending, 'commit')).toEqual([['commit']]);
   expect(leads(mountPending, 'saveAs', 'why')).toEqual([['saveFileAs', undefined, 'why']]);

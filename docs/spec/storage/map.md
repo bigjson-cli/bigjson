@@ -4,7 +4,7 @@ release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
 ## about
 storage | what bigjson keeps on the disk, where, how large it may grow, and how it is cleared
 preferences | theme, `Wrap long lines`, `Colors`, the depth of `Expand levels`, whether the filter is shown as `Tree` or `Code`, the histories of filters and queries, recent files
-dialog "Storage" | `Storage…` in the menu of the session button and in the drawer `Indexes`
+dialog "Storage" | `Storage…` in the menu of the session button
 index cache | saved record indexes of large files that are open without a session
 copies | dropped files and data from a pipe, stored by bigjson itself
 downloads | exports that wait for their download
@@ -88,7 +88,7 @@ actor: person
 api: storage.get
 perm: any
 who: any tab
-screen: the menu of the session button, or the drawer `Indexes`
+screen: the menu of the session button
 fn: session::storage::get; saved_sessions::SavedSessions::list
 read: storage.get [folder, cache, copies, sessions, fieldIndexes, fieldIndexesMax, unused]
 g1 * page | the page is connected to bigjson | - | text common.connection_lost | fn client#ProtocolClient.#send
@@ -320,7 +320,7 @@ R-17 | while a row is cleared its button reads "Clearing…" and cannot be used;
 R-18 | a failure of a clear stands in the dialog; when the dialog is closed meanwhile, the page shows it as a message | fn storagepanel#showStorage | at A-2; A-3; A-4
 R-19 | the rows of sessions are sorted by size, the largest first; the size of a session is its indexes and its copies only; zero is written `–` | fn storagepanel#showStorage | at A-1
 R-20 | the menu of a row has `Open` and `Delete…`; `Open` is off for one that is open elsewhere, a damaged one has only `Delete…`, the open one has no menu | fn storagepanel#showStorage | at A-1
-R-21 | the dialog shows "Indexes on fields: {used:bytes} of {max:bytes}", at most 50 000 000 000 bytes, and "In {path}" with the folder of sessions | fn session::storage::get; storagepanel#showStorage | at A-1
+R-21 | the dialog shows "Indexes on fields: {used:bytes} of {max:bytes}", at most 50 000 000 000 bytes, when there are any, and "In {path}" with the folder of sessions | fn session::storage::get; storagepanel#showStorage | at A-1
 R-22 | without a file of preferences: the theme of the system, `Wrap long lines` off, `Colors` on, two levels, the filter as `Tree` | fn prefs::Store::prefs; boot#boot
 R-23 | a value in the file that cannot be understood counts as the default; a history entry that cannot be understood or is too long is left out; keys that are unknown stay in the file, only `stripFolded` of an older version is left out at the next write | fn prefs::value; prefs::list; prefs::Store::write
 R-24 | a file of preferences that is damaged at the start gives the defaults and a warning; the next change writes the file anew without what was in it | fn prefs::Store::open; prefs::Store::read_again

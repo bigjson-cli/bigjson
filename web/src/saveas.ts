@@ -313,7 +313,7 @@ export function sayProgress(element: Element, text: Text | '', isGoingOn: boolea
 // ---------------------------------------------------------- before changes are lost
 
 /** What becomes of the changes when the user says yes. */
-export type Loss = 'close' | 'reload' | 'rebuild';
+export type Loss = 'close' | 'reload';
 
 /** What is said of the pending changes of some files. */
 export interface Lost {

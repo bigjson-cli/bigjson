@@ -3,38 +3,24 @@
 // that are not there, the question before closing, and the command of a stopped bigjson.
 // Everything runs twice: with the messages of an answer in the turn of the request, and
 // each in a turn of its own, as over a WebSocket.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { START_COMMAND, startCommand } from '../src/banner.ts';
 import { SAMPLE_FILES, type SampleFile } from '../src/demo/data.ts';
 import type { DemoOptions } from '../src/demo/server.ts';
 import { DEMO_SESSIONS, type DemoSession } from '../src/demo/sessions.ts';
 import { $ } from '../src/dom.ts';
-import { buildingOf, indexEntry } from '../src/indexpanel.ts';
-import type { MissingFile, OpenFile, OpenSession, ProfileGetAnswer } from '../src/protocol/index.ts';
+import type { MissingFile, OpenFile, OpenSession } from '../src/protocol/index.ts';
 import * as common from '../src/texts/common.ts';
 import * as fileTexts from '../src/texts/files.ts';
-import * as indexPanelTexts from '../src/texts/index_panel.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as texts from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
-import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
-
-const openIndexes = vi.hoisted(() => vi.fn());
-vi.mock(import('../src/indexpanel.ts'), async (original) => ({
-  ...(await original()),
-  mountIndexes: () => ({ open: openIndexes, add: () => {} }),
-  buildingOf: vi.fn(() => null),
-  indexEntry: vi.fn(() => null),
-}));
+import { button, closeFound, closePages, openPage, press, setWidth } from './panels-page.ts';
 
 const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 const pathOf = (sample: SampleFile) => sample.dir + sample.name;
 
-beforeEach(() => {
-  vi.mocked(buildingOf).mockReturnValue(null);
-  vi.mocked(indexEntry).mockReturnValue(null);
-});
 afterEach(() => {
   closePages();
   setWidth(1024);
@@ -92,6 +78,14 @@ describe.each([
     backend.push({ ev: 'session.updated', session: { ...saved, missing } });
     await settle();
   };
+  /** So many more files that `Close N files` is there. */
+  const crowded = (infos: OpenFile[]): OpenFile[] => [
+    ...infos,
+    ...Array.from({ length: 21 }, (_, n) => ({
+      ...(infos[0] as OpenFile),
+      ...{ id: 100 + n, path: `/z/z-${n}.txt`, name: `z-${n}.txt` },
+    })),
+  ];
   const withInfo = async (backend: TestBackend, infos: OpenFile[]) => {
     backend.push({ ev: 'files.updated', files: infos });
     await settle();
@@ -280,116 +274,6 @@ describe.each([
     backend.release();
     await settle();
     expect(goOnNames()).toEqual(['one', 'All sessions…'].slice(0, 1));
-  });
-
-  it('the line of the index in an open card follows the index', async () => {
-    const profile: ProfileGetAnswer = {
-      fields: [
-        { path: 'level', inArray: false, presence: 1, types: [{ type: 'string', share: 1 }], top: [] },
-      ],
-      suggestions: [],
-      sampled: 10,
-      whole: true,
-    };
-    let text = 'Indexing 40%';
-    vi.mocked(indexEntry).mockImplementation(() => {
-      const entry = document.createElement('p');
-      entry.textContent = text;
-      return entry;
-    });
-    const { session } = await open({ samples: [events] }, (backend) => {
-      backend.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
-    });
-    $('fields').querySelector('button.field')?.dispatchEvent(new Event('pointerenter'));
-    await until(() => document.querySelector('.field-card') !== null, 'the card');
-    const card = document.querySelector('.field-card');
-    text = 'Indexed';
-    session.emit('indexes');
-    expect(document.querySelector('.card-index')?.textContent).toBe('Indexed');
-    expect(document.querySelector('.field-card')).toBe(card);
-  });
-
-  describe('the index line of an open card', () => {
-    const profile: ProfileGetAnswer = {
-      fields: [
-        { path: 'level', inArray: false, presence: 1, types: [{ type: 'string', share: 1 }], top: [] },
-      ],
-      suggestions: [],
-      sampled: 10,
-      whole: true,
-    };
-    /** What `indexEntry` gives next: a button, a line, or nothing. */
-    let next: ['button' | 'p', string] | null = null;
-    const card = () => document.querySelector<HTMLElement>('.field-card');
-    const line = () => card()?.querySelector<HTMLElement>('.card-index') ?? null;
-    const openCard = async (first: typeof next) => {
-      next = first;
-      vi.mocked(indexEntry).mockImplementation(() => {
-        if (!next) return null;
-        const entry = document.createElement(next[0]);
-        entry.textContent = next[1];
-        return entry;
-      });
-      const page = await open({ samples: [events] }, (backend) => {
-        backend.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
-      });
-      $('fields').querySelector('button.field')?.dispatchEvent(new Event('pointerenter'));
-      await until(() => card() !== null, 'the card');
-      return page;
-    };
-
-    it('is no element when there is nothing to say, and comes later', async () => {
-      const { session } = await openCard(null);
-      expect([line(), card()?.lastElementChild?.tagName]).toEqual([null, 'SECTION']);
-      next = ['p', 'Indexed'];
-      session.emit('indexes');
-      expect(line()?.textContent).toBe('Indexed');
-      expect(card()?.lastElementChild).toBe(line());
-      next = null;
-      session.emit('indexes');
-      expect(line()).toBeNull();
-    });
-
-    it('is drawn again on the topic `session`', async () => {
-      const { session } = await openCard(['p', 'Indexing 40%']);
-      const shown = card();
-      next = ['p', 'Indexed'];
-      session.emit('session');
-      expect([line()?.textContent, card()]).toEqual(['Indexed', shown]);
-    });
-
-    it('keeps its button when it says the same', async () => {
-      const { session } = await openCard(['button', 'Index this field']);
-      const own = line();
-      own?.focus();
-      session.emit('indexes');
-      expect(line()).toBe(own);
-      expect(document.activeElement).toBe(own);
-    });
-
-    it('keeps the card open when the button with the focus is replaced', async () => {
-      const { session } = await openCard(['button', 'Index this field']);
-      for (const then of [
-        ['button', 'Go on'],
-        ['p', 'Indexing 1%'],
-      ] as const) {
-        const own = line() as HTMLElement;
-        own.focus();
-        // A browser tells that the focus has left when it removes the button.
-        const replace = own.replaceWith.bind(own);
-        own.replaceWith = (...nodes) => {
-          own.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
-          replace(...nodes);
-        };
-        vi.useFakeTimers();
-        next = [then[0], then[1]];
-        session.emit('indexes');
-        vi.advanceTimersByTime(200);
-        vi.useRealTimers();
-        expect(card()).not.toBeNull();
-        expect(document.activeElement).toBe(then[0] === 'button' ? line() : card());
-      }
-    });
   });
 
   it('the picker says why a file cannot be moved there', async () => {
@@ -605,24 +489,20 @@ describe.each([
     await session.openFiles([pathOf(orders)]);
     await settle();
     const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
-    const infos = session.files.map(({ info }) => info);
+    const infos = crowded(session.files.map(({ info }) => info));
     await withInfo(
       backend,
-      infos.map((info, n) => (n > 0 ? { ...info, indexes: n * 1_000_000 } : info)),
+      infos.map((info, n) => (n === 1 || n === 2 ? { ...info, indexes: n * 1_000_000 } : info)),
     );
-    moreOf(infos[0]?.name ?? '').click();
-    item(texts.closeOthers).click();
-    // The first one stays, so only the two others are closed.
+    // `users.jsonl` and `orders.json`.
+    closeFound('s.json');
     expect(title()).toBe(texts.takeOutFiles(2));
     expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
     expect(primary().textContent).toBe(texts.takeOut);
     primary().click();
-    expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1));
-    // `Close N files` with all of them: two have indexes.
-    const search = $('file-search') as HTMLInputElement;
-    search.value = 'o';
-    search.dispatchEvent(new Event('input'));
-    $('close-listed').click();
+    expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1, 3));
+    // Of these, not all have indexes.
+    closeFound('o');
     expect(title()).toBe(texts.takeOutFiles(session.files.filter((f) => f.info.name.includes('o')).length));
     expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
     button(common.cancel, dialog() as HTMLElement).click();
@@ -630,11 +510,14 @@ describe.each([
     await withInfo(
       backend,
       infos.map((info, n) =>
-        n === 2 ? { ...info, name: 'stdin', input: 'ended', indexes: 2_000_000 } : info,
+        n === 2
+          ? { ...info, name: 'stdin', input: 'ended', indexes: 2_000_000 }
+          : n === 1
+            ? { ...info, name: 'stdin.jsonl' }
+            : info,
       ),
     );
-    moreOf(infos[0]?.name ?? '').click();
-    item(texts.closeOthers).click();
+    closeFound('stdin');
     expect(title()).toBe(texts.closeFileAndOthers(1, 'stdin'));
     expect(paragraphs()).toEqual([
       texts.copyGone('stdin'),
@@ -649,7 +532,7 @@ describe.each([
     await session.openFiles([pathOf(orders)]);
     await settle();
     const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
-    const infos = session.files.map(({ info }) => info);
+    const infos = crowded(session.files.map(({ info }) => info));
     const piped = (first: 'arriving' | 'ended') =>
       infos.map((info, n) =>
         n === 1
@@ -659,27 +542,28 @@ describe.each([
             : info,
       );
     const closeTwo = () => {
-      moreOf(infos[0]?.name ?? '').click();
-      item(texts.closeOthers).click();
+      closeFound('stdin');
     };
-    await withInfo(backend, piped('ended').slice(0, 3));
+    await withInfo(backend, piped('ended'));
     closeTwo();
     expect(title()).toBe(texts.closePiped(2));
     expect(paragraphs()).toEqual([texts.copiesGone]);
     dialog()?.close();
-    await withInfo(backend, piped('arriving').slice(0, 3));
+    await withInfo(backend, piped('arriving'));
     closeTwo();
     expect(paragraphs()).toEqual([texts.stopsReading, texts.copiesGone]);
     dialog()?.close();
     // With another file: `closeFiles` looks for more than one.
     await withInfo(backend, [
-      ...piped('arriving').slice(0, 3),
-      { ...(infos[0] as OpenFile), id: 99, path: '/a/z.json', name: 'z.json' },
+      ...piped('arriving'),
+      { ...(infos[0] as OpenFile), id: 99, path: '/a/stdin.json', name: 'stdin.json' },
     ]);
     closeTwo();
     expect(title()).toBe(texts.closePipedAndOthers(2, 1));
     primary().click();
-    expect(close.mock.calls.map(([files]) => files)).toEqual([session.files.slice(1)]);
+    expect(close.mock.calls.map(([files]) => files)).toEqual([
+      session.files.filter(({ info }) => info.name.includes('stdin')),
+    ]);
   });
 
   it('a stopped bigjson names the session', async () => {
@@ -730,38 +614,6 @@ describe.each([
     );
   });
 
-  it('the menu of a file leads to its indexes', async () => {
-    const { session } = await open();
-    const target = session.files[1]?.info.name ?? '';
-    session.activate(session.files[0] as never);
-    moreOf(target).click();
-    expect(labels().slice(-1)).toEqual([texts.indexes]);
-    expect(document.querySelector('.popover hr')).not.toBeNull();
-    expect(labels().indexOf(texts.closeOthers)).toBeLessThan(labels().indexOf(texts.indexes));
-    const openPanel = vi.spyOn(session, 'zoomTo');
-    openIndexes.mockClear();
-    // The drawer is open, and the pressed button has no focus, as in Safari.
-    $('drawer').hidden = false;
-    expect(document.activeElement).not.toBe(moreOf(target));
-    // The panel knows a choice of a menu by the focus on its button, and stays open.
-    let focused: Element | null = null;
-    openIndexes.mockImplementation(() => {
-      focused = document.activeElement;
-    });
-    item(texts.indexes).click();
-    expect(openIndexes).toHaveBeenCalledTimes(1);
-    expect(focused).toBe(moreOf(target));
-    expect(session.active?.info.name).toBe(target);
-    expect(session.place?.path).toEqual([]);
-    expect(openPanel).not.toHaveBeenCalled();
-    session.zoomTo(['x'], 'x');
-    openPanel.mockClear();
-    moreOf(target).click();
-    item(texts.indexes).click();
-    expect(openPanel).toHaveBeenCalledExactlyOnceWith([]);
-    expect(openIndexes).toHaveBeenCalledTimes(2);
-  });
-
   it('the search finds missing files too', async () => {
     const many = Array.from({ length: 21 }, (_, n) => ({ ...events, dir: '/data/', name: `log-${n}.jsonl` }));
     const { backend, session } = await open({
@@ -793,59 +645,5 @@ describe.each([
     missingRows()[0]?.querySelector<HTMLElement>('.missing-open')?.click();
     expect($('main').classList.contains('no-side')).toBe(false);
     expect(labels()).toContain(texts.findIt);
-  });
-
-  it('the row tells of an index', async () => {
-    const { session } = await open({ samples: [events, orders] });
-    // What is being built changes later: the rows are drawn again on the topic.
-    vi.mocked(buildingOf).mockImplementation((file) =>
-      file.info.name === events.name
-        ? { text: indexPanelTexts.indexingPath('level', 40), percent: 40 }
-        : null,
-    );
-    session.emit('indexes');
-    const row = rowOf(events.name);
-    const info = () => row.querySelector('.info')?.textContent;
-    expect(info()).toBe('indexing level 40%');
-    // Also on `index`, which is told of files that are not on the screen.
-    vi.mocked(buildingOf).mockImplementation((file) =>
-      file.info.name === events.name
-        ? { text: indexPanelTexts.indexingPath('level', 70), percent: 70 }
-        : null,
-    );
-    session.emit('index');
-    expect(info()).toBe('indexing level 70%');
-    vi.mocked(buildingOf).mockImplementation((file) =>
-      file.info.name === events.name
-        ? { text: indexPanelTexts.indexingPath('level', 40), percent: 40 }
-        : null,
-    );
-    session.emit('index');
-    expect(row.querySelector('.info')?.textContent).toBe('indexing level 40%');
-    expect((row.querySelector('.progress') as HTMLElement).style.width).toBe('40%');
-    // What stands between the count and the size.
-    expect(rowOf(orders.name).querySelector('.info')?.textContent).toContain(' keys · ');
-  });
-
-  it('the field card offers the index', async () => {
-    const profile: ProfileGetAnswer = {
-      fields: [
-        { path: 'level', inArray: false, presence: 1, types: [{ type: 'string', share: 1 }], top: [] },
-      ],
-      suggestions: [],
-      sampled: 10,
-      whole: true,
-    };
-    vi.mocked(indexEntry).mockImplementation((_, path) => {
-      const entry = document.createElement('button');
-      entry.textContent = `Index ${path}`;
-      return entry;
-    });
-    await open({ samples: [events] }, (backend) => {
-      backend.reply = ({ op }) => (op === 'profile.get' ? profile : undefined);
-    });
-    $('fields').querySelector('button.field')?.dispatchEvent(new Event('pointerenter'));
-    await until(() => document.querySelector('.field-card') !== null, 'the card');
-    expect(document.querySelector('.field-card')?.lastElementChild?.textContent).toBe('Index level');
   });
 });
