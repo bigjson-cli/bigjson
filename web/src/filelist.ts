@@ -6,6 +6,7 @@ import {
   type Chosen,
   canJoin,
   viewAll as chooseAll,
+  viewEvery as chooseEvery,
   viewOnly as chooseOnly,
   toggle,
   touched,
@@ -115,7 +116,7 @@ class Row {
   /** What stands there now: a row that is the same is not written again. */
   #now = '';
 
-  constructor(item: HTMLElement, onBox: (event: MouseEvent) => void, onName: (event: MouseEvent) => void) {
+  constructor(item: HTMLElement, onBox: (event: MouseEvent) => void, onName: () => void) {
     this.item = item;
     this.box = h(
       'button.tickbox',
@@ -239,33 +240,21 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     choose(next ?? touched(chosen, id));
   }
 
-  function clicked(id: FileId, event: MouseEvent, isBox: boolean): void {
-    // The second click of two would lead back.
-    if (event.detail > 1 && !isBox) return;
-    const isMore = isBox || event.shiftKey || event.ctrlKey || event.metaKey;
-    if (isMore && !canJoin(host.files)) return;
-    if (!isMore) choose(chooseOnly(host.chosen, id));
-    else if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
+  function clickedBox(id: FileId, event: MouseEvent): void {
+    if (event.shiftKey) choose(viewRange(host.chosen, id, host.files));
     else toggleOne(id);
   }
 
-  const clickedAll = (event: MouseEvent, isBox: boolean) => {
-    if (event.detail > 1 && !isBox) return;
-    choose(chooseAll(host.chosen, host.files));
-  };
-  const all = new Row(
-    allRow,
-    (event) => clickedAll(event, true),
-    (event) => clickedAll(event, false),
-  );
+  const showEvery = () => choose(chooseEvery(host.chosen, host.files));
+  const all = new Row(allRow, () => choose(chooseAll(host.chosen, host.files)), showEvery);
 
   // ---------------------------------------------------------------- the rows
 
   function makeRow(id: FileId): FileRow {
     const row = new Row(
       h('li.listed.file'),
-      (event) => clicked(id, event, true),
-      (event) => clicked(id, event, false),
+      (event) => clickedBox(id, event),
+      () => choose(chooseOnly(host.chosen, id)),
     );
     const more = moreButton(row.name);
     more.onclick = () => openMenu(more, host.menuOf(id, more), { align: 'right', label: common.more });
@@ -288,22 +277,21 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     const { files, chosen } = host;
     const sum = (of: 'records' | 'size') => files.reduce((all, file) => all + file[of], 0);
     const isIn = allInView(chosen, files);
-    const hint = isIn === true ? texts.back : texts.viewAll;
     all.show({
       ...{ name: texts.allFiles, path: null, hasBox: true, isIn, isAlone: false },
-      ...{ boxHint: hint, nameHint: hint, says: host.all, share: 0, hasChanges: false },
+      boxHint: isIn === true ? texts.back : texts.viewAll,
+      nameHint: isIn === true ? texts.isInView : texts.viewAll,
+      ...{ says: host.all, share: 0, hasChanges: false },
       info: countedBy(files.every(({ isObject }) => isObject))(sum('records'), sum('size')),
     });
   }
 
   function showFile(file: ListedFile, inView: ReadonlySet<FileId>, hasBox: boolean): void {
     const { id, isObject, state, share } = file;
-    const { before } = host.chosen;
     const { row, close } = rows.get(id) as FileRow;
     const isIn = inView.has(id);
     const isAlone = isIn && inView.size === 1;
     const hintOfBox = isAlone ? texts.oneStays : isIn ? texts.removeFromView : texts.addToView;
-    const hintOfOne = before ? texts.backToFiles(before.length) : texts.isInView;
     row.show({
       ...{
         name: data(file.name),
@@ -314,7 +302,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
         share,
       },
       boxHint: hintOfBox,
-      nameHint: isAlone ? hintOfOne : texts.viewOnly,
+      nameHint: isAlone ? texts.isInView : texts.viewOnly,
       ...{ says: host.says(id), hasChanges: file.hasChanges },
       info: state ?? countedBy(isObject)(file.records, file.size),
     });
@@ -436,10 +424,6 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   // -------------------------------------------------------------------- keys
 
-  /** The file of a name. `null`: it is another element, or `All files`. */
-  const fileOf = (target: EventTarget | null) =>
-    [...rows].find(([, { row }]) => row.pick === target)?.[0] ?? null;
-
   root.addEventListener('keydown', (event) => {
     // not a text: a selector of elements
     const button = (event.target as Element).closest<HTMLElement>('.tickbox, .pick');
@@ -452,19 +436,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       column.at((column.indexOf(button) + step) % column.length)?.focus();
     } else if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
       event.preventDefault();
-      if (canJoin(host.files) && allInView(host.chosen, host.files) !== true)
-        choose(chooseAll(host.chosen, host.files));
-    } else if (event.key === ' ') {
-      const id = fileOf(button);
-      if (id === null) return;
-      event.preventDefault();
-      if (event.repeat) return;
-      if (canJoin(host.files)) toggleOne(id);
+      showEvery();
     }
-  });
-  root.addEventListener('keyup', (event) => {
-    // Firefox makes a click of it, also when the key that went down was used.
-    if (event.key === ' ' && fileOf(event.target) !== null) event.preventDefault();
   });
   // A click with Shift would select the words between two rows.
   root.addEventListener('mousedown', (event) => {

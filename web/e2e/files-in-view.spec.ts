@@ -60,11 +60,11 @@ test('chooses files, says the matches of each, and comes back', async ({ page, r
   await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
   await all.locator('.open').click();
   await expect(page.locator('#file-name')).toHaveText(inView.allTitle(4));
-  await page.keyboard.press('Enter');
+  await all.getByRole('checkbox').click();
   await expect(page.locator('#file-name')).toHaveText(inView.filesTitle(2));
-  // By keys: Space is the box, and all of them are chosen at once.
+  // By keys: from box to box, and all of them are chosen at once.
   await page.keyboard.press('ArrowDown');
-  await expect(row('a.jsonl').locator('.open')).toBeFocused();
+  await expect(box('a.jsonl')).toBeFocused();
   await page.keyboard.press('Space');
   await expect(box('a.jsonl')).not.toBeChecked();
   await expect(record(page, '1')).toContainText('"n":900');
@@ -326,7 +326,10 @@ test('two files that are one object each have All files and a box each', async (
   await expect(page.locator('#place-line')).toBeHidden();
 });
 
-test('Space on the name of an object is its box', async ({ page, run }, testInfo) => {
+test('Space on the name of an object shows it alone, and on its box adds it', async ({
+  page,
+  run,
+}, testInfo) => {
   const folder = testInfo.outputPath('.');
   const object = join(folder, 'single.json');
   writeFileSync(object, '{"west": 1}');
@@ -337,10 +340,124 @@ test('Space on the name of an object is its box', async ({ page, run }, testInfo
   await names.filter({ hasText: 'many.jsonl' }).click();
   await names.filter({ hasText: 'single.json' }).focus();
   await page.keyboard.press('Space');
+  await expect(page.locator('#file-name')).toHaveText('single.json');
+  await expect(rows(page)).toHaveCount(1);
+  await box('many.jsonl').focus();
+  await page.keyboard.press('Space');
   await expect(box('single.json')).toBeChecked();
   await expect(box('many.jsonl')).toBeChecked();
   await expect(rows(page)).toHaveCount(4);
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Space');
-  await expect(page.locator('#file-name')).toHaveText('single.json');
+  await expect(page.locator('#file-name')).toHaveText('many.jsonl');
+});
+
+test('a name chooses that file alone, and a box adds or takes out', async ({ page, run }, testInfo) => {
+  const folder = testInfo.outputPath('.');
+  const items = join(folder, 'items.jsonl');
+  const item = (_: unknown, n: number) => `${JSON.stringify({ n, plan: n % 3 ? 'free' : 'gold' })}\n`;
+  writeFileSync(items, Array.from({ length: 30 }, item).join(''));
+  await openPage(page, await run({ files: [...objectAndList(folder), items] }));
+
+  // What the search and the filter leave of each file, so that the rows say which files are in view.
+  const matches = { 'users.json': 3, 'orders.jsonl': 9, 'items.jsonl': 3 };
+  type Name = keyof typeof matches;
+  const names = Object.keys(matches) as Name[];
+  const name = (file: Name) => page.locator('#files .file').filter({ hasText: file }).locator('.open');
+  const box = (file: Name) => page.getByRole('checkbox', { name: inView.inViewName(file) });
+  const allName = page.locator('.all-files .open');
+  const allBox = page.getByRole('checkbox', { name: inView.allInView });
+  const shows = async (...files: Name[]) => {
+    const [only, ...others] = files;
+    const title =
+      others.length === 0
+        ? (only as string)
+        : files.length === names.length
+          ? inView.allTitle(files.length)
+          : inView.filesTitle(files.length);
+    await expect(page.locator('#file-name')).toHaveText(title);
+    for (const file of names) await expect(box(file)).toBeChecked({ checked: files.includes(file) });
+    await expect(allBox).toHaveAttribute(
+      'aria-checked',
+      files.length === names.length ? 'true' : others.length > 0 ? 'mixed' : 'false',
+    );
+    await expect(rows(page)).toHaveCount(files.reduce((sum, file) => sum + matches[file], 0));
+    await expect(page.locator('#search')).toHaveValue('gold');
+    await expect(applied(page)).toHaveText('n < 9');
+  };
+
+  await name('users.json').click();
+  await search(page, 'gold');
+  await applyFilter(page, 'n < 9');
+  await shows('users.json');
+
+  await test.step('the name of each file, twice', async () => {
+    for (const file of names) {
+      for (let time = 0; time < 2; time++) {
+        await name(file).click();
+        await shows(file);
+        await expect(name(file)).toHaveAttribute('title', inView.isInView);
+      }
+      await name(file).dblclick();
+      await shows(file);
+    }
+  });
+
+  await test.step('the name after two boxes', async () => {
+    await box('users.json').click();
+    await box('orders.jsonl').click();
+    await shows('users.json', 'orders.jsonl', 'items.jsonl');
+    await box('orders.jsonl').click();
+    await shows('users.json', 'items.jsonl');
+    await expect(name('users.json')).toHaveAttribute('title', inView.viewOnly);
+    for (let time = 0; time < 2; time++) {
+      await name('items.jsonl').click();
+      await shows('items.jsonl');
+    }
+  });
+
+  await test.step('Shift, Ctrl and ⌘ make no difference on a name, nor do Space and Enter', async () => {
+    for (const modifier of ['Shift', 'Control', 'Meta'] as const) {
+      await box('orders.jsonl').click();
+      await shows('orders.jsonl', 'items.jsonl');
+      await name('users.json').click({ modifiers: [modifier] });
+      await shows('users.json');
+      await name('items.jsonl').click({ modifiers: [modifier] });
+      await shows('items.jsonl');
+    }
+    for (const key of ['Space', 'Enter']) {
+      await box('users.json').click();
+      await shows('users.json', 'items.jsonl');
+      for (let time = 0; time < 2; time++) {
+        await name('orders.jsonl').press(key);
+        await shows('orders.jsonl');
+      }
+      await name('items.jsonl').press(key);
+      await shows('items.jsonl');
+    }
+  });
+
+  await test.step('`All files`: its name shows all, its box shows all and leads back', async () => {
+    await box('users.json').click();
+    await shows('users.json', 'items.jsonl');
+    await expect(allName).toHaveAttribute('title', inView.viewAll);
+    for (let time = 0; time < 2; time++) {
+      await allName.click();
+      await shows(...names);
+      await expect(allName).toHaveAttribute('title', inView.isInView);
+      await expect(allBox).toHaveAttribute('title', inView.back);
+    }
+    await allBox.click();
+    await shows('users.json', 'items.jsonl');
+    await expect(allBox).toHaveAttribute('title', inView.viewAll);
+    await allBox.click();
+    await shows(...names);
+    // A name forgets what was in view: the box then leads to that file.
+    await name('orders.jsonl').click();
+    await shows('orders.jsonl');
+    await allBox.click();
+    await shows(...names);
+    await allBox.click();
+    await shows('orders.jsonl');
+  });
 });

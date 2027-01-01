@@ -5,7 +5,7 @@ import type { FileId } from './protocol/index.ts';
 export interface Chosen {
   /** Never empty while a file is open; in the order of the list. */
   readonly files: readonly FileId[];
-  /** What was in view before one file, or all of them, were chosen: the same click leads back. */
+  /** What was in view before all files were chosen: the box of `All files` leads back. */
   readonly before: readonly FileId[] | null;
   /** From here a click with Shift counts. */
   readonly last: FileId | null;
@@ -37,11 +37,10 @@ export function allInView({ files }: Chosen, listed: readonly Listed[]): boolean
   return files.length > 1 && 'mixed';
 }
 
-/** A click on the name of a file. */
+/** A click on the name of a file: only this one, however often. */
 export function viewOnly(now: Chosen, id: FileId): Chosen {
   const isAlone = now.files.length === 1 && now.files[0] === id;
-  if (isAlone) return now.before ? { files: now.before, before: null, last: id } : touched(now, id);
-  return { files: [id], before: now.files.length > 0 ? now.files : null, last: id };
+  return isAlone ? touched(now, id) : { files: [id], before: null, last: id };
 }
 
 /** The box of a file. `null`: it is the last one in view. */
@@ -52,7 +51,10 @@ export function toggle(now: Chosen, id: FileId, listed: readonly Listed[]): Chos
   return next.length === 0 ? null : { files: next, before: null, last: id };
 }
 
-/** `All files`. Without a way back it leads to the file that was clicked last. */
+/**
+ * The box of `All files`: all of them, and when they are in view, back to what was before. Without
+ * a way back it leads to the file that was clicked last.
+ */
 export function viewAll(now: Chosen, listed: readonly Listed[]): Chosen {
   const all = idsOf(listed);
   if (all.length === 0) return now;
@@ -62,6 +64,10 @@ export function viewAll(now: Chosen, listed: readonly Listed[]): Chosen {
   const files = now.before ?? [one];
   return areSame(files, all) ? now : { ...now, files, before: null };
 }
+
+/** A click on the name of `All files`, and Ctrl A: all of them, however often. */
+export const viewEvery = (now: Chosen, listed: readonly Listed[]): Chosen =>
+  allInView(now, listed) === true ? now : viewAll(now, listed);
 
 /** A click with Shift. The start of the range stays where it is. */
 export function viewRange(now: Chosen, id: FileId, listed: readonly Listed[]): Chosen {

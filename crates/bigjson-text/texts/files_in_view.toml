@@ -25,15 +25,9 @@ text = "View only this file"
 kind = "hint"
 text = "In view"
 
-[back_to_files]
-kind = "hint"
-where = "tooltip of the button that takes the last choice of files back"
-one = "Back to the {count:number} file before"
-other = "Back to the {count:number} files before"
-
 [back]
 kind = "hint"
-where = "the same, when the number is not known"
+where = "tooltip of the box of All files while all are in view"
 text = "Back to the files before"
 
 [add_to_view]

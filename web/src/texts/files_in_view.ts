@@ -19,9 +19,6 @@ export const allTitle = (files: number): Text => made(`All ${formatCount(files)}
 /** hint: Back to the files before */
 export const back: Text = /* @__PURE__ */ made(`Back to the files before`);
 
-/** hint: Back to the {count:number} file before | Back to the {count:number} files before */
-export const backToFiles = (count: number): Text => count === 1 ? made(`Back to the ${formatCount(count)} file before`) : made(`Back to the ${formatCount(count)} files before`);
-
 /** title: Fields of {files:number} files */
 export const fieldsOf = (files: number): Text => made(`Fields of ${formatCount(files)} files`);
 

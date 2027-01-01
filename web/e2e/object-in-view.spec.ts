@@ -95,7 +95,7 @@ test('an object with two keys and a list have a box each, and are searched as on
     await expect(rows(page).first().locator('.code')).toHaveText('"version": 2');
   });
 
-  await test.step('untick, a name, and All files twice', async () => {
+  await test.step('untick, a name, All files twice, and its box', async () => {
     await box(page, 'redirects.json').click();
     await expect(title(page)).toHaveText('exports.json');
     await expect(record(page, '1')).toContainText('"n":0');
@@ -106,10 +106,11 @@ test('an object with two keys and a list have a box each, and are searched as on
     await all(page).click();
     await expect(title(page)).toHaveText(inView.allTitle(2));
     await expect(starts(page)).toHaveCount(1);
-    // Not at once: the second click of two does nothing.
     await page.locator('#viewport').hover();
     await all(page).focus();
     await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveText(inView.allTitle(2));
+    await page.getByRole('checkbox', { name: inView.allInView }).click();
     await expect(title(page)).toHaveText('redirects.json');
     await expect(rows(page)).toHaveCount(2);
   });
