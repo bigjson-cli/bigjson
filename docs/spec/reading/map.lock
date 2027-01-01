@@ -32,7 +32,7 @@ dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.listed 469892a9c2e7e790
 dataview#Rows.note 8b6f31f760abc56c
 dataview#Rows.size 9381bddd92424a02
-dataview#mountDataView 37497ae318e4da8d
+dataview#mountDataView 9367608e17981295
 drawers#makeDrawers df05d352488b755f
 editing#mountEditing 536891ca45fb57fd
 filelist#countedBy 72b039ceb17817b3
@@ -124,12 +124,12 @@ scroller#Scroller.#wheeled dc30fd05575256ba
 scroller#Scroller.constructor 99d268cf93bb32e9
 scroller#Scroller.goToShare 39712b91f0e23dcd
 scroller#Scroller.hold f41a5c401f1b779c
-scroller#Scroller.isOnItsWay cc09329278970c71
+scroller#Scroller.isOnItsWay 39d64791b065bc80
 scroller#Scroller.jump 83b9e60853c978c3
 scroller#Scroller.moveBy 22fb195b9940952c
 scroller#Scroller.page 9f0e7ea1d30bdece
 scroller#Scroller.sayCurrent 1948f5ae363daf6f
-scroller#Scroller.selectNeighbour ca97d943bfe5d225
+scroller#Scroller.selectNeighbour 8e70c08dad1f2d3c
 scroller#Scroller.setWrap 5490f03f1376360b
 scroller#Scroller.show d40ff7f020b23fa5
 scroller#Scroller.update fa0e54c2d4b77127

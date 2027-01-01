@@ -2511,11 +2511,12 @@ export class Session {
       // Whoever asked for the old one has what they wanted when it is on the screen already.
       before.next = Promise.resolve(isShown);
       place.opening = null;
-      if (place === this.#place) this.emit('filter');
     }
     if (isShown) this.#endNews(place, Promise.resolve(true));
     clearTimeout(pause?.timer);
     place.pause = null;
+    // Nobody waits for another view any more.
+    if (isShown && place === this.#place) this.emit('filter');
     pause?.end(isOpen ?? isSearchApplied(place));
   }
 

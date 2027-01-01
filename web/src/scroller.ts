@@ -438,8 +438,7 @@ export class Scroller {
   }
   /** What was looked for last is not on the screen yet, and can still get there. */
   get isOnItsWay(): boolean {
-    const isShown = this.#isDrawn && !this.#search && !this.#goInto;
-    return this.#nothing === null && !isShown;
+    return this.#nothing === null && (!this.#isDrawn || this.#search !== null);
   }
   /** The place of the thumb. */
   get fraction(): number {
@@ -1500,7 +1499,7 @@ export class Scroller {
   /** Makes a line current, and scrolls just enough to show all of it. */
   select(line: Line): void {
     this.#catchUp();
-    if (!this.#search) this.#on.left();
+    this.#on.left();
     this.#setCurrent(line);
     const row = this.#rowOf(line);
     if (row) {
@@ -1559,6 +1558,7 @@ export class Scroller {
     next = this.#go(here, dir);
     if (typeof next === 'string') return;
     const line = this.#source?.lines(next.id)[next.line] as Line;
+    this.#on.left();
     this.#setCurrent(line);
     const height = this.#heightOf(line);
     this.#reveal(dir > 0 ? row.y + row.height : row.y - height, height);

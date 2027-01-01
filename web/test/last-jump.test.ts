@@ -346,3 +346,118 @@ it('a record that is gone to after the jump wins over it', async () => {
   expect(rowsOf(shown)).toContain(said);
   expect(shown.place().current?.id).toBe(id);
 });
+
+describe('what the user does after the jump', () => {
+  it('↓ in the old rows ends it', async () => {
+    const shown = await amongMatches(['a'], 'search');
+    await emptying(shown);
+    shown.key('Home');
+    await settle();
+    for (let n = 0; n < 4; n++) shown.key('ArrowDown');
+    await settle();
+    const { id } = shown.place().current as { id: string };
+    expect(id).toBe(shown.line(4).id);
+    shown.backend.release();
+    await settle();
+    expect(shown.place().current?.id).toBe(id);
+  });
+
+  it('a click on a line ends it while it is on its way, too', async () => {
+    const shown = await amongMatches(['a'], 'search');
+    const before = top(shown);
+    shown.backend.reply = ({ op }) => (op === 'view.window' || op === 'view.open' ? 'hold' : undefined);
+    shown.key('Home');
+    shown.click(shown.rows()[3]?.querySelector('.code'));
+    empty(shown);
+    shown.backend.release();
+    await settle();
+    expect(top(shown)).toBe(before);
+  });
+
+  it('a line that is shown for another reason ends it', async () => {
+    const shown = await amongMatches(['a'], 'search');
+    const line = shown.line(4);
+    const said = rowsOf(shown)[4];
+    await emptying(shown);
+    shown.key('Home');
+    await settle();
+    shown.view.showLine?.(line);
+    await settle();
+    shown.backend.release();
+    await settle();
+    expect(rowsOf(shown)).toContain(said);
+    expect(shown.place().current?.id).toBe(line.id);
+  });
+});
+
+it.each(['first', 'then'])(
+  'a file that cannot be opened has its row, and a jump (%s) leaves it',
+  async (when) => {
+    const shown = await showView({ samples: ['a', 'b'].map(sample) }, {}, (backend) => {
+      backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    });
+    open.push(shown);
+    await settle();
+    const a = file(shown, 'a');
+    view(shown, a);
+    if (when === 'first') shown.key('Home');
+    view(shown, a, file(shown, 'b'));
+    if (when === 'then') shown.key('Home');
+    await settle();
+    shown.backend.reply = (message) =>
+      message.op === 'view.open' && message.file === a.info.id ? failure('internal') : undefined;
+    const [asked] = shown.backend.requests('view.open').filter((one) => one.file === a.info.id);
+    shown.backend.push({ re: asked?.id, ...failure('internal') });
+    await settle();
+    expect(shown.texts()[0]).toContain('a.jsonl');
+    await until(() => rowsOf(shown).includes('b0'), 'the rows of b');
+  },
+);
+
+it.each([
+  ['a view that was on its way is not wanted any more', true],
+  ['the text is as before when the pause ends', false],
+])('a jump is over when no other view comes: %s', async (_, isNow) => {
+  const shown = await amongMatches(['a'], 'search');
+  const { session } = shown;
+  shown.backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+  void session.setSearch('goldx', { isNow });
+  await settle();
+  if (!isNow) void session.setSearch('gold');
+  shown.key('End');
+  await settle();
+  const before = top(shown);
+  void session.setSearch('gold');
+  await until(() => !session.isViewComing, 'the end of the pause');
+  shown.backend.release();
+  await settle();
+  empty(shown);
+  await settle();
+  expect(top(shown)).toBe(before);
+});
+
+it('a jump where nothing matches is over, and the place is kept', async () => {
+  const shown = await amongMatches(['a'], 'search');
+  const before = top(shown);
+  void shown.session.setSearch('nobody has this', { isNow: true });
+  await settle();
+  expect(shown.rows()).toHaveLength(0);
+  shown.key('Home');
+  await settle();
+  empty(shown);
+  await settle();
+  expect(top(shown)).toBe(before);
+});
+
+it('a jump does not come back with its file, when another one was chosen since', async () => {
+  const shown = await amongMatches(['a'], 'search');
+  const before = top(shown);
+  shown.backend.reply = ({ op }) => (op === 'view.window' || op === 'view.open' ? 'hold' : undefined);
+  shown.key('Home');
+  view(shown, file(shown, 'b'));
+  await settle();
+  view(shown, file(shown, 'a'));
+  shown.backend.release();
+  await settle();
+  expect(top(shown)).toBe(before);
+});

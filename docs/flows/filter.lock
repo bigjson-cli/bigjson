@@ -116,7 +116,7 @@ filter-all.jpg function searchbar#mountSearchBar 993903fd33b03c11
 filter-all.jpg function session#Session.#gone 91ebc97e1bf37e77
 filter-all.jpg function session#Session.#loadProfile 6cee6fcddbfb2d58
 filter-all.jpg function session#Session.#open 9cfd9711d14d7673
-filter-all.jpg function session#Session.#search 8ff89ed6640efe24
+filter-all.jpg function session#Session.#search f67157c1bb5425b6
 filter-all.jpg function session#Session.#searchRefused 23e9617fa956b7a8
 filter-all.jpg function session#Session.draftOf 05fca1d405a2960c
 filter-all.jpg function session#Session.setSearch ce0aafcd324bc720
@@ -438,7 +438,7 @@ filter-filtered.jpg function session#Session.#break 9c3643d9641744b9
 filter-filtered.jpg function session#Session.#failed 8c397aba38e4b8ca
 filter-filtered.jpg function session#Session.#gone 91ebc97e1bf37e77
 filter-filtered.jpg function session#Session.#open 9cfd9711d14d7673
-filter-filtered.jpg function session#Session.#search 8ff89ed6640efe24
+filter-filtered.jpg function session#Session.#search f67157c1bb5425b6
 filter-filtered.jpg function session#Session.#searchRefused 23e9617fa956b7a8
 filter-filtered.jpg function session#Session.#tellLost 506fc7894325e7ad
 filter-filtered.jpg function session#Session.setFilter 521fa2e033ce3559
@@ -483,7 +483,7 @@ filter-nothing.png constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-nothing.png constant TALLY_FILES_MAX d1b57199a006f75d
 filter-nothing.png function chosen#allInView 253b8ad54679a984
 filter-nothing.png function chosen#viewAll db04727675f2e01d
-filter-nothing.png function dataview#mountDataView 5cfafe1c0bedebc9
+filter-nothing.png function dataview#mountDataView f0a2a281384f654d
 filter-nothing.png function session#Session.choose 4d117235c94dc05e
 filter-nothing.png function session#Session.setFilter 521fa2e033ce3559
 filter-nothing.png function session#Session.setSearch ce0aafcd324bc720
@@ -563,7 +563,7 @@ filter-object.png function scope#InScope.canSearch e7b8ab0b9a9484e9
 filter-object.png function searchbar#mountSearchBar 993903fd33b03c11
 filter-object.png function session#Session.#gone 91ebc97e1bf37e77
 filter-object.png function session#Session.#open 9cfd9711d14d7673
-filter-object.png function session#Session.#search 8ff89ed6640efe24
+filter-object.png function session#Session.#search f67157c1bb5425b6
 filter-object.png function session#Session.#searchRefused 23e9617fa956b7a8
 filter-object.png function session#Session.draftOf 05fca1d405a2960c
 filter-object.png function session#Session.setSearch ce0aafcd324bc720
@@ -651,7 +651,7 @@ filter-one-field.jpg function searchbar#mountSearchBar 993903fd33b03c11
 filter-one-field.jpg function searchfield#fieldOf df42c5f0a160fc85
 filter-one-field.jpg function session#Session.#gone 91ebc97e1bf37e77
 filter-one-field.jpg function session#Session.#open 9cfd9711d14d7673
-filter-one-field.jpg function session#Session.#search 8ff89ed6640efe24
+filter-one-field.jpg function session#Session.#search f67157c1bb5425b6
 filter-one-field.jpg function session#Session.#searchRefused 23e9617fa956b7a8
 filter-one-field.jpg function session#Session.#tellSearch 75a32efc6dad25c4
 filter-one-field.jpg function session#Session.setSearch ce0aafcd324bc720
@@ -903,7 +903,7 @@ filter-several.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-several.jpg constant TALLY_FILES_MAX d1b57199a006f75d
 filter-several.jpg function chosen#allInView 253b8ad54679a984
 filter-several.jpg function chosen#viewAll db04727675f2e01d
-filter-several.jpg function dataview#mountDataView 5cfafe1c0bedebc9
+filter-several.jpg function dataview#mountDataView f0a2a281384f654d
 filter-several.jpg function session#Session.choose 4d117235c94dc05e
 filter-several.jpg function tallies#Tallies.all 8db7c985843548ce
 filter-several.jpg function tallies#Tallies.look 489e4109ed4c46f7
@@ -944,7 +944,7 @@ filter-stopped.jpg constant SLOW_OPENING 15b6cfbd62e03cdb
 filter-stopped.jpg constant UI_PREFETCH_SCREENS fb37e8dbe3cd8f84
 filter-stopped.jpg constant UI_WINDOW_CACHE_RECORDS 7a0a502fcde3456f
 filter-stopped.jpg constant WAYS 4683da40b9ffc33d
-filter-stopped.jpg function dataview#mountDataView 5cfafe1c0bedebc9
+filter-stopped.jpg function dataview#mountDataView f0a2a281384f654d
 filter-stopped.jpg function session#Session.stopCount 8a53f944567a5331
 filter-stopped.jpg function statusbar#mountStatusBar ce8e88e72c00b370
 filter-stopped.jpg function windows#Windows.searchOn b34f2a38b083e586
@@ -1055,7 +1055,7 @@ filter-too-long.jpg function scope#InScope.canSearch e7b8ab0b9a9484e9
 filter-too-long.jpg function searchbar#mountSearchBar 993903fd33b03c11
 filter-too-long.jpg function session#Session.#gone 91ebc97e1bf37e77
 filter-too-long.jpg function session#Session.#open 9cfd9711d14d7673
-filter-too-long.jpg function session#Session.#search 8ff89ed6640efe24
+filter-too-long.jpg function session#Session.#search f67157c1bb5425b6
 filter-too-long.jpg function session#Session.#searchRefused 23e9617fa956b7a8
 filter-too-long.jpg function session#Session.setSearch ce0aafcd324bc720
 filter-too-long.jpg text files.file_not_open e5917183190c359f

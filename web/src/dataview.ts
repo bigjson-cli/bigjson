@@ -968,7 +968,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         current: current && lineOf({ ...current, file: own }),
       },
       was === next || before !== null,
-      takeWish(next),
+      rows ? takeWish(next) : undefined,
     );
     session.emit('frame');
   }
@@ -1114,7 +1114,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (!asked) return;
     const { place: of, target, among, seen } = asked;
     const isStill = among === null ? of === next : among === listOf(next) && of.anchor === seen;
-    return isStill ? () => goTo(target, of) : undefined;
+    return isStill ? () => goTo(target) : undefined;
   }
   function endWish(): void {
     if (wish?.among != null && !scroller.isOnItsWay && !session.isViewComing) wish = null;
@@ -1122,13 +1122,12 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   // A filter that is refused, or called back, brings no other view.
   session.on('filter', endWish);
 
-  /** @param of  the file whose records a number counts */
-  function goTo(target: GoTarget, of = place): void {
-    if (!place || !of) return;
-    wish = { place: of, target, among: rows && listOf(place), seen: of.anchor };
+  function goTo(target: GoTarget): void {
+    if (!place) return;
+    wish = { place, target, among: rows && listOf(place), seen: place.anchor };
     if (!rows) return;
     if (list) {
-      goInList(list, target, of);
+      goInList(list, target);
       return;
     }
     if (typeof target === 'object' && 'number' in target) {
@@ -1150,10 +1149,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }
 
-  /** A number is one of this file, the rest are places in the whole list. */
-  function goInList(of: OneList<Rows>, target: GoTarget, own: Place): void {
+  /** A number is one of the file of the first row, the rest are places in the whole list. */
+  function goInList(of: OneList<Rows>, target: GoTarget): void {
     if (typeof target === 'object' && 'number' in target) {
-      const part = of.parts.find((one) => one.place === own);
+      const part = of.parts.find((one) => one.place === place);
       if (!part) return;
       of.joined.countIn(part);
       scroller.jump({ number: target.number }, 1, 'select');
@@ -1407,7 +1406,7 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     show,
     part: (changed) => list?.look(changed),
     update,
-    goTo: (target) => goTo(target),
+    goTo,
     focus: () => host.focus(),
     get top() {
       const record = topRecord();
