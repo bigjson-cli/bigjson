@@ -934,10 +934,6 @@ mod tests {
                 "No port from 4191 to 4290 is free. Choose another with --port.",
             ),
             (
-                terminal::needs_yes(1_101, 150),
-                "These are 1,101 files. Add --yes to open more than 150 at once.",
-            ),
-            (
                 sessions::message_too_large(&Text::data("2 KB"), &Text::data("1 KB")),
                 "This needs a message of 2 KB. The limit is 1 KB.",
             ),
@@ -969,6 +965,10 @@ mod tests {
             (
                 terminal::more_problems_at_start(1_000),
                 "1,000 more problems at the start. The terminal names them all.",
+            ),
+            (
+                files::only_first(1_000),
+                "bigjson opens only the first 1,000 files. The others were left out.",
             ),
             (
                 files::left_out(1_000),

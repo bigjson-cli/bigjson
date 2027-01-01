@@ -203,8 +203,6 @@ pub struct Sources {
     pub list: Vec<Source>,
     /// Also the subfolders of each [`Source::Folder`].
     pub recursive: bool,
-    /// Many files are fine.
-    pub yes: bool,
 }
 
 /// One way in which files were given.
@@ -264,9 +262,6 @@ struct SourceArgs {
         require_equals = true,
         default_missing_value = "data", help = terminal::HELP_FROM_PIPE.as_str())]
     from_pipe: Option<Input>,
-
-    #[arg(long, help = terminal::HELP_YES.as_str())]
-    yes: bool,
 }
 
 impl Args for Sources {
@@ -294,7 +289,6 @@ impl FromArgMatches for Sources {
         Ok(Self {
             list: list.into_iter().map(|(_, source)| source).collect(),
             recursive: args.recursive,
-            yes: args.yes,
         })
     }
 

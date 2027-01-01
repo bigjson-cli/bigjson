@@ -80,21 +80,21 @@ test('shows what is piped in while it arrives', async ({ page, run }) => {
   await expect(page.locator('.banner.disk')).toBeHidden();
 });
 
-test('500 files can be used', async ({ page, run }, testInfo) => {
+test('150 files can be used', async ({ page, run }, testInfo) => {
   const cwd = testInfo.outputPath('files');
-  const all = Array.from({ length: 500 }, (_, n) => `f${String(n).padStart(3, '0')}.jsonl`);
+  const all = Array.from({ length: 150 }, (_, n) => `f${String(n).padStart(3, '0')}.jsonl`);
   write(cwd, all);
-  const program = await run({ cwd, files: ['--from-dir', '.', '--yes'] });
+  const program = await run({ cwd, files: ['--from-dir', '.'] });
   await openPage(page, program);
-  await expect(names(page)).toHaveCount(500);
-  await expect(page.locator('#files .file .info', { hasText: '1 record ·' })).toHaveCount(500);
+  await expect(names(page)).toHaveCount(150);
+  await expect(page.locator('#files .file .info', { hasText: '1 record ·' })).toHaveCount(150);
   // The last one is far below, and the fields under the list keep their place.
   await expect(page.locator('#field-search')).toBeInViewport();
-  await page.getByRole('button', { name: /^f499\.jsonl/ }).click();
-  await expect(record(page, '1')).toContainText('"f499.jsonl"');
-  await page.getByRole('button', { name: 'Close f498.jsonl' }).click();
-  await expect(names(page)).toHaveCount(499);
-  await expect(page.locator('#file-name')).toHaveText('f499.jsonl');
+  await page.getByRole('button', { name: /^f149\.jsonl/ }).click();
+  await expect(record(page, '1')).toContainText('"f149.jsonl"');
+  await page.getByRole('button', { name: 'Close f148.jsonl' }).click();
+  await expect(names(page)).toHaveCount(149);
+  await expect(page.locator('#file-name')).toHaveText('f149.jsonl');
   await program.stop();
   const banner = page.locator('.banner.connection');
   await expect(banner).toContainText('bigjson has stopped', { timeout: 7_000 });

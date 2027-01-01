@@ -728,8 +728,15 @@ fn missing_files_are_mended() {
     let paths: Vec<String> = (0..MANY)
         .map(|number| place.write(&format!("d/{number:03}.json"), "[1]"))
         .collect();
-    let args = ["--session", "a", "--yes", "--from-dir", "d"];
-    let place = place.start(&args).stop();
+    // Each start opens no more than the command line may name.
+    let mut place = place;
+    for part in paths.chunks(150) {
+        let args: Vec<&str> = SESSION
+            .into_iter()
+            .chain(part.iter().map(String::as_str))
+            .collect();
+        place = place.start(&args).stop();
+    }
     fs::rename(place.path("d"), place.path("away")).expect("another name");
     let server = place.start(&SESSION);
     let (mut tab, hello) = server.greeted_tab();
@@ -1228,7 +1235,7 @@ fn closing_a_file_takes_it_out() {
 
 #[test]
 fn many_files_are_closed_together() {
-    const MANY: usize = 300;
+    const MANY: usize = 150;
     // As the page does it: a tab may have 256 requests that wait, and a busy machine works
     // them off later than they come.
     const CLOSED_TOGETHER: usize = 100;
@@ -1265,7 +1272,7 @@ fn many_files_are_closed_together() {
             list_gate: Some(list_gate.clone()),
             ..Hooks::default()
         };
-        let (server, clock) = with_clock(place, &["--yes", "--from-dir", "d"], hooks);
+        let (server, clock) = with_clock(place, &["--from-dir", "d"], hooks);
         let _open = OpenAtEnd(list_gate.clone());
         let (mut tab, hello) = server.greeted_tab();
         // Somebody else made it, so the copies wait for a word.

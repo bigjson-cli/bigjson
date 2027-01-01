@@ -91,6 +91,9 @@ export const notRegular: Text = /* @__PURE__ */ made(`it is not a regular file`)
 /** part: not text */
 export const notText: Text = /* @__PURE__ */ made(`not text`);
 
+/** error: bigjson opens only the first {max:number} files. The others were left out. */
+export const onlyFirst = (max: number): Text => made(`bigjson opens only the first ${formatCount(max)} files. The others were left out.`);
+
 /** reason: it has no key and value */
 export const settingNoKey: Text = /* @__PURE__ */ made(`it has no key and value`);
 

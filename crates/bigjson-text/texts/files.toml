@@ -136,6 +136,12 @@ where = "the start, and the terminal"
 one = 'The system lets bigjson open no more files, so {count:number} of them was left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
 other = 'The system lets bigjson open no more files, so {count:number} of them were left out. On macOS and Linux, "ulimit -n" with a higher number before the start allows more.'
 
+[only_first]
+kind = "error"
+code = "too_large"
+where = "the start, and the terminal"
+text = "bigjson opens only the first {max:number} files. The others were left out."
+
 [folder_silent]
 kind = "error"
 code = "read_failed"

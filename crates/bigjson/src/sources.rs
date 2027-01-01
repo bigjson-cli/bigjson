@@ -7,7 +7,7 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_FILES_UNASKED_MAX, SOURCE_LIST_MAX_BYTES};
+use bigjson_core::limits::{SOURCE_FILES_MAX, SOURCE_LIST_MAX_BYTES};
 use serde_json::Value;
 
 use bigjson_text::paths;
@@ -38,28 +38,24 @@ pub(crate) enum Step {
     Failed(Failure),
 }
 
-/// Why nothing is opened at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TooMany {
-    /// So many, and `--yes` was not given.
-    Unasked(usize),
-    /// More than [`SOURCE_FILES_MAX`]. Nobody counted how many.
-    Refused,
+/// What the command line names.
+#[derive(Debug)]
+pub(crate) struct Found {
+    pub steps: Vec<Step>,
+    /// More than [`SOURCE_FILES_MAX`] files are named: the others are not in the
+    /// steps.
+    pub is_cut: bool,
 }
 
-/// Follows the sources in their order. `kind` is that of `--as`, and `input` is
-/// read only for a list of paths.
-///
-/// # Errors
-///
-/// Too many files, without those that are plain arguments.
+/// Follows the sources in their order, up to the first [`SOURCE_FILES_MAX`] files.
+/// `kind` is that of `--as`, and `input` is read only for a list of paths.
 pub(crate) fn steps(
     sources: &Sources,
     kind: Option<FileKind>,
     browser: &Browser,
     start: &Path,
     input: &mut dyn Read,
-) -> Result<Vec<Step>, TooMany> {
+) -> Found {
     let mut steps = Steps {
         list: Vec::new(),
         names: Names::new(browser, start),
@@ -68,13 +64,15 @@ pub(crate) fn steps(
     for source in &sources.list {
         let (named, origin) = match source {
             Source::File(path) => {
-                steps.names.is_new(path);
-                steps.list.push(Step::Open {
-                    path: path.clone(),
-                    kind,
-                    is_plain: true,
-                    origin: Origin::Named,
-                });
+                // A folder is for the file dialog, and is no file.
+                if steps.names.is_folder(path) || steps.names.take(path) != Take::Out {
+                    steps.list.push(Step::Open {
+                        path: path.clone(),
+                        kind,
+                        is_plain: true,
+                        origin: Origin::Named,
+                    });
+                }
                 continue;
             }
             Source::Input(Input::Data) => {
@@ -82,23 +80,17 @@ pub(crate) fn steps(
                 continue;
             }
             Source::Folder(path) => {
-                // Only new files count, so the folder is read until there are too
-                // many of those, and not cut before.
-                let mut too_many = None;
                 let origin = Origin::Folder(full(path, browser, start));
                 let read = browser.json_files(path, sources.recursive, &mut |file| {
                     let named = file.map(|path| Named { path, kind: None });
-                    match steps.add(named, &origin) {
-                        Ok(()) => ControlFlow::Continue(()),
-                        Err(error) => {
-                            too_many = Some(error);
-                            ControlFlow::Break(())
-                        }
+                    steps.add(named, &origin);
+                    // What comes after the first file that is left out changes nothing.
+                    if steps.names.is_cut {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
                     }
                 });
-                if let Some(too_many) = too_many {
-                    return Err(too_many);
-                }
                 if let Err(failure) = read {
                     steps.list.push(Step::Failed(failure));
                 }
@@ -114,14 +106,14 @@ pub(crate) fn steps(
         match named {
             Ok(named) => named
                 .into_iter()
-                .try_for_each(|named| steps.add(Ok(named), &origin))?,
+                .for_each(|named| steps.add(Ok(named), &origin)),
             Err(failure) => steps.list.push(Step::Failed(failure)),
         }
     }
-    if steps.names.count > SOURCE_FILES_UNASKED_MAX && !sources.yes {
-        return Err(TooMany::Unasked(steps.names.count));
+    Found {
+        is_cut: steps.names.is_cut,
+        steps: steps.list,
     }
-    Ok(steps.list)
 }
 
 /// Where a manifest or a folder lies. One that cannot be used is known by its name.
@@ -138,14 +130,12 @@ struct Steps<'a> {
 }
 
 impl Steps<'_> {
-    /// Adds a file that is not a plain argument, unless it was named before.
-    fn add(&mut self, named: Result<Named, Failure>, origin: &Origin) -> Result<(), TooMany> {
+    /// Adds a file that is not a plain argument, unless it was named before or is
+    /// one too many.
+    fn add(&mut self, named: Result<Named, Failure>, origin: &Origin) {
         match named {
-            Ok(named) if self.names.is_new(&named.path) => {
-                self.names.count += 1;
-                if self.names.count > SOURCE_FILES_MAX {
-                    return Err(TooMany::Refused);
-                }
+            // Nothing is asked about the names that come after the cut.
+            Ok(named) if !self.names.is_cut && self.names.take(&named.path) == Take::New => {
                 self.list.push(Step::Open {
                     path: named.path,
                     kind: named.kind.or(self.kind),
@@ -156,7 +146,6 @@ impl Steps<'_> {
             Ok(_) => {}
             Err(failure) => self.list.push(Step::Failed(failure)),
         }
-        Ok(())
     }
 }
 
@@ -168,15 +157,27 @@ struct Named {
     kind: Option<FileKind>,
 }
 
-/// The files that were named before.
+/// The files that open, by their names: at most [`SOURCE_FILES_MAX`].
 struct Names<'a> {
     browser: &'a Browser,
     start: &'a Path,
     /// As they were given, so that a long list of the same names is no work.
     given: HashSet<PathBuf>,
+    /// One for each file.
     real: HashSet<PathBuf>,
-    /// How many came from something else than a plain argument.
-    count: usize,
+    /// A further file was named.
+    is_cut: bool,
+}
+
+/// What a name stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Take {
+    /// A file that was not named yet, also not under another name.
+    New,
+    /// One that was.
+    Again,
+    /// One that is left out.
+    Out,
 }
 
 impl<'a> Names<'a> {
@@ -186,21 +187,34 @@ impl<'a> Names<'a> {
             start,
             given: HashSet::new(),
             real: HashSet::new(),
-            count: 0,
+            is_cut: false,
         }
     }
 
-    /// Whether a file was not named yet, also not under another name.
-    fn is_new(&mut self, path: &Path) -> bool {
+    fn is_folder(&self, path: &Path) -> bool {
+        let real = self.browser.access().resolve(&self.start.join(path));
+        real.is_ok_and(|real| real.is_dir())
+    }
+
+    /// Takes the file, if it is not one too many.
+    fn take(&mut self, path: &Path) -> Take {
         let given = self.start.join(path);
         if self.given.contains(&given) {
-            return false;
+            return Take::Again;
         }
         // One that is not there, or not allowed, is known by its name.
         let real = self.browser.access().resolve(&given);
-        let is_new = self.real.insert(real.unwrap_or_else(|_| given.clone()));
+        let real = real.unwrap_or_else(|_| given.clone());
+        let is_new = !self.real.contains(&real);
+        if is_new {
+            if self.real.len() == SOURCE_FILES_MAX {
+                self.is_cut = true;
+                return Take::Out;
+            }
+            self.real.insert(real);
+        }
         self.given.insert(given);
-        is_new
+        if is_new { Take::New } else { Take::Again }
     }
 }
 

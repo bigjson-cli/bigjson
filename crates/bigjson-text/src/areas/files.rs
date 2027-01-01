@@ -95,6 +95,9 @@ pub static NOT_REGULAR: Text = Text::fixed("it is not a regular file");
 /// part: not text
 pub static NOT_TEXT: Text = Text::fixed("not text");
 
+/// error: bigjson opens only the first {max:number} files. The others were left out.
+pub fn only_first(max: u64) -> Text { let max = format::number(max); Text::made(format!("bigjson opens only the first {max} files. The others were left out.")) }
+
 /// reason: it has no key and value
 pub static SETTING_NO_KEY: Text = Text::fixed("it has no key and value");
 

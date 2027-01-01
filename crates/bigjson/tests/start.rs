@@ -394,17 +394,15 @@ fn sources_go_into_the_session() {
         assert_eq!(origins, wanted);
     }
 
+    // Only the files that open are remembered.
     let place = Place::new();
     for number in 0..151 {
         place.write(&format!("d/{number}.json"), "1");
     }
-    let place = Arc::new(place);
-    let args = ["--port", "0", "--session", "a", "--from-dir", "d"];
-    let program = Program::start(Arc::clone(&place), &args);
-    assert_eq!(program.end().0, Some(2));
-    assert!(!place.folders().sessions.exists(), "a session was made");
-    let program = Program::start(Arc::clone(&place), &[&args[..], &["--yes"]].concat());
-    assert_eq!(open(&program.greeted_tab().1).len(), 151);
+    let server = place.start(&["--session", "a", "--from-dir", "d"]);
+    assert_eq!(open(&server.greeted_tab().1).len(), 150);
+    let state = state(&server.stop());
+    assert_eq!(state["files"].as_array().expect("a list").len(), 150);
 }
 
 #[test]
