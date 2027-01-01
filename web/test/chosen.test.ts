@@ -31,6 +31,8 @@ describe('what a click does', () => {
   it('on the name of the file in view alone: it stays, whatever was in view before', () => {
     const one = viewOnly(chosen([1, 2, 4], null, 1), 2);
     expect(viewOnly(one, 2)).toBe(one);
+    const withBefore = chosen([2], [1, 2, 4], 2);
+    expect(viewOnly(withBefore, 2)).toBe(withBefore);
   });
 
   it('on another file than the one in view alone: only that one', () => {
