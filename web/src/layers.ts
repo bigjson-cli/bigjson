@@ -179,6 +179,13 @@ export interface DialogOptions {
 }
 
 const dialogs = new Set<Dialog>();
+/** Who waits until no dialog is open. */
+const waitingForNone: (() => void)[] = [];
+
+/** Resolves when no dialog is open, also none that one of them has led to. */
+export async function untilNoDialog(): Promise<void> {
+  while (dialogs.size > 0) await new Promise<void>((resolve) => waitingForNone.push(resolve));
+}
 
 /** Gives each sentence that describes a dialog an id of its own. */
 let described = 0;
@@ -262,6 +269,7 @@ export function openDialog({ title, body, actions, cls, onClose }: DialogOptions
     const places = [before, document.getElementById('viewport'), document.getElementById('empty-open')];
     places.find(canHaveIt)?.focus();
     onClose?.();
+    if (dialogs.size === 0) for (const go of waitingForNone.splice(0)) go();
   }
   // The browser can close a dialog by itself.
   el.addEventListener('close', closed);

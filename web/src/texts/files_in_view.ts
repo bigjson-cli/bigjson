@@ -16,6 +16,9 @@ export const allInView: Text = /* @__PURE__ */ made(`All files in view`);
 /** title: All {files:number} files */
 export const allTitle = (files: number): Text => made(`All ${formatCount(files)} files`);
 
+/** status: {here:text} · {count:number} out of view */
+export const andOutOfView = (count: number, here: Text): Text => made(`${here} · ${formatCount(count)} out of view`);
+
 /** hint: Back to the files before */
 export const back: Text = /* @__PURE__ */ made(`Back to the files before`);
 
@@ -46,11 +49,17 @@ export const matched = (count: number): Text => made(`${formatCount(count)} matc
 /** part: {count:number} match · {size:bytes} */
 export const matchesWithSize = (count: number, size: number): Text => made(`${formatCount(count)} match · ${formatBytes(size)}`);
 
+/** status: {count:number} more change in a file out of view | {count:number} more changes in files out of view */
+export const moreOutOfView = (count: number): Text => count === 1 ? made(`${formatCount(count)} more change in a file out of view`) : made(`${formatCount(count)} more changes in files out of view`);
+
 /** part: cannot be counted */
 export const notCounted: Text = /* @__PURE__ */ made(`cannot be counted`);
 
 /** status: One file always stays in view */
 export const oneStays: Text = /* @__PURE__ */ made(`One file always stays in view`);
+
+/** status: {count:number} change in a file out of view | {count:number} changes in files out of view */
+export const outOfView = (count: number): Text => count === 1 ? made(`${formatCount(count)} change in a file out of view`) : made(`${formatCount(count)} changes in files out of view`);
 
 /** status: {file:data} · record {number:number} */
 export const recordOf = (file: string, number: number): Text => made(`${file} · record ${formatCount(number)}`);

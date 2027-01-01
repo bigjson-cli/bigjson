@@ -20,6 +20,9 @@ pub static ALL_IN_VIEW: Text = Text::fixed("All files in view");
 /// title: All {files:number} files
 pub fn all_title(files: u64) -> Text { let files = format::number(files); Text::made(format!("All {files} files")) }
 
+/// status: {here:text} · {count:number} out of view
+pub fn and_out_of_view(count: u64, here: &Text) -> Text { let count = format::number(count); Text::made(format!("{here} · {count} out of view")) }
+
 /// hint: Back to the files before
 pub static BACK: Text = Text::fixed("Back to the files before");
 
@@ -50,11 +53,17 @@ pub fn matched(count: u64) -> Text { let count = format::number(count); Text::ma
 /// part: {count:number} match · {size:bytes}
 pub fn matches_with_size(count: u64, size: u64) -> Text { let count = format::number(count); let size = format::bytes(size); Text::made(format!("{count} match · {size}")) }
 
+/// status: {count:number} more change in a file out of view | {count:number} more changes in files out of view
+pub fn more_out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} more change in a file out of view")) } else { Text::made(format!("{count} more changes in files out of view")) } }
+
 /// part: cannot be counted
 pub static NOT_COUNTED: Text = Text::fixed("cannot be counted");
 
 /// status: One file always stays in view
 pub static ONE_STAYS: Text = Text::fixed("One file always stays in view");
+
+/// status: {count:number} change in a file out of view | {count:number} changes in files out of view
+pub fn out_of_view(count: u64) -> Text { let is_one = count == 1; let count = format::number(count); if is_one { Text::made(format!("{count} change in a file out of view")) } else { Text::made(format!("{count} changes in files out of view")) } }
 
 /// status: {file:data} · record {number:number}
 pub fn record_of(file: impl Display, number: u64) -> Text { let number = format::number(number); Text::made(format!("{file} · record {number}")) }

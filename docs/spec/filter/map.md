@@ -494,7 +494,7 @@ R-56 | a search or a filter that another file shows, and that the server refuses
 
 ## effects
 E-1 | a filter is applied | it goes first into the history, of the open session or else of the user; when that has no room, the filter is applied all the same (storage) | fn session#Session.#remember | at A-5; A-12; A-14
-E-2 | a search or a filter is applied | with one file in view `Export…` and `Bulk edit` in the menu `More` take the records that are left; with several both are off, with "show one file first" (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
+E-2 | a search or a filter is applied | with one file in view `Export…` and `Bulk edit` in the menu `More` take the records that are left; with several the menu has neither (exports, editing) | fn viewmenu#buildMenu | at A-1; A-5
 E-3 | a search or a filter is applied while a session is open | the session keeps both, the search with its field, for all files together, and for each list inside of a file; a draft is not kept (sessions) | fn savestate#viewOf | at A-1; A-5; A-6
 E-4 | a count took more than 1 second, and the filter reads fields that could have an index | the status bar offers "Index {field}" or "Index {count:number} fields" (indexes) | fn statusbar#mountStatusBar | at A-21
 E-5 | indexes have answered at least half of the count of one file | "· index" stands behind the count (indexes) | fn statusbar#mountStatusBar | at A-21

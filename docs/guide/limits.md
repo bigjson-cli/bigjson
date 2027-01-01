@@ -30,7 +30,8 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 
 | Limit | What to do |
 |---|---|
-| No editing, no bulk change and no export | Show one file |
+| No bulk change and no export: the menu has neither | Show one file |
+| **Undo** knows the order of the steps of this tab only. Those of another tab, or from before the page was loaded again, come after them, file by file | Look at them in **Changes** |
 
 ## Editing and saving
 

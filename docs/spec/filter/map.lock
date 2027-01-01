@@ -22,7 +22,7 @@ core::cond::pattern::Pattern::new 91786b55bb6d9e06
 core::profile::suggest::Suggestions::field b1600831fd272de5
 core::profile::suggest::Suggestions::finish 50d700ee87e9e417
 core::profile::suggest::Suggestions::values e7e0600afd1b44b6
-dataview#mountDataView bb9c371c653c8700
+dataview#mountDataView 3946b388a6431030
 export::command::export 6618b21f6d52131b
 export::command::names_of 0343e1780f010190
 export::command::placed 935d48a11ea0406b
@@ -75,7 +75,7 @@ render#foundNote 994bc6c6027056f5
 render#keyNote ac76d56b85fe46c8
 render#renderLine 4c0a451606bd4b3c
 render#showFound 8af134ae0d391a7d
-rowactions#mountRowActions 61d6f5d65a2c3960
+rowactions#mountRowActions 6a7e826503d4eb4e
 saved_sessions::content::search_in_with_room ab304d8f986c52f0
 savestate#ofScope ba0d6dbdcf5a42a2
 savestate#viewOf 78075c36e3e2593d
@@ -157,7 +157,7 @@ tallies#Tallies.all 99badba7d8be41cd
 tallies#Tallies.look 9afea1cecb288940
 tallies#Tallies.of 1b950d87f289be4f
 tallies#Tallies.sum 59c6b70a83d138e3
-viewmenu#buildMenu 726a3dc3dcaadc8d
+viewmenu#buildMenu 185494cd0316fda8
 wanted#specOf d6429ccbfa37d208
 windows#Windows.searchOn de1b83777deb4636
 windows#Windows.stopSearching dadace1823fc107c

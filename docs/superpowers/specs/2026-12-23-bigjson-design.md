@@ -624,6 +624,8 @@ A path with `[]`, such as `items[].price`, applies to each item. An added member
 
 **Decision, as in the preview:** undo and redo walk the states of the list, so "Revert" and "Discard all" can be undone too. A bulk change is one step. Reverting an insert also drops later edits to that record. Save empties both directions.
 
+Each file has its own steps. With several files in view the page goes through them in the order in which the tab made them: [UI reference](2026-12-23-bigjson-ui-reference.md), "Editing several files".
+
 ### Rules approved in the preview
 
 1. The count and the bulk edits always follow current content.
@@ -2030,3 +2032,5 @@ The owner approved this document on 2026-12-23. The corrections below were found
 | Words used here, 8, 12 to 15, 17 | Messages and help in the words of the phases that built them; "fold" and "unfold" | The words of the dictionary, `crates/bigjson-text/words.toml`; "collapse" and "expand" | One thing has one word on the page, in the terminal and here. The owner decided on collapse and expand on 2026-12-30 |
 | 10, 12, 13, 14a, 17 | `--read-only` and `--root`, with the codes `read_only` and `outside_root` for them, and `readOnly` and `roots` in `hello` | They are gone. `outside_root` is still among the codes, and no answer has it: files of a session that are not opened on sight have `held` or `link` | On 2026-12-30 the owner decided that the command line opens files and has no options that limit what the page may do |
 | 13, 17, 20 | `--yes` above 100 files, and none above 500 | No `--yes`: the command line opens the first 150 files that it names and says that the others were left out; a session keeps up to 500 | On 2027-01-01 the owner first asked to "support 150 files", then: "no need --yes, but limit to max first 150 files" |
+| 10, 15 | One change log for each file, and the bar, the drawer, undo and save for the file on the screen; nothing is edited while several files are in view | One change log for each file as before, and the page brings those of the files in view together: undo and redo in the order in which the tab made the steps, save and discard over all of them | On 2027-01-01 the owner asked: "should also support edit when select mutltiple file, because it only mutate the original file" |
+| 15 | `Bulk edit` and `Export…` are off with several files in view, with a reason | They are not in the menu then | On 2027-01-01 the owner asked: "please also hide features that not ready" |

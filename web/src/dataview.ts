@@ -612,12 +612,16 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
   let put: { start: Start; by: Place; seen: Place['anchor'] } | null = null;
   let stopListening = () => {};
   /**
-   * The last "Go to", until its rows are on the screen and no other view is on its way: one that takes
+   * The last "Go to", or the record of several files that was gone to, until its rows are on the screen and no other view is on its way: one that takes
    * the place of these rows has to go there, too. `among`: the list in which it was asked for, see
    * `listOf`; `null`: its view was not open yet. `seen`: another anchor there is a newer wish.
    */
-  let wish: { place: Place; target: GoTarget; among: Place | string | null; seen: Place['anchor'] } | null =
-    null;
+  let wish: {
+    place: Place;
+    target: GoTarget | { line: LineRef };
+    among: Place | string | null;
+    seen: Place['anchor'];
+  } | null = null;
   const reached = new WeakMap<Place, Reached>();
   /** The thumb is being dragged, and this is the last indexed record to which it has led. It is not asked for with every move. */
   let drag: { to: number | null } | null = null;
@@ -1136,7 +1140,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (!asked) return;
     const { place: of, target, among, seen } = asked;
     const isStill = among === null ? of === next : among === listOf(next) && of.anchor === seen;
-    return isStill ? () => goTo(target) : undefined;
+    if (!isStill) return;
+    return () => (typeof target === 'object' && 'line' in target ? showLine(target.line) : goTo(target));
   }
   function endWish(): void {
     if (wish?.among != null && !scroller.isOnItsWay && !session.isViewComing) wish = null;
@@ -1169,6 +1174,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     if (drag) drag.to = null;
     if (fraction >= 1) scroller.jump({ fraction: 1 }, -1, 'bottom');
     else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
+  }
+
+  /** In a list of several files the rows that take the place of these go to the line, too. */
+  function showLine(line: LineRef): void {
+    scroller.showLine(lineOf(line)); // which ends the jump before it
+    if (place && list) wish = { place, target: { line }, among: listOf(place), seen: place.anchor };
+    endWish();
   }
 
   /** A number is one of the file of the first row, the rest are places in the whole list. */
@@ -1571,12 +1583,15 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       return line && refOf(line);
     },
     elementOf: (line) => scroller.elementOf(lineOf(line)),
-    flash(id) {
+    flash(id, file) {
       // not a text: a media query
       const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      scroller.flash(list ? list.keyOf({ id }, place) : id, isCalm ? 'found' : 'flash');
+      scroller.flash(
+        list ? list.keyOf({ id, ...(file !== undefined && { file }) }, place) : id,
+        isCalm ? 'found' : 'flash',
+      );
     },
-    showLine: (line) => scroller.showLine(lineOf(line)),
+    showLine,
     select(line) {
       const { id } = lineOf(line);
       const records = source();

@@ -249,6 +249,85 @@ it('a jump that has ended is not made again with a later view', async () => {
   }
 });
 
+describe('with two files in view, a record that a change leads to', () => {
+  /** A record of each file that is listed before and after the search is emptied, far from both ends. */
+  const RECORD = 700;
+  /** It is the same in both files. */
+  const id = '20476';
+
+  for (const [state, race] of Object.entries(STATES)) {
+    it.each(['a', 'b'])(`wins over the jump before it, which is ${state}: %s`, async (name) => {
+      const shown = await amongMatches(['a', 'b'], 'search');
+      const of = file(shown, name);
+      let isThere: Promise<boolean> | null = null;
+      await race(
+        shown,
+        () => {
+          shown.key('Home');
+          isThere = shown.session.goToRecord([], id, of);
+        },
+        () => empty(shown),
+      );
+      await settle();
+      expect(await isThere).toBe(true);
+      expect(rowsOf(shown)).toContain(`${name}${RECORD}`);
+      expect(rowsOf(shown)).not.toContain('a0');
+    });
+
+    // There the jump comes last, see below.
+    if (state === 'drawn in the old rows, which were about to go') continue;
+    it.each(['a', 'b'])(
+      `wins when the new rows are on their way, and the jump is ${state}: %s`,
+      async (name) => {
+        const shown = await amongMatches(['a', 'b'], 'search');
+        const of = file(shown, name);
+        let isThere: Promise<boolean> | null = null;
+        await race(
+          shown,
+          () => shown.key('Home'),
+          () => {
+            empty(shown);
+            isThere = shown.session.goToRecord([], id, of);
+          },
+        );
+        await settle();
+        expect(await isThere).toBe(true);
+        expect(rowsOf(shown)).toContain(`${name}${RECORD}`);
+        expect(rowsOf(shown)).not.toContain('a0');
+      },
+    );
+  }
+
+  it.each(['a', 'b'])('wins over the line of "Show in context" before it: %s', async (name) => {
+    const shown = await amongMatches(['a', 'b'], 'search');
+    shown.backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    void shown.session.showInContext(shown.line(4));
+    await settle();
+    const isThere = shown.session.goToRecord([], id, file(shown, name));
+    await settle();
+    shown.backend.release();
+    await settle();
+    expect(await isThere).toBe(true);
+    expect(rowsOf(shown)).toContain(`${name}${RECORD}`);
+  });
+
+  it.each(['a', 'b'])('gives way to a jump after it: %s', async (name) => {
+    const shown = await amongMatches(['a', 'b'], 'search');
+    const of = file(shown, name);
+    shown.backend.reply = ({ op }) => (op === 'view.open' ? 'hold' : undefined);
+    empty(shown);
+    const isThere = shown.session.goToRecord([], id, of);
+    await settle();
+    shown.key('Home');
+    await settle();
+    shown.backend.release();
+    await settle();
+    expect(top(shown)).toBe('a0');
+    // Else the page would say that the filter hides the record.
+    expect(await isThere).toBe(true);
+  });
+});
+
 describe('a jump stays with its list', () => {
   it.each(Object.keys(STATES).slice(0, 2) as (keyof typeof STATES)[])(
     'when another file is chosen alone: %s',

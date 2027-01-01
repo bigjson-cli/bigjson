@@ -33,6 +33,11 @@ export interface RecordEditor {
   rename(line: LineRef, path: ValuePath): void;
   /** Whether it is open in a list of this file, on a text that was changed and not applied. */
   hasDraft(file: FileTab): boolean;
+  /** Ends a new name that is being typed, as `Enter` does. `false`: it was refused, or waits. */
+  commitName(): Promise<boolean>;
+  readonly isNaming: boolean;
+  /** Whether a name in a record of this place is being typed. */
+  holds(place: Place): boolean;
 }
 
 /** The text area is as high as its lines, at least and at most so many. */
@@ -392,7 +397,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     isSending: boolean;
     /** The user has confirmed it while the record was read again. */
     isWanted: boolean;
-    send(): void;
+    send(): Promise<void>;
   }
   let naming: Naming | null = null;
 
@@ -430,7 +435,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     const own: Naming = {
       ...{ popover, place, folds: place.folds, windows, id: line.id, text: record.text, line, path },
       ...{ rev: windows?.rev ?? 0, isTouched: windows?.isOutdated ?? false, isBack: false },
-      ...{ isCut: false, isSending: false, isWanted: false, send: () => void send() },
+      ...{ isCut: false, isSending: false, isWanted: false, send },
     };
     naming = own;
     input.select();
@@ -545,7 +550,7 @@ export function mountRecordEditor(session: Session): RecordEditor {
     }
     const { isWanted } = own;
     Object.assign(own, { isTouched: false, isBack: false, isWanted: false, rev: windows.rev });
-    if (isWanted) own.send();
+    if (isWanted) void own.send();
   }
 
   client.on('changes.updated', ({ file, touched }) => {
@@ -582,6 +587,15 @@ export function mountRecordEditor(session: Session): RecordEditor {
       return root;
     },
     rename,
+    get isNaming() {
+      return naming !== null;
+    },
+    async commitName() {
+      const own = naming;
+      await own?.send();
+      return own === null || naming !== own;
+    },
+    holds: (place) => naming?.place === place,
     hasDraft: ({ places }) =>
       places.some((place) => {
         const { editor } = place;

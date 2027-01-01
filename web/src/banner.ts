@@ -379,8 +379,9 @@ function mountNothing(session: Session): void {
     const reason = place ? session.view.nothing : null;
     const text = place && reason ? reasonText(session, reason) : '';
     say(said, text);
-    // Without a record there is no line whose menu could offer it.
-    insert.hidden = reason !== 'empty' || session.showsKeys;
+    // Without a record there is no line whose menu could offer it. Of several files nobody knows
+    // which one is meant.
+    insert.hidden = reason !== 'empty' || session.showsKeys || session.isOneOfSeveral;
     message.hidden = text === '';
     // The data view may have replaced all that was in the viewport.
     if (text !== '' && !message.isConnected) viewport.append(message);

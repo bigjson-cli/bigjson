@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// A list of several files on the whole page. Nothing is edited there yet, and the page says why wherever
-// one would edit; and what the page says around the list names the file it is about.
+// A list of several files on the whole page: what it offers for a record, and that what the page says
+// around the list names the file it is about.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountDataView } from '../src/dataview.ts';
 import { DemoServer } from '../src/demo/server.ts';
@@ -39,7 +39,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const WHY = 'Show one file to edit its records';
 const rows = () => [...$('viewport').querySelectorAll<HTMLElement>('.flow .row')];
 const line = (row: number) => session.view.lineAt(rows()[row] as Element) as LineRef;
 const file = (at: number) => session.files[at] as FileTab;
@@ -70,91 +69,27 @@ const EDITS = [
   'Delete record',
 ];
 
-it('`Edit` in the menu of a row is on again with one file', async () => {
-  const edit = async (row: number) => {
+it('the menu of a row has the same entries as with one file', async () => {
+  const entries = async (row: number) => {
     await select(row);
     button('More').click();
-    const found = itemsOf(document.querySelector('.popover .menu')).find(({ text }) => text === 'Edit');
+    const items = itemsOf(document.querySelector('.popover .menu'));
     button('More').click(); // closes it
-    return found;
+    return items;
   };
-  await show(0, 1);
-  expect(await edit(4)).toEqual({ text: 'Edit', hint: 'show one file first', isOff: true });
   await show(1);
-  expect(await edit(1)).toEqual({ text: 'Edit', hint: 'Enter', isOff: false });
+  const alone = await entries(1);
+  expect(alone.filter(({ text }) => EDITS.includes(text ?? '')).map(({ text }) => text)).toEqual(EDITS);
+  await show(0, 1);
+  expect(await entries(4)).toEqual(alone);
 });
 
-it('the menu of a row has its entries, off, with one reason', async () => {
+it('in an empty list of several files no file is meant, so none gets a record', async () => {
   await show(0, 1);
-  await select(4);
-  button('More').click();
-  const items = itemsOf(document.querySelector('.popover .menu')).filter(({ text }) =>
-    EDITS.includes(text ?? ''),
-  );
-  expect(items.map(({ text }) => text)).toEqual(EDITS);
-  expect(items.every(({ isOff }) => isOff)).toBe(true);
-  expect(items.map(({ hint }) => hint)).toEqual(['show one file first', '', '', '', '', '']);
-});
-
-it('no other way leads to a change either', async () => {
-  await show(0, 1);
-  const editing = session.editors?.editing;
-  const of = line(4);
-  const ways: [string, () => void][] = [
-    ['a value', () => editing?.edit(of, ['n'])],
-    ['a record', () => editing?.editRecord(of)],
-    ['a key', () => editing?.rename(of, ['n'])],
-    ['a new one below', () => editing?.insertBelow(of)],
-    ['a new one above', () => editing?.insertAbove(of)],
-    ['a new one in an empty list', () => editing?.insertAbove(null)],
-    ['a copy', () => editing?.duplicate(of)],
-    ['delete', () => editing?.remove(of)],
-    ['restore', () => editing?.restore(of)],
-  ];
-  const tell = vi.spyOn(session, 'tell');
-  for (const [name, run] of ways) {
-    tell.mockClear();
-    run();
-    await settle();
-    expect(tell.mock.calls, name).toEqual([[WHY]]);
-  }
-  expect(backend.requests('change.add')).toEqual([]);
+  session.editors?.editing.insertAbove(null);
+  await settle();
   expect(session.changes.edited).toBeNull();
-});
-
-it('the menu of the bar says why all matches cannot be changed, and nothing exported', async () => {
-  await show(0, 1);
-  await session.setFilter('n = 1');
-  await settle();
-  $('view-menu').click();
-  const bulk = () =>
-    itemsOf(document.querySelector('.view-menu')).find(({ text }) => text?.startsWith('Bulk'));
-  // It would write the file of the first row alone.
-  const exports = () =>
-    itemsOf(document.querySelector('.view-menu')).find(({ text }) => text?.startsWith('Export'));
-  expect(exports()).toEqual({ text: 'Export…', hint: 'show one file first', isOff: true });
-  expect(bulk()).toEqual({ text: 'Bulk edit', hint: 'show one file first', isOff: true });
-  session.choose({ files: [file(1).info.id], before: null, last: null });
-  await settle();
-  expect(bulk()).toMatchObject({ hint: '', isOff: false });
-  expect(exports()).toEqual({ text: 'Export 1 record…', hint: '', isOff: false });
-});
-
-it('the bar and the drawer name the file they speak of', async () => {
-  await show(0);
-  session.editors?.editing.remove(line(1));
-  await settle();
-  const said = () => ($('pending').hidden ? null : $('pending-text').textContent);
-  expect(said()).toBe('1 pending change');
-  await show(0, 1);
-  expect(said()).toBe('a.jsonl · 1 pending change');
-  $('pending-review').click();
-  await settle();
-  expect($('drawer').querySelector('footer')?.textContent).toContain('a.jsonl · 1 pending change');
-  $('pending-undo').click();
-  await settle();
-  expect([file(0).pending.count, file(1).pending.count]).toEqual([0, 0]);
-  expect(said()).toBeNull();
+  expect(backend.requests('change.add')).toEqual([]);
 });
 
 it('the banner names each file in view that was replaced on the disk', async () => {

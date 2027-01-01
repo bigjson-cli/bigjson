@@ -2,9 +2,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import * as editing from '../src/texts/editing.ts';
 import * as inView from '../src/texts/files_in_view.ts';
-import { bar, current, field, pendingIs, toast, value } from './edits.ts';
+import { bar, current, field, pendingIs, value } from './edits.ts';
 import { expect, goTo, matches, openPage, record, rows, screen, search, test, toggleLook } from './page.ts';
 
 const LINE = 22;
@@ -336,7 +335,8 @@ test('with several files in view', async ({ page, run }, testInfo) => {
   await expect(page.locator('#file-name')).toHaveText(inView.allTitle(2));
   await expect(rows(page)).toHaveCount(6);
   await value(rows(page).nth(4), ['name']).dblclick();
-  await expect(toast(page, editing.oneFileToEdit)).toBeVisible();
+  await isOnItsLine(page, '"name": "made up"', '"made up"');
+  await page.keyboard.press('Escape');
   await expect(field(page)).toHaveCount(0);
   await expect(bar(page)).toHaveCount(0);
   await expect(rows(page).nth(4)).toHaveClass(/k-open/);

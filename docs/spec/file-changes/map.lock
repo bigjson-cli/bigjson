@@ -2,7 +2,7 @@ banner#mountDiskBanner cdd4e349ebbd733e
 browse::access::Access::resolve 8ab24379d50c44e8
 bulk#whyClosed 1c4152b64b546720
 changes#Changes.#request 67111bb8d21a059f
-changes#Changes.#sent ef38d1719a662e61
+changes#Changes.#sent 1437d4f46507ed11
 changes#Changes.#untilSure 9e7988173e5caa76
 changes#Changes.dropEditor 6fd3457d50d28620
 changes#Changes.trust c8c1136c0053bc9c
@@ -68,7 +68,7 @@ onelist#ListPart.failed 47a388f56c18ae3a
 saveas#dropChanges fe3af75fcf4101b7
 saveas#lostOf 908ad3fcbbd908a9
 saveas#reloadFile 0f04fd4b47a7765a
-saveas#saveFailed c625f0c3540f6773
+saveas#saveFailed a64e533401a91db8
 session#Session.#changedOnDisk 57e74a6d0ba8b794
 session#Session.#countFiles e98275cc157944bc
 session#Session.#find 86a3421d719554f9
@@ -86,7 +86,7 @@ session#Session.#opened 86a59432ef166ea0
 session#Session.#profileReady 1368394314eefa21
 session#Session.#reloaded de2ec811784a5707
 session#Session.#show c9ad0f1176dcad0d
-session#Session.#takeFiles dbf2f8cc21815154
+session#Session.#takeFiles 7bc6a560acbce4e2
 session#Session.#tellGone 69da37351609b430
 session#Session.#viewGone ba40fefaf6a7374b
 session#Session.#windowFailed cfe9ba3c6603a16c

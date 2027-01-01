@@ -31,6 +31,12 @@ export const cannotBeApplied: Text = /* @__PURE__ */ made(`This file changed on 
 /** action: Changes */
 export const changes: Text = /* @__PURE__ */ made(`Changes`);
 
+/** status: {count:number} change in {file:apart} | {count:number} changes in {file:apart} */
+export const changesInFile = (count: number, file: string): Text => count === 1 ? made(`${formatCount(count)} change in ${`\u2068${file}\u2069`}`) : made(`${formatCount(count)} changes in ${`\u2068${file}\u2069`}`);
+
+/** status: {count:number} changes in {files:file} */
+export const changesInFiles = (count: number, files: number): Text => made(`${formatCount(count)} changes in ${plural(files, 'file', 'files')}`);
+
 /** question: Close {file:apart}? */
 export const closeFile = (file: string): Text => made(`Close ${`\u2068${file}\u2069`}?`);
 
@@ -60,6 +66,9 @@ export const discardAndReload: Text = /* @__PURE__ */ made(`Discard changes and 
 
 /** action: Discard changes and switch */
 export const discardAndSwitch: Text = /* @__PURE__ */ made(`Discard changes and switch`);
+
+/** warning: This discards {count:change} in {files:file}. The files on the disk stay as they are. */
+export const discardInFiles = (count: number, files: number): Text => made(`This discards ${plural(count, 'pending change', 'pending changes')} in ${plural(files, 'file', 'files')}. The files on the disk stay as they are.`);
 
 /** warning: This discards {count:change} to {file:apart}. The file on the disk stays as it is. */
 export const discardText = (count: number, file: string): Text => made(`This discards ${plural(count, 'pending change', 'pending changes')} to ${`\u2068${file}\u2069`}. The file on the disk stays as it is.`);
@@ -177,6 +186,12 @@ export const saved: Text = /* @__PURE__ */ made(`Saved`);
 
 /** notification: Saved as {file:apart} */
 export const savedAs = (file: string): Text => made(`Saved as ${`\u2068${file}\u2069`}`);
+
+/** notification: Saved {files:file} */
+export const savedFiles = (files: number): Text => made(`Saved ${plural(files, 'file', 'files')}`);
+
+/** notification: Saved {files:file}, but not the record that you are editing. Apply it and save again. */
+export const savedFilesWithoutDraft = (files: number): Text => made(`Saved ${plural(files, 'file', 'files')}, but not the record that you are editing. Apply it and save again.`);
 
 /** notification: Saved, but not the record that you are editing. Apply it and save again. */
 export const savedWithoutDraft: Text = /* @__PURE__ */ made(`Saved, but not the record that you are editing. Apply it and save again.`);

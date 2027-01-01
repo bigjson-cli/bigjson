@@ -508,15 +508,70 @@ describe('a press whose row is drawn anew before the button is let go', () => {
   });
 });
 
-it('with several files in view a double click expands, and says that nothing is edited', async () => {
-  const two = ['a.jsonl', 'b.jsonl'].map((name) => ({ ...fileOf(TEXTS.slice(0, 2)), name }));
-  const page = await show(two);
-  page.session.choose({ files: page.session.files.map(({ info }) => info.id), before: null, last: null });
-  await until(() => page.rows().length === 4, 'both files');
-  await settle();
-  await page.twice(page.part(3, ['n']), () => page.row(3));
-  expect(page.textOf(3)).toBe('{');
-  expect(page.textOf(2)).toBe(TEXTS[0]);
-  expect(page.input()).toBeNull();
-  expect(page.notices).toContain(editing.oneFileToEdit);
+describe('with several files in view, whose records have the same ids', () => {
+  const both = async (texts = TEXTS.slice(0, 2)) => {
+    const two = ['a.jsonl', 'b.jsonl'].map((name) => ({ ...fileOf(texts), name }));
+    const page = await show(two);
+    const files = page.session.files.map(({ info }) => info.id);
+    page.session.choose({ files, before: null, last: null });
+    await until(() => page.rows().length === 2 * texts.length, 'both files');
+    await settle();
+    const sent = () => page.backend.requests('change.add').map(({ file, change }) => [file, change]);
+    const type = (text: string) => {
+      const input = page.input() as HTMLInputElement;
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    return { ...page, files, sent, type };
+  };
+
+  it('a double click expands the record and edits the value, in the file of the row', async () => {
+    const page = await both();
+    expect(page.session.view.lineAt(page.row(3))?.id).toBe(page.session.view.lineAt(page.row(1))?.id);
+    await page.twice(page.part(3, ['n']), () => page.row(3));
+    expect(page.textOf(3)).toBe('{');
+    expect(page.textOf(1)).toBe(TEXTS[1]);
+    expect(page.input()?.value).toBe('1');
+    expect(page.session.view.current).toMatchObject({ file: page.files[1], path: ['n'] });
+    page.type('5');
+    page.input()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+    expect(page.sent()).toMatchObject([[page.files[1], { kind: 'set', path: ['n'], text: '5' }]]);
+    expect(page.session.files.map(({ pending }) => pending.count)).toEqual([0, 1]);
+    expect(page.textOf(1)).toBe(TEXTS[1]);
+  });
+
+  it('also when the text of the record is on its way', async () => {
+    const long = `{"n":1,"text":"${'long '.repeat(40_000)}","last":9}`;
+    const page = await both([TEXTS[1] as string, long]);
+    page.backend.reply = ({ op }) => (op === 'record.get' ? 'hold' : undefined);
+    await page.twice(page.part(3, ['n']), () => page.row(3));
+    expect(page.input()).toBeNull();
+    page.backend.release();
+    await until(() => page.input() !== null, 'the field');
+    await settle();
+    expect(page.input()?.value).toBe('1');
+    expect(page.session.view.current).toMatchObject({ file: page.files[1], path: ['n'] });
+    const asked = page.backend.requests('record.get').map(({ file }) => file);
+    expect(new Set(asked)).toEqual(new Set([page.files[1]]));
+  });
+
+  it('a click in another file takes the value that is typed, in the file where it was', async () => {
+    const page = await both();
+    await page.twice(page.part(1, ['n']), () => page.row(1));
+    page.type('6');
+    const other = () => page.rows().length - 1;
+    await page.twice(page.part(other(), ['level']), () => page.row(other()));
+    await until(() => page.sent().length === 1, 'the change');
+    await settle();
+    expect(page.sent()).toMatchObject([[page.files[0], { path: ['n'], text: '6' }]]);
+    // And the next field stands in the other file.
+    expect(page.input()?.value).toBe('"info"');
+    page.type('"warn"');
+    await page.click(page.num(0));
+    await settle();
+    expect(page.input()).toBeNull();
+    expect(page.sent().slice(1)).toMatchObject([[page.files[1], { path: ['level'], text: '"warn"' }]]);
+    expect(page.textOf(0)).toBe('{');
+  });
 });

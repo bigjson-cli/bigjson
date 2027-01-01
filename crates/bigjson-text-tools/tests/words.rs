@@ -208,8 +208,8 @@ fn the_readme_and_the_log_have_no_forbidden_word() {
             .flat_map(|text| words.forbidden(area, "", text));
         found.map(|what| format!("{name}: {what}")).collect()
     };
-    // "in view" is a term of the dictionary, and no `view` in the sense of a list.
-    let written = |text: &str| sentences(&text.replace("in view", "…"));
+    // These are terms of the dictionary, and no `view` in the sense of a list.
+    let written = |text: &str| sentences(&text.replace("in view", "…").replace("out of view", "…"));
     let readme = |text: &str| hits("README.md", "readme", written(text));
     let log = |name: &str, code: &str| hits(name, "log", log_lines(code));
 

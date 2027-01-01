@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// An export writes one file. While several are in view it is off, and the menu says why.
+// An export writes one file. While several are in view the menu does not offer it.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountExport } from '../src/bulk.ts';
 import { mountDataView } from '../src/dataview.ts';
@@ -9,7 +9,6 @@ import type { FileTab } from '../src/files.ts';
 import { buildLayout } from '../src/layout.ts';
 import { mountPanels } from '../src/panels.ts';
 import { Session } from '../src/session.ts';
-import * as editing from '../src/texts/editing.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { TestBackend, testClient, until } from './backend.ts';
 import { settle } from './connect.ts';
@@ -52,21 +51,31 @@ function exportEntry(): HTMLElement {
   if (!document.querySelector('.view-menu')) $('view-menu').click();
   return document.querySelector('.view-menu [role="menuitem"]') as HTMLElement;
 }
+/** What the menu shows, and whether its first child is a line. */
+const entries = () =>
+  [...(document.querySelector('.view-menu')?.children ?? [])]
+    .filter((it) => !(it as HTMLElement).hidden)
+    .map((it) => (it.tagName === 'HR' ? '-' : (it.textContent ?? '')));
 const dialog = () => document.querySelector('dialog[open]');
 const asked = () => backend.sent.filter(({ op }) => op === 'export.preview' || op === 'export');
 
 it('an export waits until one file is in view', async () => {
   await show(0, 1);
-  expect(exportEntry().getAttribute('aria-disabled')).toBe('true');
-  expect(exportEntry().querySelector('.text')?.textContent).toBe(viewBar.exportDialog);
-  expect(exportEntry().querySelector('.hint')?.textContent).toBe(editing.oneFileFirst);
+  const LEFT = ['Expand levels123All', 'Collapse all', '-', 'Colors', 'Wrap long lines'];
+  expect(exportEntry().hidden).toBe(true);
+  // No line is left behind either.
+  expect(entries()).toEqual(LEFT);
   exportEntry().click();
   expect(dialog()).toBeNull();
   // Nor with a filter, whose count is that of all of them; and by no other way.
   await session.setFilter('n > 0');
   await until(() => viewed() === 4, 'the matches');
   await settle();
-  expect(exportEntry().querySelector('.text')?.textContent).toBe(viewBar.exportDialog);
+  expect(entries()).toEqual(LEFT);
+  // The arrows go past what is not there.
+  const menu = document.querySelector('.view-menu') as HTMLElement;
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  expect(document.activeElement?.textContent).toBe('1');
   mountExport(session).open();
   expect(dialog()).toBeNull();
   expect(asked()).toEqual([]);
@@ -76,7 +85,7 @@ it('an export waits until one file is in view', async () => {
   await until(() => viewed() === 2 && Boolean(session.place?.count?.done), 'the matches of one file');
   await settle();
   expect(exportEntry().hasAttribute('aria-disabled')).toBe(false);
-  expect(exportEntry().querySelector('.hint')?.textContent).toBe('');
+  expect(entries().slice(0, 3)).toEqual([viewBar.exportRecords(2), viewBar.bulkEditRecords(2), '-']);
   expect(exportEntry().querySelector('.text')?.textContent).toBe(viewBar.exportRecords(2));
   exportEntry().click();
   expect(dialog()).not.toBeNull();

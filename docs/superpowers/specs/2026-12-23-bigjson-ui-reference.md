@@ -574,7 +574,7 @@ A small floating group at the right of the hovered row, else of the current line
 | `Copy path` (hint: the path) | no path (the record itself in a list) |
 | `Copy record as JSON` | lazy list |
 | (divider) | |
-| `Edit` (hint `Enter`): inline or JSON editor; on a lazy list `Zoom in to edit this list` | a save runs (hint `wait until the save is done`), or several files are in view (hint `show one file first`). Not shown on a deleted record |
+| `Edit` (hint `Enter`): inline or JSON editor; on a lazy list `Zoom in to edit this list` | a save runs (hint `wait until the save is done`). Not shown on a deleted record |
 | `Edit record as JSON` | deleted, or lazy list |
 | `Insert record below` | object container |
 | `Duplicate record` | object container, or broken record |
@@ -929,7 +929,7 @@ This section says what the product does, for the whole page. The schema check is
 | Buttons of a line | `role="group"`, label `Actions for this line`; `Search in …` or `Search`, `Copy value`, `Filter by this`, `More` |
 | Bar of a changed line | an image with the name `New record`, `Changed` or `Deleted` |
 | Popovers, field card | `role="dialog"` with a label, not modal |
-| Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. So does `Edit` beside a line while several files are in view |
+| Menus | `role="menu"`, with `menuitem`, `menuitemradio` or `menuitemcheckbox`. In `More` above the records an entry that is off has `aria-disabled`, stays in reach of the keys, and shows its reason. |
 | Dialogs | a native modal `dialog`, `aria-label` its title, `aria-describedby` the sentences with which it begins |
 | Drawer | `aside`, labeled with its panel: `Changes`, `Indexes`; not modal |
 | Stars | `aria-pressed`, named `Add star` or `Remove star` |
@@ -1658,7 +1658,23 @@ When two or more files are open, the sidebar list begins with `All files`, and e
 
 The records of the files in view stand in one list, in the order of the sidebar, with a thin line between two files. Those of a file that is one object are its keys, with their own numbers. The title says `2 files` or `All 5 files`; the status bar names file and record (`exports.json · record 5`, `redirects.json · key number 2`); the sums are records when one of the files is a list, else keys; the fields are headed `Fields of 2 files`. One search and one filter count for all open files, also for one that is one object; a list inside of a file has its own. Each row of the sidebar has its matches and their size while something narrows, and `All files` the sums. With nothing to see the list says `No record matches in …`, with `Look in all files, N match`. A part that cannot be read has `Try again`.
 
-While several files are in view, nothing is edited and nothing is exported: `Edit` is off (`Show one file to edit its records`), and so are `Bulk edit` and `Export…` (`show one file first`). Everything else about a record works: expanding, copying, zooming in, `Go to record`. `Expand levels` and `Collapse all` act on all files in view.
+Everything about a record works as with one file: editing, expanding, copying, zooming in, `Go to record`. `Expand levels` and `Collapse all` act on all files in view. `Bulk edit` and `Export…` are about one file: with several in view the menu has neither of them, nor the line below them.
+
+### Editing several files
+
+The owner asked for it on 2027-01-01: "should also support edit when select mutltiple file, because it only mutate the original file". With one file in view all is as before. With two or more:
+
+| Part | What it does |
+|---|---|
+| A change | It goes to the file of its record. Records of two files can have the same id |
+| The bar | `4 changes in 2 files`, or `3 changes in users.jsonl` when one file has them all. Files out of view that have changes: ` · 2 out of view` behind it. Only such: `2 changes in files out of view`, and `Undo`, `Redo`, `Discard all` and `Save` are off. A text that is cut has all of it in its tooltip |
+| `Changes` | The changes of each file in view stand under its name and their number, in the order of the sidebar. The name stays at the top while its changes scroll, and has the path as its tooltip. At the end `2 more changes in files out of view`. A click on a change goes to its record, and the files stay in view. The changes of a file are asked for when its part of the drawer is seen |
+| `Undo`, `Redo` | The newest step of this tab, in whichever file in view it was. A step in a file out of view is passed over and stays. Steps whose order this tab does not know, those of another tab or from before the page was loaded, come after its own: the first file in view that has one. One that another tab has made on top of an own one goes before that one |
+| `Save` | Every file in view that has changes, one after the other, in the order of the sidebar. One that leaves the view meanwhile is not written. The progress is that of all of them, by their bytes. A value or a name that is being typed is applied first. Until a file is written nothing can be changed in it: `Wait until the save is done`. A draft in the JSON editor stays open |
+| `Stop` | Ends the save. Files that are done stay saved |
+| After a save | `users.jsonl: Saved` or `Saved 2 files`. Then the questions about files that were not written, one after the other: each is as with one file, and names its file, with a folder when two open files have the same name: `one/users.jsonl` |
+| `Discard all` | `This discards N pending changes in N files. The files on the disk stay as they are.`; with changes in one file the sentence of one file. Only what was asked about: when more has come, it asks again. It is one step in each file |
+
 
 ### Keyboard, narrow windows, roles
 

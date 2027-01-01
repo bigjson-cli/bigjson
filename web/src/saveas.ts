@@ -4,6 +4,7 @@ import { h, say } from './dom.ts';
 import type { FileTab } from './files.ts';
 import { shownText } from './format.ts';
 import { type Dialog, type DialogAction, openDialog } from './layers.ts';
+import { nameAmong } from './paths.ts';
 import type { OpenFile } from './protocol/index.ts';
 import type { Asked, Session } from './session.ts';
 import { data, type Text, told } from './text.ts';
@@ -22,6 +23,9 @@ const TRIES = 3;
 
 export const shownName = (name: string): Text => data(shownText(name, SHOWN_NAME));
 
+/** The name of a file, with a folder when another open one has the same. */
+export const nameOfFile = ({ files }: Session, file: FileTab): Text => shownName(nameAmong(file, files));
+
 /** A sentence of the server. A name in it can hold anything. */
 export const sentence = (message: string): Text => told(shownText(message, SHOWN_SENTENCE));
 
@@ -31,9 +35,12 @@ const asError = (error: unknown): RequestError =>
 /** The last part of a path, with either separator. */
 const nameOf = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 
-/** A file that is not on the screen is named. */
+/** A file is named when it is not the only one on the screen. */
+function isNamed(session: Session, file: FileTab): boolean {
+  return session.isOneOfSeveral || file !== session.active;
+}
 export function tellOf(session: Session, file: FileTab, text: Text): void {
-  session.tell(file === session.active ? text : ofFile(shownName(file.info.name), text));
+  session.tell(isNamed(session, file) ? ofFile(nameOfFile(session, file), text) : text);
 }
 
 // --------------------------------------------------------------- saves of this tab
@@ -64,7 +71,7 @@ export async function runSave(session: Session, file: FileTab, save: () => Promi
     // The yes of another tab, which goes to another session, or the end of bigjson.
     const hasEnded = ['cancelled', 'not_open'].includes(asError(error).code);
     if (hasEnded && !session.changes.hasStopped(file)) {
-      session.tell(pending.closedWhileSaving(shownName(file.info.name)));
+      session.tell(pending.closedWhileSaving(nameOfFile(session, file)));
     }
     throw error;
   } finally {
@@ -86,15 +93,19 @@ export function saveFailed(session: Session, file: FileTab, thrown: unknown, to:
   const { code, message } = asError(thrown);
   // The user has stopped it, or the file is closed. `bad_request` the client has logged.
   if (code === 'cancelled' || code === 'not_open' || code === 'bad_request') return;
-  if (code === 'saving' || code === 'disconnected') {
+  if (code === 'disconnected') {
     session.tell(message);
     return;
   }
-  if (code === 'no_space' || code === 'cannot_replace' || code === 'locked') {
-    to.saveAs(message, file);
+  if (code === 'saving') {
+    tellOf(session, file, message);
     return;
   }
-  const name = shownName(file.info.name);
+  const name = nameOfFile(session, file);
+  if (code === 'no_space' || code === 'cannot_replace' || code === 'locked') {
+    to.saveAs(session.isOneOfSeveral ? ofFile(name, message) : message, file);
+    return;
+  }
   const ask = (title: Text, texts: readonly Text[], actions: DialogAction[]) =>
     openDialog({ title, body: h('div.form', {}, ...texts.map((text) => h('p', {}, text))), actions });
   const { saveAnyway } = to;

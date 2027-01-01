@@ -13,7 +13,7 @@ cargo xtask gen --dataset orders --records 200 --out orders.json
 
 The button **⋮** (**More**) at the end of the bar above the records has **Export…**. With a search or a filter it says how many records are listed, such as **Export 28 records…**, and writes only those.
 
-With [several files in view](files.md#one-some-or-all-files-at-once), **Export…** is off and says `show one file first`: show one file to export its records. The command line, too, exports one file at a time.
+With [several files in view](files.md#one-some-or-all-files-at-once), the menu has no **Export…**: show one file to export its records. The command line, too, exports one file at a time.
 
 The dialog **Export records**, or **Export matching records** with a search or a filter, says which search and filter apply, and has:
 

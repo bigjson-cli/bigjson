@@ -37,7 +37,7 @@ import * as storage from '../src/texts/storage.ts';
 import * as topBar from '../src/texts/top_bar.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
 import { type Finding, findings } from './axe.ts';
-import { area, bar, chooseOfLine, field, hold, pendingIs, value } from './edits.ts';
+import { area, bar, chooseOfLine, editValue, field, hold, pendingIs, value } from './edits.ts';
 import {
   answered,
   applied,
@@ -421,9 +421,22 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(rows(page)).toHaveCount(14);
     await profiled(page);
     await look('all files');
+    for (const name of ['a', 'b']) {
+      const first = rows(page).filter({ hasText: `"of":"${name}"` });
+      await editValue(page, first.first(), ['n'], '9');
+    }
+    await expect(page.locator('#pending-text')).toHaveText(pending.changesInFiles(2, 2));
+    await page.locator('#pending-review').click();
+    await expect(drawer(page).locator('.changes-file .change')).toHaveCount(2);
+    await look('the changes of two files');
     await boxOf(page, 'b.jsonl').click();
     await expect(titleOf(page)).toHaveText(inView.filesTitle(3));
-    await look('some files');
+    await expect(page.locator('#pending-text')).toHaveText(
+      inView.andOutOfView(1, pending.changesInFile(1, 'a.jsonl')),
+    );
+    await look('some files, and a change out of view');
+    await page.locator('#pending-review').click();
+    await expect(drawer(page)).toBeHidden();
     await listedFile(page, 'b.jsonl').getByRole('button', { name: common.more }).click();
     await expect(item(page, common.close)).toBeVisible();
     await look('the menu of a file');
@@ -433,8 +446,9 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(listedFile(page, 'c.jsonl').locator('.matches')).toHaveText(/^2 match · /);
     await look('the matches of each file');
     await more(page).click();
-    await expect(item(page, /^Export/)).toHaveAttribute('aria-disabled', 'true');
-    await look('the menu of the view, with what is off');
+    await expect(item(page, viewBar.collapseAll)).toBeVisible();
+    await expect(item(page, /^Export/)).toHaveCount(0);
+    await look('the menu of the view, without what is for one file');
     await close(page.getByRole('menu'));
     await boxOf(page, 'c.jsonl').click();
     await applyFilter(page, 'rare');
