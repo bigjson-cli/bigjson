@@ -887,19 +887,17 @@ export class Joined implements Source {
 
   look(top: RowKey, bottom: RowKey, dir: Direction): void {
     const [first, last] = [this.#of(top), this.#of(bottom)];
-    let shown = 0;
     for (let at = first.at; at <= last.at; at++) {
       const part = this.#parts[at];
       const source = this.#source(part);
       if (!part || !source || part.isEmpty || this.#wasEmpty(part)) continue;
       this.#asked.add(part);
-      shown += 1;
       const from = at === first.at ? this.#recordAt(at, first.id) : this.#edgeOf(at, 1);
       const to = at === last.at ? this.#recordAt(at, last.id) : this.#edgeOf(at, -1);
       const [one, other] = [from ?? to, to ?? from];
       if (one && other && source.has(one) && source.has(other)) source.look(one, other, dir);
     }
-    this.#fetchAhead(dir === 1 ? last.at : first.at, dir, shown);
+    this.#fetchAhead(first.at, last.at, dir);
     const above = this.#parts[first.at];
     this.#top = above ? rowKey(above, first.id) : top;
     for (const rows of [this.#unread, this.#gaps[1], this.#gaps[-1]]) {
@@ -938,14 +936,18 @@ export class Joined implements Source {
 
   /**
    * Opens the files that come next and looks for their first records, so that nobody waits at a
-   * border. While they are counted only the next one: most of them may have nothing. With many
-   * files on the screen there are fewer, as only so many views are kept.
+   * border. While they are counted only the next one: most of them may have nothing. At an end of
+   * the list those on the other side come next. As many also when more files are on the screen than
+   * views are kept: one after the other, the rows of a list with few matches would come one by one.
    */
-  #fetchAhead(at: number, dir: Direction, shown: number): void {
-    let left = Math.max(1, Math.min(UI_FILES_AHEAD, UI_VIEWS_KEPT - shown));
-    for (let next = at + dir; this.#parts[next] && left > 0; next += dir) {
-      if (next !== at + dir && this.#waitsForCount(next)) return;
-      if (this.#edge(next, dir) !== 'none') left -= 1;
+  #fetchAhead(first: number, last: number, dir: Direction): void {
+    let left = UI_FILES_AHEAD;
+    for (const way of [dir, opposite(dir)]) {
+      const at = way === 1 ? last : first;
+      for (let next = at + way; this.#parts[next] && left > 0; next += way) {
+        if (next !== at + way && this.#waitsForCount(next)) return;
+        if (this.#edge(next, way) !== 'none') left -= 1;
+      }
     }
   }
 
@@ -954,6 +956,9 @@ export class Joined implements Source {
     const open = this.#open;
     const waited = this.#wish?.asked ?? open.find(({ seeking }) => seeking);
     return waited?.note || open.find(({ note }) => note !== '')?.note || records.searching;
+  }
+  get isNarrowed(): boolean {
+    return this.#open.some(({ isNarrowed }) => isNarrowed);
   }
   get isPartly(): boolean {
     return this.#open.some(({ isPartly }) => isPartly);

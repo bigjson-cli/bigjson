@@ -980,6 +980,7 @@ describe('the files in view', () => {
     expect($('field-count').textContent).toBe('3');
 
     // Another one of them on the screen changes nothing, and the card stays.
+    const before = rows();
     vi.useFakeTimers();
     rows()[2]?.focus();
     vi.advanceTimersByTime(1_000);
@@ -989,6 +990,10 @@ describe('the files in view', () => {
     expect(session.active?.info.id).toBe(2);
     expect(card()).not.toBeNull();
     vi.useRealTimers();
+    // Nor is a row made anew, also not when the program has told of the file once more: while one
+    // scrolls through many files this comes with each of them.
+    await settle();
+    expect(rows().map((row) => before.indexOf(row))).toEqual([0, 1, 2]);
 
     // The filter that a click begins is one of all files.
     rows()[2]?.click();
@@ -1075,7 +1080,7 @@ describe('the files in view', () => {
     const { session, backend } = await openPage({ samples: three() });
     session.choose({ files: [2, 3], before: null, last: 3 });
     await session.setFilter('n >= 10');
-    expect(backend.requests('tally.open')[0]?.files.map(({ file }) => file)).toEqual([2, 3, 1]);
+    expect(backend.requests('tally.open')[0]?.files.map(({ file }) => file)).toEqual([3, 2, 1]);
   });
 
   it('a file that is changed is counted again', async () => {

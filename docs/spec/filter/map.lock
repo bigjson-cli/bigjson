@@ -22,7 +22,7 @@ core::cond::pattern::Pattern::new 91786b55bb6d9e06
 core::profile::suggest::Suggestions::field b1600831fd272de5
 core::profile::suggest::Suggestions::finish 50d700ee87e9e417
 core::profile::suggest::Suggestions::values e7e0600afd1b44b6
-dataview#mountDataView b698ecbc1f3b779d
+dataview#mountDataView 82e46919303e27db
 export::command::export 6618b21f6d52131b
 export::command::names_of 0343e1780f010190
 export::command::placed 935d48a11ea0406b
@@ -63,7 +63,7 @@ found#around 385273b1571c1af7
 found#foundAt 39a51fdb4d913a42
 joined#Joined.retry 3fefca773307653e
 marks#Marks.foundIn 4c40ef52943b3977
-marks#Marks.look bf4e9fbc76e1be03
+marks#Marks.look 9b702e74500a1c1e
 marks#Marks.put f2f1464b2244ee86
 marks#Marks.putName 24c3697972805265
 marks#Search.placesIn 5739730fbfdfed18
@@ -150,11 +150,11 @@ sidebar#conditionsOf 58c40bdd42eaf04b
 sidebar#content f2197b0fe65ed234
 sidebar#fieldCard 72ee463c4a64c82e
 sidebar#indexLine 2a10713512ff9703
-sidebar#mountFields 62c5257ee944d12f
+sidebar#mountFields 46b1ef74224687c8
 statusbar#describe 3c7291794d134883
 statusbar#mountStatusBar 7b6b340f2a934441
 tallies#Tallies.all 99badba7d8be41cd
-tallies#Tallies.look 23fea6145b8b68cd
+tallies#Tallies.look 9afea1cecb288940
 tallies#Tallies.of 1b950d87f289be4f
 tallies#Tallies.sum 59c6b70a83d138e3
 viewmenu#buildMenu 726a3dc3dcaadc8d
