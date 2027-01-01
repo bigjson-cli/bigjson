@@ -1,0 +1,158 @@
+// @vitest-environment happy-dom
+// 128 files in view and a filter with few matches, while they are counted: what was found stays on
+// the screen, comes in order, and nothing is asked or drawn more often than it has to be.
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
+import type { GoTarget } from '../src/session.ts';
+import type { ServerMessage } from '../src/transport.ts';
+import { until } from './backend.ts';
+import { settle } from './connect.ts';
+import { fileOf, giveSizes, LINE, type Shown, showView } from './view.ts';
+
+const FILES = 128;
+const RECORDS = 6;
+/** How many records of each file match: 0, 1 or 2, and 79 in all. */
+const MATCHES = Array.from({ length: FILES }, (_, at) => (at % 8 === 3 ? 2 : at % 8 < 3 ? 1 : 0)).map(
+  (count, at) => (at === 64 ? 0 : count),
+);
+
+let open: Shown[] = [];
+beforeEach(giveSizes);
+afterEach(() => {
+  for (const { client } of open) client.close();
+  open = [];
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const SAMPLES: SampleFile[] = MATCHES.map((count, at) => ({
+  ...fileOf(Array.from({ length: RECORDS }, (_, n) => `{"f":${at},"n":${n},"hit":${n < count}}`)),
+  name: `part-${String(at).padStart(3, '0')}.jsonl`,
+}));
+/** `3.1`: the second record of the fourth file. */
+const ALL = MATCHES.flatMap((count, at) => Array.from({ length: count }, (_, n) => `${at}.${n}`));
+
+const rowsOf = (shown: Shown) =>
+  shown.texts().map((text) => {
+    const [, file, n] = /"f":\s*(\d+).*"n":\s*(\d+)/.exec(text) ?? [];
+    return file ? `${file}.${n}` : text;
+  });
+/** Those with at least a pixel in the view: what a person sees. */
+function seen(shown: Shown): string[] {
+  const texts = rowsOf(shown);
+  return shown.rows().flatMap((_, at) => {
+    const y = shown.y(shown.line(at));
+    return y + LINE > 1 && y < shown.host.clientHeight - 1 ? [texts[at] as string] : [];
+  });
+}
+
+/**
+ * All files in view, `from` a place on, and nothing of them counted: `count` tells the page so many
+ * more files in the order in which it has asked for them. `top`: the place of the file of the first row.
+ */
+async function filtered(from: GoTarget, height = 20 * LINE) {
+  const shown = await showView({ samples: SAMPLES }, { height });
+  open.push(shown);
+  const { session, backend } = shown;
+  await settle();
+  const files = session.files.map(({ info }) => info.id);
+  session.choose({ files, before: null, last: null });
+  await settle();
+  session.goTo(from);
+  await settle();
+  const top = files.indexOf(session.active?.info.id as number);
+  backend.keepsBack = (message: ServerMessage) => 'ev' in message && message.ev === 'tally.counts';
+  void session.setFilter('hit == true');
+  await until(() => backend.count('tally.open') > 0 && session.place?.filter != null, 'the filter');
+  await settle();
+  const asked = backend.requests('tally.open').at(-1);
+  const order = asked?.files.map(({ file }) => files.indexOf(file)) ?? [];
+  let told = 0;
+  const count = async (more: number) => {
+    const counts = order.slice(told, told + more).map((at) => ({
+      ...{ file: files[at], rev: 0, matched: MATCHES[at], bytes: 30 * (MATCHES[at] as number) },
+      ...{ checked: RECORDS, done: true },
+    }));
+    told += more;
+    backend.push({ ev: 'tally.counts', tally: asked?.id, counts, done: told >= order.length });
+    await settle();
+  };
+  return { shown, top, order, count };
+}
+
+it('has the matches of the case that was seen', () => {
+  expect(ALL).toHaveLength(79);
+});
+
+it('what was found stays on the screen when one scrolls on, and nothing flies by later', async () => {
+  const { shown, count } = await filtered('first');
+  await count(8);
+  const found = ALL.filter((key) => Number.parseInt(key, 10) < 8);
+  expect(rowsOf(shown)).toEqual(expect.arrayContaining(found));
+  let now = performance.now();
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  for (let turn = 0; turn < 10; turn++) {
+    shown.wheel(20 * LINE);
+    await settle();
+    expect(seen(shown)).not.toEqual([]);
+  }
+  const before = seen(shown);
+  // Nobody scrolls any more, and nothing new has come for a while.
+  now += 1_000;
+  shown.resize({});
+  await settle();
+  expect(seen(shown)).toEqual(before);
+  // What is found then comes below, and moves nothing.
+  const top = shown.anchor();
+  for (let turn = 0; turn < 15; turn++) {
+    await count(8);
+    expect(shown.anchor()).toEqual(top);
+    const rows = seen(shown);
+    expect(rows.slice(0, before.length)).toEqual(before);
+    expect(rows).toEqual(ALL.slice(ALL.indexOf(rows[0] as string)).slice(0, rows.length));
+  }
+  expect(seen(shown)).toHaveLength(20);
+});
+
+it('in one file, too, what was found stays while more is looked for', async () => {
+  const sample = fileOf(Array.from({ length: 1_000 }, (_, n) => `{"f":0,"n":${n}}`));
+  const shown = await showView({ samples: [sample] });
+  open.push(shown);
+  const { session, backend } = shown;
+  // The first window comes, and behind it the search finds nothing.
+  backend.reply = (message) =>
+    message.op === 'view.window' && 'id' in message.from
+      ? { records: [], end: 'pending', checked: 100, rev: 0 }
+      : undefined;
+  await session.setFilter('n >= 0');
+  await until(() => seen(shown).length === 20, 'the matches');
+  for (let turn = 0; turn < 30; turn++) {
+    shown.wheel(20 * LINE);
+    await settle();
+    expect(seen(shown).length).toBeGreaterThanOrEqual(20);
+  }
+  const last = session.place?.windows?.records.at(-1);
+  expect(seen(shown).at(-1)).toBe(`0.${(last?.number ?? 0) - 1}`);
+});
+
+it('while it is counted each place is reached: End, a jump back, and the rest of the way once it is there', async () => {
+  const { shown, order, count } = await filtered('first');
+  await count(8);
+  for (let turn = 0; turn < 5; turn++) {
+    shown.wheel(20 * LINE);
+    await settle();
+  }
+  await count(40);
+  shown.key('End');
+  await count(order.length);
+  await until(() => seen(shown).at(-1) === ALL.at(-1), 'the last match');
+  shown.key('Home');
+  await until(() => seen(shown)[0] === ALL[0] && seen(shown).length === 20, 'the first matches');
+  const reached = new Set(seen(shown));
+  for (let turn = 0; turn < 60 && !reached.has(ALL.at(-1) as string); turn++) {
+    shown.wheel(5 * LINE);
+    await settle();
+    for (const key of seen(shown)) reached.add(key);
+  }
+  expect([...reached]).toEqual(ALL);
+});

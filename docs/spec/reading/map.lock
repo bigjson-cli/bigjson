@@ -27,6 +27,7 @@ dataview#Rows.failure 53a738c1bc44b16d
 dataview#Rows.forgetFailure 319c702dd7a19941
 dataview#Rows.fraction 6d3a22adaa2f0cae
 dataview#Rows.inLines 01b23b679ae5be10
+dataview#Rows.isNarrowed 477d912139f21930
 dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.listed 469892a9c2e7e790
 dataview#Rows.note 8b6f31f760abc56c
@@ -68,6 +69,7 @@ joined#Joined.#noteUnread feb56042a6e8ec79
 joined#Joined.countIn 63daac63b83b6876
 joined#Joined.fraction 823496b4da0691b5
 joined#Joined.inLines 56881b9337a1051c
+joined#Joined.isNarrowed 92e93859f851264a
 joined#Joined.listed ef9428a7e23074a3
 joined#Joined.moved a6bcd628e98aa617
 joined#Joined.next 93603e1045b90887
@@ -112,6 +114,7 @@ scroller#Scroller.#bendAt c545803e643f17c7
 scroller#Scroller.#enter 15d7018e77d2f85a
 scroller#Scroller.#lineCount 9871a6b52251fa85
 scroller#Scroller.#shown 5ae5b6c4e5314537
+scroller#Scroller.#stays 63aa1e31753178da
 scroller#Scroller.#updateBar d9e09c585cc120e1
 scroller#Scroller.#wait 32100787c38a9cfa
 scroller#Scroller.#wheeled dc30fd05575256ba

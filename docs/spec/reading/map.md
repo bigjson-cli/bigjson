@@ -477,6 +477,7 @@ R-103 | each vertical line beside the rows belongs to the record or to an expand
 R-104 | the hint of that arrow is "Collapse {name:text}" with the key or the position such as `[0]`, of a record "Collapse record {number:number}", "Collapse record" while the number is not known or estimated, or "Collapse new record" | fn guides#collapseText | at A-3
 R-105 | a click on that arrow collapses what the line belongs to, also with Alt; its first line stays where it is when all of it is on the screen, else the collapsed line comes to the place of the click, as far as there are enough lines above it; it becomes the current line; the rest of a double click does nothing, whatever is under the pointer then | fn dataview#mountDataView; guides#mountGuides | at A-3
 R-106 | a finger gets no such arrow; it is no stop for Tab, and a screen reader does not hear of it | fn guides#mountGuides | at A-3
+R-107 | with a search or a filter, while more matches are looked for, the last one that was found stays at the bottom of the screen when the user scrolls further down; what is found within 150 ms is scrolled to, and what is found later stands below it and moves nothing | fn scroller#Scroller.#stays; dataview#Rows.isNarrowed; joined#Joined.isNarrowed | at A-2
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20

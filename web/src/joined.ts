@@ -955,6 +955,9 @@ export class Joined implements Source {
     const waited = this.#wish?.asked ?? open.find(({ seeking }) => seeking);
     return waited?.note || open.find(({ note }) => note !== '')?.note || records.searching;
   }
+  get isNarrowed(): boolean {
+    return this.#open.some(({ isNarrowed }) => isNarrowed);
+  }
   get isPartly(): boolean {
     return this.#open.some(({ isPartly }) => isPartly);
   }

@@ -480,6 +480,10 @@ class Rows implements Source {
     return this.windows.view.records === null && (file.info.kind === 'json' || path.length > 0);
   }
 
+  get isNarrowed(): boolean {
+    return this.#place.filter !== null;
+  }
+
   get stopped(): boolean {
     return this.windows.stopped !== null;
   }
