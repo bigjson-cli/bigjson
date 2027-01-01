@@ -372,7 +372,7 @@ view-copied.jpg constant UNFOLDS dce81a1dd685717a
 view-copied.jpg constant UNKNOWN 82952472ce88cbe5
 view-copied.jpg constant VALUES c6a7a283937683fa
 view-copied.jpg constant WIDE 1e9d9553dc83593c
-view-copied.jpg function rowactions#mountRowActions 92f22193a4f890d3
+view-copied.jpg function rowactions#mountRowActions fc619fdb7fd2be00
 view-copied.jpg function session#Session.copyText 1bcf51030c794320
 view-copied.jpg function session#Session.copyValue 20b02ca7f06ca9ea
 view-copied.jpg text files.bad_id 081c87207ce79a01
@@ -431,7 +431,7 @@ view-copy-large.png constant UNFOLDS dce81a1dd685717a
 view-copy-large.png constant UNKNOWN 82952472ce88cbe5
 view-copy-large.png constant VALUES c6a7a283937683fa
 view-copy-large.png constant WIDE 1e9d9553dc83593c
-view-copy-large.png function rowactions#mountRowActions 92f22193a4f890d3
+view-copy-large.png function rowactions#mountRowActions fc619fdb7fd2be00
 view-copy-large.png function session#Session.copyText 1bcf51030c794320
 view-copy-large.png function session#Session.copyValue 20b02ca7f06ca9ea
 view-copy-large.png text files.bad_id 081c87207ce79a01
@@ -493,7 +493,7 @@ view-copy-refused.jpg constant VALUES c6a7a283937683fa
 view-copy-refused.jpg constant WIDE 1e9d9553dc83593c
 view-copy-refused.jpg constant WORD 66edcd872f569cd5
 view-copy-refused.jpg function paths#pathText 48f0f0334ee05ff4
-view-copy-refused.jpg function rowactions#mountRowActions 92f22193a4f890d3
+view-copy-refused.jpg function rowactions#mountRowActions fc619fdb7fd2be00
 view-copy-refused.jpg function session#Session.copyText 1bcf51030c794320
 view-copy-refused.jpg function session#Session.copyValue 20b02ca7f06ca9ea
 view-copy-refused.jpg text files.bad_id 081c87207ce79a01
@@ -592,7 +592,7 @@ view-expanded.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-expanded.jpg function folds#FoldState.setOpen 2b8aa62943a152d9
 view-expanded.jpg function guides#mountGuides 354487b743ddf207
 view-expanded.jpg function paths#pathInside dc7c1dc10b33a3af
-view-expanded.jpg function rowactions#mountRowActions 92f22193a4f890d3
+view-expanded.jpg function rowactions#mountRowActions fc619fdb7fd2be00
 view-expanded.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-expanded.jpg function session#Session.toggleFold 91434e77fb5def85
 view-expanded.jpg function session#Session.zoomIn 4d7b012c3f346f2e
@@ -854,7 +854,7 @@ view-inside.jpg constant WORD 66edcd872f569cd5
 view-inside.jpg function changes#Changes.find 8a83cff56e765b67
 view-inside.jpg function help#mountHelp 3a2f049461c0f850
 view-inside.jpg function paths#pathInside dc7c1dc10b33a3af
-view-inside.jpg function rowactions#mountRowActions 92f22193a4f890d3
+view-inside.jpg function rowactions#mountRowActions fc619fdb7fd2be00
 view-inside.jpg function searchbar#insidesOf fcd670c571730654
 view-inside.jpg function searchbar#mountSearchBar 993903fd33b03c11
 view-inside.jpg function searchbar#sizeOf d381f9fd9e590f69
@@ -961,7 +961,7 @@ view-large.png function dataview#mountDataView e6ac678b4a308be3
 view-large.png function folds#FoldState.setOpen 2b8aa62943a152d9
 view-large.png function guides#mountGuides 354487b743ddf207
 view-large.png function paths#pathInside dc7c1dc10b33a3af
-view-large.png function rowactions#mountRowActions 92f22193a4f890d3
+view-large.png function rowactions#mountRowActions fc619fdb7fd2be00
 view-large.png function session#Session.#zoomChoice e0f0ceffb445f20e
 view-large.png function session#Session.toggleFold 91434e77fb5def85
 view-large.png function session#Session.zoomIn 4d7b012c3f346f2e
@@ -1149,7 +1149,7 @@ view-line.jpg function dataview#mountDataView e6ac678b4a308be3
 view-line.jpg function folds#FoldState.openFully dcd4d75c231752da
 view-line.jpg function paths#pathInside dc7c1dc10b33a3af
 view-line.jpg function paths#pathText 48f0f0334ee05ff4
-view-line.jpg function rowactions#mountRowActions 92f22193a4f890d3
+view-line.jpg function rowactions#mountRowActions fc619fdb7fd2be00
 view-line.jpg function session#Session.#zoomChoice e0f0ceffb445f20e
 view-line.jpg function session#Session.copyText 1bcf51030c794320
 view-line.jpg function session#Session.copyValue 20b02ca7f06ca9ea

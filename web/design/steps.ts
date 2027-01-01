@@ -385,7 +385,7 @@ const STEPS: Record<string, Steps> = {
       await demo.press('Enter', 400);
     },
   ],
-  EditRecord: ['', (demo) => demo.line(3, 'Edit record as JSON')],
+  EditRecord: ['', (demo) => demo.line(3, 'Edit')],
   InsertRecord: [
     '',
     async (demo) => {

@@ -6,7 +6,7 @@ import { inFile, type LineKind, type LineRef, type Place } from './files.ts';
 import { keyOf } from './folds.ts';
 import { type Token, type TokenKind, tokensOf } from './jsontext.ts';
 import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePopover } from './layers.ts';
-import { isOnPath } from './lines.ts';
+import { isOnPath, occurrenceOf } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, SearchIn, Stub, ValuePath } from './protocol/index.ts';
 import { nthOf, partsOf } from './render.ts';
@@ -201,6 +201,31 @@ export function findValue(session: Session, line: LineRef, path: ValuePath): Fou
     value = inside;
   }
   return found(value);
+}
+
+/** What `Edit` does with a value. */
+export type Edits =
+  /** A field in the line, with this text. */
+  | { readonly as: 'field'; readonly text: string }
+  /** Its text is not here as a whole: it is read first, and can be too long for a field. */
+  | { readonly as: 'read' }
+  /** The JSON editor of its record. */
+  | { readonly as: 'record' }
+  /** It says to zoom in. */
+  | { readonly as: 'zoom' }
+  /** The value is behind the end of what is here. */
+  | { readonly as: 'unknown' };
+
+/** Decides it for `Edit` itself, and for the menu, which has no second entry for the same. */
+export function editsOf(session: Session, line: LineRef, path: ValuePath): Edits {
+  if (line.kind === 'lazy') return { as: 'zoom' };
+  const { value, times, isUnclear } = findValue(session, line, path);
+  if (!value) return { as: 'unknown' };
+  const isOther = occurrenceOf(line) !== times;
+  const isPart = value.is === 'part' && value.kind !== 'string';
+  const isFull = value.is === 'text' && /^[[{]/.test(value.text);
+  if (value.is === 'broken' || isPart || isFull || isUnclear || isOther) return { as: 'record' };
+  return value.is === 'text' ? { as: 'field', text: value.text } : { as: 'read' };
 }
 
 /** A value, and not a bracket of a list or object with something in it. */
@@ -425,7 +450,7 @@ export function mountRowActions(session: Session): void {
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;
     const isInObject = view.kind === 'object';
-    const isLazy = line.kind === 'lazy' && line.path.length === 0;
+    const edits = editsOf(session, line, path).as;
     const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
     const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): MenuItem => ({
       label,
@@ -451,9 +476,11 @@ export function mountRowActions(session: Session): void {
       // not a text: the name of a key
       hint: isSaving ? editing.saveFirst : data('Enter'),
     };
+    // Only where `Edit` does something else, or nobody knows yet what it does.
+    const hasRecord = edits !== 'record' && edits !== 'zoom';
     return [
       ...(isDeleted ? [] : [edit]),
-      item(editing.editRecord, !isDeleted && !isLazy, rows.editRecord),
+      ...(!isDeleted && hasRecord ? [item(editing.editRecord, true, rows.editRecord)] : []),
       item(editing.renameKey, !isDeleted && hasKey, rename),
       ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),
       item(editing.insertBelow, !isInObject, rows.insertBelow),

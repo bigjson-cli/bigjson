@@ -114,7 +114,7 @@ test('by the keys, and as JSON, in the file of the record', async ({ page, run }
   await field(page).press('Enter');
   await expect(line(page, 'b', 1)).toContainText('"n":21');
   await expect(line(page, 'a', 1)).toContainText('"n":1');
-  await clickOfLine(page, line(page, 'c', 0), editing.editRecord);
+  await clickOfLine(page, line(page, 'c', 0), editing.edit);
   await expect(area(page)).toHaveValue('{\n  "of": "c",\n  "n": 0\n}');
   await area(page).fill('{"of": "c", "n": 30}');
   // News of another file leave the editor as it is.
@@ -213,7 +213,7 @@ test('nothing that is typed while several files are saved is lost', async ({ pag
   await openPage(page, await run({ files: files.paths }));
   await viewAll(page);
   for (const name of NAMES) await editValue(page, line(page, name, 0), ['n'], '5');
-  await clickOfLine(page, line(page, 'c', 2), editing.editRecord);
+  await clickOfLine(page, line(page, 'c', 2), editing.edit);
   await area(page).fill('{"of": "c", "n": 424242}');
   const held = await hold(files.path('b'));
   await area(page).press('ControlOrMeta+s');
