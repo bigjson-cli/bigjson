@@ -119,25 +119,12 @@ test('the texts of a filter are text', async ({ page, run }, testInfo) => {
 
 test('names from a session are text', async ({ page, run, said }, testInfo) => {
   const path = testInfo.outputPath(NAME);
-  // Large enough for indexes on fields: with spaces after the values.
-  const line = `${JSON.stringify({ [IMAGE]: IMAGE, level: 'info' })}${' '.repeat(1_000_000)}\n`;
-  writeFileSync(path, line.repeat(270));
+  writeFileSync(path, `${JSON.stringify({ [IMAGE]: IMAGE, level: 'info' })}\n`.repeat(3));
   try {
     const first = await run({ args: ['--session', IMAGE], files: [path] });
     await openPage(page, first);
     await expect(sessionButton(page)).toContainText(IMAGE);
-    await expect(page.locator('#files .file .info')).toContainText('270 records');
-    await page.locator('#viewport').focus();
-    await page.keyboard.press('i');
-    const drawer = page.locator('#drawer');
-    // The name as a path, as the drawer offers it.
-    const offered = drawer.locator('#idx-names option[value*="onerror"]');
-    await expect(offered).toHaveCount(1);
-    await page.keyboard.type((await offered.getAttribute('value')) ?? '');
-    await page.keyboard.press('Enter');
-    await expect(drawer.locator('.idx-row')).toContainText('onerror');
-    await expect(drawer.locator('.idx-state').last()).toHaveText(/^ready/);
-    await page.keyboard.press('Escape');
+    await expect(page.locator('#files .file .info')).toContainText('3 records');
     await sessionButton(page).click();
     await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
     await page.keyboard.press('Escape');

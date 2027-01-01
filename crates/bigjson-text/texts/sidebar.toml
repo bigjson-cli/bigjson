@@ -168,11 +168,6 @@ text = "Reopen as JSONL"
 kind = "action"
 text = "Close the others"
 
-[indexes]
-kind = "action"
-where = "the menu of a file"
-text = "Indexes…"
-
 [close_files]
 kind = "action"
 where = "the files that a search has found"

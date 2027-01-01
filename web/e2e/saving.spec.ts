@@ -31,7 +31,7 @@ import * as recordEditor from '../src/texts/record_editor.ts';
 import * as records from '../src/texts/records.ts';
 import * as saving from '../src/texts/saving.ts';
 import * as suggestions from '../src/texts/suggestions.ts';
-import { hold, LINUX_ONLY } from './edits.ts';
+import { hold, indexField, isIndexed, LINUX_ONLY } from './edits.ts';
 import {
   applied,
   applyFilter,
@@ -53,7 +53,7 @@ import {
   test,
   zoomIntoOrders,
 } from './page.ts';
-import { generate, large } from './program.ts';
+import { generate, large, type Program } from './program.ts';
 
 const bar = (page: Page) => page.getByRole('group', { name: pending.bar });
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
@@ -951,16 +951,7 @@ for (const way of ['save', 'save as'] as const) {
     const program = await run({ args, files: [path] });
     await openPage(page, program);
     await expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
-    await page.locator('#viewport').focus();
-    await page.keyboard.press('i');
-    await page.getByRole('combobox', { name: 'Field to index' }).fill('level');
-    await page.keyboard.press('Enter');
-    const isIndexed = async () => {
-      const state = page.locator('#drawer .idx-row').filter({ hasText: 'level' }).locator('.idx-state');
-      await expect(state).toHaveText(/^ready · /);
-    };
-    await isIndexed();
-    await page.keyboard.press('Escape');
+    await indexField(page, program, 'level');
 
     await setValue(page, '2', 'level', '"error"');
     await pick(page, '1', editing.deleteRecord);
@@ -988,19 +979,16 @@ for (const way of ['save', 'save as'] as const) {
       await writeAs(page, testInfo.outputPath(name));
       await expect(toast(page, pending.savedAs(name))).toBeVisible();
     }
-    const isBack = async () => {
+    const isBack = async (of: Program) => {
       await expect(page.locator('#file-name')).toHaveText(name);
       await expect(page.locator('#files .file')).toHaveCount(1);
       await expect(applied(page)).toHaveText(FILTER);
       expect(await matches(page)).toBe(found);
       await expect.poll(() => content(page)).toEqual(shown);
       expect(await exactTop(page)).toBe(top - 1);
-      await page.locator('#viewport').focus();
-      await page.keyboard.press('i');
-      await isIndexed();
-      await page.keyboard.press('Escape');
+      await isIndexed(page, of, 'level');
     };
-    await isBack();
+    await isBack(program);
     // The page tells the session where it is some seconds later. Until then the place of before
     // stands there, or only its share of the bytes.
     const isTold = () => {
@@ -1011,7 +999,7 @@ for (const way of ['save', 'save as'] as const) {
     await program.stop();
     const next = await run({ args });
     await page.goto(next.url);
-    await isBack();
+    await isBack(next);
     // Nothing of it is told as a change of somebody else.
     await expect(page.locator('.banner.since')).toBeHidden();
   });

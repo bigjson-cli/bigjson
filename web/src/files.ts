@@ -5,7 +5,6 @@ import type { RequestError } from './client.ts';
 import type { FilterDraft } from './filterdraft.ts';
 import { FoldState, keyOf } from './folds.ts';
 import type {
-  ContainerIndexes,
   ContainerPath,
   FileChanged,
   FileId,
@@ -85,8 +84,6 @@ export interface AppliedFilter {
   /** The one field that the search looks in. Absent: everywhere. */
   readonly searchIn?: SearchIn;
   readonly highlights: readonly Highlight[];
-  /** Fields that it reads and that could be indexed, but are not. */
-  readonly unindexed: readonly string[];
 }
 
 /**
@@ -118,8 +115,6 @@ export interface Place {
   readonly folds: FoldState;
   /** `null` until the sample is read. */
   profile: ProfileGetAnswer | null;
-  /** The indexes of the container. `null` until they are known. */
-  readonly indexes: ContainerIndexes | null;
   /** `null`: all records of the container are shown. */
   readonly filter: AppliedFilter | null;
   /** What stands in the search field. It is applied 300 ms after the last key. */
@@ -317,7 +312,6 @@ export class TabPlace extends InScope implements Place {
   fraction = 0;
   current: LineRef | null = null;
   profile: ProfileGetAnswer | null = null;
-  indexes: ContainerIndexes | null = null;
   found = 0;
   /**
    * The stage that a session has shown here. The first view is one filter for the way to it and
@@ -356,8 +350,6 @@ export class TabPlace extends InScope implements Place {
   #before: Told | null = null;
   /** The newest request for the profile. */
   profileRequest: symbol | null = null;
-  /** The newest request for the indexes. */
-  indexesRequest: symbol | null = null;
 
   constructor(file: TabFile, path: ContainerPath, depth: number) {
     super(path.length === 0 ? file.view : undefined);

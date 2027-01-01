@@ -64,7 +64,6 @@ With several files in view, **Undo**, **Redo** and **Save** are for all of them.
 | `Ctrl O` | Open files |
 | `Ctrl Enter` | In the export dialog: export |
 | `Shift S` | All sessions |
-| `I` | Indexes of the list on screen |
 | `?` | This list |
 | `Shift click`, `Shift Enter` | On a filter in a list: add it with `and` |
 | `Esc` | Close a menu, a dialog or a card |

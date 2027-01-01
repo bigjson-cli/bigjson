@@ -71,8 +71,7 @@
       { "name": "NewSession", "title": "A name for a session" },
       { "name": "Missing", "title": "A file that is not there any more" },
       { "name": "Sessions", "title": "All sessions" },
-      { "name": "Storage", "title": "Storage" },
-      { "name": "Indexes", "title": "Indexes of a file" }
+      { "name": "Storage", "title": "Storage" }
     ]
   },
   {

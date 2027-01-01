@@ -76,9 +76,6 @@ export const inNumbers: Text = /* @__PURE__ */ made(`In numbers`);
 /** warning: Its index ({size:bytes}) is deleted. {after:text}. */
 export const indexAndAfter = (after: Text, size: number): Text => made(`Its index (${formatBytes(size)}) is deleted. ${after}.`);
 
-/** action: Indexes… */
-export const indexes: Text = /* @__PURE__ */ made(`Indexes…`);
-
 /** warning: Its indexes ({size:bytes}) are deleted. {after:text}. */
 export const indexesAndAfter = (after: Text, size: number): Text => made(`Its indexes (${formatBytes(size)}) are deleted. ${after}.`);
 

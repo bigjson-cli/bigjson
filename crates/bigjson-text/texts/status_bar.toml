@@ -56,30 +56,6 @@ text = "Key number ≈{number:number} · {share:percent}"
 kind = "status"
 text = "Looking for record {number:number}…"
 
-[index_mark]
-kind = "status"
-text = "· index"
-
-[from_indexes]
-kind = "hint"
-text = "Answered from indexes"
-
-[from_index_on]
-kind = "hint"
-text = "Answered from the index on {fields}"
-
-[from_indexes_on]
-kind = "hint"
-text = "Answered from the indexes on {fields}"
-
-[index_field]
-kind = "action"
-text = "Index {field}"
-
-[index_fields]
-kind = "action"
-text = "Index {count:number} fields"
-
 [go_placeholder]
 kind = "placeholder"
 text = "1204331, 60%, first or last"

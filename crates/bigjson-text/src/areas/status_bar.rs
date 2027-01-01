@@ -17,15 +17,6 @@ pub fn counted_in(elapsed: u64) -> Text { let elapsed = format::seconds(elapsed)
 /// status: Counting… {percent:plain}%
 pub fn counting(percent: u64) -> Text { Text::made(format!("Counting… {percent}%")) }
 
-/// hint: Answered from the index on {fields}
-pub fn from_index_on(fields: impl Display) -> Text { Text::made(format!("Answered from the index on {fields}")) }
-
-/// hint: Answered from indexes
-pub static FROM_INDEXES: Text = Text::fixed("Answered from indexes");
-
-/// hint: Answered from the indexes on {fields}
-pub fn from_indexes_on(fields: impl Display) -> Text { Text::made(format!("Answered from the indexes on {fields}")) }
-
 /// error: Enter a number, a percentage, first or last
 pub static GO_BAD: Text = Text::fixed("Enter a number, a percentage, first or last");
 
@@ -49,15 +40,6 @@ pub static GO_TO: Text = Text::fixed("Go to");
 
 /// reader: Go to record
 pub static GO_TO_RECORD: Text = Text::fixed("Go to record");
-
-/// action: Index {field}
-pub fn index_field(field: impl Display) -> Text { Text::made(format!("Index {field}")) }
-
-/// action: Index {count:number} fields
-pub fn index_fields(count: u64) -> Text { let count = format::number(count); Text::made(format!("Index {count} fields")) }
-
-/// status: · index
-pub static INDEX_MARK: Text = Text::fixed("· index");
 
 /// part: indexed
 pub static INDEXED: Text = Text::fixed("indexed");

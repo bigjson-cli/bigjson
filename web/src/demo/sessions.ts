@@ -534,7 +534,7 @@ export class DemoSessions {
   get unused(): number {
     return this.#all.reduce((sum, session) => {
       const { recordIndexes, fieldIndexes } = this.#storageOf(session);
-      // `fieldIndexes` has what is left over.
+      // `recordIndexes` has what is left over.
       return sum + (this.#isUnused(session) ? recordIndexes + fieldIndexes : session.leftover);
     }, 0);
   }
@@ -563,7 +563,7 @@ export class DemoSessions {
     const fieldIndexes = sum(files.map((file) => this.#server.fields.bytesOf(file)));
     return {
       ...{ id, name: isDamaged ? id : name, state: session === this.#current ? 'open' : state, usedAt },
-      ...{ recordIndexes, fieldIndexes: fieldIndexes + leftover, copies },
+      ...{ recordIndexes: recordIndexes + leftover, fieldIndexes, copies },
     };
   }
 

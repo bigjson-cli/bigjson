@@ -237,12 +237,9 @@ session-ask-pipe.png constant COUNTED_TOPICS 8075c047a44fb188
 session-ask-pipe.png constant DATE 0c641971642df768
 session-ask-pipe.png constant DAY f5a44717e3a0abae
 session-ask-pipe.png constant EVENT_PATIENCE 670012e1fdcb5895
-session-ask-pipe.png constant FIELDS_MAX 5d81fcb54f6515c7
 session-ask-pipe.png constant FIND_FROM c071ed7a056cef6c
 session-ask-pipe.png constant FOCUS_PAUSE 15b6cfbd62e03cdb
-session-ask-pipe.png constant FULL e250421a81736b40
 session-ask-pipe.png constant HOUR 2f7eecdfa95feed7
-session-ask-pipe.png constant KEYWORDS f3c53f724c5b0c2b
 session-ask-pipe.png constant MENU_SESSIONS 4b0f61c7b84a3397
 session-ask-pipe.png constant MINUTE dd7a3cf13488893f
 session-ask-pipe.png constant NAME_CHARS 23be6c5668398274
@@ -253,8 +250,6 @@ session-ask-pipe.png constant NOT_GIVEN 623f262244dcb7a9
 session-ask-pipe.png constant NO_CHANGES a421e76bf94dd86e
 session-ask-pipe.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-pipe.png constant OPEN_VIEWS d48b04a8b720a7d3
-session-ask-pipe.png constant PATTERN 3545a4218b4b40d9
-session-ask-pipe.png constant REASONS 26254c732c01029b
 session-ask-pipe.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
 session-ask-pipe.png constant RECONNECT_TIME_MAX 24863013be3ce431
 session-ask-pipe.png constant RELOADED_FOR b12868c24f0dd51a
@@ -264,7 +259,6 @@ session-ask-pipe.png constant SESSION_VIEW_DELAY 695df1cb3f427132
 session-ask-pipe.png constant SESSION_VIEW_INTERVAL 24863013be3ce431
 session-ask-pipe.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-ask-pipe.png constant STATES 8ec55523c97d78c1
-session-ask-pipe.png constant TOKEN f6ccbe8b3775c2e9
 session-ask-pipe.png function sessionspanel#nameField 92795bd658aab05f
 session-ask-pipe.png text copies.copy_not_saved 7acdf528f40a3177
 session-ask-pipe.png text copies.no_space_for_copies 73dd21bd2b1b25fe
@@ -443,15 +437,12 @@ session-ask-unsaved.png constant DATE 0c641971642df768
 session-ask-unsaved.png constant DAY f5a44717e3a0abae
 session-ask-unsaved.png constant DIRECTION 861e57bcd3a4744c
 session-ask-unsaved.png constant EVENT_PATIENCE 670012e1fdcb5895
-session-ask-unsaved.png constant FIELDS_MAX 5d81fcb54f6515c7
 session-ask-unsaved.png constant FIND_FROM c071ed7a056cef6c
 session-ask-unsaved.png constant FOCUS_PAUSE 15b6cfbd62e03cdb
-session-ask-unsaved.png constant FULL e250421a81736b40
 session-ask-unsaved.png constant GO_ON 4b0f61c7b84a3397
 session-ask-unsaved.png constant GROUPS 7167e24e37023bfd
 session-ask-unsaved.png constant GROWTH_PAUSE 002c63fb81228c09
 session-ask-unsaved.png constant HOUR 2f7eecdfa95feed7
-session-ask-unsaved.png constant KEYWORDS f3c53f724c5b0c2b
 session-ask-unsaved.png constant LISTED 15b6cfbd62e03cdb
 session-ask-unsaved.png constant MENU_SESSIONS 4b0f61c7b84a3397
 session-ask-unsaved.png constant MINUTE dd7a3cf13488893f
@@ -468,8 +459,6 @@ session-ask-unsaved.png constant NOT_GIVEN 623f262244dcb7a9
 session-ask-unsaved.png constant NO_CHANGES a421e76bf94dd86e
 session-ask-unsaved.png constant NO_VIEW 16de3eb49af0c02b
 session-ask-unsaved.png constant OPEN_VIEWS d48b04a8b720a7d3
-session-ask-unsaved.png constant PATTERN 3545a4218b4b40d9
-session-ask-unsaved.png constant REASONS 26254c732c01029b
 session-ask-unsaved.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
 session-ask-unsaved.png constant RECONNECT_TIME_MAX 24863013be3ce431
 session-ask-unsaved.png constant RELOADED_FOR b12868c24f0dd51a
@@ -487,7 +476,6 @@ session-ask-unsaved.png constant START_COMMAND 3b353f98653af1da
 session-ask-unsaved.png constant STATES 8ec55523c97d78c1
 session-ask-unsaved.png constant STEP_PATIENCE 66744cee198a5e9e
 session-ask-unsaved.png constant TABS d4b61d4101a932cc
-session-ask-unsaved.png constant TOKEN f6ccbe8b3775c2e9
 session-ask-unsaved.png constant TRIES 8f5f67319a33fddd
 session-ask-unsaved.png function sessionspanel#canOpen dc3baf1e404e6bdf
 session-ask-unsaved.png function sessionspanel#nameField 92795bd658aab05f
@@ -696,7 +684,7 @@ session-free.png function sessionspanel#confirmDelete d00c3c9382fcd8a6
 session-free.png function sessionspanel#nameField 92795bd658aab05f
 session-free.png function sessionspanel#openList b8b9cbf006eaf34b
 session-free.png function sessionspanel#switchTo 493081de202e0184
-session-free.png function storagepanel#showStorage 2c75c8cdb8b75073
+session-free.png function storagepanel#showStorage 77744d1ce176de11
 session-free.png text common.connection_lost d6743b4fab15928b
 session-free.png text editing.discard_all_and_switch ab7c0f0de1122b62
 session-free.png text editing.discard_and_switch 5eb1a567abcff08e
@@ -769,7 +757,7 @@ session-held.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-held.png constant START_COMMAND 3b353f98653af1da
 session-held.png constant STATES 8ec55523c97d78c1
 session-held.png function banner#mendOnce 77787bc97767271d
-session-held.png function sidebar#mountFiles c18c4ef5a22ed0d7
+session-held.png function sidebar#mountFiles e21667e0fb755d2c
 session-held.png text sessions.none_open 36f0a3b89a3832c7
 session-held.png text sessions.not_missing 5fd4a21c9d8ada2e
 session-held.png text sessions.path_only_with_move ec673ba8eb555e3a
@@ -810,7 +798,7 @@ session-missing.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-missing.png constant START_COMMAND 3b353f98653af1da
 session-missing.png constant STATES 8ec55523c97d78c1
 session-missing.png function banner#mendOnce 77787bc97767271d
-session-missing.png function sidebar#mountFiles c18c4ef5a22ed0d7
+session-missing.png function sidebar#mountFiles e21667e0fb755d2c
 session-missing.png text sessions.none_open 36f0a3b89a3832c7
 session-missing.png text sessions.not_missing 5fd4a21c9d8ada2e
 session-missing.png text sessions.path_only_with_move ec673ba8eb555e3a
@@ -821,13 +809,10 @@ session-new.png constant COUNTED_TOPICS 8075c047a44fb188
 session-new.png constant DATE 0c641971642df768
 session-new.png constant DAY f5a44717e3a0abae
 session-new.png constant EVENT_PATIENCE 670012e1fdcb5895
-session-new.png constant FIELDS_MAX 5d81fcb54f6515c7
 session-new.png constant FIND_FROM c071ed7a056cef6c
 session-new.png constant FOCUS_PAUSE 15b6cfbd62e03cdb
-session-new.png constant FULL e250421a81736b40
 session-new.png constant GO_ON 4b0f61c7b84a3397
 session-new.png constant HOUR 2f7eecdfa95feed7
-session-new.png constant KEYWORDS f3c53f724c5b0c2b
 session-new.png constant MENU_SESSIONS 4b0f61c7b84a3397
 session-new.png constant MINUTE dd7a3cf13488893f
 session-new.png constant NAMED_FILES 8f5f67319a33fddd
@@ -841,8 +826,6 @@ session-new.png constant NOT_GIVEN 623f262244dcb7a9
 session-new.png constant NO_CHANGES a421e76bf94dd86e
 session-new.png constant NO_VIEW 16de3eb49af0c02b
 session-new.png constant OPEN_VIEWS d48b04a8b720a7d3
-session-new.png constant PATTERN 3545a4218b4b40d9
-session-new.png constant REASONS 26254c732c01029b
 session-new.png constant RECONNECT_INTERVAL 15b6cfbd62e03cdb
 session-new.png constant RECONNECT_TIME_MAX 24863013be3ce431
 session-new.png constant RELOADED_FOR b12868c24f0dd51a
@@ -856,7 +839,6 @@ session-new.png constant SLOW_OPENING 15b6cfbd62e03cdb
 session-new.png constant START_COMMAND 3b353f98653af1da
 session-new.png constant STATES 8ec55523c97d78c1
 session-new.png constant STEP_PATIENCE 66744cee198a5e9e
-session-new.png constant TOKEN f6ccbe8b3775c2e9
 session-new.png constant TRIES 8f5f67319a33fddd
 session-new.png function sessionspanel#nameField 92795bd658aab05f
 session-new.png text copies.copy_not_saved 7acdf528f40a3177

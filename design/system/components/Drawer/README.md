@@ -1,6 +1,6 @@
 # Drawer
 
-A drawer holds a list that is worked through beside the records: the changes, the indexes, later the schema.
+A drawer holds a list that is worked through beside the records: the changes, later the schema.
 
 - 380px at the right edge, on `bg-raised` with a border and no shadow. Header and footer are 44px high.
 - When the window is 1200px or wider the records move aside; below that it lies over them.

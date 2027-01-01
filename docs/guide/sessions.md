@@ -1,4 +1,4 @@
-# Sessions, indexes and storage
+# Sessions and storage
 
 [Open files](files.md) · [export](export.md) · [limits](limits.md)
 
@@ -13,7 +13,7 @@ A session is a named piece of work. It remembers:
 - the files, and the format that you gave them
 - where you were in each file, the search and the filter, and which files are in view. Every open file can be among them, a list or one object. One search and one filter count for all files; a list inside of a file has its own
 - the history of filters and of queries, with their stars
-- the indexes
+- where the records of each file start, so that a large file opens at once
 - the copies of dropped files and of piped data
 
 It does not remember pending changes, text in a filter that you did not apply, which records were collapsed, or exports. Without a session, bigjson remembers only recent files, recent filters and queries, and the look of the page.
@@ -43,7 +43,7 @@ In the page, the button beside the name bigjson in the top bar opens the menu of
 
 **Save as session…** makes a session from what is open. **Leave the session** closes its files; the session stays on the disk. **Delete…**, in the menu **More** of a session in **All sessions…**, deletes the session, its indexes and copies. Your files stay as they are, but for piped data the copy is the only one, and it is lost. To delete the open session, leave it first.
 
-A file that is in a session and is gone, or cannot be opened, stays in the list with the reason. **Find it…** points to where it is now, and **Remove from the session** removes it. A file that another program changed gets its indexes built again.
+A file that is in a session and is gone, or cannot be opened, stays in the list with the reason. **Find it…** points to where it is now, and **Remove from the session** removes it. A file that another program changed gets its index built again.
 
 A session is open in one bigjson at a time. A second one is refused.
 
@@ -72,30 +72,18 @@ A session that somebody else made, for example in a project that you got from ot
 
 In a session of a project, a file whose link now leads out of the project is not opened on sight either, also when the session is yours. The list says `Not opened: a link leads out of the project now`, and **Open them all** above the records opens such files.
 
-## Indexes
+## Where records start
 
-An index keeps what bigjson would else read again from the file.
-
-**Where records start.** For a file of 1 MiB or more, a session keeps this index, so the file opens with exact record numbers at once. Without a session, bigjson keeps it only for a JSONL file of 256 MiB or more, in the *index cache* (up to 1 GiB, oldest first). `--no-cache` neither reads nor writes the index cache, and `--clear-cache` clears it and deletes the copies of dropped files and of piped data, and old downloads. Neither touches a session.
+bigjson keeps an index of where each record starts, which it would else have to read again from the file. For a file of 1 MiB or more, a session has this index, so the file opens with exact record numbers at once. Without a session, bigjson keeps it only for a JSONL file of 256 MiB or more, in the *index cache* (up to 1 GiB, oldest first). `--no-cache` neither reads nor writes the index cache, and `--clear-cache` clears it and deletes the copies of dropped files and of piped data, and old downloads. Neither touches a session.
 
 ```sh
 bigjson --no-cache events.jsonl
 bigjson --clear-cache
 ```
 
-**An index on a field** makes filters on that field fast in a large file. It needs a session. It can be made for a list of 256 MiB or more, at most 16 fields of one list. Make it from the card that opens beside a field in the sidebar (**Index this field**), or in the drawer **Indexes** (the key `I`, or **Indexes…** in the menu of a file): type the field in **Field to index** and choose **Add**. The drawer also has **Stop**, **Continue**, **Delete** and **Rebuild all…**.
+When a file grows, its index grows with it; when it changes in any other way, its index is built again.
 
-An export on the command line has no session, so it does not use these indexes. When you do not have one and a filter on one field takes long, the status bar offers **Index …**. An index does not help a text search over the whole record, and values of more than 1 KiB are not in it. All indexes on fields of one folder of sessions take at most 50 GB. An index that would take more than half as much space as its file is not kept.
-
-Indexes are good for fields with few different values, numbers and dates, and most of all for files that are larger than your memory. They do not help:
-
-- a rare literal text, such as `user.id startswith "da28"`: without an index bigjson passes over records without the text already, so an index saves reading from the disk, not computing;
-- a filter that searches the whole record (`"timeout"`), or one that reads another field without an index and joins it with `or`;
-- files below 256 MiB, which are filtered quickly anyway.
-
-When indexes answered for at least half of the file, the status bar says `· index`. The result is the same as without. When a file grows, its index grows with it; when it changes in any other way, its indexes are built again. A file that was changed and then got its old content and its old time back while an index was being built can leave a wrong index behind.
-
-**Rebuild all…** reads the file again. Use it when a file was changed in a way that bigjson did not notice and records or counts look wrong: the same size and time can hide a change in the middle.
+The same size and time can hide a change in the middle of a file, and so can a file that also grew: then records or counts look wrong. In a session, close the file and open it again: bigjson reads all of it anew, but the session forgets the place where you were in it. Without a session, start bigjson with `--clear-cache`.
 
 ## Storage
 

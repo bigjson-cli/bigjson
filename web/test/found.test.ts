@@ -309,7 +309,7 @@ async function searched(
   const [before] = shown.rows();
   if (filter) {
     const highlights = [icontains(search), ...filter];
-    Object.assign(place, { filter: { text: '', search, highlights, unindexed: [] } satisfies AppliedFilter });
+    Object.assign(place, { filter: { text: '', search, highlights } satisfies AppliedFilter });
     view.show(place);
   } else expect(await session.setSearch(search, { isNow: true })).toBe(true);
   await until(() => !before?.isConnected, 'the new rows');
@@ -375,7 +375,7 @@ describe('in the rows', () => {
     // The text of the server for the search is not looked for in lower case: `İ` is not found.
     expect((await searched(['{"a":"İ i"}'], 'i')).marks()).toEqual(['i']);
     // One that the server does not give for the search is that of the filter.
-    const only = new Marks({ text: 'a', search: 'b', highlights: [icontains('a')], unindexed: [] });
+    const only = new Marks({ text: 'a', search: 'b', highlights: [icontains('a')] });
     const element = document.createElement('span');
     only.put(element, 'a b c', only.newLine());
     expect([...element.querySelectorAll('mark')].map(({ textContent }) => textContent)).toEqual(['a', 'b']);
@@ -431,7 +431,7 @@ describe('in the rows', () => {
   it('a broken record that is open, and a view that is hidden', () => {
     const text = `{"a":"${wide}needle`;
     const record = { id: '1', at: 0, number: 1, bytes: 9_000, valid: false, text, cut: true } as ViewRecord;
-    const marks = new Marks({ text: '', search: 'needle', highlights: [], unindexed: [] });
+    const marks = new Marks({ text: '', search: 'needle', highlights: [] });
     const shown = (isOpen: boolean) => {
       const folds = new FoldState();
       folds.expanded = isOpen;
@@ -461,7 +461,7 @@ describe('in the rows', () => {
   it('the key of a member is the first place, and shows when it is cut away', () => {
     const note = (key: string, text: string, search: string) => {
       const record = { id: '1', at: 0, number: 1, bytes: 9, valid: true, text, key } as ViewRecord;
-      const marks = new Marks({ text: '', search, highlights: [], unindexed: [] });
+      const marks = new Marks({ text: '', search, highlights: [] });
       const folds = new FoldState();
       const opened = () => ({ state: 'text' as const, text, bytes: 9, cut: false });
       const [line] = buildLines({ record, folds, isMember: true, children: null, openWhole: 1_000, opened });

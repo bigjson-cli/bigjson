@@ -280,7 +280,7 @@ describe('before changes are lost', () => {
   const menuItem = (name: string) => button(name, document.querySelector('.menu') as HTMLElement);
   const moreOf = (row: number) => button('More', $('files').querySelectorAll('li')[row]);
 
-  it('reload, reopen and rebuild ask', async () => {
+  it('reload and reopen ask', async () => {
     const session: DemoSession = { name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' };
     const { backend, change, file } = await page({ sessions: [session] });
     const isGone = () => until(() => file.pending.count === 0 && dialog() === undefined, 'the reload');
@@ -293,16 +293,6 @@ describe('before changes are lost', () => {
         },
         'file.reload',
         [LOST],
-      ],
-      [
-        'rebuild',
-        () => {
-          moreOf(0).click();
-          menuItem('Indexes…').click();
-          button('Rebuild all…', $('drawer')).click();
-        },
-        'index.rebuild',
-        [expect.stringMatching(/^bigjson reads the whole file again\./), LOST],
       ],
     ];
     for (const [name, ask, op, texts] of ways) {

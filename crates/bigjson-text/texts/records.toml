@@ -31,11 +31,6 @@ code = "not_open"
 where = "an export of a view that is not there"
 text = "These records are not open"
 
-[no_file_open]
-kind = "error"
-code = "not_open"
-text = "No file is open"
-
 [numbered]
 kind = "label"
 where = "the name of a record in the breadcrumb"

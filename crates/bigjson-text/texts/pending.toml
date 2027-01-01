@@ -216,7 +216,7 @@ text = "Close without saving"
 
 [read_again]
 kind = "question"
-where = "before a file is reloaded, opened as another kind, or its indexes are built anew"
+where = "before a file is reloaded, or opened as another kind"
 text = "Read {file:apart} again?"
 
 [discard_and_reload]

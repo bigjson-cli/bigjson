@@ -69,7 +69,7 @@ export interface FileListHost {
   /** The `+` at the end of the heading. */
   openFiles(): void;
   /** `button` has opened the menu. */
-  menuOf(id: FileId, button: HTMLElement): Items;
+  menuOf(id: FileId): Items;
   menuOfMissing(path: string): Items;
   /** The row with the focus has gone, and there is no other one. */
   emptyList(): void;
@@ -257,7 +257,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
       () => choose(chooseOnly(host.chosen, id)),
     );
     const more = moreButton(row.name);
-    more.onclick = () => openMenu(more, host.menuOf(id, more), { align: 'right', label: common.more });
+    more.onclick = () => openMenu(more, host.menuOf(id), { align: 'right', label: common.more });
     const close = iconButton('close', { title: common.close, onclick: () => host.close([id]) });
     row.item.append(more, close);
     return { row, close };

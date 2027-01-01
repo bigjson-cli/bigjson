@@ -66,9 +66,6 @@ export const groupGeneral: Text = /* @__PURE__ */ made(`General`);
 /** title: Move */
 export const groupMove: Text = /* @__PURE__ */ made(`Move`);
 
-/** help: Indexes of the list on screen */
-export const indexes: Text = /* @__PURE__ */ made(`Indexes of the list on screen`);
-
 /** help: Into the card of a field and back */
 export const intoCard: Text = /* @__PURE__ */ made(`Into the card of a field and back`);
 

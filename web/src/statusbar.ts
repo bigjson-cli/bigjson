@@ -1,8 +1,7 @@
 // The status bar, and "Go to".
-import { $, h, say, sayAs } from './dom.ts';
+import { $, h, say } from './dom.ts';
 import { isObject } from './files.ts';
 import { formatBytes, formatPercent } from './format.ts';
-import { FIELDS_MAX, mentions, notIndexed } from './indexpanel.ts';
 import { closePopover, openPopover, togglePopover } from './layers.ts';
 import { isGivenUp } from './marks.ts';
 import type { ViewCount } from './protocol/index.ts';
@@ -12,11 +11,6 @@ import * as common from './texts/common.ts';
 import * as files from './texts/files_in_view.ts';
 import * as pending from './texts/pending.ts';
 import * as statusBar from './texts/status_bar.ts';
-
-/** A count that took longer than this is slow. In milliseconds. */
-const SLOW_COUNT = 1_000;
-/** From this part of the file on, the indexes get the credit. */
-const INDEXES_HELPED = 0.5;
 
 export interface StatusBar {
   /** Opens "Go to", or closes it. Nothing without a file. */
@@ -53,10 +47,7 @@ function describe({ matched, checked, share, done, cancelled, elapsed, skipped }
   return joined(facts, ' · ');
 }
 
-/** Without a session, `addIndexes` asks for one first. */
-export type StatusBarActions = { openIndexes(): void; addIndexes(fields: readonly string[]): void };
-
-export function mountStatusBar(session: Session, to: StatusBarActions): StatusBar {
+export function mountStatusBar(session: Session): StatusBar {
   const format = $('st-format');
   const records = $('st-records');
   const size = $('st-size');
@@ -67,10 +58,6 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   const count = $('st-count');
   const stop = $('st-cancel');
   const progress = $('count-progress');
-  const fromIndex = $('st-from-index');
-  const hint = $('st-index-hint') as HTMLButtonElement;
-  /** The filters, each with its file and container, that an index was offered for, and the view on which it was. */
-  const offered = new Map<string, number>();
 
   const unmarked = h('span', { hidden: true }, statusBar.unmarked);
   stop.after(unmarked);
@@ -227,56 +214,6 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
     progress.style.width = isRunning ? `${100 * facts.share}%` : '0';
   }
 
-  /** `· index`, when the indexes answered a good part of a count. */
-  function showFromIndex(): void {
-    const facts = session.place?.count;
-    const helped =
-      !session.isOneOfSeveral && facts?.done && !facts.cancelled && (facts.fromIndex ?? 0) >= INDEXES_HELPED;
-    fromIndex.hidden = !helped;
-    say(fromIndex, helped ? statusBar.indexMark : '');
-    if (!helped) return;
-    // What is built of an index answers, also of one that is not ready.
-    const built = session.indexes?.fields.filter(({ share }) => share > 0) ?? [];
-    const text = session.place?.filter?.text ?? '';
-    const named = built.map(({ path }) => path).filter((path) => mentions(text, path));
-    const answered = named.length === 1 ? statusBar.fromIndexOn : statusBar.fromIndexesOn;
-    sayAs(fromIndex, 'title', named.length === 0 ? statusBar.fromIndexes : answered(named.join(', ')));
-  }
-
-  /** The fields to offer an index for, after a slow count. None: no offer. */
-  function wantedFields(): string[] {
-    const { place, indexes } = session;
-    const facts = place?.count;
-    const applied = place?.filter;
-    if (!facts?.done || facts.cancelled || facts.elapsed <= SLOW_COUNT || !applied) return [];
-    // A small file and a list inside a record cannot be indexed. Without a session one is made.
-    if (!indexes || indexes.refused === 'small' || indexes.refused === 'inside') return [];
-    // What the view named when it was opened: an index may have been made since.
-    return notIndexed(indexes, applied.unindexed).slice(0, FIELDS_MAX - indexes.fields.length);
-  }
-
-  /** `Index level`, once for each filter: on the view that it was offered on first. */
-  function showHint(): void {
-    let fields = wantedFields();
-    const facts = session.place?.count;
-    const { active, place } = session;
-    if (fields.length > 0 && facts && active && place?.filter) {
-      // A filter belongs to a container of a file.
-      const filter = JSON.stringify([active.info.path, place.path, place.filter.text]);
-      if ((offered.get(filter) ?? facts.view) !== facts.view) fields = [];
-      else offered.set(filter, facts.view);
-    }
-    const hadFocus = document.activeElement === hint;
-    hint.hidden = fields.length === 0;
-    say(hint, '');
-    if (fields.length > 0) {
-      const one = fields.length === 1;
-      say(hint, one ? statusBar.indexField(String(fields[0])) : statusBar.indexFields(fields.length));
-    }
-    hint.onclick = () => to.addIndexes(fields);
-    if (hadFocus && hint.hidden) $('viewport').focus();
-  }
-
   function showUnmarked(): void {
     unmarked.hidden = !session.placesInView.some(({ filter }) => filter && isGivenUp(filter));
   }
@@ -331,10 +268,6 @@ export function mountStatusBar(session: Session, to: StatusBarActions): StatusBa
   session.on('count counts place files frame', showCount);
   session.on('frame filter place files', showUnmarked);
   session.on('frame place files', showPosition);
-  session.on('count place files frame filter indexes session', () => {
-    showFromIndex();
-    showHint();
-  });
   session.on('going', showGoing);
   return { goTo };
 }

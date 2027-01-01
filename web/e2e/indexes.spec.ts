@@ -1,7 +1,9 @@
-// Indexes on fields with the real program, on a file that is large enough for them.
+// What the page does with indexes, with the real program, on a file that is large enough for those on
+// fields. The page makes none and tells of none: these sessions have them from before.
 import { appendFileSync, copyFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { indexField } from './edits.ts';
 import { applyFilter, count, dialog, expect, matches, openPage, pickSession, saveAs, test } from './page.ts';
 import { large, type Program } from './program.ts';
 
@@ -9,11 +11,6 @@ const IN_SESSION = ['--session', 'work'];
 /** Two ways to ask the same: the program keeps what it has found for a text. */
 const IS_ERROR = 'level == "error"';
 const IS_ERROR_TOO = 'level in ["error"]';
-
-const drawer = (page: Page) => page.locator('#drawer');
-const state = (page: Page, field: string) =>
-  drawer(page).locator('.idx-row').filter({ hasText: field }).locator('.idx-state');
-const fromIndex = (page: Page) => page.locator('#st-from-index');
 
 /** The files with the values of indexed fields, in all sessions, and when each was written. */
 function indexFiles(program: Program): string[] {
@@ -27,76 +24,82 @@ function indexFiles(program: Program): string[] {
 const indexed = (page: Page) =>
   expect(page.locator('#files .file .info').first()).toHaveText(/^[\d,]+ records/);
 
-/** Indexes a field by keyboard, and waits until it is ready. */
-async function indexField(page: Page, field: string): Promise<void> {
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('i');
-  await expect(page.getByRole('combobox', { name: 'Field to index' })).toBeFocused();
-  await page.keyboard.type(field);
-  await page.keyboard.press('Enter');
-  await expect(state(page, field)).toHaveText(/^ready · /);
+/** What indexes have answered of the newest count that is done. */
+function watchCounts(page: Page): { fromIndex: number | null } {
+  const seen: { fromIndex: number | null } = { fromIndex: null };
+  page.on('websocket', (socket) => {
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      const message = JSON.parse(payload) as { ev?: string; done?: boolean; fromIndex?: number };
+      if (message.ev === 'view.count' && message.done) seen.fromIndex = message.fromIndex ?? 0;
+    });
+  });
+  return seen;
 }
 
-test('indexes a field and uses it', async ({ page, run }) => {
-  await openPage(page, await run({ args: IN_SESSION, files: [large()] }));
+/** The page shows what it shows without an index on a field. */
+async function tellsNothing(page: Page): Promise<void> {
+  await expect(page.locator('#st-index')).toHaveText('indexed');
+  await expect(page.locator('#st-filter')).not.toContainText(/index/i);
+  await expect(page.locator('#st-filter').getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#files')).not.toContainText(/index/i);
+  await page.locator('#viewport').focus();
+  await page.keyboard.press('i');
+  await expect(page.locator('#drawer')).toBeHidden();
+}
+
+test('an index on a field from before is used over a new start', async ({ page, run }) => {
+  const counts = watchCounts(page);
+  const first = await run({ args: IN_SESSION, files: [large()] });
+  await openPage(page, first);
   await indexed(page);
   await applyFilter(page, IS_ERROR);
   const before = await matches(page);
   expect(before).toBeGreaterThan(10_000);
-  await expect(fromIndex(page)).toBeHidden();
-
-  await indexField(page, 'level');
-  await expect(drawer(page).locator('.idx-usage')).toHaveText(/^[\d.]+ [KM]B of 50 GB used$/);
-  await page.keyboard.press('Escape');
-  await expect(drawer(page)).toBeHidden();
+  expect(counts.fromIndex).toBe(0);
+  await indexField(page, first, 'level');
   await applyFilter(page, IS_ERROR_TOO);
-  await expect(fromIndex(page)).toHaveText('· index');
   expect(await matches(page)).toBe(before);
-  await expect(fromIndex(page)).toHaveAttribute('title', 'Answered from the index on level');
-});
-
-test('keeps an index over a new start', async ({ page, run }) => {
-  const first = await run({ args: IN_SESSION, files: [large()] });
-  await openPage(page, first);
-  await indexed(page);
-  await indexField(page, 'level');
-  await page.keyboard.press('Escape');
-  await applyFilter(page, IS_ERROR);
-  await expect(fromIndex(page)).toHaveText('· index');
-  const before = await matches(page);
+  expect(counts.fromIndex).toBeGreaterThan(0.5);
+  await tellsNothing(page);
   await first.stop();
   const files = indexFiles(first);
   expect(files.length).toBeGreaterThan(0);
 
+  counts.fromIndex = null;
   const second = await run({ args: IN_SESSION });
   await openPage(page, second);
-  await applyFilter(page, IS_ERROR_TOO);
-  await expect(fromIndex(page)).toHaveText('· index');
+  await applyFilter(page, IS_ERROR);
   expect(await matches(page)).toBe(before);
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('i');
-  await expect(state(page, 'level')).toHaveText(/^ready · /);
+  expect(counts.fromIndex).toBeGreaterThan(0.5);
+  await tellsNothing(page);
   // This file is small enough to be indexed anew before anybody looks. It was not.
   expect(indexFiles(second)).toEqual(files);
+  // It goes with its file, and the question says so.
+  await page.locator('#files .file').first().hover();
+  await page.locator('#files .file .close').first().click();
+  await expect(dialog(page, /^Remove .* from the session\?$/)).toContainText(
+    /^.*Its index \([\d.]+ [KM]B\)/s,
+  );
 });
 
 test('follows a growing file with an index', async ({ page, run }, testInfo) => {
+  const counts = watchCounts(page);
   const path = testInfo.outputPath('growing.jsonl');
   copyFileSync(large(), path);
   try {
-    await openPage(page, await run({ args: IN_SESSION, files: [path] }));
+    const program = await run({ args: IN_SESSION, files: [path] });
+    await openPage(page, program);
     await indexed(page);
-    await indexField(page, 'level');
-    await page.keyboard.press('Escape');
+    await indexField(page, program, 'level');
     await applyFilter(page, IS_ERROR);
-    await expect(fromIndex(page)).toHaveText('· index');
     let expected = await matches(page);
     for (const lines of [1, 3]) {
       const more = ['{"level":"error"}', '{"level":"info"}', 'not JSON'].join('\n');
       appendFileSync(path, `${more}\n`.repeat(lines));
       expected += lines;
       await expect(count(page)).toContainText(`${expected.toLocaleString('en-US')} match`);
-      await expect(fromIndex(page)).toHaveText('· index');
+      expect(counts.fromIndex).toBeGreaterThan(0.5);
     }
   } finally {
     rmSync(path, { force: true });

@@ -81,14 +81,13 @@ it('the shortcuts dialog lists what works', async () => {
       ['Ctrl O', helpDialog.openFiles],
       ['Ctrl Enter', helpDialog.exportKeys],
       ['Shift S', helpDialog.allSessions],
-      ['I', helpDialog.indexes],
       ['?', helpDialog.thisList],
       ['Esc', helpDialog.closeMenu],
       ['↑ ↓ Home End', helpDialog.moveInMenu],
       ['→ ←', helpDialog.intoCard],
     ]),
   );
-  expect(keys).toHaveLength(40);
+  expect(keys).toHaveLength(39);
   expect(groups().map(({ title }) => title)).toEqual([
     helpDialog.groupFilter,
     helpDialog.groupMove,
@@ -195,7 +194,7 @@ it('the keys of the search and the filter', async () => {
   expect(popup()).toBeNull();
 });
 
-it('the keys of sessions and indexes', async () => {
+it('the key of the sessions', async () => {
   const { session } = await openPage({ samples: [orders] });
   const key = (name: string, init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
     const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
@@ -204,20 +203,19 @@ it('the keys of sessions and indexes', async () => {
   };
   const sessions = () => document.querySelector('dialog[aria-label="Sessions"]');
 
-  // Without Shift, `s` is not taken; `I` and `i` both are, with a file.
+  // Without Shift, `s` is not taken. `I` is no key of the page.
   expect(key('s')).toBe(false);
   expect(key('S')).toBe(false);
-  expect(key('i')).toBe(true);
-  expect(key('I', { shiftKey: true })).toBe(true);
+  expect(key('i')).toBe(false);
+  expect(key('I', { shiftKey: true })).toBe(false);
+  expect($('drawer').hidden).toBe(true);
   for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
-    expect(key('i', more)).toBe(false);
     expect(key('S', { shiftKey: true, ...more })).toBe(false);
   }
 
   const field = h('input');
   document.body.append(field);
   expect(key('S', { shiftKey: true }, field)).toBe(false);
-  expect(key('i', {}, field)).toBe(false);
   expect(sessions()).toBeNull();
 
   // With Caps Lock, `Shift S` gives a small letter.
@@ -227,12 +225,10 @@ it('the keys of sessions and indexes', async () => {
   expect(sessions()).not.toBeNull();
   // Not while a dialog is open.
   expect(key('S', { shiftKey: true })).toBe(false);
-  expect(key('i')).toBe(false);
   expect(document.querySelectorAll('dialog')).toHaveLength(1);
   closeAll();
 
   await session.close(session.files[0] as never);
-  expect(key('i')).toBe(false);
   expect(key('S', { shiftKey: true })).toBe(true);
 });
 

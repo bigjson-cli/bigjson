@@ -15,7 +15,7 @@ const EXPORTED = `$.filter(
   latency_ms > timeout_ms
   and (service == "api" or path startswith "/v1/orders")
 ).map(r => ({ts: r.ts, service: r.service, who: r.user.email}))`;
-/** … or have been counted, in thirteen seconds: so long that an index is offered. */
+/** … or have been counted, in thirteen seconds. */
 const COUNTED = '?filtering=100000,1300';
 const COUNTED_IN = 14_500;
 const NOW = new Date('2026-12-08T09:00:00Z');
@@ -604,19 +604,6 @@ const STEPS: Record<string, Steps> = {
   ],
   Sessions: [SESSION, (demo) => demo.session('All sessions')],
   Storage: [SESSION, (demo) => demo.session('Storage')],
-  Indexes: [
-    SESSION,
-    async (demo) => {
-      await demo.page.hover('#files li:nth-child(1)');
-      await demo.click('#files li:nth-child(1) .more');
-      await demo.item('Indexes', 900);
-      for (const field of ['level', 'service', 'ts']) {
-        await demo.page.fill('#drawer input.mono', field);
-        await demo.press('Enter', 1100);
-      }
-      await demo.leave();
-    },
-  ],
 
   SimpleView: ['', (demo) => demo.leave()],
   SimpleSearch: [
@@ -671,11 +658,11 @@ const STEPS: Record<string, Steps> = {
     async (demo) => {
       await demo.page.hover('#files li:nth-child(2)');
       await demo.click('#files li:nth-child(2) .more');
-      const indexes = demo.page.locator('.menu .item', { hasText: 'Indexes' });
-      await indexes.evaluate((item) => {
+      const others = demo.page.locator('.menu .item', { hasText: 'Close the others' });
+      await others.evaluate((item) => {
         const added = item.cloneNode(true) as HTMLElement;
         (added.querySelector('.text') as HTMLElement).textContent = 'Generate records…';
-        item.after(added);
+        item.after(document.createElement('hr'), added);
       });
       await demo.page.hover('.menu .item:has-text("Generate records")');
     },

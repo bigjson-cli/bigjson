@@ -9,7 +9,6 @@ import { type ListedFile, mountFileList } from './filelist.ts';
 import type { FileTab, Place } from './files.ts';
 import { shareWriter, totalOf } from './filterlists.ts';
 import { formatNumber, formatPercent, formatShare } from './format.ts';
-import { buildingOf, indexEntry } from './indexpanel.ts';
 import { arrowKeys, type Dialog, type MenuItem, openDialog } from './layers.ts';
 import { pickFile } from './openfiles.ts';
 import type {
@@ -53,10 +52,10 @@ const BADGES: Record<ValueType, Text> = {
   null: filters.typeNull,
 };
 
-export type SidebarActions = { openIndexes(): void; openFilter(field: string): void };
+export type SidebarActions = { openFilter(field: string): void };
 
 export function mountSidebar(session: Session, to: SidebarActions): void {
-  mountFiles(session, to);
+  mountFiles(session);
   mountFields(session, to);
 }
 
@@ -200,7 +199,7 @@ function reasonOf({ why, message }: MissingFile): Text {
   return told(message);
 }
 
-function mountFiles(session: Session, to: SidebarActions): void {
+function mountFiles(session: Session): void {
   const tabOf = (id: FileId) => session.files.find(({ info }) => info.id === id) as FileTab;
   const tryMend = (path: string, how: MendHow) => {
     mendOnce(session, [path], how).catch((error) => session.tell(messageOf(error)));
@@ -232,7 +231,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     folder: texts.openFolder,
   };
 
-  function menuOf(id: FileId, button: HTMLElement): (MenuItem | '-')[] {
+  function menuOf(id: FileId): (MenuItem | '-')[] {
     const file = tabOf(id);
     const isLines = file.info.kind === 'jsonl';
     const others = session.files.filter((other) => other !== file);
@@ -247,36 +246,17 @@ function mountFiles(session: Session, to: SidebarActions): void {
       ...(others.length > 0
         ? ['-' as const, { label: texts.closeOthers, run: () => closeFiles(session, others) }]
         : []),
-      '-',
-      {
-        label: texts.indexes,
-        run: () => {
-          // Out of a list first: that brings back the files that were in view before it.
-          const leaveList = () => {
-            if (session.place && session.place.path.length > 0) session.zoomTo([]);
-          };
-          leaveList();
-          session.activate(file);
-          leaveList();
-          // The panel closes when its key is pressed again, but never for a choice of a
-          // menu: it knows one by the focus on the button of that menu.
-          button.focus();
-          to.openIndexes();
-        },
-      },
     ];
   }
 
   function listed(file: FileTab): ListedFile {
     const { info, indexed, found, pending } = file;
-    // The index of the records comes first; then those of the fields.
-    const building = buildingOf(file);
-    const share = building?.percent ?? (indexed < 1 ? Math.floor(indexed * 100) : 0);
+    const share = indexed < 1 ? Math.floor(indexed * 100) : 0;
     return {
       ...{ id: info.id, name: info.name, path: info.path },
       isObject: info.holds === 'object',
       ...{ records: found, size: info.size, share },
-      state: indexed < 1 ? statusBar.indexingPercent(share) : (building?.text ?? null),
+      state: indexed < 1 ? statusBar.indexingPercent(share) : null,
       hasChanges: pending.count > 0,
     };
   }
@@ -306,7 +286,7 @@ function mountFiles(session: Session, to: SidebarActions): void {
     // The empty screen is shown already: the top bar listens first.
     emptyList: () => $('empty-open').focus(),
   });
-  session.on('files session index indexes changes counts', show);
+  session.on('files session index changes counts', show);
 }
 
 // ------------------------------------------------------------------ fields
@@ -538,23 +518,6 @@ function fieldCard(session: Session) {
     });
   }
 
-  // The indexes can change while the card is open. Only their line is drawn again, and
-  // only when it says something else: a button that has the focus keeps it.
-  session.on('indexes session', () => {
-    if (!shown || !of) return;
-    const line = shown.querySelector<HTMLElement>('.card-index');
-    const next = indexLine(session, of);
-    if (line?.outerHTML === next?.outerHTML) return;
-    const hadFocus = line?.contains(document.activeElement);
-    if (!line) shown.append(next as HTMLElement);
-    else if (next) line.replaceWith(next);
-    else line.remove();
-    if (!hadFocus) return;
-    (next?.matches('button') ? next : shown).focus();
-    // The browser has told that the focus left the card, which would close it.
-    clearTimeout(timer);
-  });
-
   return {
     close,
     follow,
@@ -576,17 +539,6 @@ function conditionsOf({ path, inArray }: Field, suggestions: readonly Suggestion
   const presence = [inArray ? `${path} is not null` : `exists(${path})`, `missing(${path})`];
   // One of them can be the suggestion that is there.
   return [...found, ...presence.filter((filter) => !found.some(({ text }) => text === filter))];
-}
-
-/**
- * What the card says about the index of its field. `null`: nothing, and no element. An index is one
- * of one file, so with several in view it says nothing.
- */
-function indexLine(session: Session, path: string): HTMLElement | null {
-  if (session.fields.files > 1) return null;
-  const entry = indexEntry(session, path);
-  entry?.classList.add('card-index');
-  return entry;
 }
 
 /** What the card says. */
@@ -650,6 +602,5 @@ function content(session: Session, field: Field, close: () => void): HTMLElement
     ...section(texts.inNumbers, facts),
     ...section(texts.topValues, values),
     ...section(texts.conditions, conditions),
-    ...[indexLine(session, field.path)].filter((line) => line !== null),
   ];
 }

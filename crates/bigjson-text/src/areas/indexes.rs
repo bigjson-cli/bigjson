@@ -38,9 +38,6 @@ pub fn not_a_field(field: impl Display) -> Text { Text::made(format!("{field} ca
 /// error: The old indexes of this file cannot be deleted, so they are not built again
 pub static NOT_BUILT_AGAIN: Text = Text::fixed("The old indexes of this file cannot be deleted, so they are not built again");
 
-/// error: Indexes are kept in a session
-pub static NOT_IN_A_SESSION: Text = Text::fixed("Indexes are kept in a session");
-
 /// error: The old indexes of this file cannot be deleted
 pub static OLD_NOT_DELETED: Text = Text::fixed("The old indexes of this file cannot be deleted");
 

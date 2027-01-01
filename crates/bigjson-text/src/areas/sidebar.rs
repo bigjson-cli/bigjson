@@ -80,9 +80,6 @@ pub static IN_NUMBERS: Text = Text::fixed("In numbers");
 /// warning: Its index ({size:bytes}) is deleted. {after:text}.
 pub fn index_and_after(after: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("Its index ({size}) is deleted. {after}.")) }
 
-/// action: Indexes…
-pub static INDEXES: Text = Text::fixed("Indexes…");
-
 /// warning: Its indexes ({size:bytes}) are deleted. {after:text}.
 pub fn indexes_and_after(after: &Text, size: u64) -> Text { let size = format::bytes(size); Text::made(format!("Its indexes ({size}) are deleted. {after}.")) }
 

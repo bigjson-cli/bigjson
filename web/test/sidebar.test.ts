@@ -431,11 +431,22 @@ describe('a file is shown in its folder', () => {
     expect(session.notice).toBeNull();
   });
 
+  it('the menu ends with what closes the others, and no divider is left over', async () => {
+    await openPage({ samples: [events, orders] });
+    expect(menu()).toEqual([
+      ...[sidebarTexts.showInFinder, '-', sidebarTexts.reopenJson],
+      ...['-', sidebarTexts.closeOthers],
+    ]);
+    closePages();
+    await openPage({ samples: [events] });
+    expect(menu()).toEqual([sidebarTexts.showInFinder, '-', sidebarTexts.reopenJson]);
+  });
+
   it('it is missing when the server does not offer it', async () => {
     await openPage({ samples: [events] }, ({ server }) => {
       server.showsFile = undefined;
     });
-    expect(menu()).toEqual([sidebarTexts.reopenJson, '-', sidebarTexts.indexes]);
+    expect(menu()).toEqual([sidebarTexts.reopenJson]);
   });
 
   it('it is missing for a copy, which lies in a folder of bigjson', async () => {
@@ -1020,28 +1031,6 @@ describe('the files in view', () => {
     expect(session.fields.refused).toBeNull();
   });
 
-  it('an index is of one file, so the card of several says nothing of it', async () => {
-    const saved = [{ name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' as const }];
-    const { backend, session } = await openPage({ samples: three().slice(0, 2), sessions: saved });
-    await until(() => session.indexes !== null && rows().length === 1, 'the fields and the indexes');
-    // As of files that are large enough for one.
-    const records = { state: 'ready', bytes: 1, share: 1 };
-    for (const file of [1, 2])
-      backend.push({ ev: 'index.updated', file, container: [], records, fields: [] });
-    const entry = async () => {
-      vi.useFakeTimers();
-      rows()[0]?.focus();
-      vi.advanceTimersByTime(1_000);
-      vi.useRealTimers();
-      expect(card()).not.toBeNull();
-      return card()?.querySelector('.card-index') !== null;
-    };
-    expect(await entry()).toBe(true);
-    name(0)?.click();
-    await until(() => session.fields.files === 2 && rows().length === 1, 'the fields of both');
-    expect(await entry()).toBe(false);
-  });
-
   it('every row says its matches, also of files that are not in view', async () => {
     const { session } = await openPage({ samples: three() });
     expect(matches()).toEqual([null, null, null, null]);
@@ -1137,26 +1126,6 @@ describe('the files in view', () => {
     await session.closeAll(session.files);
     expect(wasEmpty).toEqual([true]);
     expect(document.activeElement).toBe($('empty-open'));
-  });
-
-  it('`Indexes…` of a file in which a list is on the screen has that file alone in view', async () => {
-    const { session } = await openPage({ samples: three() });
-    session.choose({ files: [1, 2], before: null, last: 1 });
-    session.zoomTo(['0', 'n']);
-    button(common.more, $('files').querySelectorAll('li.file')[0] as HTMLElement).click();
-    inMenu(sidebarTexts.indexes)?.click();
-    expect([session.chosen.files, session.place?.path, session.active?.info.id]).toEqual([[1], [], 1]);
-  });
-
-  it('`Indexes…` of another file leaves the list that it has shown', async () => {
-    const { session } = await openPage({ samples: three() });
-    session.activate(session.files[1] as FileTab);
-    session.zoomTo(['0', 'n']);
-    session.activate(session.files[0] as FileTab);
-    expect(session.files[1]?.place.path).toEqual(['0', 'n']);
-    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
-    inMenu(sidebarTexts.indexes)?.click();
-    expect([session.chosen.files, session.place?.path]).toEqual([[2], []]);
   });
 
   it('one file always stays: it is said', async () => {

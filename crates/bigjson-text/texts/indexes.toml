@@ -1,10 +1,5 @@
 # Indexes of fields: why one cannot be made or kept.
 
-[not_in_a_session]
-kind = "error"
-code = "index_refused"
-text = "Indexes are kept in a session"
-
 [file_is_small]
 kind = "error"
 code = "index_refused"

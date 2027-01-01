@@ -422,6 +422,8 @@ The filter works on each member's value, and `$key` is its name.
 
 ## 8a. Field indexes
 
+**Not on the page since 2027-01-01:** the owner wants one set of indexed fields for a session, for all its files, which is not designed yet. Until then nothing on the page makes, shows or rebuilds an index on a field. The program and the protocol have them as described here, and a session with such indexes goes on using them.
+
 A filter reads the whole container. With an index on the fields that it names, it reads only what the index kept of them. An index is made only when the user asks for it, and it is kept in a session ([section 14a](#14a-sessions)).
 
 ### What is kept
@@ -1415,7 +1417,7 @@ The preview's simulated data layer is kept behind the `transport` interface as a
 - **Go to:** a record number (waits for the index when needed, with Cancel), a percentage, `first` or `last`.
 - **Copying** a record or value larger than 16 MiB is refused with a hint to export.
 - **Lost connection. Decision:** the page tries again once a second for 5 seconds. If it reaches the same `run`, it opens its views again and goes on. Otherwise it says that bigjson stopped and that pending changes are lost.
-- **Sessions and indexes** are not in the preview. Their screens are in the UI reference, sections 15 to 18: a menu for the session in the top bar, the dialog `Sessions`, the panel `Indexes` of a file, and the dialog `Storage`. New modules: `savestate`, `sessionspanel`, `indexpanel`, `storagepanel`.
+- **Sessions and indexes** are not in the preview. Their screens are in the UI reference, sections 15 to 18: a menu for the session in the top bar, the dialog `Sessions`, and the dialog `Storage`. New modules: `savestate`, `sessionspanel`, `storagepanel`. The panel `Indexes` is not on the page since 2027-01-01 (section 8a).
 - **Version. Decision:** if `hello` reports another version than the page was built for, the page reloads once.
 
 ## 16. Distribution

@@ -176,11 +176,11 @@ it('each action has its mark', () => {
 /** The rows of a record with a filter that looks for these texts. */
 function markedRows(record: ViewRecord, isOpen: boolean, ...texts: string[]): HTMLElement[] {
   const highlights = texts.map((text) => ({ kind: 'text', text, ignoreCase: false }) as const);
-  return rowsWith(new Marks({ text: 'a filter', highlights, unindexed: [] }), record, isOpen);
+  return rowsWith(new Marks({ text: 'a filter', highlights }), record, isOpen);
 }
 /** The rows of a record with a search on. */
 function searchedRows(record: ViewRecord, isOpen: boolean, search: string): HTMLElement[] {
-  return rowsWith(new Marks({ text: '', search, highlights: [], unindexed: [] }), record, isOpen);
+  return rowsWith(new Marks({ text: '', search, highlights: [] }), record, isOpen);
 }
 function rowsWith(marks: Marks, record: ViewRecord, isOpen: boolean): HTMLElement[] {
   const folds = Object.assign(new FoldState(), { expanded: isOpen, depth: 9 });
@@ -290,7 +290,7 @@ it('a long text that was asked for in full is searched to its end', () => {
   const folds = new FoldState();
   folds.showInFull(record.id, []);
   const text = `${start} needle"`;
-  const marks = new Marks({ text: '', search: 'needle', highlights: [], unindexed: [] });
+  const marks = new Marks({ text: '', search: 'needle', highlights: [] });
   const [line] = buildLines({
     ...{ record, folds, isMember: false, children: null, openWhole: 1_000 },
     opened: () => ({ state: 'text', text, bytes: 5_000, cut: false }),
@@ -302,7 +302,7 @@ describe('a search in one field', () => {
   const text =
     '{ "red":"red", "colour" : ["red", {"red":"Red"}], "items":[{"colour":"red","title":"a red one"}] }';
   const rows = (searchIn: SearchIn, search: string, isOpen: boolean, facts: Partial<ViewRecord> = {}) => {
-    const marks = new Marks({ text: '', search, searchIn, highlights: [], unindexed: [] });
+    const marks = new Marks({ text: '', search, searchIn, highlights: [] });
     return rowsWith(marks, recordOf(text, facts), isOpen);
   };
 
@@ -329,14 +329,14 @@ describe('a search in one field', () => {
 
   it('a broken record has no fields', () => {
     const marks = new Marks({
-      ...{ text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights: [], unindexed: [] },
+      ...{ text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights: [] },
     });
     expect(marksOf(rowsWith(marks, recordOf('{"colour":"red"', { valid: false }), false))).toEqual([]);
   });
 
   it('the filter has its marks everywhere', () => {
     const highlights = [{ kind: 'text' as const, text: 'one', ignoreCase: false }];
-    const both = { text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights, unindexed: [] };
+    const both = { text: 'x', search: 'red', searchIn: { path: 'colour' }, highlights };
     for (const isOpen of [false, true]) {
       expect(marksOf(rowsWith(new Marks(both), recordOf(text), isOpen))).toEqual([
         'red',
@@ -350,7 +350,7 @@ describe('a search in one field', () => {
   it('the note of a list to go into is about the field', () => {
     const facts = { key: 'k', bytes: 5_000, cut: true };
     const marks = new Marks({
-      ...{ text: '', search: 'timed', searchIn: { path: '.[*].b' }, highlights: [], unindexed: [] },
+      ...{ text: '', search: 'timed', searchIn: { path: '.[*].b' }, highlights: [] },
     });
     const record = recordOf('[1,{"a":"timed","b":"it timed out","c', facts);
     expect(rowsWith(marks, record, false)[0]?.querySelector('.found-at')?.textContent).toBe(
@@ -361,7 +361,7 @@ describe('a search in one field', () => {
   it('at most 1,000 places in all of its parts', () => {
     const record = recordOf(`{"a":[${Array.from({ length: 700 }, () => '{"b":"x x"}')}]}`);
     const marks = new Marks({
-      ...{ text: '', search: 'x', searchIn: { path: 'a[*].b' }, highlights: [], unindexed: [] },
+      ...{ text: '', search: 'x', searchIn: { path: 'a[*].b' }, highlights: [] },
     });
     expect(marks.foundIn(record.text)).toHaveLength(1_000);
   });
@@ -369,7 +369,7 @@ describe('a search in one field', () => {
 
 it('at most 1,000 places in a row', () => {
   const record = recordOf(`{"a":"${'x '.repeat(900)}","b":"${'x '.repeat(900)}"}`);
-  const marks = new Marks({ text: '', search: 'x', highlights: [], unindexed: [] });
+  const marks = new Marks({ text: '', search: 'x', highlights: [] });
   const [line] = buildLines({
     ...{ record, folds: new FoldState(), isMember: false, children: null, openWhole: 1_000 },
     opened: () => ({ state: 'text', text: record.text, bytes: 1, cut: false }),
