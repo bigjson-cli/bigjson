@@ -402,7 +402,7 @@ pub const COPY_NAME_MAX_BYTES: usize = 255;
 
 /// Files that a manifest, folders and a list of paths may name together without
 /// `--yes` (spec section 13, "Several files at once").
-pub const SOURCE_FILES_UNASKED_MAX: usize = 100;
+pub const SOURCE_FILES_UNASKED_MAX: usize = 150;
 
 /// The same with `--yes`. Each open file keeps a handle (spec section 13).
 pub const SOURCE_FILES_MAX: usize = 500;

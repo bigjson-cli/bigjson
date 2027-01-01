@@ -7,6 +7,7 @@ use std::fs;
 
 use bigjson::server::StartError;
 use bigjson::server::testing::{Gate, Handles, Hooks, lists_told};
+use bigjson_core::limits::SOURCE_FILES_UNASKED_MAX;
 use bigjson_text::{files, paths, terminal};
 use serde_json::{Value, json};
 use support::program::Program;
@@ -334,43 +335,44 @@ fn count_opened(place: Place, args: &[&str]) -> usize {
 }
 
 #[test]
-fn more_than_100_files_need_yes() {
+fn more_than_150_files_need_yes() {
     let open = count_opened;
     let place = || {
         let place = Place::new();
-        numbered(&place, "d100", 100);
+        numbered(&place, "d150", 150);
         numbered(&place, "d1", 1);
         // Two of them have two names.
-        place.write("m.json", "[\"d100/7.json\", \"d1/../d100/8.json\"]");
+        place.write("m.json", "[\"d150/7.json\", \"d1/../d150/8.json\"]");
         place
     };
-    let hundred = ["--from-dir", "d100"];
-    let twice = [&hundred[..], &["--from-file", "m.json"]].concat();
-    assert_eq!(open(place(), &twice), 100);
+    let most = ["--from-dir", "d150"];
+    let twice = [&most[..], &["--from-file", "m.json"]].concat();
+    assert_eq!(open(place(), &twice), 150);
+    assert_eq!(open(place(), &[&most[..], &["--yes"]].concat()), 150);
     // Plain arguments do not count.
-    assert_eq!(open(place(), &["d1/0.json", "--from-dir", "d100"]), 101);
+    assert_eq!(open(place(), &["d1/0.json", "--from-dir", "d150"]), 151);
 
     // Nor when they are named again.
-    let again = ["d1/0.json", "--from-dir", "d1", "--from-dir", "d100"];
-    assert_eq!(open(place(), &again), 101);
+    let again = ["d1/0.json", "--from-dir", "d1", "--from-dir", "d150"];
+    assert_eq!(open(place(), &again), 151);
 
-    let more = [&hundred[..], &["--from-dir", "d1"]].concat();
+    let more = [&most[..], &["--from-dir", "d1"]].concat();
     let refused = refusal(place(), &more);
-    assert!(matches!(refused, StartError::NeedsYes(101)), "{refused}");
-    assert_eq!(open(place(), &[&more[..], &["--yes"]].concat()), 101);
+    assert!(matches!(refused, StartError::NeedsYes(151)), "{refused}");
+    assert_eq!(open(place(), &[&more[..], &["--yes"]].concat()), 151);
 
     let (code, out, errors) = Program::start(place(), &more).end();
     assert_eq!((code, out.as_str()), (Some(2), ""));
-    assert_eq!(errors, terminal::needs_yes(101, 100).as_str());
+    assert_eq!(errors, terminal::needs_yes(151, 150).as_str());
 }
 
 #[test]
 fn plain_files_are_never_too_many() {
     let place = Place::new();
-    numbered(&place, "d", 101);
-    let files: Vec<String> = (0..101).map(|number| format!("d/{number}.json")).collect();
+    numbered(&place, "d", 151);
+    let files: Vec<String> = (0..151).map(|number| format!("d/{number}.json")).collect();
     let args: Vec<&str> = files.iter().map(String::as_str).collect();
-    assert_eq!(count_opened(place, &args), 101);
+    assert_eq!(count_opened(place, &args), 151);
 }
 
 #[test]
@@ -542,4 +544,29 @@ fn without_handles_the_rest_is_left_out() {
     let view = tab.view(&last);
     let id = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
     assert_eq!(tab.whole_window(id).0[0]["text"], "1");
+}
+
+/// macOS usually allows 256 open files. The most that open without `--yes` all open there.
+#[cfg(unix)]
+#[test]
+fn the_files_that_need_no_yes_fit_into_256_handles() {
+    use std::process::{Command, Stdio};
+    let place = Place::new();
+    numbered(&place, "d", SOURCE_FILES_UNASKED_MAX);
+    let mut limited = Command::new("sh");
+    limited.args(["-c", "ulimit -n 256 && exec \"$0\" \"$@\""]);
+    limited.arg(env!("CARGO_BIN_EXE_bigjson"));
+    let args = ["--port", "0", "--from-dir", "d"];
+    let program = Program::spawn(place, &args, &mut limited, Stdio::null());
+    let (mut tab, hello) = program.greeted_tab();
+    let files = hello["files"].as_array().expect("a list");
+    assert_eq!(files.len(), SOURCE_FILES_UNASKED_MAX);
+    // The last one can be read.
+    let last = files[files.len() - 1].clone();
+    let view = tab.view(&last);
+    let id = tab.send("view.window", window(&view, json!({ "fraction": 0 }), 1, 9));
+    assert_eq!(tab.whole_window(id).0[0]["text"], "1");
+    program.interrupt();
+    let (code, _, errors) = program.end();
+    assert_eq!(errors, "", "{code:?}");
 }

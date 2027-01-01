@@ -7,6 +7,7 @@ use std::process;
 
 use bigjson::cli::{Command, ExportOptions, Input, Options, Source, Sources};
 use bigjson::protocol::{ExportFormat, FileKind};
+use bigjson_core::limits::SOURCE_FILES_UNASKED_MAX;
 use bigjson_text::terminal;
 use clap::{CommandFactory, Parser};
 
@@ -659,4 +660,12 @@ fn every_help_text_is_in_the_catalogue() {
             .collect();
         assert_eq!(helps(&mut command), wanted);
     }
+}
+
+/// The help is written by hand, and the limit is not.
+#[test]
+fn the_help_of_yes_names_the_limit() {
+    let wanted = format!("Open more than {SOURCE_FILES_UNASKED_MAX} files ");
+    let help = terminal::HELP_YES.as_str();
+    assert!(help.starts_with(&wanted), "{help}");
 }

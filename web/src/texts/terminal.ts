@@ -118,8 +118,8 @@ export const helpSessions: Text = /* @__PURE__ */ made(`List the sessions and ex
 /** help: Log to the terminal what bigjson does, never the content of records */
 export const helpVerbose: Text = /* @__PURE__ */ made(`Log to the terminal what bigjson does, never the content of records`);
 
-/** help: Open more than 100 files from --from-file, --from-dir and --from-pipe */
-export const helpYes: Text = /* @__PURE__ */ made(`Open more than 100 files from --from-file, --from-dir and --from-pipe`);
+/** help: Open more than 150 files from --from-file, --from-dir and --from-pipe */
+export const helpYes: Text = /* @__PURE__ */ made(`Open more than 150 files from --from-file, --from-dir and --from-pipe`);
 
 /** status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here. */
 export const inputNotOpenYet: Text = /* @__PURE__ */ made(`Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.`);

@@ -395,7 +395,7 @@ fn sources_go_into_the_session() {
     }
 
     let place = Place::new();
-    for number in 0..101 {
+    for number in 0..151 {
         place.write(&format!("d/{number}.json"), "1");
     }
     let place = Arc::new(place);
@@ -404,7 +404,7 @@ fn sources_go_into_the_session() {
     assert_eq!(program.end().0, Some(2));
     assert!(!place.folders().sessions.exists(), "a session was made");
     let program = Program::start(Arc::clone(&place), &[&args[..], &["--yes"]].concat());
-    assert_eq!(open(&program.greeted_tab().1).len(), 101);
+    assert_eq!(open(&program.greeted_tab().1).len(), 151);
 }
 
 #[test]

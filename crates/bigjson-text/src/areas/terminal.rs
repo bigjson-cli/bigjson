@@ -122,8 +122,8 @@ pub static HELP_SESSIONS: Text = Text::fixed("List the sessions and exit");
 /// help: Log to the terminal what bigjson does, never the content of records
 pub static HELP_VERBOSE: Text = Text::fixed("Log to the terminal what bigjson does, never the content of records");
 
-/// help: Open more than 100 files from --from-file, --from-dir and --from-pipe
-pub static HELP_YES: Text = Text::fixed("Open more than 100 files from --from-file, --from-dir and --from-pipe");
+/// help: Open more than 150 files from --from-file, --from-dir and --from-pipe
+pub static HELP_YES: Text = Text::fixed("Open more than 150 files from --from-file, --from-dir and --from-pipe");
 
 /// status: Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.
 pub static INPUT_NOT_OPEN_YET: Text = Text::fixed("Standard input is not open yet. It opens on the page by itself: lines as soon as they are known to be lines, a JSON document when all of it is here.");

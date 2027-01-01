@@ -218,7 +218,7 @@ text = "Read piped data. It is shown while it arrives, from a copy that is delet
 
 [help_yes]
 kind = "help"
-text = "Open more than 100 files from --from-file, --from-dir and --from-pipe"
+text = "Open more than 150 files from --from-file, --from-dir and --from-pipe"
 
 [missing_wants]
 kind = "reason"

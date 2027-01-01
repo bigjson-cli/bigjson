@@ -934,8 +934,8 @@ mod tests {
                 "No port from 4191 to 4290 is free. Choose another with --port.",
             ),
             (
-                terminal::needs_yes(1_101, 100),
-                "These are 1,101 files. Add --yes to open more than 100 at once.",
+                terminal::needs_yes(1_101, 150),
+                "These are 1,101 files. Add --yes to open more than 150 at once.",
             ),
             (
                 sessions::message_too_large(&Text::data("2 KB"), &Text::data("1 KB")),
