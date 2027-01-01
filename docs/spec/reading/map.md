@@ -94,7 +94,7 @@ actor: person
 api: record.get
 perm: any
 who: any tab
-screen: the arrow of a record, a list or an object, its `{…}` or `[…]`, the arrow on its vertical line under the mouse, or the keys → and ←
+screen: a click anywhere on the line of a record, a list or an object that has an arrow, on the arrow or on its `{…}` or `[…]`; the arrow on its vertical line under the mouse, or the keys → and ←
 fn: dataview#mountDataView; guides#mountGuides; session#Session.toggleFold; folds#FoldState.setOpen; windows#Windows.opened; session::records::answer
 look: the values below the record, one on each line
 g1 * page | the rows are not out of date, and no message stands over them | - | text - | fn dataview#mountDataView
@@ -183,7 +183,7 @@ actor: person
 api: view.open; container.find
 perm: any
 who: any tab
-screen: the menu `More` of a line; the arrow or the `[…]` of a list that is too large to be expanded; `Zoom in to see all`
+screen: the menu `More` of a line; a click on the line of a list that is too large to be expanded, on its arrow or its `[…]`; `Zoom in to see all`
 fn: session#Session.zoomIn; paths#pathInside; session#Session.zoomTo; session#Session.#zoomChoice; session::requests::Context::open_view
 look: the place line has one step more
 g1 * page | in the menu: the value is a list or an object with something in it | - | text - | fn rowactions#mountRowActions
@@ -409,9 +409,9 @@ R-35 | `Go to record` takes numbers with commas, spaces and `_`; 100% is the sam
 R-36 | a number and `first` also make the record the current line; a percentage and `last` leave the current line where it is | fn dataview#mountDataView; scroller#Scroller.jump | at A-8
 R-37 | with one list in view, below the field stands "A record number up to {count:number}, a percentage, first or last", with the number of the records that are read so far; for a list inside a file it is left out while none is known | fn statusbar#mountStatusBar | at A-8
 R-38 | a number that the index has not reached is waited for, with "Looking for record {number:number}…" in the status bar; going to another list or file, a lost connection, and scrolling end that | fn session#Session.goTo; statusbar#mountStatusBar; session#Session.stopGoing; scroller#Scroller.moveBy; dataview#mountDataView | at A-8; A-9
-R-39 | a click on a line makes it the current line; ↑ and ↓ go line by line, also into the next record; when the current line is not on the screen, they begin at the first line that is | fn dataview#mountDataView; scroller#Scroller.selectNeighbour | at A-2
+R-39 | a click on a line makes it the current line, and one with an arrow does what the arrow does, too (R-108); ↑ and ↓ go line by line, also into the next record; when the current line is not on the screen, they begin at the first line that is | fn dataview#mountDataView; scroller#Scroller.selectNeighbour | at A-2
 R-40 | Space and PgDn go one page down, Shift Space and PgUp one up, each less one line; Home goes to the first record, End to the last | fn dataview#mountDataView; scroller#Scroller.page | at A-2; A-8
-R-41 | `.` and `,` pick the next and the previous value of a closed record that is the current line, and the text of the line moves until the value is seen; a click on a value picks it, too | fn rowactions#mountRowActions; rowactions#reveal | at A-13; A-15; A-10
+R-41 | `.` and `,` pick the next and the previous value of a closed record that is the current line, and the text of the line moves until the value is seen; a click with Alt on a value of a closed record picks it, too, and expands nothing | fn rowactions#mountRowActions; rowactions#reveal | at A-13; A-15; A-10
 R-42 | the key for the menu, or Shift F10, opens the menu `More` of the current line | fn rowactions#mountRowActions | at A-4; A-10; A-14; A-15
 R-43 | the keys of the records work while the area with the records has the focus; G, Backspace and ? work everywhere on the page but in a field; none of them works while a dialog is open | fn dataview#mountDataView; help#mountHelp | at A-3; A-4; A-8; A-12; A-24
 R-44 | the actions of a line are about its value, on a closed record about the picked value, else about the whole record; a line without a value, such as one with a message, has none; they are hidden while the wheel turns | fn rowactions#mountRowActions | at A-13; A-14; A-15; A-10
@@ -478,6 +478,9 @@ R-104 | the hint of that arrow is "Collapse {name:text}" with the key or the pos
 R-105 | a click on that arrow collapses what the line belongs to, also with Alt; its first line stays where it is when all of it is on the screen, else the collapsed line comes to the place of the click, as far as there are enough lines above it; it becomes the current line; the rest of a double click does nothing, whatever is under the pointer then | fn dataview#mountDataView; guides#mountGuides | at A-3
 R-106 | a finger gets no such arrow; it is no stop for Tab, and a screen reader does not hear of it | fn guides#mountGuides | at A-3
 R-107 | with a search or a filter, while more matches are looked for, the last one that was found stays at the bottom of the screen when the user scrolls further down; what is found until 150 ms after the last move is scrolled to, and what is found later stands below it and moves nothing; a move the other way, a key that goes to a line and a jump end that at once | fn scroller#Scroller.#stays; scroller#Scroller.#dropOldRest; scroller#Scroller.#dropRest; scroller#Scroller.#halt; dataview#Rows.isNarrowed; joined#Joined.isNarrowed | at A-2
+R-108 | a click on a line with an arrow expands or collapses it, or zooms in where the arrow does; with Alt it expands nothing; a click that ends a selection only makes the line the current one; dragging and a finger that has moved or stopped the rows do nothing | fn dataview#mountDataView; lines#arrowAction; presses#mountPresses | at A-3; A-10
+R-109 | after a click on a value of a closed record the line of this value is the current one, when it is among the lines and on the screen, else the first line of the record; nothing is scrolled | fn dataview#mountDataView; lines#valueLine; scroller#Scroller.mark | at A-3
+R-110 | a double click on a value edits it (editing); a closed record is expanded for it with all that is around the value, and the value is the one that was under the pointer at the first click, in its own line, which comes on the screen; when its line cannot be shown, the field stands on the first line of the record; when the first click was on no value, the rest of a double click does nothing | fn dataview#mountDataView; lines#valueLine; render#nthOf | at A-3
 
 ## effects
 E-1 | other files are put in view | the search and the filter hold for all of them, and the list of fields is "Fields of {files:number} files" (filter) | fn session#Session.choose; sidebar#mountFields | at A-16; A-17; A-18; A-19; A-20
