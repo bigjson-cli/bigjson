@@ -14,6 +14,7 @@ import {
   applyFilter,
   expect,
   numbers,
+  ONLY_CURRENT,
   openPage,
   record,
   rows,
@@ -180,7 +181,7 @@ test('a click on another file keeps the search and the filter, also with one obj
     await expect(found).toHaveText('');
     await page.locator('#viewport').focus();
     await page.keyboard.press('Home');
-    await record(page, '1').locator('.num').click();
+    await record(page, '1').locator('.num').click(ONLY_CURRENT);
     await page.getByRole('button', { name: viewBar.searchIn('user0') }).click();
     await page.keyboard.type('gold');
     await shows('users.json', 'gold', /^1 match/, ['1']);

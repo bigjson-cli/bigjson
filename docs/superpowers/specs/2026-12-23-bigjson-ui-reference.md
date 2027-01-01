@@ -266,7 +266,7 @@ There is no tall scrolling element. The position is one value:
 
 | Event | What happens |
 |---|---|
-| Collapse or expand one line | The line that was acted on keeps its screen position |
+| Collapse or expand one line, by its arrow or by a click on the line | The line that was acted on keeps its screen position |
 | Collapse at a guide line | The first line of the parent keeps its screen position if all of it is on screen; else the collapsed line takes the place that was clicked, as far as there are enough lines above it. It becomes the current line, and the focus stays in the records |
 | `Show more` | The line keeps its screen position |
 | Collapse all, expand all, depth | The top line stays; if it is hidden now, its nearest visible ancestor takes its place (offset reset to 0). All per-record hand toggles are dropped |
@@ -309,10 +309,11 @@ After any change, the current line follows to the same line or its nearest ances
 - The record's expand arrow is in the gutter; nested arrows sit left of their line. Vertical guide lines mark depth.
 - Each guide line belongs to one parent: the record, or an open list or object. With the mouse on it, or up to 1ch beside it, the line of that parent gets stronger (`--text-faint`) on every row on screen, and a button with an open arrow stands on it at the row of the pointer: 18px, `--bg-float`, border `--border-strong`, radius 5px, the arrow 12px in `--text`; with the pointer on the button, border and arrow are `--accent`. Its tooltip names the parent: `Collapse tags`, `Collapse [0]`, `Collapse record 5`; `Collapse record` while the number is not exact; `Collapse new record`.
 - A click on that arrow collapses the parent, also when its first line is far above the screen. `Alt` changes nothing, and the rest of a double click does nothing, whatever has come under the pointer: no other value is chosen, selected or edited. The arrow is never over the text, and moves nothing. When rows move under a pointer that stands still, it follows what is under the pointer. On a row with an arrow of its own, the innermost guide line gives way to that arrow. With `Wrap` it stands beside the line of text at the pointer.
-- It is for the mouse alone: no stop for `Tab`, hidden from screen readers, and not there on touch, where a tap makes the row current. `←` does the same with the keyboard.
+- It is for the mouse alone: no stop for `Tab`, hidden from screen readers, and not there on touch, where a tap is one on the row. `←` does the same with the keyboard.
 - A click on an arrow or on `[…]` / `{…}` toggles. On a lazy line it zooms in.
+- **A click anywhere on a line with an arrow does the same (the owner, 2027-01-01):** "when I click on row, it should expand instead of edit mode". It makes the line current, too. More about it below, in "Current line and pointer".
 - Depth: the default is 2 with records collapsed. Opening one record by hand opens it to the selected depth (depth 2: the record and its direct containers).
-- `⌥ click` (`Alt click`) on a record's own arrow opens it fully; it does not close it. On a nested arrow it acts as a normal click.
+- `⌥ click` (`Alt click`) on a record's own arrow opens it fully; it does not close it. On a nested arrow it acts as a normal click. Beside an arrow, `Alt` with a click expands nothing: it makes the line current, and picks a value of a collapsed record.
 - Strings over 400 characters on an expanded line are cut: `… +N KB` and a `Show more` button. A record stays shown in full after `Show more`, also after depth changes.
 - A collapsed record is cut at about 700 characters (6,000 with `Wrap`), ending in `…`.
 
@@ -326,8 +327,11 @@ After any change, the current line follows to the same line or its nearest ances
 ### Current line and pointer
 
 - Hover tints a row. The current line has the hover background and a brighter record number. The focused view has a 1px frame.
-- A click on a line (not on an arrow or input, and with no text selected) makes it current.
-- On a collapsed record, a click on a value also **picks** it (accent outline). Row actions then act on that value. The outline is lost when rows are redrawn (for example by `Wrap`), but the actions still act on that value until another line is clicked or the container changes.
+- A click on a line makes it current. When it has an arrow, the click also does what the arrow does. The arrow is then in `--text` while the pointer is anywhere on the line.
+- A click on a value of a collapsed record expands the record, and the line of that value becomes current. When that line is not on the screen, or is inside of something that stays collapsed, the first line of the record is current. Nothing is scrolled for it.
+- **A double click edits (the owner, 2027-01-01):** "double click can open expand and edit". The first click expands a collapsed record. The second one opens the field for the value that was under the pointer at the first click, in its own line: what is around the value is expanded, and the line is brought on the screen. Whatever stands under the pointer by then does not matter. When the first click was on no value, a double click is one click. Further clicks of the series do nothing.
+- Selecting text by dragging toggles nothing, and neither does the click that ends a selection: that one only makes the line current. A finger that has moved or stopped the rows toggles nothing either.
+- `.` and `,` **pick** a value of a collapsed record (accent outline). Row actions then act on that value, until another line is current or the container changes.
 
 ### States
 
@@ -543,7 +547,7 @@ Every edit is a **pending change** laid over the file; the file is untouched unt
 
 ### Inline value
 
-- Starts by: double-click on a scalar value (also inside a collapsed record); `Enter` on a current line whose value is a scalar; `Edit` in the `More` menu of a line on a scalar. On an object, array, closing bracket or broken record, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
+- Starts by: double-click on a scalar value (in a collapsed record it expands the record first, and the field stands in the line of the value); `Enter` on a current line whose value is a scalar; `Edit` in the `More` menu of a line on a scalar. On an object, array, closing bracket or broken record, `Enter` / `Edit` open the JSON editor instead. A double-click on brackets does nothing.
 - The value becomes an input holding its JSON text (strings keep their quotes), 8 to 80 characters wide, all selected.
 - `Enter` commits valid JSON. Invalid: red border and the note `Not valid JSON. Text needs double quotes, as in "warn".` below, updated while typing.
 - `Esc` cancels. Leaving the field commits a valid value and drops an invalid one.
@@ -779,7 +783,8 @@ As the product has them. "Dialog" says whether the shortcuts dialog lists the ke
 | `Enter` | data view, current line | Edit the value, or the record; a picked value | yes |
 | `Shift F10`, the menu key | data view, current line | The menu of the line | no |
 | `⌥ click` / `Alt click` | expand arrow of a record | Expand fully | yes |
-| Double-click | value | Edit it | yes |
+| Click | a line with an arrow | Expand or collapse | no |
+| Double-click | value | Edit it; a collapsed record is expanded for it | yes |
 | `Enter` | search | Look at once, and go to the records | yes |
 | `Esc` | search | Empty it; when it is empty, take its field away, and without one go to the records | no |
 | `Backspace` | the empty search | Take its field away | no |

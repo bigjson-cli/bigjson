@@ -9,7 +9,7 @@ import * as inViewTexts from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
 import * as statusBar from '../src/texts/status_bar.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
-import { applyFilter, count, expect, test, wheel } from './page.ts';
+import { applyFilter, count, expect, ONLY_CURRENT, test, wheel } from './page.ts';
 import { runExport } from './program.ts';
 
 const NAMES = ['a.jsonl', 'b.jsonl', 'c.jsonl'];
@@ -51,6 +51,10 @@ test('shows the records of all files as one list', async ({ page, run }, testInf
   await borders.first().locator('[data-path=\'["n"]\']').last().dblclick();
   await expect(page.getByText(editing.oneFileToEdit)).toBeVisible();
   await expect(viewport.locator('.value-input')).toHaveCount(0);
+  // The record is expanded all the same.
+  await expect(borders.first().locator('.code')).toHaveText('{');
+  await borders.first().click();
+  await expect(rows).toHaveCount(21);
 
   // Another file takes the place of the second one.
   const next = join(folder, 'next');
@@ -253,7 +257,7 @@ test('expands and closes the records of every file', async ({ page, run }, testI
     await expect(deep(name)).toHaveCount(1);
     await record.locator('.fold').click();
     // By key.
-    await record.locator('.num').click();
+    await record.locator('.num').click(ONLY_CURRENT);
     await page.keyboard.press('ArrowRight');
     await expect(rows.nth(at + 2)).toContainText(`"of": "${name}"`);
     await page.keyboard.press('ArrowLeft');

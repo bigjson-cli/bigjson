@@ -40,6 +40,7 @@ import {
   expect,
   goTo,
   matches,
+  ONLY_CURRENT,
   openBulkChange,
   openPage,
   pickSession,
@@ -64,7 +65,8 @@ async function setValue(page: Page, number: string, field: string, text: string)
   await record(page, number)
     .locator(`[data-path='${JSON.stringify([field])}']`)
     .first()
-    .dblclick();
+    .click(ONLY_CURRENT);
+  await page.keyboard.press('Enter');
   const input = page.getByRole('textbox', { name: editing.newValue });
   await input.fill(text);
   await input.press('Enter');
@@ -73,7 +75,7 @@ async function setValue(page: Page, number: string, field: string, text: string)
 
 /** An entry of the menu `More` of a record. */
 async function pick(page: Page, number: string, label: string): Promise<void> {
-  await record(page, number).locator('.num').click();
+  await record(page, number).locator('.num').click(ONLY_CURRENT);
   await actions(page).getByRole('button', { name: common.more }).click();
   await page.getByRole('menuitem', { name: label }).click();
 }
@@ -214,7 +216,7 @@ test('every kind of file is saved', async ({ page, run }, testInfo) => {
       await file(page, name).click();
       await expect(page.locator('#file-name')).toHaveText(name);
       if (name === 'pretty.json') {
-        await rows(page).filter({ hasText: '"items"' }).locator('.num').click();
+        await rows(page).filter({ hasText: '"items"' }).locator('.num').click(ONLY_CURRENT);
         await actions(page).getByRole('button', { name: common.more }).click();
         await page.getByRole('menuitem', { name: suggestions.zoomIn }).click();
         await expect(page.locator('#crumbs button')).toHaveCount(2);
@@ -536,7 +538,11 @@ test('a close, a reload and a second save while a save runs', async ({ page, con
   await expect(file(second, 'a.jsonl')).toBeVisible();
   // Nor can it be changed.
   await record(second, '2').locator(`[data-path='["n"]']`).first().dblclick();
+  await expect(record(second, '2')).toHaveClass(/k-open/);
+  await expect(second.getByRole('textbox', { name: editing.newValue })).toHaveCount(0);
   await expect(second.locator('#pending-text')).toContainText(pending.writing(0));
+  await record(second, '2').locator('.num').click();
+  await expect(record(second, '2')).toHaveClass(/k-compact/);
 
   // The browser asks before the page is left. With a no nothing happens, and with a yes the save
   // goes on without its tab.
@@ -786,7 +792,7 @@ test('what ends an export is said', async ({ page, context, run }, testInfo) => 
   };
   // Another tab deletes the list that is exported, and saves. The export goes on with what it has.
   await begin();
-  await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
+  await rows(page).filter({ hasText: '"orders"' }).locator('.num').click(ONLY_CURRENT);
   await actions(page).getByRole('button', { name: common.more }).click();
   await page.getByRole('menuitem', { name: editing.deleteRecord }).click();
   await isPending(page, 1);

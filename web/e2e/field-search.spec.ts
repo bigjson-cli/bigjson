@@ -12,6 +12,7 @@ import {
   expect,
   matches,
   numbers,
+  ONLY_CURRENT,
   openBulkChange,
   openExport,
   openPage,
@@ -59,7 +60,7 @@ async function toStart(page: Page): Promise<void> {
 async function searchIn(page: Page, number: string, path: (string | number)[], name: string): Promise<void> {
   await value(record(page, number), path)
     .first()
-    .click({ position: { x: 5, y: 5 } });
+    .click({ ...ONLY_CURRENT, position: { x: 5, y: 5 } });
   await button(page, viewBar.searchIn(name)).click();
   await expect(field(page)).toBeFocused();
   await expect(chip(page)).toHaveText(name);
@@ -189,7 +190,7 @@ test('in an object it is the key of a line, or a field of the values', async ({ 
   );
   writeFileSync(path, JSON.stringify(users));
   await openPage(page, await run({ files: [path] }));
-  await record(page, '3').locator('.num').click();
+  await record(page, '3').locator('.num').click(ONLY_CURRENT);
   await button(page, viewBar.searchIn('"user.2"')).click();
   await expect(chip(page)).toHaveText('"user.2"');
   await page.keyboard.type('gold');

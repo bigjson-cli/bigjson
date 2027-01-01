@@ -9,6 +9,7 @@ import { arrowKeys, closePopover, type MenuItem, openMenu, openPopover, togglePo
 import { isOnPath } from './lines.ts';
 import { pathText } from './paths.ts';
 import type { Direction, OutlinePart, RecordId, SearchIn, Stub, ValuePath } from './protocol/index.ts';
+import { nthOf, partsOf } from './render.ts';
 import { focusSearch, searchInWords } from './searchbar.ts';
 import { fieldOf, nameOf } from './searchfield.ts';
 import type { Session } from './session.ts';
@@ -201,9 +202,6 @@ export function findValue(session: Session, line: LineRef, path: ValuePath): Fou
   }
   return found(value);
 }
-
-/** Every part of a closed record with a path, in the order of the line. */
-const partsOf = (row: Element) => [...row.querySelectorAll<HTMLElement>('[data-path]')];
 
 /** A value, and not a bracket of a list or object with something in it. */
 function isValue(part: HTMLElement): boolean {
@@ -505,24 +503,15 @@ export function mountRowActions(session: Session): void {
     return record ? isFilled(record.text, path, record.cut) : false;
   }
 
-  /** Which of the values with the same path was picked in a closed record: their order is that of the text. */
-  function nthPicked(): number {
-    const { element, at } = picked ?? {};
-    const row = element?.closest('.row');
-    if (!row || at === undefined) return 1;
-    // A list or an object has a part for each of its brackets.
-    const isStart = (part: HTMLElement) =>
-      part.dataset.path === element?.dataset.path && !['}', ']'].includes(part.textContent ?? '');
-    const before = partsOf(row).slice(0, at + 1);
-    return Math.max(1, before.filter(isStart).length);
-  }
-
   more.onclick = () => {
     const view = windows()?.view;
     if (!target || !view) return;
     const isPicked = target.kind === 'compact' && isSameRecord(picked?.line, target);
     // Kept as it is now: while the menu is open, the file can be read again or saved.
-    const line = { ...session.changes.seen(target), ...(isPicked && { nth: nthPicked() }) };
+    const line = {
+      ...session.changes.seen(target),
+      ...(isPicked && picked && { nth: nthOf(picked.element) }),
+    };
     const path = pathOf(line);
     // A member of an object is itself a field; a record of a list has no path.
     const key = view.kind === 'object' ? windows()?.record(line.id)?.key : undefined;
@@ -686,6 +675,7 @@ export function mountRowActions(session: Session): void {
     const element = event.target as Element;
     // The data view handles the parts that act.
     if (element.closest('.row-actions, [data-act]')) return;
+    // A row that this click has expanded or collapsed is drawn anew, and its line is the current one.
     const line = session.view.lineAt(element);
     if (!line) return;
     pick(line, line.kind === 'compact' ? element.closest<HTMLElement>('[data-path]') : null);

@@ -90,8 +90,13 @@ async function show(
     changes: () => backend.requests('change.add').map(({ change }) => change),
     line: (row: number) => session.view.lineAt(rows()[row] as Element) as LineRef,
     textOf: (row: number) => rows()[row]?.querySelector('.code')?.textContent,
-    /** A field on a value of the first record. */
-    edit: async (path: ValuePath) => twice(partOf(0, path)),
+    /** A field on a value of the first record, which stays closed: it is picked, and `Enter` edits it. */
+    edit: async (path: ValuePath, at = 0) => {
+      const picks = { bubbles: true, cancelable: true, altKey: true };
+      partOf(0, path, at).dispatchEvent(new MouseEvent('click', picks));
+      await settle();
+      await key('Enter');
+    },
     fromOther: async (change: Change) => {
       await other.ask('change.add', { file, change });
       await settle();
@@ -129,17 +134,20 @@ describe('a value becomes a field', () => {
       [['tags', 0], '"a"'],
     ];
     for (const [path, text] of values) {
-      await page.edit(path);
+      await page.twice(page.partOf(0, path));
       const { value, selectionStart, selectionEnd } = page.field();
       expect([value, selectionStart, selectionEnd]).toEqual([text, 0, text.length]);
       expect(document.activeElement).toBe(page.field());
       expect(page.field().getAttribute('aria-label')).toBe('New value as JSON');
-      expect(page.partOf(0, path).classList.contains('covered')).toBe(true);
+      const covered = [...page.viewport.querySelectorAll<HTMLElement>('.covered')];
+      expect(covered.map((one) => one.dataset.path)).toEqual([keyOf(path)]);
       expect(page.viewport.querySelectorAll('.value-input')).toHaveLength(1);
+      await page.key('Escape', {}, page.field());
+      page.session.foldAll(false); // it was expanded for the field
+      await settle();
     }
     expect(page.changes()).toEqual([]);
     // A bracket, a name and the number are no values.
-    await page.key('Escape', {}, page.field());
     const opened = vi.spyOn(page.editor, 'open');
     for (const element of [
       page.partOf(0, ['user']),
@@ -702,7 +710,7 @@ it('a name that occurs twice', async () => {
   const page = await show(['{"a":1,"a":2,"b":{"c":3},"b":{"d":4}}']);
   const opened = vi.spyOn(page.editor, 'open').mockImplementation(() => {});
   // On one line nobody can tell them apart.
-  await page.twice(page.partOf(0, ['a'], 1));
+  await page.edit(['a'], 1);
   expect([page.input(), opened.mock.calls.length]).toEqual([null, 1]);
   page.session.foldAll(true, 9);
   await settle();
@@ -745,7 +753,7 @@ describe('a long value', () => {
     const page = await show([`{"s":${textOf(10_000)},"n":1}`]);
     page.session.toggleLook('wrap');
     await settle();
-    await page.twice(page.partOf(0, ['s']));
+    await page.edit(['s']);
     await until(() => page.input() !== null, 'the field');
     expect(page.field().value).toBe(textOf(10_000));
     await page.key('Escape', {}, page.field());

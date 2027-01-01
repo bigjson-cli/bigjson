@@ -37,14 +37,16 @@ The key `?`, or the button **Keyboard shortcuts** in the top bar, lists the keys
 | `Shift →` | Expand a record fully |
 | `Alt click`, `⌥ click` | The same with the mouse |
 
-With the mouse, a click on the arrow of a line collapses or expands it. In a long list the first line can be far above the screen. Move the mouse to the vertical line at the left of the values: it gets stronger, and an arrow stands on it. A click on that arrow collapses the list, the object or the record that the line belongs to.
+With the mouse, a click on a line that has an arrow expands it, or collapses it when it is expanded. A click on a value of a closed record expands the record and goes to the line of that value, when it is on the screen. A click on a line without an arrow makes it the current one. Selecting text with the mouse expands nothing, and neither does the click that ends a selection.
+
+In a long list the first line can be far above the screen. Move the mouse to the vertical line at the left of the values: it gets stronger, and an arrow stands on it. A click on that arrow collapses the list, the object or the record that the line belongs to.
 
 ## Edit
 
 | Key | What it does |
 |---|---|
 | `Enter` | Edit the current value |
-| `Double-click` | Edit a value |
+| `Double-click` | Edit a value; in a closed record this expands the record, too |
 | `Enter` | In the field of a value: apply it |
 | `Esc` | In the field of a value: leave it as it was |
 | `Ctrl Enter` | In the JSON editor: apply the record |

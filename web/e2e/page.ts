@@ -68,6 +68,9 @@ export const test = base.extend<Fixtures>({
 /** The rows that are drawn, not the hidden ones that are only measured. */
 export const rows = (page: Page): Locator => page.locator('#viewport .flow .row');
 
+/** With Alt a click makes a line the current one, picks a value, and expands nothing. */
+export const ONLY_CURRENT = { modifiers: ['Alt' as const] };
+
 /** The first row whose record has this number. */
 export const record = (page: Page, number: string): Locator =>
   rows(page).filter({ has: page.locator('.num', { hasText: new RegExp(`^${number}$`) }) });
@@ -111,8 +114,8 @@ export async function openPage(page: Page, program: Program): Promise<void> {
 /** The member `orders` of `orders.json`, opened on its own. */
 export async function zoomIntoOrders(page: Page): Promise<void> {
   // A small list stands on one line with its name, a large one is a stub: the
-  // menu of the row leads into both. The click is on the number, which does nothing.
-  await rows(page).filter({ hasText: '"orders"' }).locator('.num').click();
+  // menu of the row leads into both. To point at it is enough.
+  await rows(page).filter({ hasText: '"orders"' }).locator('.num').hover();
   await page
     .getByRole('group', { name: records.lineActions })
     .getByRole('button', { name: common.more })
