@@ -221,10 +221,10 @@ describe('a double click', () => {
 
   it('does not press the arrow that has come under the pointer', async () => {
     const page = await show();
-    const arrow = () => page.row(1).querySelector('.fold') as Element;
-    await page.twice(page.num(1), arrow);
+    await page.twice(page.num(1), () => page.row(1).querySelector('.fold') as Element);
     expect(page.textOf(1)).toBe('{');
-    await page.twice(page.part(0, ['n']), arrow);
+    await page.twice(page.part(0, ['n']), () => page.row(0).querySelector('.fold') as Element);
+    expect(page.textOf(0)).toBe('{');
     expect(page.input()?.value).toBe('12');
   });
 
