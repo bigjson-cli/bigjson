@@ -44,7 +44,9 @@ class Host implements FileListHost {
   close(files: readonly FileId[]): void {
     this.closed.push([...files]);
   }
+  hasMenu = true;
   menuOf(id: FileId) {
+    if (!this.hasMenu) return [];
     return [{ label: data(`menu of ${id}`), run: () => this.picked.push(`file ${id}`) }];
   }
   menuOfMissing(path: string) {
@@ -497,6 +499,17 @@ describe('the menu of a file', () => {
     expect(named).toEqual(files.map((one) => [common.more, one]));
   });
 
+  it('no button for a menu that would be empty', () => {
+    mount();
+    host.hasMenu = false;
+    host.show();
+    expect(shown('.more')).toEqual([]);
+    expect(shown('.close')).toHaveLength(host.files.length);
+    host.hasMenu = true;
+    host.show();
+    expect(shown('.more')).toHaveLength(host.files.length);
+  });
+
   it('and the button that closes it', () => {
     mount();
     const closing = shown<HTMLButtonElement>('.close');
@@ -509,6 +522,8 @@ describe('the menu of a file', () => {
     const css = await readFile('src/styles/filelist.css', 'utf8');
     expect(css).toMatch(/\.listed:focus-within \.row-button/);
     expect(css).not.toMatch(/\.row-button[^{]*\{[^}]*(display: none|visibility: hidden)/);
+    // Without a menu a long name has the room of its button.
+    expect(css).toMatch(/:has\(\.more\[hidden\]\)[^{]*\.pick \{\s*padding-right: 32px/);
   });
 });
 

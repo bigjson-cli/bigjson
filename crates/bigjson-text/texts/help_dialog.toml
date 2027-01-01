@@ -168,10 +168,6 @@ text = "Export, in the export dialog"
 kind = "help"
 text = "All sessions"
 
-[indexes]
-kind = "help"
-text = "Indexes of the list on screen"
-
 [this_list]
 kind = "help"
 text = "This list"

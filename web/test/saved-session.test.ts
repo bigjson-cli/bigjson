@@ -3,7 +3,7 @@
 // The page runs on the demo server, with the real data view.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SampleFile } from '../src/demo/data.ts';
-import { type DemoOptions, DemoServer, type DemoSession, Stepper } from '../src/demo/server.ts';
+import { type DemoOptions, DemoServer, type DemoSession } from '../src/demo/server.ts';
 import { joinedText } from '../src/demo/stages.ts';
 import type { FileTab } from '../src/files.ts';
 import type { ContainerPath, SessionStage, SessionView } from '../src/protocol/index.ts';
@@ -126,7 +126,7 @@ describe.each([
       path: listA,
       draft: 'n >= 100',
       isDraft: false,
-      filter: { text: 'n >= 100', unindexed: [] },
+      filter: { text: 'n >= 100' },
     });
     expect(numbers()[0]).toBe('251');
     expect(anchor()).toEqual({ id: idIn(DOCUMENT, 250, true), line: 0, px: 4 });
@@ -833,9 +833,7 @@ describe.each([
   };
 
   it('every action is one request', async () => {
-    const { session, backend, file } = await show();
-    const lists = file(DOCUMENT).info.id;
-    const at = { file: lists, container: listA };
+    const { session, backend } = await show();
     const actions: [string, () => Promise<unknown>, object, object?, unknown?][] = [
       [
         'session.list',
@@ -853,9 +851,6 @@ describe.each([
         'b-2',
       ],
       ['session.delete', () => session.deleteSession('a-1'), { session: 'a-1' }],
-      ['index.create', () => session.createIndex(['n', 'odd']), { ...at, fields: ['n', 'odd'] }],
-      ['index.stop', () => session.stopIndexes(), at],
-      ['index.delete', () => session.deleteIndex(['n']), { ...at, fields: ['n'] }],
       [
         'storage.get',
         () => session.storage(),
@@ -864,7 +859,6 @@ describe.each([
         expect.objectContaining({ folder: '/s' }),
       ],
       ['storage.clear', () => session.clearStorage('unused'), { what: 'unused' }, { freed: 7 }, 7],
-      ['index.rebuild', () => session.rebuildIndexes(), { file: lists }],
     ];
     for (const [op, run, fields, answer = {}, result] of actions) {
       const own = () => backend.sent.filter((message) => message.op === op);
@@ -889,140 +883,6 @@ describe.each([
     // The one that is open: there is nothing to do.
     await session.openSession(session.saved?.id ?? '');
     expect(backend.count('session.open')).toBe(1);
-  });
-
-  it('without a file there is no container to index', async () => {
-    const { session } = await show({ sessions: [{ name: 'blank', files: [], state: 'open' }] });
-    expect(session.indexes).toBeNull();
-    for (const action of [
-      () => session.createIndex(['n']),
-      () => session.stopIndexes(),
-      () => session.deleteIndex(['n']),
-      () => session.rebuildIndexes(),
-    ]) {
-      await expect(action()).rejects.toMatchObject({ code: 'not_open' });
-    }
-  });
-
-  it('the indexes are those of the container on the screen', async () => {
-    const { session, backend, file } = await show({ indexableFrom: 100 });
-    const told = vi.fn();
-    session.on('indexes', told);
-    await until(() => session.indexes !== null, 'the indexes');
-    const at = { file: file(DOCUMENT).info.id, container: listA };
-    expect(backend.requests('index.list').map(fieldsOf)).toEqual([at]);
-    expect(session.indexes).toMatchObject({ ...at, fields: [], records: { state: 'ready' } });
-
-    await session.createIndex(['n']);
-    await until(() => session.indexes?.fields[0]?.state === 'ready', 'the index');
-    expect(told).toHaveBeenCalled();
-    await until(() => (session.files[1]?.info.indexes ?? 0) > 0, 'the size');
-
-    // Another container is not on the screen.
-    told.mockClear();
-    const other = { ...session.indexes, container: [], fields: [] };
-    backend.push({ ...other, ev: 'index.updated' });
-    expect(told).not.toHaveBeenCalled();
-    expect(session.indexes?.fields).toHaveLength(1);
-
-    backend.reply = ({ op }) => (op === 'index.list' ? 'hold' : undefined);
-    session.activate(file(NUMBERS));
-    expect(session.indexes).toBeNull();
-    expect(told).toHaveBeenCalled();
-    backend.release();
-    await until(() => session.indexes?.file === file(NUMBERS).info.id, 'the indexes of the other file');
-    expect(session.indexes?.fields).toEqual([]);
-    await session.deleteIndex(['n']); // nothing is there
-  });
-
-  it('the row of a file that is not on the screen hears of its indexes', async () => {
-    const { session, backend, file } = await show({ indexableFrom: 100 });
-    await until(() => session.indexes !== null, 'the indexes');
-    session.activate(file(NUMBERS));
-    await until(() => session.indexes?.file === file(NUMBERS).info.id, 'the indexes of the other file');
-    const [indexes, index] = [vi.fn(), vi.fn()];
-    session.on('indexes', indexes);
-    session.on('index', index);
-    const at = { file: file(DOCUMENT).info.id, container: listA };
-    const field = { path: 'n', state: 'building', share: 0.4, bytes: 0, builtAt: null };
-    backend.push({ ...session.indexes, ...at, fields: [field], ev: 'index.updated' });
-    expect(index).toHaveBeenCalledTimes(1);
-    expect(indexes).not.toHaveBeenCalled();
-    expect(file(DOCUMENT).place.indexes?.fields).toEqual([field]);
-  });
-
-  it('a place whose view was dropped knows no indexes any more', async () => {
-    const samples = Array.from({ length: 6 }, (_, n) => ({ ...THIRD, name: `f${n}.jsonl` }));
-    const files = samples.map(({ dir, name }) => dir + name);
-    const { session, backend, file } = await show({
-      ...{ samples, indexableFrom: 1 },
-      sessions: [{ name: 'many', files, state: 'open' }],
-    });
-    const [first, ...rest] = files.map(file);
-    await until(() => session.indexes !== null, 'the indexes');
-    // One whose answer comes only after its view was dropped.
-    backend.reply = ({ op }) => (op === 'index.list' ? 'hold' : undefined);
-    for (const next of rest) {
-      session.activate(next);
-      await until(() => Boolean(session.place?.windows), 'the view');
-    }
-    const [second] = rest;
-    expect([first?.place.windows, second?.place.windows]).toEqual([null, null]);
-    expect(first?.place.indexes).toBeNull();
-    backend.release();
-    await until(() => session.indexes !== null, 'the indexes of the last one');
-    await settle();
-    expect(second?.place.indexes).toBeNull();
-  });
-
-  it('the indexes are asked for again when the session is another one', async () => {
-    const shown = await show({ sessions: [WORK], indexableFrom: 100 });
-    const { session } = shown;
-    const tab = await second(shown);
-    expect(session.indexes?.refused).toBe('session');
-    await until(() => tab.session.indexes !== null, 'the indexes of the other tab');
-    await session.createSession('mine', 'current');
-    for (const one of [session, tab.session]) {
-      await until(() => one.indexes !== null && one.indexes.refused === undefined, 'the new answer');
-    }
-  });
-
-  it('the records are ready at last', async () => {
-    const step = new Stepper();
-    const sessions = [{ ...WORK, view: { active: NUMBERS, places: [] }, state: 'open' as const }];
-    const { session } = await show({ sessions, indexing: { steps: 1, step } });
-    expect(session.indexes?.records.state).toBe('building');
-    step.next();
-    await until(() => session.indexes?.records.state === 'ready', 'the end');
-  });
-
-  it('rebuilding keeps the place', async () => {
-    const { session, backend, numbers, anchor, notices } = await show({ indexableFrom: 100 });
-    await session.createIndex(['n']);
-    await until(() => session.indexes?.fields[0]?.state === 'ready', 'the index');
-    const before = anchor();
-    const { windows } = session.place ?? {};
-    backend.sent.length = 0;
-    await session.rebuildIndexes();
-    await until(() => Boolean(session.place?.windows), 'the new view');
-    await settle();
-    expect(session.place?.windows).not.toBe(windows);
-    expect(session.place).toMatchObject({ path: listA, filter: { text: 'n >= 100' }, anchor: before });
-    expect(numbers()[0]).toBe('251');
-    expect(backend.count('view.open')).toBe(1);
-    expect(session.indexes?.fields.map(({ path }) => path)).toEqual(['n']);
-    expect(notices).toEqual([]);
-  });
-
-  it('the applied filter names what could be indexed', async () => {
-    const { session } = await show({ indexableFrom: 100 });
-    expect(session.place?.filter?.unindexed).toEqual(['n']);
-    await session.createIndex(['n']);
-    await until(() => session.indexes?.fields[0]?.state === 'ready', 'the index');
-    await session.setFilter('n > 5');
-    expect(session.place?.filter?.unindexed).toEqual([]);
-    await until(() => session.place?.count?.done === true, 'the count');
-    expect(session.place?.count?.fromIndex).toBe(1);
   });
 
   it('the first file of an empty session is told', async () => {
@@ -1528,17 +1388,6 @@ describe.each([
     await until(() => session.client.state === 'open', 'the connection');
     await until(() => numbers()[0] === '251', 'the place');
     expect(session.place?.filter?.text).toBe('n >= 100');
-  });
-
-  it('the indexes of the old session are not shown in the new one', async () => {
-    const shown = await show({ sessions: [{ ...WORK, state: 'open' }], indexableFrom: 100 });
-    const { session, backend } = shown;
-    await until(() => session.indexes !== null, 'the indexes');
-    backend.reply = ({ op }) => (op === 'index.list' ? 'hold' : undefined);
-    await session.createSession('mine', 'current');
-    expect(session.indexes).toBeNull();
-    backend.release();
-    await until(() => session.indexes !== null, 'the new ones');
   });
 
   it('what the old session does not know is not told to the new one', async () => {

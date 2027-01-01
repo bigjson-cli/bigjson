@@ -118,9 +118,6 @@ code.after {
 .changes-body:has(.changes-file) {
   scroll-padding-top: 32px; /* what gets the focus is not under a name */
 }
-.changes-body .changes-file {
-  margin: 0;
-}
 .changes-body .changes-file + .changes-file {
   margin-top: 12px;
 }
@@ -140,11 +137,9 @@ code.after {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  color: var(--text);
   font-size: 13px;
-  letter-spacing: normal;
+  font-weight: 600;
   text-overflow: ellipsis;
-  text-transform: none;
   white-space: nowrap;
 }
 .changes-count {

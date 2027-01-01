@@ -4,7 +4,6 @@
 
 import {
   closeSync,
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -25,7 +24,6 @@ import * as inView from '../src/texts/files_in_view.ts';
 import * as filterBar from '../src/texts/filter_bar.ts';
 import * as filterPopup from '../src/texts/filter_popup.ts';
 import * as helpDialog from '../src/texts/help_dialog.ts';
-import * as indexPanel from '../src/texts/index_panel.ts';
 import * as layout from '../src/texts/layout.ts';
 import * as pending from '../src/texts/pending.ts';
 import * as queries from '../src/texts/queries.ts';
@@ -376,19 +374,6 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.locator('#main')).not.toHaveClass(/no-side/);
     await look('380 pixels, the sidebar', true);
     await program.stop();
-
-    // ---------------------------------------------------------------- indexes
-    await page.setViewportSize({ width: 1280, height: 720 });
-    const big = await run({ args: ['--session', 'big'], files: [large()] });
-    await openPage(page, big);
-    await page.locator('#viewport').focus();
-    await press('i');
-    await expect(page.getByRole('combobox', { name: indexPanel.fieldToIndex })).toBeFocused();
-    await page.keyboard.type('level');
-    await press('Enter');
-    // The file was written just now, and the index waits until the disk has it.
-    await expect(drawer(page).locator('.idx-row .idx-state')).toHaveText(/^ready · /, { timeout: 90_000 });
-    await look('Indexes');
   });
 }
 
@@ -410,11 +395,23 @@ const boxOf = (page: Page, name: string): Locator =>
 const allFiles = (page: Page): Locator => page.locator('.all-files .open');
 const titleOf = (page: Page): Locator => page.locator('#file-name');
 
+/** The program says that it can show a file in its folder, also on a machine without a screen. */
+async function offerFolder(page: Page): Promise<void> {
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const isHello = typeof message === 'string' && message.includes('"version"');
+      socket.send(isHello ? JSON.stringify({ ...JSON.parse(message), showsFile: 'folder' }) : message);
+    });
+  });
+}
+
 for (const theme of ['dark', 'light'] as const) {
   test(`axe finds nothing with several files in view, ${theme}`, async ({ page, run }, testInfo) => {
     test.setTimeout(180_000);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     const { look, close } = eyes(page);
+    await offerFolder(page);
     await openPage(page, await run({ files: severalFiles(testInfo) }));
     await allFiles(page).click();
     await expect(titleOf(page)).toHaveText(inView.allTitle(4));
@@ -438,7 +435,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#pending-review').click();
     await expect(drawer(page)).toBeHidden();
     await listedFile(page, 'b.jsonl').getByRole('button', { name: common.more }).click();
-    await expect(item(page, common.close)).toBeVisible();
+    await expect(item(page, sidebar.openFolder)).toBeVisible();
     await look('the menu of a file');
     await close(page.getByRole('menu'));
 
@@ -1473,19 +1470,6 @@ const FILES: Action[] = [
   ],
   [
     '8',
-    'Read a file as the other kind',
-    'Tab, Enter; menu ↓',
-    async ({ page, tab, press, choose }) => {
-      const row = page.locator('#files .file').filter({ hasText: 'broken.json' });
-      await tab(row.getByRole('button', { name: common.more }), 'Shift+Tab');
-      await press('Enter');
-      await choose(sidebar.reopenJson);
-      await expect(page.locator('#file-format')).toHaveText('JSON');
-      await expect(rows(page).first()).toBeVisible();
-    },
-  ],
-  [
-    '8',
     'Choose files in folders',
     'Tab, ↓, Space, Enter',
     async ({ page, use, tab, press }) => {
@@ -1548,17 +1532,14 @@ const FILES: Action[] = [
   ],
   [
     '8',
-    'Close a file, and the others',
-    'Tab, Enter; menu ↓',
-    async ({ page, use, tab, press, choose }) => {
+    'Close a file, and look at another one',
+    'Tab, Enter',
+    async ({ page, use }) => {
       const files = page.locator('#files .file');
       const before = await files.count();
       await use(page.getByRole('button', { name: sidebar.closeNamed('f05.jsonl') }));
       await expect(files).toHaveCount(before - 1);
-      await tab(files.filter({ hasText: 'long.jsonl' }).getByRole('button', { name: common.more }));
-      await press('Enter');
-      await choose(sidebar.closeOthers);
-      await expect(files).toHaveCount(1);
+      await use(files.filter({ hasText: 'long.jsonl' }).locator('.pick'));
       await expect(page.locator('#file-name')).toHaveText('long.jsonl');
     },
   ],
@@ -1599,7 +1580,12 @@ const FILES: Action[] = [
     'Close the last file, and open another',
     'Tab, Enter',
     async ({ page, use, press }) => {
-      await use(page.getByRole('button', { name: sidebar.closeNamed('long.jsonl') }));
+      // One after the other, until none is left.
+      const files = page.locator('#files .file');
+      for (let left = await files.count(); left > 0; left -= 1) {
+        await use(files.last().locator('.close'));
+        await expect(files).toHaveCount(left - 1);
+      }
       await expect(button(page, layout.openFilesButton)).toBeFocused();
       await press('Enter');
       await expect(dialog(page, sidebar.openTitle)).toBeVisible();
@@ -1907,82 +1893,8 @@ test('everything has a key: sessions and storage', async ({ page, run }, testInf
   await doAll(page, testInfo, SESSIONS);
 });
 
-/** Section 16: the indexes, and what the status bar offers. */
-const INDEXES: Action[] = [
-  [
-    '16, 18',
-    'Index a field',
-    'I, type, Enter; Esc',
-    async ({ page, tab, press, type }) => {
-      await tab(page.locator('#viewport'));
-      await press('i');
-      await expect(page.getByRole('combobox', { name: indexPanel.fieldToIndex })).toBeFocused();
-      await type('level');
-      await press('Enter');
-      await expect(drawer(page).locator('.idx-state').last()).toHaveText(/^ready · /);
-      await press('Escape');
-      await expect(drawer(page)).toBeHidden();
-    },
-  ],
-  [
-    '16',
-    'Index the field of a card',
-    'Tab, →, End, Enter',
-    async ({ page, tab, press }) => {
-      const field = page.locator('#fields .field').filter({ hasText: 'status' });
-      await tab(field, 'Shift+Tab');
-      const card = page.locator('.field-card');
-      await expect(card.locator('button.card-index')).toHaveText(indexPanel.indexThisField);
-      await press('ArrowRight');
-      await press('End');
-      await expect(card.locator('button.card-index')).toBeFocused();
-      await press('Enter');
-      // It opens the panel, which has the focus then.
-      await expect(card).toHaveCount(0);
-      const states = drawer(page)
-        .locator('.idx-state')
-        .filter({ hasText: /^ready · / });
-      await expect(drawer(page).locator('.idx-row')).toHaveCount(2);
-      await expect(states).toHaveCount(3); // with that of the records
-      await press('Escape');
-      await expect(drawer(page)).toBeHidden();
-    },
-  ],
-  [
-    '16',
-    'Open the indexes from the menu of the file, and delete one',
-    'Tab, Enter; menu ↓',
-    async ({ page, tab, press, choose }) => {
-      await tab(page.locator('#files .file').getByRole('button', { name: common.more }), 'Shift+Tab');
-      await press('Enter');
-      await choose(sidebar.indexes);
-      await expect(drawer(page)).toBeVisible();
-      const fields = drawer(page).locator('.idx-row .idx-path');
-      await expect(fields).toHaveCount(2);
-      await tab(drawer(page).getByRole('button', { name: indexPanel.moreFor('status') }));
-      await press('Enter');
-      await choose(common.doDelete);
-      await expect(fields).toHaveCount(1);
-    },
-  ],
-  [
-    '16, 17',
-    'Rebuild all, and see the storage',
-    'Tab, Enter',
-    async ({ page, use, press }) => {
-      await use(drawer(page).getByRole('button', { name: indexPanel.rebuildAll }));
-      const question = page.getByRole('dialog', { name: /^Rebuild the indexes of/ });
-      await use(question.getByRole('button', { name: indexPanel.rebuild, exact: true }));
-      await expect(question).toHaveCount(0);
-      await expect(drawer(page).locator('.idx-row .idx-state')).toHaveText(/^ready · /);
-      await use(drawer(page).getByRole('button', { name: sessions.storage }));
-      await expect(dialog(page, storage.title)).toBeVisible();
-      await press('Escape');
-      await expect(dialog(page, storage.title)).toHaveCount(0);
-      await use(drawer(page).getByRole('button', { name: common.close }));
-      await expect(drawer(page)).toBeHidden();
-    },
-  ],
+/** Section 9: what the status bar offers. */
+const COUNTS: Action[] = [
   [
     '5, 9',
     'Stop a count',
@@ -2000,20 +1912,12 @@ const INDEXES: Action[] = [
   ],
 ];
 
-test('everything has a key: indexes', async ({ page, run }, testInfo) => {
+test('everything has a key: a count', async ({ page, run }, testInfo) => {
   test.setTimeout(180_000);
   await watchPointer(page);
-  // Rebuilding asks nothing of a file that others use, so this one is its own.
-  const path = testInfo.outputPath('large.jsonl');
-  copyFileSync(large(), path);
-  try {
-    await openPage(page, await run({ args: IN_SESSION, files: [path] }));
-    await expect(page.locator('#files .file .info')).toHaveText(/^[\d,]+ records/);
-    await profiled(page);
-    await doAll(page, testInfo, INDEXES);
-  } finally {
-    rmSync(path, { force: true });
-  }
+  await openPage(page, await run({ files: [large()] }));
+  await expect(page.locator('#files .file .info')).toHaveText(/^[\d,]+ records/);
+  await doAll(page, testInfo, COUNTS);
 });
 
 /** Section 19: an export with a query. */
@@ -2658,7 +2562,7 @@ for (const theme of ['dark', 'light'] as const) {
     const places = regions.map((part) => stops.findIndex((stop) => stop.includes(part)));
     expect(places).not.toContain(-1);
     expect(places, stops.join('\n')).toEqual(places.toSorted((a, b) => a - b));
-    // In a menu, by its own keys; beside a popover and the drawer, which do not hold the focus.
+    // In a menu, by its own keys; beside a popover, which does not hold the focus.
     await sessionButton(page).focus();
     await page.keyboard.press('Enter');
     await expect(item(page, sessions.renameAsk)).toBeFocused();
@@ -2677,13 +2581,6 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#filter-button').click();
     await expect(popup(page)).toHaveCount(0);
     await page.locator('#viewport').focus();
-    await page.keyboard.press('i');
-    await expect(drawer(page).getByRole('button', { name: common.close })).toBeFocused();
-    const withDrawer = (await walk(40)).join();
-    for (const name of [indexPanel.rebuildAll, sessions.storage]) expect(withDrawer).toContain(name);
-    await page.locator('#viewport').focus();
-    await page.keyboard.press('i');
-    await expect(drawer(page)).toBeHidden();
     // In the dialogs, which keep the focus.
     await page.locator('#viewport').focus();
     await page.keyboard.press('Shift+S');

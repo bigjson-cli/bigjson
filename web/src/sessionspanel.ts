@@ -791,12 +791,12 @@ function openList(session: Session, ended: () => void): void {
 
 // ------------------------------------------------------------ the button and menu
 
-/** `open` shows all sessions, `saveAs` asks for a name and makes one from the open files. */
+/** `open` shows all sessions. */
 export function mountSessions(
   session: Session,
   to: { openStorage(): void },
   signal: AbortSignal,
-): { open(): void; saveAs(): void } {
+): { open(): void } {
   const button = $('session-button') as HTMLButtonElement;
   const label = button.querySelector('.session-name') as HTMLElement;
   const opening = h('div.opening-session', { role: 'status', hidden: true });
@@ -903,5 +903,5 @@ export function mountSessions(
     else void openSessionMenu();
   };
 
-  return { open, saveAs: () => openSaveAs(session) };
+  return { open };
 }

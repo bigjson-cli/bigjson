@@ -81,10 +81,7 @@ bigjson export events.jsonl --query '$.map(r => ({time: r.ts, who: r.user.id}))'
 bigjson --session api-errors events.jsonl
 ```
 
-**9. Make a filter on a large file fast** with an index on a field, from 256 MiB on: in a
-session, take `Index this field` in the card of the field ([more](docs/guide/sessions.md#indexes)).
-
-**10. Look at a file on a server** through SSH, so that nothing is open to the network
+**9. Look at a file on a server** through SSH, so that nothing is open to the network
 ([more](docs/guide/remote.md)):
 
 ```sh not run: needs a server
@@ -114,7 +111,7 @@ All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](d
 
 [Open files](docs/guide/files.md) · [search and filter](docs/guide/filter.md) ·
 [edit and save](docs/guide/edit.md) · [export](docs/guide/export.md) ·
-[sessions and indexes](docs/guide/sessions.md) · [a file on a server](docs/guide/remote.md) ·
+[sessions](docs/guide/sessions.md) · [a file on a server](docs/guide/remote.md) ·
 [keys](docs/guide/keyboard.md)
 
 ## For contributors

@@ -2,7 +2,7 @@
 
 bigjson opens JSON and JSONL files of any size in your browser, on your own computer. **Nothing leaves your computer** (see [what is sent where](remote.md#what-is-sent-where)). A JSONL file has one record on each line. A JSON file is read as one JSON document, and each item of its list, or each key of its object, is a record.
 
-The rest of the guide: [edit and save](edit.md) · [filters](filter.md) · [export](export.md) · [sessions and indexes](sessions.md) · [a file on a server](remote.md) · [limits](limits.md) · [speed and memory](performance.md)
+The rest of the guide: [edit and save](edit.md) · [filters](filter.md) · [export](export.md) · [sessions](sessions.md) · [a file on a server](remote.md) · [limits](limits.md) · [speed and memory](performance.md)
 
 ## Start
 
@@ -142,13 +142,13 @@ A name that ends with `.jsonl` or `.ndjson` is read as JSONL. Any other file is 
 bigjson --as jsonl events.jsonl
 ```
 
-When a file was read the wrong way, the menu of the file in the sidebar has **Reopen as JSON** or **Reopen as JSONL**.
+When a file was read the wrong way, start bigjson again with the file and `--as`. In a session too: give the name of the session, `--as` and the file, and the session keeps the format. A JSON document with a syntax error also has the button **Reopen as JSONL** [beside the error](#broken-records).
 
 ## Show a file in its folder
 
-The menu of a file in the sidebar (the button **More**) begins with **Show in Finder** on macOS, **Show in Explorer** on Windows, or **Open the folder** on Linux. On macOS and Windows the file is selected there. When the file was deleted or moved, its folder opens.
+The menu of a file in the sidebar (the button **More**) has **Show in Finder** on macOS, **Show in Explorer** on Windows, or **Open the folder** on Linux. On macOS and Windows the file is selected there. When the file was deleted or moved, its folder opens.
 
-It is missing where it would be of no use: when bigjson runs on another computer ([over SSH or with `--host`](remote.md)), on a Linux without a desktop, and for a copy that bigjson keeps, of a dropped file or of piped data.
+The button **More** is missing where that would be of no use: when bigjson runs on another computer ([over SSH or with `--host`](remote.md)), on a Linux without a desktop, and for a copy that bigjson keeps, of a dropped file or of piped data.
 
 ## Very large files
 

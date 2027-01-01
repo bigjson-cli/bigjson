@@ -44,12 +44,6 @@ The test file has 29,533,087 records.
 
 A document is read on one core: 1.0 GB/s or more, on a file of 3 GB whose list was opened at once.
 
-## Indexes on fields
-
-An index on a field is built about as fast as a filter on it (in 66% to 96% of that speed). A filter that the index answers takes, for each GB of the file, at most 47 ms for a value or a range, and 139 ms for a text in it.
-
-In a run of the large-file job, `latency_ms <= 20`, with about 10 million matches, took 5.8 s without an index and 0.6 s with one. A text search over values that are all different gains nothing: `level == "error" and msg contains "timed out"` took 1.1 s with the index and without it.
-
 ## Long records
 
 With records of 15 to 60 MiB, a filter ran at 283 MB/s for each core or more, and the highest memory was 146 MB. With the list of fields it was 184 MB. The goal is under 300 MB.

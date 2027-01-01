@@ -29,7 +29,7 @@ import {
   zoomIntoOrders,
 } from './page.ts';
 
-import { generate, large, type Program } from './program.ts';
+import { generate, type Program } from './program.ts';
 
 const hundredThousand = () => generate('events.jsonl', { records: 100_000 });
 const orders = () => generate('orders.json', { dataset: 'orders', records: 2_000 });
@@ -540,7 +540,7 @@ test('fits a narrow window', async ({ page, run }, testInfo) => {
   await fits(page, 'the top bar with a session', '.topbar');
   await each('Rename…', 'Rename session');
   await each('Duplicate…', 'Duplicate session');
-  await each('Storage…', 'Storage', 'Indexes on fields:');
+  await each('Storage…', 'Storage', 'Indexes not used for 30 days');
 
   await pickSession(page, 'All sessions…');
   const list = dialog(page, 'Sessions');
@@ -553,17 +553,6 @@ test('fits a narrow window', async ({ page, run }, testInfo) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-
-  await page.keyboard.press('i');
-  const drawer = page.locator('#drawer');
-  await expect(drawer).toContainText('This file is small');
-  await expect(drawer).toContainText('of 50 GB used');
-  await fits(page, 'the drawer', '#drawer');
-  const box = await drawer.boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(0);
-  expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(380);
-  await drawer.getByRole('button', { name: 'Rebuild all…' }).click();
-  await fits(page, 'Rebuild all…');
 });
 
 test('what a session tells and asks fits a narrow window', async ({ page, run }, testInfo) => {
@@ -593,17 +582,4 @@ test('what a session tells and asks fits a narrow window', async ({ page, run },
   await pickSession(page, 'other');
   await expect(dialog(page, pending.switchAnywayTitle)).toContainText(sessionTexts.pipedInNoSession);
   await fits(page, 'the question before a switch');
-
-  // The drawer with fields in it, and all that a row can say.
-  await openPage(page, await run({ args: ['--session', 'fields'], files: [large()] }));
-  await page.locator('#viewport').focus();
-  await page.keyboard.press('i');
-  const drawer = page.locator('#drawer');
-  await expect(page.getByRole('combobox', { name: 'Field to index' })).toBeFocused();
-  for (const field of ['level', 'user.id']) {
-    await page.keyboard.type(field);
-    await page.keyboard.press('Enter');
-  }
-  await expect(drawer.locator('.idx-state').filter({ hasText: /^ready · .* · / })).toHaveCount(3);
-  await fits(page, 'the drawer with fields', '#drawer');
 });

@@ -24,7 +24,7 @@ import * as statusBar from '../src/texts/status_bar.ts';
 import * as suggested from '../src/texts/suggestions.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { connect, settle } from './connect.ts';
-import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
+import { button, closeFound, closePages, crowd, openPage, press, setWidth } from './panels-page.ts';
 import { fileOf } from './view.ts';
 
 const [events, orders] = SAMPLE_FILES as [SampleFile, SampleFile];
@@ -198,19 +198,10 @@ it('few files need no search', async () => {
   expect($('file-search').hidden).toBe(true);
 });
 
-it('all files but one are closed', async () => {
-  const { session } = await openPage({ samples: many(5) });
-  button(common.more, $('files').querySelectorAll('li')[3]).click();
-  inMenu(sidebarTexts.closeOthers)?.click();
-  await until(() => session.files.length === 1);
-  expect(listed()).toEqual(['Log-3.jsonl']);
-  expect(session.active?.info.name).toBe('Log-3.jsonl');
-  button(common.more, $('files').querySelector('.file') as HTMLElement).click();
-  expect(inMenu(sidebarTexts.closeOthers)).toBeUndefined();
-});
-
 it('standard input is closed only after a question', async () => {
-  const { backend, session } = await openPage({ samples: many(3) });
+  const { backend, session } = await openPage({
+    samples: [...many(2), { ...events, name: 'stdin-notes.jsonl' }, ...crowd],
+  });
   const piped = (input: 'arriving' | 'ended') =>
     backend.push({
       ev: 'files.updated',
@@ -225,18 +216,17 @@ it('standard input is closed only after a question', async () => {
   ]);
   expect(dialog()?.textContent).not.toContain('other');
   button(common.cancel, dialog() as HTMLElement).click();
-  expect([dialog(), session.files.length]).toEqual([null, 3]);
+  expect([dialog(), session.files.length]).toEqual([null, 24]);
   // The same for several files at once: none is closed before the answer.
   piped('ended');
-  button(common.more, $('files').querySelectorAll('li')[0]).click();
-  inMenu(sidebarTexts.closeOthers)?.click();
-  expect(session.files).toHaveLength(3);
+  closeFound('stdin');
+  expect(session.files).toHaveLength(24);
   expect(dialog()?.textContent).not.toContain(sidebarTexts.stopsReading);
   expect(dialog()?.querySelector('h2')?.textContent).toBe(sidebarTexts.closeFileAndOthers(1, 'stdin'));
   expect(dialog()?.textContent).toContain(sidebarTexts.otherStays);
   expect(dialog()?.textContent).toContain(sidebarTexts.copyGone('stdin'));
   button(sidebarTexts.closeAndDelete, dialog() as HTMLElement).click();
-  await until(() => session.files.length === 1);
+  await until(() => session.files.length === 22);
 });
 
 /** So many changes are pending in a file, as an event says it. */
@@ -251,7 +241,7 @@ it('closing asks', async () => {
   const choices = () => [...dialog().querySelectorAll('footer button')].map((one) => one.textContent);
 
   // One file.
-  const { backend, session } = await openPage({ samples: many(5) });
+  const { backend, session } = await openPage({ samples: [...many(4), ...crowd] });
   pushed(backend, 1, 3);
   button(sidebarTexts.closeNamed('Log-0.jsonl'), $('files')).click();
   expect(title()).toBe(pending.closeFile('Log-0.jsonl'));
@@ -259,21 +249,17 @@ it('closing asks', async () => {
   expect(said()).toEqual([pending.lostButNotTheFile(3)]);
   expect(choices()).toEqual([common.cancel, pending.closeWithoutSaving]);
   button(common.cancel, dialog()).click();
-  expect([session.files.length, backend.count('file.close')]).toEqual([5, 0]);
+  expect([session.files.length, backend.count('file.close')]).toEqual([25, 0]);
 
   // Several: one question for all, with the first three names.
-  const closeOthers = () => {
-    button(common.more, $('files').querySelectorAll('li')[4]).click();
-    inMenu(sidebarTexts.closeOthers)?.click();
-  };
   pushed(backend, 2, 1);
-  closeOthers();
+  closeFound('log-');
   expect(title()).toBe(pending.closeFiles(4));
   expect(said()).toEqual([pending.lostInFiles(4, 2), ...['Log-0.jsonl', 'Log-1.jsonl'], pending.filesStay]);
   button(common.cancel, dialog()).click();
   pushed(backend, 3, 1);
   pushed(backend, 4, 1_000);
-  closeOthers();
+  closeFound('log-');
   expect(said()).toEqual([
     pending.lostInFiles(1_005, 4),
     ...['Log-0.jsonl', 'Log-1.jsonl', 'Log-2.jsonl', pending.moreFiles(1)],
@@ -281,7 +267,7 @@ it('closing asks', async () => {
   ]);
   expect(document.querySelectorAll('dialog')).toHaveLength(1);
   button(pending.closeWithoutSaving, dialog()).click();
-  await until(() => session.files.length === 1, 'the end');
+  await until(() => session.files.length === 21, 'the end');
   expect(backend.requests('file.close').map(({ drop }) => drop)).toEqual([3, 1, 1, 1_000]);
   closePages();
 
@@ -326,8 +312,8 @@ it('closing asks', async () => {
 });
 
 it('closing several files brings the one of before back', async () => {
-  const { backend, session } = await openPage({ samples: many(3) });
-  const [first, , third] = session.files;
+  const { backend, session } = await openPage({ samples: [...many(2), ...crowd] });
+  const [first, , ...others] = session.files;
   const id = backend.server.file(1).root.record(0).id;
   const other = connect(backend.server);
   // This tab has not heard of the change yet.
@@ -335,15 +321,11 @@ it('closing several files brings the one of before back', async () => {
   const change: Change = { kind: 'delete', container: [], id };
   await other.ask('change.add', { file: 1, change });
   expect(session.active).toBe(first);
-  const closeOthers = () => {
-    button(common.more, $('files').querySelectorAll('li')[session.files.length - 1]).click();
-    inMenu(sidebarTexts.closeOthers)?.click();
-  };
-  closeOthers();
+  closeFound('log-');
   const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
   await until(() => dialog() !== null, 'the question');
   // The second file had nothing to lose.
-  expect(session.files).toEqual([first, third]);
+  expect(session.files).toEqual([first, ...others]);
   expect(session.active).toBe(first);
   button(common.cancel, dialog()).click();
   expect(session.active).toBe(first);
@@ -387,27 +369,13 @@ it('a file with changes has a dot', async () => {
   expect(dots()).toEqual([false, false]);
 });
 
-it("reopen from the file's menu", async () => {
-  const { session } = await openPage({ samples: [events, orders] });
-  const reload = vi.spyOn(session, 'reload').mockResolvedValue();
-  const menu = (row: number) => {
-    button(common.more, $('files').querySelectorAll('li')[row]).click();
-    return [...document.querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[];
-  };
-  const [, asJson] = menu(0);
-  expect(asJson?.textContent).toBe(sidebarTexts.reopenJson);
-  asJson?.click();
-  expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[0], 'json']);
-  const [, asLines] = menu(1);
-  expect(asLines?.textContent).toBe(sidebarTexts.reopenJsonl);
-  asLines?.click();
-  expect(reload.mock.lastCall?.slice(0, 2)).toEqual([session.files[1], 'jsonl']);
-});
-
-describe('a file is shown in its folder', () => {
-  /** What the menu of the first file has, dividers included. */
-  const menu = () => {
-    button(common.more, $('files').querySelector('li') as HTMLElement).click();
+describe('the menu of a file', () => {
+  const moreOf = (row = 0) =>
+    $('files').querySelectorAll('li.file')[row]?.querySelector<HTMLButtonElement>('.more') ?? null;
+  const isOffered = (row?: number) => moreOf(row)?.hidden === false;
+  /** What the menu has, dividers included. */
+  const menu = (row = 0) => {
+    moreOf(row)?.click();
     return [...(document.querySelector('.menu')?.children ?? [])].map((item) =>
       item.tagName === 'HR' ? '-' : item.textContent,
     );
@@ -417,11 +385,18 @@ describe('a file is shown in its folder', () => {
     ['finder', sidebarTexts.showInFinder],
     ['explorer', sidebarTexts.showInExplorer],
     ['folder', sidebarTexts.openFolder],
-  ] as const)('first in the menu, in the words of the system: %s', async (showsFile, words) => {
+  ] as const)('shows the file in its folder, in the words of the system: %s', async (showsFile, words) => {
     const { backend, session } = await openPage({ samples: [events, orders] }, ({ server }) => {
       server.showsFile = showsFile;
     });
-    expect(menu().slice(0, 3)).toEqual([words, '-', sidebarTexts.reopenJson]);
+    // That is all: of lines and of a document.
+    expect(session.files.map(({ info }) => info.kind)).toEqual(['jsonl', 'json']);
+    for (const row of [1, 0]) {
+      expect(isOffered(row)).toBe(true);
+      expect(menu(row)).toEqual([words]);
+      closePopover();
+    }
+    menu();
     inMenu(words)?.click();
     await until(() => backend.count('file.show') === 1, 'the request');
     const { id: _, ...sent } = backend.requests('file.show')[0] ?? {};
@@ -431,23 +406,26 @@ describe('a file is shown in its folder', () => {
     expect(session.notice).toBeNull();
   });
 
-  it('it is missing when the server does not offer it', async () => {
-    await openPage({ samples: [events] }, ({ server }) => {
+  it('has no button when the server does not offer it', async () => {
+    await openPage({ samples: [events, orders] }, ({ server }) => {
       server.showsFile = undefined;
     });
-    expect(menu()).toEqual([sidebarTexts.reopenJson, '-', sidebarTexts.indexes]);
+    expect([isOffered(0), isOffered(1)]).toEqual([false, false]);
+    // What closes the file is there all the same.
+    expect(button(sidebarTexts.closeNamed(events.name), $('files')).hidden).toBe(false);
   });
 
-  it('it is missing for a copy, which lies in a folder of bigjson', async () => {
+  it('has no button for a copy, which lies in a folder of bigjson', async () => {
     const { backend, session } = await openPage({ samples: [events] });
     const { info } = session.files[0] as FileTab;
     for (const copy of [{ name: 'stdin', input: 'ended' }, { name: 'dropped.jsonl' }]) {
       backend.push({ ev: 'files.updated', files: [{ ...info, ...copy }] });
-      expect(menu()[0]).toBe(sidebarTexts.reopenJson);
-      closePopover();
+      expect(isOffered()).toBe(false);
     }
+    // After `Save as` it is a file of the user.
     backend.push({ ev: 'files.updated', files: [info] });
-    expect(menu()[0]).toBe(sidebarTexts.showInFinder);
+    expect(isOffered()).toBe(true);
+    expect(menu()).toEqual([sidebarTexts.showInFinder]);
   });
 
   it('a failure is told in the sentence of the server', async () => {
@@ -1020,28 +998,6 @@ describe('the files in view', () => {
     expect(session.fields.refused).toBeNull();
   });
 
-  it('an index is of one file, so the card of several says nothing of it', async () => {
-    const saved = [{ name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' as const }];
-    const { backend, session } = await openPage({ samples: three().slice(0, 2), sessions: saved });
-    await until(() => session.indexes !== null && rows().length === 1, 'the fields and the indexes');
-    // As of files that are large enough for one.
-    const records = { state: 'ready', bytes: 1, share: 1 };
-    for (const file of [1, 2])
-      backend.push({ ev: 'index.updated', file, container: [], records, fields: [] });
-    const entry = async () => {
-      vi.useFakeTimers();
-      rows()[0]?.focus();
-      vi.advanceTimersByTime(1_000);
-      vi.useRealTimers();
-      expect(card()).not.toBeNull();
-      return card()?.querySelector('.card-index') !== null;
-    };
-    expect(await entry()).toBe(true);
-    name(0)?.click();
-    await until(() => session.fields.files === 2 && rows().length === 1, 'the fields of both');
-    expect(await entry()).toBe(false);
-  });
-
   it('every row says its matches, also of files that are not in view', async () => {
     const { session } = await openPage({ samples: three() });
     expect(matches()).toEqual([null, null, null, null]);
@@ -1139,26 +1095,6 @@ describe('the files in view', () => {
     expect(document.activeElement).toBe($('empty-open'));
   });
 
-  it('`Indexes…` of a file in which a list is on the screen has that file alone in view', async () => {
-    const { session } = await openPage({ samples: three() });
-    session.choose({ files: [1, 2], before: null, last: 1 });
-    session.zoomTo(['0', 'n']);
-    button(common.more, $('files').querySelectorAll('li.file')[0] as HTMLElement).click();
-    inMenu(sidebarTexts.indexes)?.click();
-    expect([session.chosen.files, session.place?.path, session.active?.info.id]).toEqual([[1], [], 1]);
-  });
-
-  it('`Indexes…` of another file leaves the list that it has shown', async () => {
-    const { session } = await openPage({ samples: three() });
-    session.activate(session.files[1] as FileTab);
-    session.zoomTo(['0', 'n']);
-    session.activate(session.files[0] as FileTab);
-    expect(session.files[1]?.place.path).toEqual(['0', 'n']);
-    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
-    inMenu(sidebarTexts.indexes)?.click();
-    expect([session.chosen.files, session.place?.path]).toEqual([[2], []]);
-  });
-
   it('one file always stays: it is said', async () => {
     const { session } = await openPage({ samples: three() });
     boxes()[1]?.click();
@@ -1167,13 +1103,12 @@ describe('the files in view', () => {
   });
 
   it('a file that could not be closed brings the choice back', async () => {
-    const { session, backend } = await openPage({ samples: three() });
+    const samples = three().map((one, n) => (n === 1 ? { ...one, name: 'b.txt' } : one));
+    const { session, backend } = await openPage({ samples: [...samples, ...crowd] });
     session.choose({ files: [1, 3], before: null, last: 1 });
     backend.reply = ({ op }) =>
       op === 'file.close' ? { ev: 'error', code: 'busy', message: 'It has changes.' } : undefined;
-    button(common.more, $('files').querySelectorAll('li.file')[1] as HTMLElement).click();
-    expect(inMenu(sidebarTexts.closeOthers)).toBeDefined();
-    inMenu(sidebarTexts.closeOthers)?.click();
+    closeFound('.jsonl');
     expect(session.active).toBe(session.files[1]);
     await until(() => session.notice === 'It has changes.', 'the refusal');
     await until(() => session.active === session.files[0], 'the file of before');

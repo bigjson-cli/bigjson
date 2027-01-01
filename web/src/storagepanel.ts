@@ -230,6 +230,8 @@ function showStorage(session: Session, ended: () => void): void {
       });
     head.hidden = sessions.length === 0;
     say(total, data(formatBytes(sessions.reduce((sum, each) => sum + totalOf(each), 0))));
+    // Only a session from before has some: the page makes none.
+    fields.hidden = fieldIndexes === 0;
     say(fields, storage.fieldIndexes(fieldIndexesMax, fieldIndexes));
     say(folder, storage.inFolder(path));
     showOutside();

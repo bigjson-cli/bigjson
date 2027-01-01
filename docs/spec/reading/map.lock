@@ -41,7 +41,7 @@ dataview#mountDataView 7021f18f9195bb3d
 drawers#makeDrawers df05d352488b755f
 editing#mountEditing 1fabdc8ea8554f18
 filelist#countedBy 72b039ceb17817b3
-filelist#mountFileList 5ebba77791797ae5
+filelist#mountFileList 2a95f1acbb96e8e7
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
 files#TabFile.placeAt 01532a4b8c49ecac
@@ -62,9 +62,9 @@ folds#FoldState.setOpen 1ef99321a6922efc
 folds#FoldState.showInFull ce5adbe18c28144e
 guides#collapseText 336e3dc58a3fd129
 guides#mountGuides 7bffd973b378378e
-help#mountHelp 506c2f638b118a95
+help#mountHelp 63e55ee95012f768
 help#openHelp 90cb720e1b9138bc
-help#shortcuts 32a64c4daaeb6a6d
+help#shortcuts 24eb8d08cc9543f1
 joined#FailedRow.constructor 641087301e690877
 joined#Joined.#beyond db5b452965dfb021
 joined#Joined.#fail 22c6cf28a889ced8
@@ -157,7 +157,7 @@ session#Session.#connectionChanged a3a36d516d0a49e5
 session#Session.#drop ae2164b4d685dbb0
 session#Session.#find 86a3421d719554f9
 session#Session.#findAgain a97c7dbcce8ebaae
-session#Session.#found 123494a13315b787
+session#Session.#found 737ce07cfd2734bd
 session#Session.#goToPart 5ddeed37a8b036ac
 session#Session.#gone ea54fabfd34273a1
 session#Session.#joinView d3e320e695522050
@@ -165,11 +165,11 @@ session#Session.#loadName f43300fdfad21d43
 session#Session.#noteScreen 715aff62309b8acc
 session#Session.#open 81534ddfe2bace07
 session#Session.#openFailed 724672ba65e0c569
-session#Session.#openReached eeb1dc23da1d9550
-session#Session.#opened 86a59432ef166ea0
+session#Session.#openReached 8a2b15b93dc2d79b
+session#Session.#opened 7e5351ffa3e8e884
 session#Session.#refresh 646e214fb6c4eb8c
 session#Session.#reloaded de2ec811784a5707
-session#Session.#show c9ad0f1176dcad0d
+session#Session.#show f2d4ccf910e718ba
 session#Session.#showAny aa9f7f3dda11ed2a
 session#Session.#takeFiles 7bc6a560acbce4e2
 session#Session.#takeWanted 11e4a3df7a69b01a
@@ -179,7 +179,6 @@ session#Session.#waitForIndex b055019c6b67ee16
 session#Session.#windowFailed cfe9ba3c6603a16c
 session#Session.#windowsOf 590a6b0ee020dc1a
 session#Session.#zoomChoice 701a3433fcb1ef4f
-session#Session.activate 8dfa6cc03409ab4f
 session#Session.changedFiles 608f4fbb25033b53
 session#Session.choose ee838cc6728ac900
 session#Session.closeAll cb982004be45abcf
@@ -216,8 +215,8 @@ session::windows::place f93d3a9276c0c37c
 session::windows::rows_from 48267beb276689e7
 session::windows::rows_or_ahead 83973634598c3c8a
 sidebar#mountFields 46b1ef74224687c8
-sidebar#mountFiles 5106e549ba1008f2
-statusbar#mountStatusBar 7b6b340f2a934441
+sidebar#mountFiles 2b1c006fdc986dac
+statusbar#mountStatusBar 16ca3df95b06de20
 statusbar#parseTarget f4081b8f85dd8004
 topbar#mountTopbar 69f7eb5b1f3dad7b
 topbar#namesOf a01abb7de5490aa9

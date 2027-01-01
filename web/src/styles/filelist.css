@@ -193,6 +193,10 @@
 .file-list li.listed:focus-within .pick {
   padding-right: 58px;
 }
+/* One button: the row has no menu. */
+.file-list li.listed:has(.more[hidden]):is(:hover, :focus-within) .pick {
+  padding-right: 32px;
+}
 .listed .progress {
   position: absolute;
   inset: auto auto 0 0;
@@ -212,5 +216,8 @@
   }
   .file-list li.listed .pick {
     padding-right: 58px;
+  }
+  .file-list li.listed:has(.more[hidden]) .pick {
+    padding-right: 32px;
   }
 }

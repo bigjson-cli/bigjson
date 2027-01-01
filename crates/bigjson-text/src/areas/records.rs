@@ -65,9 +65,6 @@ pub static LINE_ACTIONS: Text = Text::fixed("Actions for this line");
 /// part: … +{size:bytes}
 pub fn more_bytes(size: u64) -> Text { let size = format::bytes(size); Text::made(format!("… +{size}")) }
 
-/// error: No file is open
-pub static NO_FILE_OPEN: Text = Text::fixed("No file is open");
-
 /// error: These records are not open
 pub static NOT_OPEN: Text = Text::fixed("These records are not open");
 

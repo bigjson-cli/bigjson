@@ -149,6 +149,8 @@ test('shows where a document breaks, and reopens it as lines', async ({ page, ru
   await openPage(page, await run({ files: [path] }));
   await expect(record(page, '2')).toContainText('"second":2');
   await expect(rows(page).locator('.fault')).toContainText(/offset|unexpected/i);
+  // It is the only place for it.
+  await expect(page.getByRole('button', { name: sidebar.reopenJsonl })).toHaveCount(1);
   await page.getByRole('button', { name: sidebar.reopenJsonl }).click();
   await expect(page.locator('#st-records')).toHaveText('5 records');
   await expect(record(page, '4')).toContainText('nonsense');

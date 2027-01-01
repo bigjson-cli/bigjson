@@ -40,7 +40,7 @@ drop#hashes b11a59583cea7efe
 drop#mountDrop 349b7603ea36d748
 drop#showDropped 4564c9dc4c1f776d
 export::command::open 9c07e5b9dbca8120
-filelist#mountFileList 5ebba77791797ae5
+filelist#mountFileList 2a95f1acbb96e8e7
 files#TabPlace.constructor 01a80022bbc93b6c
 files::File::info a1fbd531fc4bc298
 files::Files::add 73b0d67c8d10cc63
@@ -76,7 +76,6 @@ folders::Folders::left_alone 0f889b6bb78d20e7
 folders::Folders::own_copies 2fb77c984755462d
 folders::Folders::remove_old 79dc7a834436d884
 folders::Folders::remove_old_copies 4405af2d6820ffa1
-indexpanel#buildingOf e75f16fcadae6e83
 lines#Builder.addBroken 11ac5730e463cf18
 lines#buildLines eee6ccca541df93d
 openfiles#mountOpenFiles 9146820e7341d442
@@ -145,7 +144,7 @@ session::storage::Copies::look abeabb124cebbf77
 session::tab::Tab::new 3afe9d64b2d9b7f3
 sessionspanel#isCopy 8cdf77ad3e308506
 sidebar#closeFiles 087f2785f66f3ef3
-sidebar#mountFiles 5106e549ba1008f2
+sidebar#mountFiles 2b1c006fdc986dac
 sidebar#questionOf ea2ad34602e03005
 sources::Names::take 46010d17935fe7a6
 sources::list 5149bbb1b524c19f
