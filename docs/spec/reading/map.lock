@@ -5,7 +5,8 @@ chosen#canJoin 8b1032ae7231693a
 chosen#listChanged 8f7e6e414fbe97e7
 chosen#toggle 10204fdd2c0fc4a2
 chosen#viewAll cd5c12a6f47c797f
-chosen#viewOnly a38fd1752d08303d
+chosen#viewEvery b8a9ece0fabeb262
+chosen#viewOnly febc2733f477b234
 chosen#viewRange 445dce1c91e521ca
 client#ProtocolClient.#send e48c06b6e2a65daf
 core::doc::locate::Search::member_and_start 40beaa808a8a927a
@@ -34,7 +35,7 @@ dataview#mountDataView b698ecbc1f3b779d
 drawers#makeDrawers df05d352488b755f
 editing#mountEditing 536891ca45fb57fd
 filelist#countedBy 72b039ceb17817b3
-filelist#mountFileList b4718e106cbfc0a1
+filelist#mountFileList 5ebba77791797ae5
 filelist#recordsAndSize 368bc7417c01b18e
 files#TabFile.labelOf 94371f4720ccade4
 files#TabFile.placeAt 01532a4b8c49ecac
@@ -151,7 +152,7 @@ session#Session.#tellGone 69da37351609b430
 session#Session.#viewGone ba40fefaf6a7374b
 session#Session.#waitForIndex b055019c6b67ee16
 session#Session.#windowFailed cfe9ba3c6603a16c
-session#Session.#zoomChoice cf83d3945ddd0a73
+session#Session.#zoomChoice 701a3433fcb1ef4f
 session#Session.activate 8dfa6cc03409ab4f
 session#Session.canEditRows 67087eff40ef39f9
 session#Session.choose ee838cc6728ac900

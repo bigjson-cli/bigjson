@@ -103,11 +103,11 @@ When two or more files are open, the sidebar lists them under **All files**, eac
 
 | Click on | What happens |
 |---|---|
-| A file | Only this file is in view. On the file that is in view alone: back to the files before |
+| The name of a file | Only this file is in view, however often you click it. Shift, Ctrl and ⌘ change nothing |
 | The box at its start | The file is added to the files in view, or removed from them. One file always stays in view |
-| **All files**, its name or its box | All files are in view. Once more: back to the files before |
-| A file with Shift | Every file from the last one that you clicked to this one is added |
-| A file with Ctrl (⌘ on a Mac) | The same as its box |
+| A box with Shift | Every file from the last one that you clicked to this one is added |
+| The name **All files** | All files are in view |
+| The box of **All files** | All files are in view. Once more: back to the files before |
 
 The title says `2 files`, or `All 5 files`. The search and the filter stay with every choice. To zoom into a list of a record leaves only that file in view, and Backspace brings the files back. A file that becomes one object, or a list again, when it is read again stays in view with the others.
 
