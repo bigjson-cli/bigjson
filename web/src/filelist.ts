@@ -68,7 +68,7 @@ export interface FileListHost {
   close(files: readonly FileId[]): void;
   /** The `+` at the end of the heading. */
   openFiles(): void;
-  /** `button` has opened the menu. */
+  /** Empty: the row has no button for a menu. */
   menuOf(id: FileId): Items;
   menuOfMissing(path: string): Items;
   /** The row with the focus has gone, and there is no other one. */
@@ -183,6 +183,7 @@ const moreButton = (name: HTMLElement) => {
 
 interface FileRow {
   readonly row: Row;
+  readonly more: HTMLElement;
   readonly close: HTMLElement;
 }
 interface MissingRow {
@@ -260,7 +261,7 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
     more.onclick = () => openMenu(more, host.menuOf(id), { align: 'right', label: common.more });
     const close = iconButton('close', { title: common.close, onclick: () => host.close([id]) });
     row.item.append(more, close);
-    return { row, close };
+    return { row, more, close };
   }
 
   function makeMissing({ path, name: named }: MissingOne): MissingRow {
@@ -288,7 +289,8 @@ export function mountFileList(root: HTMLElement, host: FileListHost): () => void
 
   function showFile(file: ListedFile, inView: ReadonlySet<FileId>, hasBox: boolean): void {
     const { id, isObject, state, share } = file;
-    const { row, close } = rows.get(id) as FileRow;
+    const { row, more, close } = rows.get(id) as FileRow;
+    more.hidden = host.menuOf(id).length === 0;
     const isIn = inView.has(id);
     const isAlone = isIn && inView.size === 1;
     const hintOfBox = isAlone ? texts.oneStays : isIn ? texts.removeFromView : texts.addToView;

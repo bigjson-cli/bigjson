@@ -16,7 +16,7 @@ import * as layout from '../src/texts/layout.ts';
 import * as texts from '../src/texts/sidebar.ts';
 import { failure, type TestBackend, until } from './backend.ts';
 import { settle } from './connect.ts';
-import { button, closePages, openPage, press, setWidth } from './panels-page.ts';
+import { button, closeFound, closePages, openPage, press, setWidth } from './panels-page.ts';
 
 const [events, orders, users] = SAMPLE_FILES as [SampleFile, SampleFile, SampleFile];
 const pathOf = (sample: SampleFile) => sample.dir + sample.name;
@@ -78,6 +78,14 @@ describe.each([
     backend.push({ ev: 'session.updated', session: { ...saved, missing } });
     await settle();
   };
+  /** So many more files that `Close N files` is there. */
+  const crowded = (infos: OpenFile[]): OpenFile[] => [
+    ...infos,
+    ...Array.from({ length: 21 }, (_, n) => ({
+      ...(infos[0] as OpenFile),
+      ...{ id: 100 + n, path: `/z/z-${n}.txt`, name: `z-${n}.txt` },
+    })),
+  ];
   const withInfo = async (backend: TestBackend, infos: OpenFile[]) => {
     backend.push({ ev: 'files.updated', files: infos });
     await settle();
@@ -481,24 +489,20 @@ describe.each([
     await session.openFiles([pathOf(orders)]);
     await settle();
     const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
-    const infos = session.files.map(({ info }) => info);
+    const infos = crowded(session.files.map(({ info }) => info));
     await withInfo(
       backend,
-      infos.map((info, n) => (n > 0 ? { ...info, indexes: n * 1_000_000 } : info)),
+      infos.map((info, n) => (n === 1 || n === 2 ? { ...info, indexes: n * 1_000_000 } : info)),
     );
-    moreOf(infos[0]?.name ?? '').click();
-    item(texts.closeOthers).click();
-    // The first one stays, so only the two others are closed.
+    // `users.jsonl` and `orders.json`.
+    closeFound('s.json');
     expect(title()).toBe(texts.takeOutFiles(2));
     expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
     expect(primary().textContent).toBe(texts.takeOut);
     primary().click();
-    expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1));
-    // `Close N files` with all of them: two have indexes.
-    const search = $('file-search') as HTMLInputElement;
-    search.value = 'o';
-    search.dispatchEvent(new Event('input'));
-    $('close-listed').click();
+    expect(close.mock.lastCall?.[0]).toEqual(session.files.slice(1, 3));
+    // Of these, not all have indexes.
+    closeFound('o');
     expect(title()).toBe(texts.takeOutFiles(session.files.filter((f) => f.info.name.includes('o')).length));
     expect(paragraphs()).toEqual([texts.filesStay(texts.indexesOfSome(2, 3_000_000))]);
     button(common.cancel, dialog() as HTMLElement).click();
@@ -506,11 +510,14 @@ describe.each([
     await withInfo(
       backend,
       infos.map((info, n) =>
-        n === 2 ? { ...info, name: 'stdin', input: 'ended', indexes: 2_000_000 } : info,
+        n === 2
+          ? { ...info, name: 'stdin', input: 'ended', indexes: 2_000_000 }
+          : n === 1
+            ? { ...info, name: 'stdin.jsonl' }
+            : info,
       ),
     );
-    moreOf(infos[0]?.name ?? '').click();
-    item(texts.closeOthers).click();
+    closeFound('stdin');
     expect(title()).toBe(texts.closeFileAndOthers(1, 'stdin'));
     expect(paragraphs()).toEqual([
       texts.copyGone('stdin'),
@@ -525,7 +532,7 @@ describe.each([
     await session.openFiles([pathOf(orders)]);
     await settle();
     const close = vi.spyOn(session, 'closeAll').mockResolvedValue();
-    const infos = session.files.map(({ info }) => info);
+    const infos = crowded(session.files.map(({ info }) => info));
     const piped = (first: 'arriving' | 'ended') =>
       infos.map((info, n) =>
         n === 1
@@ -535,27 +542,28 @@ describe.each([
             : info,
       );
     const closeTwo = () => {
-      moreOf(infos[0]?.name ?? '').click();
-      item(texts.closeOthers).click();
+      closeFound('stdin');
     };
-    await withInfo(backend, piped('ended').slice(0, 3));
+    await withInfo(backend, piped('ended'));
     closeTwo();
     expect(title()).toBe(texts.closePiped(2));
     expect(paragraphs()).toEqual([texts.copiesGone]);
     dialog()?.close();
-    await withInfo(backend, piped('arriving').slice(0, 3));
+    await withInfo(backend, piped('arriving'));
     closeTwo();
     expect(paragraphs()).toEqual([texts.stopsReading, texts.copiesGone]);
     dialog()?.close();
     // With another file: `closeFiles` looks for more than one.
     await withInfo(backend, [
-      ...piped('arriving').slice(0, 3),
-      { ...(infos[0] as OpenFile), id: 99, path: '/a/z.json', name: 'z.json' },
+      ...piped('arriving'),
+      { ...(infos[0] as OpenFile), id: 99, path: '/a/stdin.json', name: 'stdin.json' },
     ]);
     closeTwo();
     expect(title()).toBe(texts.closePipedAndOthers(2, 1));
     primary().click();
-    expect(close.mock.calls.map(([files]) => files)).toEqual([session.files.slice(1)]);
+    expect(close.mock.calls.map(([files]) => files)).toEqual([
+      session.files.filter(({ info }) => info.name.includes('stdin')),
+    ]);
   });
 
   it('a stopped bigjson names the session', async () => {

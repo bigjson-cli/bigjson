@@ -21,7 +21,7 @@ import type {
   Suggestion,
   ValueType,
 } from './protocol/index.ts';
-import { askToDrop, dropChanges, reloadFile } from './saveas.ts';
+import { askToDrop, dropChanges } from './saveas.ts';
 import type { FieldsInView, Session } from './session.ts';
 import { isCopy } from './sessionspanel.ts';
 import { data, type Text, told } from './text.ts';
@@ -231,22 +231,12 @@ function mountFiles(session: Session): void {
     folder: texts.openFolder,
   };
 
-  function menuOf(id: FileId): (MenuItem | '-')[] {
+  /** Empty: then the row has no button for it. */
+  function menuOf(id: FileId): MenuItem[] {
     const file = tabOf(id);
-    const isLines = file.info.kind === 'jsonl';
-    const others = session.files.filter((other) => other !== file);
     // A copy lies in a folder of bigjson, which is of no use to anybody.
     const shows = isCopy(file.info) ? null : session.showsFile;
-    return [
-      ...(shows ? [{ label: showWords[shows], run: () => session.showFile(file) }, '-' as const] : []),
-      {
-        label: isLines ? texts.reopenJson : texts.reopenJsonl,
-        run: () => reloadFile(session, file, isLines ? 'json' : 'jsonl'),
-      },
-      ...(others.length > 0
-        ? ['-' as const, { label: texts.closeOthers, run: () => closeFiles(session, others) }]
-        : []),
-    ];
+    return shows ? [{ label: showWords[shows], run: () => session.showFile(file) }] : [];
   }
 
   function listed(file: FileTab): ListedFile {

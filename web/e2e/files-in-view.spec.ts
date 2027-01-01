@@ -4,11 +4,10 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import * as banners from '../src/texts/banners.ts';
-import * as common from '../src/texts/common.ts';
 import * as inView from '../src/texts/files_in_view.ts';
 import * as records from '../src/texts/records.ts';
-import * as sidebar from '../src/texts/sidebar.ts';
 import * as viewBar from '../src/texts/view_bar.ts';
+import { connect } from './edits.ts';
 import {
   applied,
   applyFilter,
@@ -261,11 +260,6 @@ test('a file that is read as one object stays with the others, here and in anoth
   const title = (tab: Page) => tab.locator('#file-name');
   const row = (name: string) => page.locator('#files .file').filter({ hasText: name });
   const box = (name: string) => page.getByRole('checkbox', { name: inView.inViewName(name) });
-  const reopen = async (entry: string) => {
-    await row('one.json').hover();
-    await row('one.json').getByRole('button', { name: common.more }).click();
-    await page.getByRole('menuitem', { name: entry }).click();
-  };
   for (const tab of [page, other]) {
     await tab.goto(program.url);
     await tab.locator('.all-files .open').click();
@@ -274,7 +268,9 @@ test('a file that is read as one object stays with the others, here and in anoth
 
   // A page behind another one draws slowly.
   await page.bringToFront();
-  await reopen(sidebar.reopenJson);
+  // The page has no button for it. Another client, as an older page, can ask for it.
+  const socket = await connect(page, program);
+  await socket.got('file.reload', { file: 3, as: 'json' });
   for (const tab of [page, other]) {
     // The row is that of a key now: its name stands before the value.
     await expect(rows(tab).last().locator('.code')).toHaveText('"x": 1');
@@ -285,7 +281,8 @@ test('a file that is read as one object stays with the others, here and in anoth
   await expect(box('one.jsonl')).toBeChecked();
   await expect(row('one.jsonl').locator('.info')).toContainText('1 key');
 
-  await reopen(sidebar.reopenJsonl);
+  await socket.got('file.reload', { file: 3, as: 'jsonl' });
+  socket.close();
   for (const tab of [page, other]) {
     await expect(rows(tab).last().locator('.code')).toHaveText('{"x":1}');
     await expect(rows(tab)).toHaveCount(7);

@@ -10,7 +10,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | Text must be UTF-8. A UTF-8 byte-order mark is kept | Convert the file first |
 | A JSON document is read from its start on one core, and you cannot scroll past the part read so far | A JSONL file has neither limit |
 | A record above 1 MiB opens in parts. A value above 256 KiB inside it shows its size and count; a text above 1 MiB shows its first 4 KiB | **Zoom in**, or copy the value |
-| The format of a file can be guessed wrong when a JSONL file has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | **Reopen as JSONL**, or `--as jsonl` |
+| The format of a file can be guessed wrong when a JSONL file has one line or a broken first line, and its name does not end in `.jsonl` or `.ndjson` | Start with `--as jsonl`. Where the first line is broken, **Reopen as JSONL** stands beside the error |
 | A change in the middle of a file is not noticed when size and time are the same, or when the file also grew | In a [session](sessions.md#where-records-start), close the file and open it again. Without one, start with `--clear-cache` |
 | The command line opens at most 150 files: the first ones that it names | Name fewer, or open further ones with **Open…** on the page |
 | A folder with more than 10,000 files and folders is listed in part | Type the path |

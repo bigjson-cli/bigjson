@@ -658,8 +658,8 @@ const STEPS: Record<string, Steps> = {
     async (demo) => {
       await demo.page.hover('#files li:nth-child(2)');
       await demo.click('#files li:nth-child(2) .more');
-      const others = demo.page.locator('.menu .item', { hasText: 'Close the others' });
-      await others.evaluate((item) => {
+      const show = demo.page.locator('.menu .item', { hasText: 'Show in Finder' });
+      await show.evaluate((item) => {
         const added = item.cloneNode(true) as HTMLElement;
         (added.querySelector('.text') as HTMLElement).textContent = 'Generate records…';
         item.after(document.createElement('hr'), added);

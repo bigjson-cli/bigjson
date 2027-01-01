@@ -395,11 +395,23 @@ const boxOf = (page: Page, name: string): Locator =>
 const allFiles = (page: Page): Locator => page.locator('.all-files .open');
 const titleOf = (page: Page): Locator => page.locator('#file-name');
 
+/** The program says that it can show a file in its folder, also on a machine without a screen. */
+async function offerFolder(page: Page): Promise<void> {
+  await page.routeWebSocket(/\/ws$/, (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      const isHello = typeof message === 'string' && message.includes('"version"');
+      socket.send(isHello ? JSON.stringify({ ...JSON.parse(message), showsFile: 'folder' }) : message);
+    });
+  });
+}
+
 for (const theme of ['dark', 'light'] as const) {
   test(`axe finds nothing with several files in view, ${theme}`, async ({ page, run }, testInfo) => {
     test.setTimeout(180_000);
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
     const { look, close } = eyes(page);
+    await offerFolder(page);
     await openPage(page, await run({ files: severalFiles(testInfo) }));
     await allFiles(page).click();
     await expect(titleOf(page)).toHaveText(inView.allTitle(4));
@@ -423,7 +435,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.locator('#pending-review').click();
     await expect(drawer(page)).toBeHidden();
     await listedFile(page, 'b.jsonl').getByRole('button', { name: common.more }).click();
-    await expect(item(page, common.close)).toBeVisible();
+    await expect(item(page, sidebar.openFolder)).toBeVisible();
     await look('the menu of a file');
     await close(page.getByRole('menu'));
 
@@ -1458,19 +1470,6 @@ const FILES: Action[] = [
   ],
   [
     '8',
-    'Read a file as the other kind',
-    'Tab, Enter; menu ↓',
-    async ({ page, tab, press, choose }) => {
-      const row = page.locator('#files .file').filter({ hasText: 'broken.json' });
-      await tab(row.getByRole('button', { name: common.more }), 'Shift+Tab');
-      await press('Enter');
-      await choose(sidebar.reopenJson);
-      await expect(page.locator('#file-format')).toHaveText('JSON');
-      await expect(rows(page).first()).toBeVisible();
-    },
-  ],
-  [
-    '8',
     'Choose files in folders',
     'Tab, ↓, Space, Enter',
     async ({ page, use, tab, press }) => {
@@ -1533,17 +1532,14 @@ const FILES: Action[] = [
   ],
   [
     '8',
-    'Close a file, and the others',
-    'Tab, Enter; menu ↓',
-    async ({ page, use, tab, press, choose }) => {
+    'Close a file, and look at another one',
+    'Tab, Enter',
+    async ({ page, use }) => {
       const files = page.locator('#files .file');
       const before = await files.count();
       await use(page.getByRole('button', { name: sidebar.closeNamed('f05.jsonl') }));
       await expect(files).toHaveCount(before - 1);
-      await tab(files.filter({ hasText: 'long.jsonl' }).getByRole('button', { name: common.more }));
-      await press('Enter');
-      await choose(sidebar.closeOthers);
-      await expect(files).toHaveCount(1);
+      await use(files.filter({ hasText: 'long.jsonl' }).locator('.pick'));
       await expect(page.locator('#file-name')).toHaveText('long.jsonl');
     },
   ],
@@ -1584,7 +1580,12 @@ const FILES: Action[] = [
     'Close the last file, and open another',
     'Tab, Enter',
     async ({ page, use, press }) => {
-      await use(page.getByRole('button', { name: sidebar.closeNamed('long.jsonl') }));
+      // One after the other, until none is left.
+      const files = page.locator('#files .file');
+      for (let left = await files.count(); left > 0; left -= 1) {
+        await use(files.last().locator('.close'));
+        await expect(files).toHaveCount(left - 1);
+      }
       await expect(button(page, layout.openFilesButton)).toBeFocused();
       await press('Enter');
       await expect(dialog(page, sidebar.openTitle)).toBeVisible();

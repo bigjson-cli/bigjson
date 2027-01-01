@@ -185,7 +185,7 @@ actor: person
 api: file.close
 perm: any
 who: any tab
-screen: the button at the file in the list of files, its title `Close`, `Close the others` in the menu of another file, or `Close {count:file}` below the list after a search
+screen: the button at the file in the list of files, its title `Close`, or `Close {count:file}` below the list after a search
 fn: session::requests::Context::close; files::Files::try_to_take_out; files::Files::closed; pipe::Place::end
 read: hello [files, input]
 look: the list of files
@@ -419,7 +419,7 @@ actor: person
 api: file.close
 perm: any
 who: any tab
-screen: the button at a file in the list of files; `Close the others` in a menu; `Close {count:file}` below the list after a search
+screen: the button at a file in the list of files; `Close {count:file}` below the list after a search
 fn: sidebar#closeFiles; sidebar#questionOf; session#Session.closeAll; session::requests::Context::close; files::Files::try_to_take_out
 read: hello [files]
 look: the list of files
@@ -431,25 +431,24 @@ w: copies=<the copy of a dropped file stays>; session_copies=<a copy of the file
 ev: files.updated
 fx: the file is taken out of the session, and its indexes on fields are deleted (sessions); it stays as it is on the disk (opening)
 
-### A-13 none,arriving,ended "Reopen as JSON"
+### A-13 none,arriving,ended
 actor: person
 api: file.reload
 perm: any
 who: any tab
-screen: the menu of a JSONL file in the list of files
-fn: saveas#reloadFile; session::requests::Context::reload; files::Files::read_again; files::Files::put_back
+screen: none, the page does not ask for it
+fn: session::requests::Context::reload; files::Files::read_again; files::Files::put_back
 read: hello [files, kind]
 look: the file as one document
-g1 * page | with pending changes, the user has said yes | OpenFile.pending | text pending.read_again | fn saveas#dropChanges
-g2 * not_open | the file is still open | FileReload.file | text files.file_not_open | fn session::requests::Context::begin_anew
-g3 * saving | no save of it runs | the save that runs | text editing.wait_for_save | fn files::pending::File::may_be_dropped
-g4 * busy | it has no pending changes, or the user has said yes | OpenFile.pending | text editing.would_be_lost | fn files::pending::File::may_be_dropped
-g5 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
-g6 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
-g7 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
-g8 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
-g9 * read_failed | it can be read, and the system gives a file handle | the file | text files.cannot_be_read; files.no_handles | fn core::source::SourceFile::open; files::failure_of_file
-g10 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
+g1 * not_open | the file is still open | FileReload.file | text files.file_not_open | fn session::requests::Context::begin_anew
+g2 * saving | no save of it runs | the save that runs | text editing.wait_for_save | fn files::pending::File::may_be_dropped
+g3 * busy | it has no pending changes, or the user has said yes | OpenFile.pending | text editing.would_be_lost | fn files::pending::File::may_be_dropped
+g4 * not_found | the file is still there | OpenFile.path | text files.not_found | fn browse::access::Access::resolve
+g5 * is_folder | it is a file | the path | text files.is_folder | fn core::source::SourceFile::open
+g6 * read_failed | it is a regular file | the file | text files.cannot_be_read | fn core::source::SourceFile::open
+g7 * no_permission | it may be read | the file | text files.no_permission | fn core::source::SourceFile::open
+g8 * read_failed | it can be read, and the system gives a file handle | the file | text files.cannot_be_read; files.no_handles | fn core::source::SourceFile::open; files::failure_of_file
+g9 * encoding | it does not begin as UTF-16 or UTF-32, or with a zero byte | the first 4 bytes | text files.encoding | fn core::source::first_record_offset
 ev: files.updated
 fx: when it cannot be read again, the file stays open as it was (opening); the views of the file end, in all tabs, and it keeps its id (opening); in a session the kind is remembered (sessions)
 
@@ -458,7 +457,7 @@ actor: person
 api: file.reload
 perm: any
 who: any tab
-screen: the menu of a JSON file in the list of files, and the button beside a syntax error
+screen: the button beside a syntax error of a JSON file
 fn: saveas#reloadFile; session::requests::Context::reload; files::Files::read_again; files::Files::put_back
 read: hello [files, kind]
 look: the file as records, one on each line
@@ -554,7 +553,7 @@ R-58 | After files are closed, those that are left of the ones in view stay in v
 R-59 | A file that is one object has a box as every other, and can be in one list with others; one that is read again as an object, or as a list again, stays in view with those that were in view, in every tab | fn chosen#toggle; chosen#listChanged; filelist#mountFileList; session#Session.#reloaded | at A-9; A-13; A-14
 R-60 | With more than 20 open files the list has a field `Find a file`, which looks for them by name; `Close {count:file}` below the list closes all that it has found | fn filelist#mountFileList | at T-7; A-12
 R-61 | The row of a file has its records and its size, or its keys and its size when it is one object; while the file is being indexed, how far that is stands there instead | fn filelist#mountFileList; sidebar#mountFiles | at T-1; T-2; A-1; A-9; A-13; A-14
-R-62 | The entry that shows a file in its folder has the words of the system on which bigjson runs; it is missing when `hello` does not offer it, and for piped data and copies of dropped files | fn sidebar#mountFiles; sessionspanel#isCopy; session::show::offered | at A-15
+R-62 | The entry that shows a file in its folder has the words of the system on which bigjson runs; it is the only one in the menu, so the row has no button `More` when `hello` does not offer it, and for piped data and copies of dropped files | fn sidebar#mountFiles; sessionspanel#isCopy; session::show::offered | at A-15
 R-63 | macOS and Windows select the file in its folder, Linux opens the folder; when the file is gone, the folder is shown alone | fn server::show::start_for; session::show::show_at | at A-15
 R-64 | It is not offered when bigjson was started over SSH, nor on a Linux without a screen or without a program that opens folders, nor on a Windows whose `SystemRoot` is no whole path to a folder with the Explorer | fn server::show::find | at A-15
 R-65 | No shell reads the path: it is one argument, on Windows one part in quotes; a path with a quote or a control character is refused there; when the path of the file has 260 units of UTF-16 or more, the folder is shown alone, and when that one has as many, nothing is started | fn server::show::start_for; server::show::for_explorer; server::show::in_quotes | at A-15

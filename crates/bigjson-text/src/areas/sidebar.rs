@@ -32,9 +32,6 @@ pub fn close_files(count: u64) -> Text { let count = format::counted(count, "fil
 /// reader: Close {name}
 pub fn close_named(name: impl Display) -> Text { Text::made(format!("Close {name}")) }
 
-/// action: Close the others
-pub static CLOSE_OTHERS: Text = Text::fixed("Close the others");
-
 /// question: Close {count:number} files with piped data?
 pub fn close_piped(count: u64) -> Text { let count = format::number(count); Text::made(format!("Close {count} files with piped data?")) }
 
@@ -139,9 +136,6 @@ pub static RECENT: Text = Text::fixed("Recent");
 
 /// status: {count:record} · {size:bytes}
 pub fn records_and_size(count: u64, size: u64) -> Text { let count = format::counted(count, "record", "records"); let size = format::bytes(size); Text::made(format!("{count} · {size}")) }
-
-/// action: Reopen as JSON
-pub static REOPEN_JSON: Text = Text::fixed("Reopen as JSON");
 
 /// action: Reopen as JSONL
 pub static REOPEN_JSONL: Text = Text::fixed("Reopen as JSONL");

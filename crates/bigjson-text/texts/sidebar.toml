@@ -155,18 +155,10 @@ kind = "action"
 where = "the same, on Linux"
 text = "Open the folder"
 
-[reopen_json]
-kind = "action"
-text = "Reopen as JSON"
-
 [reopen_jsonl]
 kind = "action"
-where = "menu of a file, and on a syntax error of a JSON file"
+where = "on a syntax error of a JSON file"
 text = "Reopen as JSONL"
-
-[close_others]
-kind = "action"
-text = "Close the others"
 
 [close_files]
 kind = "action"

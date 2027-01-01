@@ -1,6 +1,7 @@
 // The page with the panels on the demo server, for the tests of the panels. The
 // data view is a stand-in that a test can fill.
 import { vi } from 'vitest';
+import type { SampleFile } from '../src/demo/data.ts';
 import { type DemoOptions, DemoServer } from '../src/demo/server.ts';
 import { $ } from '../src/dom.ts';
 import { closePopover, resetLayers } from '../src/layers.ts';
@@ -9,6 +10,7 @@ import { mountPanels } from '../src/panels.ts';
 // biome-ignore lint/suspicious/noShadowRestrictedNames: the plan of phase 1 fixes this name.
 import { type DataView, Session } from '../src/session.ts';
 import { TestBackend, testClient, until } from './backend.ts';
+import { fileOf } from './view.ts';
 
 const sessions: Session[] = [];
 
@@ -95,4 +97,18 @@ export function canUse(name: string): boolean {
   const isOn = menuEntry(name).getAttribute('aria-disabled') !== 'true';
   closePopover();
   return isOn;
+}
+
+/** So many files that the list has `Find a file`, and with it a button that closes several. */
+export const crowd: readonly SampleFile[] = Array.from({ length: 21 }, (_, n) => ({
+  ...fileOf(['{"z":1}']),
+  name: `z-${n}.txt`,
+}));
+
+/** Closes all files with this in their names, as `Close N files` does. */
+export function closeFound(text: string): void {
+  const search = $('file-search') as HTMLInputElement;
+  search.value = text;
+  search.dispatchEvent(new Event('input'));
+  $('close-listed').click();
 }

@@ -44,7 +44,9 @@ class Host implements FileListHost {
   close(files: readonly FileId[]): void {
     this.closed.push([...files]);
   }
+  hasMenu = true;
   menuOf(id: FileId) {
+    if (!this.hasMenu) return [];
     return [{ label: data(`menu of ${id}`), run: () => this.picked.push(`file ${id}`) }];
   }
   menuOfMissing(path: string) {
@@ -495,6 +497,17 @@ describe('the menu of a file', () => {
     );
     const files = ['file-1.json', 'file-2.json', 'file-3.json', 'gone.json'];
     expect(named).toEqual(files.map((one) => [common.more, one]));
+  });
+
+  it('no button for a menu that would be empty', () => {
+    mount();
+    host.hasMenu = false;
+    host.show();
+    expect(shown('.more')).toEqual([]);
+    expect(shown('.close')).toHaveLength(host.files.length);
+    host.hasMenu = true;
+    host.show();
+    expect(shown('.more')).toHaveLength(host.files.length);
   });
 
   it('and the button that closes it', () => {

@@ -14,7 +14,7 @@ import * as pending from '../src/texts/pending.ts';
 import { ownName } from '../src/texts/saving.ts';
 import { failure, TestBackend, testClient, until } from './backend.ts';
 import { connect, settle, type TestTab } from './connect.ts';
-import { button, closePages, openPage } from './panels-page.ts';
+import { button, closeFound, closePages, crowd, openPage } from './panels-page.ts';
 import { endTimers, fileOf } from './view.ts';
 
 const tabs: TestTab[] = [];
@@ -277,10 +277,8 @@ describe('Save as', () => {
 
 describe('before changes are lost', () => {
   const LOST = 'It has 2 pending changes. They will be lost.';
-  const menuItem = (name: string) => button(name, document.querySelector('.menu') as HTMLElement);
-  const moreOf = (row: number) => button('More', $('files').querySelectorAll('li')[row]);
 
-  it('reload and reopen ask', async () => {
+  it('a reload asks', async () => {
     const session: DemoSession = { name: 'work', files: ['/a.jsonl', '/b.jsonl'], state: 'open' };
     const { backend, change, file } = await page({ sessions: [session] });
     const isGone = () => until(() => file.pending.count === 0 && dialog() === undefined, 'the reload');
@@ -314,29 +312,17 @@ describe('before changes are lost', () => {
       await isGone();
       expect(backend.requests(op), name).toMatchObject([{ file: 1, drop: rev }]);
     }
-    // As another kind: the demo server reads a file as one kind only.
-    await change(0, 7);
-    moreOf(0).click();
-    menuItem('Reopen as JSON').click();
-    expect([title(), paragraphs()]).toEqual([
-      pending.readAgain('a.jsonl'),
-      ['It has 1 pending change. It will be lost.'],
-    ]);
-    choose('Discard changes and reload');
-    await until(() => backend.count('file.reload') === 2, 'the request');
-    expect(backend.requests('file.reload')[1]).toMatchObject({ as: 'json', drop: file.pending.rev });
   });
 
   it('a file that was deleted on the disk is not said to stay', async () => {
-    const { backend, change } = await page({ samples: [lines(), lines('b.jsonl'), lines('c.jsonl')] });
+    const { backend, change } = await page({ samples: [lines(), lines('b.jsonl'), ...crowd] });
     await change(0, 7);
     backend.push({ ev: 'file.changed', file: 1, what: 'gone', canSaveAs: true });
     button('Close a.jsonl', $('files')).click();
     expect(paragraphs()).toEqual(['It has 1 pending change. It will be lost.']);
     choose('Cancel');
     await change(0, 7, 2);
-    moreOf(2).click();
-    menuItem('Close the others').click();
+    closeFound('.jsonl');
     expect(title()).toBe(pending.closeFiles(2));
     expect(paragraphs()).toEqual(['2 pending changes in 2 files will be lost']);
   });
@@ -486,7 +472,7 @@ describe('before changes are lost', () => {
   it('a file that is being saved is not dropped with the others', async () => {
     const stepper = new Stepper();
     const { session, backend, change } = await page({
-      samples: [lines(), lines('b.jsonl'), lines('c.jsonl')],
+      samples: [lines(), lines('b.jsonl'), ...crowd],
       saving: { steps: 1, step: stepper },
     });
     const [first, second] = session.files as [FileTab, FileTab];
@@ -494,8 +480,7 @@ describe('before changes are lost', () => {
     await change(0, 8, 2);
     $('pending-save').click();
     await until(() => first.pending.saving === 0, 'the save');
-    moreOf(2).click();
-    menuItem('Close the others').click();
+    closeFound('.jsonl');
     // The question speaks of the second file alone.
     expect(paragraphs()[0]).toBe('1 pending change in 1 file will be lost');
     // Then the save of the first one fails, and its changes are still there.

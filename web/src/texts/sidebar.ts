@@ -28,9 +28,6 @@ export const closeFiles = (count: number): Text => made(`Close ${plural(count, '
 /** reader: Close {name} */
 export const closeNamed = (name: string): Text => made(`Close ${name}`);
 
-/** action: Close the others */
-export const closeOthers: Text = /* @__PURE__ */ made(`Close the others`);
-
 /** question: Close {count:number} files with piped data? */
 export const closePiped = (count: number): Text => made(`Close ${formatCount(count)} files with piped data?`);
 
@@ -135,9 +132,6 @@ export const recent: Text = /* @__PURE__ */ made(`Recent`);
 
 /** status: {count:record} · {size:bytes} */
 export const recordsAndSize = (count: number, size: number): Text => made(`${plural(count, 'record', 'records')} · ${formatBytes(size)}`);
-
-/** action: Reopen as JSON */
-export const reopenJson: Text = /* @__PURE__ */ made(`Reopen as JSON`);
 
 /** action: Reopen as JSONL */
 export const reopenJsonl: Text = /* @__PURE__ */ made(`Reopen as JSONL`);
