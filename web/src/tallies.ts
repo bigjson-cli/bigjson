@@ -114,11 +114,11 @@ export class Tallies {
    */
   #wanted(inView: ReadonlySet<FileId>, top: FileId | null): FileId[] {
     const all = [...this.#files.keys()];
-    const at = top === null ? 0 : all.indexOf(top);
+    const before = new Set(top === null ? [] : all.slice(0, Math.max(0, all.indexOf(top))));
     const first = all.filter((id) => inView.has(id));
     const others = all.filter((id) => !inView.has(id));
     const counted = [...first, ...others].slice(0, TALLY_FILES_MAX);
-    const isAbove = (id: FileId) => inView.has(id) && all.indexOf(id) < at;
+    const isAbove = (id: FileId) => inView.has(id) && before.has(id);
     const above = counted.filter(isAbove).reverse();
     const below = counted.filter((id) => inView.has(id) && !isAbove(id));
     const rest = counted.filter((id) => !inView.has(id));
