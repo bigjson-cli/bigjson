@@ -244,6 +244,68 @@ test('what is typed is kept when another row is clicked', async ({ page, run }, 
   await pendingIs(page, 1);
 });
 
+test.describe('a row that is drawn anew while the button is down', () => {
+  /** Presses on an element, and lets go when it has left the page. */
+  async function pressUntilGone(page: Page, on: Locator, clickCount = 1): Promise<void> {
+    const box = await on.boundingBox();
+    const element = await on.elementHandle();
+    if (!box || !element) throw new Error('not on the page');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down({ clickCount });
+    await page.waitForFunction((one) => !one.isConnected, element);
+    await page.mouse.up({ clickCount });
+  }
+
+  for (const wraps of [false, true]) {
+    test(`is clicked all the same${wraps ? ', with Wrap' : ''}`, async ({ page, run }, testInfo) => {
+      await openPage(page, await run({ files: [write(testInfo.outputPath('.'))] }));
+      if (wraps) await toggleLook(page);
+      await value(record(page, '2'), ['name']).dblclick();
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.type('"typed"');
+      await pressUntilGone(page, record(page, '1').locator('.num'));
+      await expect(record(page, '1')).toHaveClass(/k-open.*current/);
+      await expect(rows(page).filter({ hasText: '"name": "typed"' })).toHaveCount(1);
+      await pendingIs(page, 1);
+      await screen(page);
+      await expect(record(page, '1')).toHaveClass(/k-open/);
+    });
+  }
+
+  test('is clicked twice all the same', async ({ page, run }, testInfo) => {
+    const path = join(testInfo.outputPath('.'), 'cut.jsonl');
+    writeFileSync(path, `${JSON.stringify({ first: 1, text: 'word '.repeat(3_000) })}\n`.repeat(50));
+    let isHeld = false;
+    const held: (() => void)[] = [];
+    await page.routeWebSocket(/\/ws/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (isHeld) held.push(() => socket.send(message));
+        else socket.send(message);
+      });
+    });
+    await openPage(page, await run({ files: [path] }));
+    await screen(page);
+    isHeld = true;
+    const at = await value(record(page, '2'), ['first']).boundingBox();
+    if (!at) throw new Error('not on the page');
+    const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(record(page, '2')).toHaveClass(/k-open/);
+    await expect(rows(page).filter({ hasText: '"first": 1' })).toHaveCount(0);
+    await expect.poll(() => held.length).toBeGreaterThan(0);
+    await page.mouse.down({ clickCount: 2 });
+    isHeld = false;
+    for (const send of held.splice(0)) send();
+    await expect(rows(page).filter({ hasText: '"first": 1' })).toHaveCount(1);
+    await screen(page);
+    await page.mouse.up({ clickCount: 2 });
+    await isOnItsLine(page, '"first": 1', '1');
+  });
+});
+
 test('in an object, and in a list that is too large to expand', async ({ page, run }, testInfo) => {
   const path = join(testInfo.outputPath('.'), 'one.json');
   const big = Array.from({ length: 40_000 }, (_, at) => `made up item number ${at}`);

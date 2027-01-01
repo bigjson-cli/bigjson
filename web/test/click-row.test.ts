@@ -405,6 +405,66 @@ it('a value that is being typed is kept when another record is clicked', async (
   expect(page.input()).toBeNull();
 });
 
+describe('a press whose row is drawn anew before the button is let go', () => {
+  /** The browser sends no click then. */
+  const hold = async (
+    page: Awaited<ReturnType<typeof show>>,
+    element: Element,
+    init: MouseEventInit = {},
+  ) => {
+    page.fire('mousedown', element, init);
+    page.session.emit('profile');
+    page.session.toggleLook('wrap'); // every row is another element
+    await settle();
+    expect(element.isConnected).toBe(false);
+  };
+
+  it('is a click on the same line', async () => {
+    const page = await show();
+    await hold(page, page.part(0, ['n']));
+    page.fire('mouseup', page.viewport);
+    await settle();
+    expect(page.textOf(0)).toBe('{');
+    expect(page.current()).toBe('"n": 12,');
+  });
+
+  it('on an arrow is one on the arrow', async () => {
+    const page = await show();
+    await hold(page, page.row(1).querySelector('.fold') as Element);
+    page.fire('mouseup', page.viewport);
+    await settle();
+    expect(page.textOf(1)).toBe('{');
+    expect(page.currentLine()).toBeNull();
+  });
+
+  it('is none after a drag', async () => {
+    const page = await show();
+    await hold(page, page.num(1));
+    page.fire('mousemove', page.viewport, { clientX: 50, buttons: 1 });
+    page.fire('mouseup', page.viewport, { clientX: 50 });
+    await settle();
+    expect(page.textOf(1)).toBe('{"n":1,"level":"info"}');
+  });
+
+  it('is the second one of a double click', async () => {
+    const page = await show();
+    page.press(page.part(0, ['n']));
+    await settle();
+    await hold(page, page.part(1, ['level']), { detail: 2 });
+    page.fire('mouseup', page.viewport, { detail: 2 });
+    await settle();
+    expect(page.input()?.value).toBe('12');
+  });
+
+  it('is no second click when the browser has sent one', async () => {
+    const page = await show();
+    page.press(page.num(1));
+    await settle();
+    await settle();
+    expect(page.textOf(1)).toBe('{');
+  });
+});
+
 it('with several files in view a double click expands, and says that nothing is edited', async () => {
   const two = ['a.jsonl', 'b.jsonl'].map((name) => ({ ...fileOf(TEXTS.slice(0, 2)), name }));
   const page = await show(two);

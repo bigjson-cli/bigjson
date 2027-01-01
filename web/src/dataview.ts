@@ -1231,7 +1231,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     path: ValuePath;
     nth: number;
   }
-  const presses = mountPresses(host);
+  const presses = mountPresses(host, {
+    lineAt: (element) => scroller.lineAt(element),
+    elementOf: (line) => scroller.elementOf(line),
+  });
   /**
    * The clicks that come fast one after the other, from the first one on. `value`: what a double click
    * edits, as it was under the pointer at the first one: other rows can be there since. `isDone`: what
