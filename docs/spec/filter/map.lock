@@ -22,7 +22,7 @@ core::cond::pattern::Pattern::new 91786b55bb6d9e06
 core::profile::suggest::Suggestions::field b1600831fd272de5
 core::profile::suggest::Suggestions::finish 50d700ee87e9e417
 core::profile::suggest::Suggestions::values e7e0600afd1b44b6
-dataview#mountDataView 4d552bcf57c44678
+dataview#mountDataView bb9c371c653c8700
 export::command::export 6618b21f6d52131b
 export::command::names_of 0343e1780f010190
 export::command::placed 935d48a11ea0406b
@@ -105,7 +105,7 @@ session#Session.#open 81534ddfe2bace07
 session#Session.#openFailed 724672ba65e0c569
 session#Session.#pause 982a85489b9c7c44
 session#Session.#remember e02fe5ff194eb525
-session#Session.#search 67d6a57603652320
+session#Session.#search 1870f18c5ad0ef02
 session#Session.#searchRefused 8d7e336688db5848
 session#Session.#takeOver c75c3bbdf20c927c
 session#Session.#tellLost f20148562cc46968

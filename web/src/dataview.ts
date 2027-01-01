@@ -611,8 +611,13 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
    */
   let put: { start: Start; by: Place; seen: Place['anchor'] } | null = null;
   let stopListening = () => {};
-  /** A "Go to" that came before the view was open. */
-  let wish: { place: Place; target: GoTarget } | null = null;
+  /**
+   * The last "Go to", until its rows are on the screen and no other view is on its way: one that takes
+   * the place of these rows has to go there, too. `among`: the list in which it was asked for, see
+   * `listOf`; `null`: its view was not open yet. `seen`: another anchor there is a newer wish.
+   */
+  let wish: { place: Place; target: GoTarget; among: Place | string | null; seen: Place['anchor'] } | null =
+    null;
   const reached = new WeakMap<Place, Reached>();
   /** The thumb is being dragged, and this is the last indexed record to which it has led. It is not asked for with every move. */
   let drag: { to: number | null } | null = null;
@@ -628,9 +633,12 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const { anchor } = scroller;
       const id = anchor && (list ? splitKey(anchor.id).id : anchor.id);
       if (place && rows && id && rows.has(id) && (!list || list.partOf(anchor.id)?.place === place)) {
+        const isSeen = wish?.place === place && wish.seen === place.anchor;
         place.anchor = { ...anchor, id };
         place.fraction = rows.fraction(id, 0);
+        if (wish && isSeen) wish.seen = place.anchor;
       }
+      endWish();
       const flow = host.querySelector<HTMLElement>('.flow');
       if (flow) drawn(flow);
       guides.refresh();
@@ -641,6 +649,9 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       const own = current && list ? (list.partOf(current.id)?.place ?? null) : place;
       if (own) own.current = current && refOf(current);
       session.emit('current');
+    },
+    left() {
+      wish = null;
     },
     drag(fraction) {
       drag ??= { to: null };
@@ -914,13 +925,10 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         stop();
       });
     applyLook();
-    scroller.show(rows, next, isSame);
+    // Without rows it waits for them, unless it was for another list.
+    if (!rows && wish?.among !== null && wish?.among !== next) wish = null;
+    scroller.show(rows, next, isSame, rows ? takeWish(next) : undefined);
     if (!windows && next.failed) scroller.fail();
-    if (rows && wish) {
-      const { target } = wish;
-      if (wish.place === next) goTo(target);
-      wish = null;
-    }
     session.emit('frame');
   }
 
@@ -981,9 +989,8 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
         current: current && lineOf({ ...current, file: own }),
       },
       was === next || before !== null,
+      rows ? takeWish(next) : undefined,
     );
-    if (wish?.place === next) goTo(wish.target);
-    wish = null;
     session.emit('frame');
   }
 
@@ -1119,12 +1126,28 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
       : { bytes: file.indexed * file.info.size, records: file.found };
   }
 
+  /** What tells one list from another: the files in view, or the place that is shown alone. */
+  const listOf = (shown: Place) => (list ? list.keys.join(' ') : shown);
+
+  /** How the last "Go to" goes on in the rows that are shown now, when they are of the same list. */
+  function takeWish(next: Place): (() => void) | undefined {
+    const asked = wish;
+    wish = null;
+    if (!asked) return;
+    const { place: of, target, among, seen } = asked;
+    const isStill = among === null ? of === next : among === listOf(next) && of.anchor === seen;
+    return isStill ? () => goTo(target) : undefined;
+  }
+  function endWish(): void {
+    if (wish?.among != null && !scroller.isOnItsWay && !session.isViewComing) wish = null;
+  }
+  // A filter that is refused, or called back, brings no other view.
+  session.on('filter', endWish);
+
   function goTo(target: GoTarget): void {
     if (!place) return;
-    if (!rows) {
-      wish = { place, target };
-      return;
-    }
+    wish = { place, target, among: rows && listOf(place), seen: place.anchor };
+    if (!rows) return;
     if (list) {
       goInList(list, target);
       return;
@@ -1148,7 +1171,6 @@ export function mountDataView(host: HTMLElement, session: Session): DataView {
     else scroller.jump({ fraction }, 1, target === 'first' ? 'select' : 'top');
   }
 
-  /** A number is one of the file of the first row. All else is about the whole list. */
   /** A number is one of the file of the first row, the rest are places in the whole list. */
   function goInList(of: OneList<Rows>, target: GoTarget): void {
     if (typeof target === 'object' && 'number' in target) {

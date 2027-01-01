@@ -32,7 +32,7 @@ dataview#Rows.isPartly e26ef103234af4a5
 dataview#Rows.listed 469892a9c2e7e790
 dataview#Rows.note 8b6f31f760abc56c
 dataview#Rows.size 9381bddd92424a02
-dataview#mountDataView 4d552bcf57c44678
+dataview#mountDataView bb9c371c653c8700
 drawers#makeDrawers df05d352488b755f
 editing#mountEditing 536891ca45fb57fd
 filelist#countedBy 72b039ceb17817b3
@@ -128,14 +128,16 @@ scroller#Scroller.#wheeled dc30fd05575256ba
 scroller#Scroller.constructor 99d268cf93bb32e9
 scroller#Scroller.goToShare 39712b91f0e23dcd
 scroller#Scroller.hold f41a5c401f1b779c
+scroller#Scroller.isOnItsWay 39d64791b065bc80
 scroller#Scroller.jump 83b9e60853c978c3
 scroller#Scroller.mark ee46d5aa060c1d6f
-scroller#Scroller.moveBy bf569dd8f0028255
+scroller#Scroller.moveBy 22fb195b9940952c
 scroller#Scroller.page 9f0e7ea1d30bdece
 scroller#Scroller.sayCurrent 1948f5ae363daf6f
-scroller#Scroller.selectNeighbour ca97d943bfe5d225
+scroller#Scroller.selectNeighbour 8e70c08dad1f2d3c
 scroller#Scroller.setWrap 5490f03f1376360b
-scroller#Scroller.update fa0e54c2d4b77127
+scroller#Scroller.show d40ff7f020b23fa5
+scroller#Scroller.update 72e62aabf2eb7816
 scroller#foldText 350cd1c2204ce1f5
 scroller#plainText 08872493c60b299d
 searchbar#insidesOf 47acad96cdf3e4e4
@@ -153,7 +155,7 @@ session#Session.#noteScreen 715aff62309b8acc
 session#Session.#open 81534ddfe2bace07
 session#Session.#openFailed 724672ba65e0c569
 session#Session.#openReached eeb1dc23da1d9550
-session#Session.#opened f109b87a47a33c37
+session#Session.#opened 86a59432ef166ea0
 session#Session.#reloaded de2ec811784a5707
 session#Session.#show c9ad0f1176dcad0d
 session#Session.#showAny aa9f7f3dda11ed2a
@@ -171,7 +173,8 @@ session#Session.closeAll cb982004be45abcf
 session#Session.copyText 6f1ce0ab8aca2134
 session#Session.copyValue c3b03b25ce314dc0
 session#Session.foldAll 299055821ea0086a
-session#Session.goTo 6dd45a6070a345e8
+session#Session.goTo f5c2a0a60c306970
+session#Session.isViewComing 3c619b8b985d6f89
 session#Session.ofList a4259f2c9721b315
 session#Session.openFiles 2af2f2caab60d78c
 session#Session.showInFull 7c2279b39de3fd90
