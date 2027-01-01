@@ -1232,6 +1232,9 @@ mark {
 .file-list li.listed:is(:focus-within, :has([data-focus])) .pick {
   padding-right: 58px;
 }
+.file-list li.listed:has(.more[hidden]):is(:hover, :is(:focus-within, :has([data-focus]))) .pick {
+  padding-right: 32px;
+}
 .listed .progress {
   position: absolute;
   inset: auto auto 0 0;
@@ -1251,6 +1254,9 @@ mark {
   }
   .file-list li.listed .pick {
     padding-right: 58px;
+  }
+  .file-list li.listed:has(.more[hidden]) .pick {
+    padding-right: 32px;
   }
 }
 /* filter */

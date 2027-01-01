@@ -522,6 +522,8 @@ describe('the menu of a file', () => {
     const css = await readFile('src/styles/filelist.css', 'utf8');
     expect(css).toMatch(/\.listed:focus-within \.row-button/);
     expect(css).not.toMatch(/\.row-button[^{]*\{[^}]*(display: none|visibility: hidden)/);
+    // Without a menu a long name has the room of its button.
+    expect(css).toMatch(/:has\(\.more\[hidden\]\)[^{]*\.pick \{\s*padding-right: 32px/);
   });
 });
 
