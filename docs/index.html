@@ -2,21 +2,18 @@
 layout: base
 ---
 <main id="home">
-<div class="hero in"><div class="top"><h1>Work with huge JSON files on your own computer</h1><div><p class="lead">Search, filter, edit and export files of many gigabytes in your browser, and read many files as one list. 100% local: nothing is uploaded.</p><div class="cta"><a class="btn go" href="#install">Install</a><a class="btn" href="guide/files.html">Read the guide</a></div></div></div>
+<div class="hero in"><div class="top"><h1>Work with huge JSON files on your own computer</h1><div><p class="lead">Search, filter, edit and export files of many gigabytes, right in your browser. Nothing is uploaded.</p><div class="cta"><a class="btn go" href="#install">Install</a><a class="btn" href="guide/files.html">Read the guide</a></div></div></div>
 <div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/hero-dark.webp"><img src="site/hero-light.webp" width="1920" height="1120" alt="bigjson with a file of 10 GB: 29,533,087 records, a filter for slow errors, and the 628,017 records that match"></picture></div></div>
 <div class="up" style="border-top:1px solid var(--strong)"><p class="in cap">A real screenshot with test data: a 10 GB log with 29,533,087 records. This filter was counted to the end in 1.4 seconds.</p></div>
 
-<section><div class="in"><h2>Made for very big JSON</h2><div class="why">
-<div><h3>Very big files</h3><p>Open 10 GB or more and see the first records at once. bigjson never loads the whole file, so a filter on 10 GB takes less than 40 MB of memory.</p></div>
-<div><h3>Many files at once</h3><p>Open up to 150 files with one command and read them as one list. One search and one filter work across all of them.</p></div>
-<div><h3>100% local</h3><p>It runs on your own computer, and your data stays there. No upload, no account, no telemetry. It also works without the internet.</p></div>
-<div><h3>Careful with your files</h3><p>Nothing in a file changes until you press Save. Save writes a complete new file first and only then replaces the old one.</p></div>
-<div><h3>No code needed</h3><p>Search for a text or build a filter with a few clicks. If you like to type, there is a filter language too.</p></div>
-<div><h3>Ready in one command</h3><p>No database, no import, nothing to configure. Free and open source, under the MIT license.</p></div>
-</div></div></section>
+<section><div class="in"><div class="why main">
+<div><b>10 GB</b><h2>Very big files</h2><p>See the first records at once. bigjson never loads the whole file, so a filter takes less than 40 MB of memory.</p></div>
+<div><b>150 files</b><h2>Many at once</h2><p>Read a whole set of files as one list, with one search and one filter.</p></div>
+<div><b>100%</b><h2>Local</h2><p>Your data stays on your computer. No upload, no account, no telemetry.</p></div>
+</div><p class="muted also">Nothing in a file changes until you press Save. No database, no import. Free and open source.</p></div></section>
 
 <section class="up" id="features"><div class="in"><h2>What you can do</h2>
-<div class="row"><div><h3>Find one record among millions</h3><p>Search for a text in all records, or filter by any field. The first matches show while bigjson still counts the rest.</p><p><a href="guide/filter.html">Search and filter</a></p></div>
+<div class="row"><div><h3>Find one record among millions</h3><p>Search for a text, or filter by any field.</p><p><a href="guide/filter.html">Search and filter</a></p></div>
 <pre>level == <i>"error"</i> and latency_ms > <i>500</i>
 
 msg contains <i>"timed out"</i>
@@ -24,9 +21,9 @@ msg contains <i>"timed out"</i>
 status in [<i>500</i>, <i>502</i>, <i>503</i>]
 
 missing(trace_id)</pre></div>
-<div class="row r"><div><h3>Work with many files together</h3><p>Show one file, some or all of them in a single list. Search and filter across all of them, and edit a record wherever it is: the change goes to the file that it came from.</p><p>To open the files of a folder: <code>bigjson --from-dir logs</code></p><p><a href="guide/files.html">Open files</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/files-dark.webp"><img src="site/files-light.webp" width="1920" height="1120" alt="Three files in the sidebar, all chosen, with their 114,000 records in one list"></picture></div></div>
-<div class="row"><div><h3>Edit one value or a million</h3><p>Double-click a value and type the new one. Or filter first, and change a field in every record that matches.</p><p>You see all pending changes and can undo them before you save.</p><p><a href="guide/edit.html">Edit and save</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/edit-dark.webp"><img src="site/edit-light.webp" width="1920" height="1120" alt="A record open in bigjson, one value being typed, and two pending changes waiting for Save"></picture></div></div>
-<div class="row r"><div><h3>Take out just what you need</h3><p>Export the matching records as JSONL or JSON, or turn them into a CSV table. From the page or from the command line.</p><p><a href="guide/export.html">Export</a></p></div>
+<div class="row r"><div><h3>Work with many files together</h3><p>Search, filter and edit across files. Each change goes to the file that it came from.</p><p><code>bigjson --from-dir logs</code></p><p><a href="guide/files.html">Open files</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/files-dark.webp"><img src="site/files-light.webp" width="1920" height="1120" alt="Three files in the sidebar, all chosen, with their 114,000 records in one list"></picture></div></div>
+<div class="row"><div><h3>Edit one value or a million</h3><p>Double-click a value to change it. Or filter first, and change every record that matches. You can undo it all before you save.</p><p><a href="guide/edit.html">Edit and save</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/edit-dark.webp"><img src="site/edit-light.webp" width="1920" height="1120" alt="A record open in bigjson, one value being typed, and two pending changes waiting for Save"></picture></div></div>
+<div class="row r"><div><h3>Take out just what you need</h3><p>Export the matching records as JSONL, JSON or CSV.</p><p><a href="guide/export.html">Export</a></p></div>
 <pre>bigjson export events.jsonl \
   --filter <i>'level == "error"'</i> \
   --out only-errors.jsonl
@@ -36,24 +33,22 @@ bigjson export events.jsonl \
   --out who.csv</pre></div>
 </div></section>
 
-<section id="speed"><div class="in"><h2>Fast on a 10 GB file</h2><p class="lead" style="margin-top:14px">Measured with 29.5 million records on a virtual machine with 4 cores.</p>
+<section id="speed"><div class="in"><h2>Fast on a 10 GB file</h2><p class="lead" style="margin-top:14px">29.5 million records, 4 cores.</p>
 <div class="big"><div><b>16<small>ms</small></b><span>to the first records</span></div><div><b>3<small>ms</small></b><span>to jump anywhere in the file</span></div><div><b>2<small>ms</small></b><span>for the next 200 records while you scroll</span></div><div><b>38<small>MB</small></b><span>highest memory while filtering</span></div></div>
 <h3>Work on the whole file</h3><div class="bars">
 <div class="bar ref"><span>Copy the file with cp, to compare</span><div><i style="--w:1.000"></i><b>15.3 s</b></div></div>
 <div class="bar"><span>Save one changed value</span><div><i style="--w:0.876"></i><b>13.4 s</b></div></div>
 <div class="bar"><span>Filter, when every record must be parsed</span><div><i style="--w:0.595"></i><b>9.1 s</b></div></div>
 <div class="bar"><span>Save a change in 1,001,914 records</span><div><i style="--w:0.595"></i><b>9.1 s</b></div></div>
-<div class="bar"><span>Read the whole file from the disk once</span><div><i style="--w:0.353"></i><b>5.4 s</b></div></div>
-<div class="bar"><span>Export 915,840 matching records</span><div><i style="--w:0.255"></i><b>3.9 s</b></div></div>
 </div>
-<div class="two hundred"><div><h3>And with 100 GB</h3><p class="muted" style="margin-top:8px">295 million records. The first ones were on the screen after 0.4 seconds, and the whole file was filtered in 51 seconds with 68 MB of memory. This was one run.</p></div>
-<div><h3>How this was measured</h3><p class="muted" style="margin-top:8px">December 31, 2026. Intel Xeon 2.10 GHz, 4 virtual cores, 15.7 GiB memory, Linux, virtual disk. Times are the middle one of several runs, except the export, which was run once. The memory is the highest seen. Times in milliseconds are the program’s answers, without the drawing in the browser. Macs and Windows were not measured, and your computer will differ. <a href="measurements/targets.html">All measurements</a></p></div></div>
+<div class="two hundred"><div><h3>And with 100 GB</h3><p class="muted" style="margin-top:8px">First records after 0.4 seconds. The whole file filtered in 51 seconds, with 68 MB of memory. One run.</p></div>
+<div><h3>How this was measured</h3><p class="muted" style="margin-top:8px">On a Linux virtual machine with 4 cores. Times in milliseconds are without the drawing in the browser. Macs and Windows were not measured. <a href="measurements/targets.html">All measurements</a></p></div></div>
 </div></section>
 
-<section class="up"><div class="in"><h2>How it works</h2><div class="file" role="img" aria-label="A long file, of which one small part is loaded"><span></span></div><p>The whole file stays on the disk. Only the part that you look at is loaded.</p>
-<ol class="how"><li><h3>It reads what you see</h3>The page asks for the records on the screen, and bigjson reads just those from the disk.</li><li><h3>It notes where records start</h3>In the background it goes through the file once and keeps a small list of places. That makes every jump quick.</li><li><h3>It uses all your cores but one</h3>A filter on JSONL is split between the cores, and the page stays quick while they work.</li></ol></div></section>
+<section class="up"><div class="in"><h2>How it works</h2><div class="file" role="img" aria-label="A long file, of which one small part is loaded"><span></span></div><p>The file stays on the disk. bigjson loads only the part that you look at.</p>
+</div></section>
 
 <section id="install"><div class="in"><h2>Install</h2><div class="two" style="margin-top:28px"><div><p style="margin-bottom:10px">Try it without installing:</p><pre>npx @bigjson/cli big.jsonl</pre><p style="margin:22px 0 10px">Or install it, and start it as <code>bigjson</code>:</p><pre>npm install -g @bigjson/cli
-bigjson big.jsonl</pre><p class="muted" style="margin-top:16px">It opens in your browser and runs until you press Ctrl+C. Needs Node 18 or later. For macOS (Apple and Intel), Linux (x64 and arm64) and Windows (x64).</p></div>
-<div><h3>Good to know before you start</h3><ul class="lim"><li><b>Text must be UTF-8, and not compressed.</b> Unpack .gz files first.</li><li><b>JSONL is faster than one big JSON document.</b> A document is read on one core, and you can scroll only as far as it has been read.</li><li><b>Export and bulk edit work on one file at a time.</b></li><li><b>Save needs free disk space</b> for a second copy of the file.</li><li><b>On Windows, use Save as…</b> Saving in place is not possible there yet.</li><li><b>Pending changes are in memory only.</b> Save often.</li></ul><p><a href="guide/limits.html">All limits</a></p></div></div></div></section>
+bigjson big.jsonl</pre><p class="muted" style="margin-top:16px">Node 18 or later, on macOS, Linux or Windows (x64).</p></div>
+<div><h3>Good to know before you start</h3><ul class="lim"><li><b>Text must be UTF-8, and not compressed.</b> Unpack .gz files first.</li><li><b>JSONL is faster than one big JSON document.</b></li><li><b>Export and bulk edit work on one file at a time.</b></li><li><b>Save needs free disk space</b> for a second copy of the file.</li><li><b>On Windows, use Save as…</b> Saving in place is not possible there yet.</li><li><b>Pending changes are in memory only.</b> Save often.</li></ul><p><a href="guide/limits.html">All limits</a></p></div></div></div></section>
 </main>

@@ -1,26 +1,32 @@
 # bigjson
 
-**Work with huge JSON and JSONL files on your own computer.** Search, filter,
-edit and export them in your browser, and read many files as one list.
+**Work with huge JSON and JSONL files on your own computer.** Search, filter, edit and export them in
+your browser.
 
-[Website](https://bigjson-cli.github.io/bigjson/) · [Guide](https://bigjson-cli.github.io/bigjson/guide/files.html)
+- **Very big files:** a 10 GB file shows its first records in less than 0.1 seconds, and a filter
+  takes less than 40 MB of memory.
+- **Many files at once:** up to 150 files in one list, with one search and one filter.
+- **100% local:** nothing leaves your computer. No account, no telemetry.
 
 ```sh not run: starts the program from npm
 npx @bigjson/cli big.jsonl
 ```
 
-- **Very big files.** The first records of a 10 GB file are there in less than 0.1 seconds, and a
-  filter on it takes less than 40 MB of memory.
-- **Many files at once.** Up to 150 files in one list, with one search and one filter for all:
-  `bigjson --from-dir logs`.
-- **100% local.** No account and no telemetry. Nothing leaves your computer.
-- **Careful with your files.** Nothing in a file changes until you press `Save`.
-- **No code needed.** Search, or build a filter with a few clicks.
+[Website](https://bigjson-cli.github.io/bigjson/) · [Guide](https://bigjson-cli.github.io/bigjson/guide/files.html)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/view-dark.png">
   <img alt="The page of bigjson: the open file and its fields at the left, and beside them the search, the button Filter, and the 399 records that match the filter for slow errors" src="docs/images/view-light.png" width="1000">
 </picture>
+
+## Contents
+
+- [How fast it is](#how-fast-it-is)
+- [Install and start](#install-and-start)
+- [Ten things to do](#ten-things-to-do)
+- [Limits](#limits)
+- [The guide](#the-guide)
+- [Contribute](#contribute)
 
 ## How fast it is
 
@@ -43,11 +49,11 @@ npm install -g @bigjson/cli
 bigjson big.jsonl
 ```
 
-It needs Node 18 or later and runs on macOS (Apple and Intel), Linux (x64 and arm64) and Windows
-(x64). It prints a link and opens it in the browser, and runs until Ctrl+C. To build it from the
-source instead, see [contributing](docs/contributing.md).
+Node 18 or later, on macOS, Linux or Windows (x64). It opens in the browser and runs until Ctrl+C.
 
-The examples use files that a checkout of the source makes. Your own files do as well:
+## Ten things to do
+
+The examples use test files that a checkout of the source makes. Your own files do as well:
 
 ```sh
 cargo xtask gen --records 1000 --out events.jsonl
@@ -55,17 +61,14 @@ cargo xtask gen --records 50 --out monday.jsonl
 cargo xtask gen --dataset orders --records 200 --out orders.json
 ```
 
-## Ten things to do
-
-**1. Open files**, by name, by folder, or what another program writes ([more](docs/guide/files.md)):
+**1. Open files**, by name, by folder (`--from-dir logs`), or what another program writes
+([more](docs/guide/files.md)):
 
 ```sh
 bigjson events.jsonl monday.jsonl orders.json
 ```
 
-One file is shown first. **All files** in the sidebar shows the records of all in one list, and
-the boxes choose some. `orders.json` is one object: its keys stand in the list, with their own
-numbers.
+**All files** in the sidebar shows them in one list, and the boxes choose some.
 
 **2. Search** all records for a text: type it in `Search the records`, or press `/`.
 
@@ -108,10 +111,8 @@ bigjson --session api-errors events.jsonl
 ssh -t -L 4191:127.0.0.1:4191 user@example.com 'bigjson --no-open --port 4191 /var/log/app.jsonl'
 ```
 
-SSH is the safer way. With `--host` instead, there is no password: whoever has the link can
-list every folder, open every file that you can read, and change or write files wherever you
-can write. The link is `http://`, not encrypted, so whoever can read the traffic of the
-network can read the key and the records.
+With `--host` instead, there is no password and no encryption: whoever has the link can read and
+write your files. So prefer SSH.
 
 ## Limits
 
@@ -121,9 +122,8 @@ network can read the key and the records.
 | A JSON document is read from its start on one core | A JSONL file has no such limit |
 | Pending changes live in memory only | Save often |
 | Save needs free disk space for a second copy of the file | Keep that much free |
-| On Windows bigjson cannot save in place yet. There and on macOS only automated tests have saved files, and nobody by hand | `Save as…` |
+| On Windows bigjson cannot save in place yet | `Save as…` |
 | With several files in view there is no bulk change and no export | Show one file |
-| English only, one user | |
 
 All limits: [limits](docs/guide/limits.md).
 
@@ -134,10 +134,6 @@ All limits: [limits](docs/guide/limits.md).
 [sessions](docs/guide/sessions.md) · [a file on a server](docs/guide/remote.md) ·
 [keys](docs/guide/keyboard.md)
 
-## For contributors
+## Contribute
 
-[docs/contributing.md](docs/contributing.md) says how to build and test.
-
-## License
-
-[MIT](LICENSE)
+[How to build and test](docs/contributing.md). License: [MIT](LICENSE).
