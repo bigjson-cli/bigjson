@@ -1,11 +1,11 @@
 # bigjson
 
-bigjson opens JSON and JSONL files that are too big for an editor, in your browser, on your own
+bigjson opens JSON and JSONL files that are too large for an editor, in your browser, on your own
 computer. You search, filter, edit and export their records.
 
 - **No waiting.** The first records of a 10 GB file are there in less than 0.1 seconds.
 - **Little memory.** It never loads the whole file: a filter on 10 GB takes less than 40 MB.
-- **Private.** No upload, no account, no telemetry. Nothing leaves your computer.
+- **Private.** No account, no telemetry. Nothing leaves your computer.
 - **Safe.** Your file changes only when you press `Save`.
 - **One program.** Written in Rust, with nothing else to set up.
 
