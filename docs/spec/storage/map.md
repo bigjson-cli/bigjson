@@ -1,5 +1,5 @@
 # map: storage
-release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
+release bigjson=1e128aae0ab4c1f97f4c107435aa15c6b0cb4917
 
 ## about
 storage | what bigjson keeps on the disk, where, how large it may grow, and how it is cleared

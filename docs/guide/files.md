@@ -6,16 +6,13 @@ The rest of the guide: [edit and save](edit.md) · [filters](filter.md) · [expo
 
 ## Start
 
-bigjson has no released package yet, so build it from the source. You need Rust and Node.js.
+Install it with npm. You need Node 18 or later.
 
-```sh not run: builds the program from the source
-(cd web && npm ci && npm run build)
-cargo build --release -p bigjson
+```sh not run: installs the program from npm
+npm install -g @bigjson/cli
 ```
 
-The program is `target/release/bigjson`. The guide writes it as `bigjson`: put that folder on your path, or write the whole path.
-
-<!-- after r: how to install: npm install -g @bigjson/cli, and the command is bigjson -->
+To try it without installing, write `npx @bigjson/cli` in place of `bigjson`. To build it from the source, see [contributing](https://github.com/bigjson-cli/bigjson/blob/main/docs/contributing.md).
 
 `bigjson --help` lists every option, and `bigjson --version` prints the version.
 
@@ -28,7 +25,7 @@ bigjson …
 
 ## Example files
 
-The examples in this guide use files made by the repository itself:
+The examples in this guide use files made by a checkout of the source:
 
 ```sh
 cargo xtask gen --records 1000 --out events.jsonl

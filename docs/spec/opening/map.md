@@ -1,5 +1,5 @@
 # map: opening
-release bigjson=db9b6a96b8d8ffed054ca5b2a467f061ef5c7517
+release bigjson=1e128aae0ab4c1f97f4c107435aa15c6b0cb4917
 
 ## about
 opening | every way in which data comes into bigjson and leaves it again

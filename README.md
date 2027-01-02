@@ -1,15 +1,20 @@
 # bigjson
 
-bigjson opens JSON and JSONL files that are too large for an editor, in your browser, on your own
-computer. You search, filter, edit and export their records.
+**Work with huge JSON and JSONL files on your own computer.** Open one file of many gigabytes, or a
+whole folder of files at once, and search, filter, edit and export them in your browser.
 
-- **No waiting.** The first records of a 10 GB file are there in less than 0.1 seconds.
-- **Little memory.** It never loads the whole file: a filter on 10 GB takes less than 40 MB.
-- **Private.** No account, no telemetry. Nothing leaves your computer.
-- **Safe.** Your file changes only when you press `Save`.
-- **One program.** Written in Rust, with nothing else to set up.
+[Website](https://bigjson-cli.github.io/bigjson/) · [Guide](https://bigjson-cli.github.io/bigjson/guide/files.html)
 
-In development. Nothing is published yet: there is nothing to install from npm.
+```sh not run: starts the program from npm
+npx @bigjson/cli big.jsonl
+```
+
+- **Very big files.** The first records of a 10 GB file are there in less than 0.1 seconds, and a
+  filter on it takes less than 40 MB of memory.
+- **Many files at once.** Read a whole folder as one list, with one search and one filter for all.
+- **100% local.** No account and no telemetry. Nothing leaves your computer.
+- **Careful with your files.** Nothing in a file changes until you press `Save`.
+- **No code needed.** Search, or build a filter with a few clicks.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/view-dark.png">
@@ -32,19 +37,16 @@ A file of 100 GB works too. All numbers, and how they were taken: [speed and mem
 
 ## Install and start
 
-Build it from the source. You need [rustup](https://rustup.rs) and Node 22.12 or later.
-
-```sh not run: builds the program from the source
-(cd web && npm ci && npm run build)
-cargo build --release -p bigjson
+```sh not run: installs the program from npm
+npm install -g @bigjson/cli
+bigjson big.jsonl
 ```
 
-The program is `target/release/bigjson`, written `bigjson` below: put that folder on your path,
-or write the whole path. It prints a link and opens it in the browser, and runs until Ctrl+C.
+It needs Node 18 or later and runs on macOS (Apple and Intel), Linux (x64 and arm64) and Windows
+(x64). It prints a link and opens it in the browser, and runs until Ctrl+C. To build it from the
+source instead, see [contributing](docs/contributing.md).
 
-<!-- after r: how to install: npm install -g @bigjson/cli, and the command is bigjson -->
-
-The examples use files made by the repository:
+The examples use files that a checkout of the source makes. Your own files do as well:
 
 ```sh
 cargo xtask gen --records 1000 --out events.jsonl

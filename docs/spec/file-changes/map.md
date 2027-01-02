@@ -1,5 +1,5 @@
 # map: file-changes
-release bigjson=01d68cf801c7ecc3e5ded3efeb869929703b60f5
+release bigjson=1e128aae0ab4c1f97f4c107435aa15c6b0cb4917
 
 ## about
 file change | what bigjson does when an open file is no longer on the disk what it read
