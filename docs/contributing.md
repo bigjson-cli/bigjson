@@ -135,9 +135,12 @@ on it is `docs/guide/` itself. `docs/_config.yml` names what stays out. To look 
 computer, with Ruby:
 
 ```sh
-gem install github-pages
-cd docs && jekyll serve
+cd docs
+printf 'source "https://rubygems.org"\ngem "github-pages", group: :jekyll_plugins\n' > Gemfile
+bundle install && LANG=C.UTF-8 bundle exec jekyll serve
 ```
+
+The `Gemfile` is only for your computer: git passes over it.
 
 ## The pictures of the README
 

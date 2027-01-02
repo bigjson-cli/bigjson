@@ -12,6 +12,7 @@ defaults:
 exclude:
   - contributing.md
   - releasing.md
+  - measurements/part-one.md
   - flows
   - spec
   - reference/schema.md

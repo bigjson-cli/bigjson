@@ -7,7 +7,7 @@ layout: base
 <div class="up" style="border-top:1px solid var(--strong)"><p class="in cap">A real screenshot with test data: a 10 GB log with 29,533,087 records. This filter was counted to the end in 1.4 seconds.</p></div>
 
 <section><div class="in"><h2>Why use it</h2><div class="why">
-<div><h3>No waiting for the file to load</h3><p>The first records show at once, and you can scroll anywhere while bigjson still reads the rest.</p></div>
+<div><h3>No waiting for the file to load</h3><p>The first records show at once, and in a JSONL file you can scroll anywhere while bigjson still reads the rest.</p></div>
 <div><h3>Your memory stays free</h3><p>It never loads the whole file. A 10 GB file is filtered in less than 40 MB of memory.</p></div>
 <div><h3>Private</h3><p>It runs on your computer. No upload, no account, no telemetry.</p></div>
 <div><h3>No code to write</h3><p>Look for a text, or build a filter by clicking. Write the filter as text when that is quicker.</p></div>
@@ -36,8 +36,8 @@ bigjson export events.jsonl \
   --out who.csv</pre></div>
 </div></section>
 
-<section id="speed"><div class="in"><h2>Fast on a 10 GB file</h2><p class="lead" style="margin-top:14px">Measured with 29.5 million records on an ordinary 4-core machine.</p>
-<div class="big"><div><b>16<small>ms</small></b><span>to the first records</span></div><div><b>3<small>ms</small></b><span>to jump anywhere in the file</span></div><div><b>2<small>ms</small></b><span>for the next 200 records while you scroll</span></div><div><b>34<small>MB</small></b><span>highest memory while filtering</span></div></div>
+<section id="speed"><div class="in"><h2>Fast on a 10 GB file</h2><p class="lead" style="margin-top:14px">Measured with 29.5 million records on a virtual machine with 4 cores.</p>
+<div class="big"><div><b>16<small>ms</small></b><span>to the first records</span></div><div><b>3<small>ms</small></b><span>to jump anywhere in the file</span></div><div><b>2<small>ms</small></b><span>for the next 200 records while you scroll</span></div><div><b>38<small>MB</small></b><span>highest memory while filtering</span></div></div>
 <h3>Work on the whole file</h3><div class="bars">
 <div class="bar ref"><span>Copy the file with cp, to compare</span><div><i style="--w:1.000"></i><b>15.3 s</b></div></div>
 <div class="bar"><span>Save one changed value</span><div><i style="--w:0.876"></i><b>13.4 s</b></div></div>
@@ -47,7 +47,7 @@ bigjson export events.jsonl \
 <div class="bar"><span>Export 915,840 matching records</span><div><i style="--w:0.255"></i><b>3.9 s</b></div></div>
 </div>
 <div class="two hundred"><div><h3>And with 100 GB</h3><p class="muted" style="margin-top:8px">295 million records. The first ones were on the screen after 0.4 seconds, and the whole file was filtered in 51 seconds with 68 MB of memory. This was one run.</p></div>
-<div><h3>How this was measured</h3><p class="muted" style="margin-top:8px">December 31, 2026. Intel Xeon 2.10 GHz, 4 virtual cores, 15.7 GiB memory, Linux, virtual disk. Figures are the middle one of several runs, except the export, which was run once. Times in milliseconds are the program’s answers, without the drawing in the browser. Macs and Windows were not measured, and your computer will differ. <a href="measurements/targets.html">All measurements</a></p></div></div>
+<div><h3>How this was measured</h3><p class="muted" style="margin-top:8px">December 31, 2026. Intel Xeon 2.10 GHz, 4 virtual cores, 15.7 GiB memory, Linux, virtual disk. Times are the middle one of several runs, except the export, which was run once. The memory is the highest seen. Times in milliseconds are the program’s answers, without the drawing in the browser. Macs and Windows were not measured, and your computer will differ. <a href="measurements/targets.html">All measurements</a></p></div></div>
 </div></section>
 
 <section class="up"><div class="in"><h2>How it works</h2><div class="file" role="img" aria-label="A long file, of which one small part is loaded"><span></span></div><p>The whole file stays on the disk. Only the part that you look at is loaded.</p>

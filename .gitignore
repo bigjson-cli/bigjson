@@ -6,3 +6,6 @@ node_modules/
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
+docs/Gemfile*
+docs/_site/
+docs/.jekyll-cache/

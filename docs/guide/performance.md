@@ -1,6 +1,6 @@
 # Speed and memory
 
-The numbers below were measured, not estimated. They come from [targets.md](../measurements/targets.md) and [large-file.md](../measurements/large-file.md), which have every run. [Open files](files.md) · [limits](limits.md)
+The numbers below were measured, not estimated. They come from [targets.md](../measurements/targets.md) and [large-file.md](../measurements/large-file.md), which have the middle, the best and the worst run. [Open files](files.md) · [limits](limits.md)
 
 ## The machine
 
@@ -21,7 +21,7 @@ The test file has 29,533,087 records.
 | What | Middle run | Worst run seen |
 |---|---|---|
 | Open the file, to the first records | 16 ms | 23 ms |
-| Jump anywhere with the scrollbar | 3 ms | 7 ms, while a count runs |
+| Jump anywhere with the scrollbar | 3 ms | 11 ms, while a count runs |
 | The next 200 records while scrolling | 2 ms | 22 ms, while a count runs |
 | Read the whole file to know where records start, in the background | 1.86 GB/s from the disk | 1.81 GB/s |
 | A filter on two fields, when every record must be read as JSON | 376 MB/s for each core; 3 cores work | 365 MB/s |
@@ -41,12 +41,12 @@ A filter is faster when few records can match: bigjson passes over those that ca
 
 | What | Middle run | Worst run seen |
 |---|---|---|
-| Copy the file with `cp`, to compare | 15.3 s | 18.6 s |
+| Copy the file with `cp`, to compare | 15.3 s | 19.9 s |
 | Save one changed value | 13.4 s | 14.3 s |
 | A bulk change on 1,001,914 records, to add it | 9 ms | 12 ms |
 | Count the filter again after it | 3.7 s | 4.1 s |
 | Save that change | 9.1 s | 10.6 s |
-| Highest memory during the save | 42 MB | 42 MB |
+| Highest memory during the save | 41 MB | 42 MB |
 
 ## A file of 100 GB
 

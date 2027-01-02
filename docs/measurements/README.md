@@ -9,7 +9,7 @@ This folder says where bigjson stands against the targets of the design spec (se
 | `cargo xtask fuzz` | Runs each fuzz target for some minutes. Fails when one finds something | `fuzzing.md` |
 | `cargo bench` | Says why a number has moved. Its numbers are not written here | nothing |
 
-[`part-one.md`](part-one.md) sums up what the tables say against each target and each acceptance point. It is written by hand. [`acceptance.md`](acceptance.md) has every acceptance point of Release 1 with the test that proves it, and what only a person can check.
+[`part-one.md`](https://github.com/bigjson-cli/bigjson/blob/main/docs/measurements/part-one.md) sums up what the tables say against each target and each acceptance point. It is written by hand. [`acceptance.md`](acceptance.md) has every acceptance point of Release 1 with the test that proves it, and what only a person can check.
 
 Their options (`--help` has all of them):
 
