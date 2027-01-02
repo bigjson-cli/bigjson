@@ -18,7 +18,7 @@ The menu **More** of a record or a line has:
 
 | In the menu | What it does |
 |---|---|
-| **Edit** | What Enter does: one value is edited in its line; a record, an object, a list or a broken record opens the whole record, up to 1 MiB, in an editor. In an open record its first line does that |
+| **Edit** | What Enter does: one value is edited in its line; a record, an object, a list or a broken record opens the whole record, up to 1 MiB, in an editor. In an open record its first line does that. With one value picked in a closed record, that value is edited |
 | **Rename key…** | A new name for one key. Refused when the object has that name already |
 | **Insert record below** | A new record. A green mark stands beside it. The first record also has **Insert record above** |
 | **Duplicate record** | The same record again, up to 16 MiB |

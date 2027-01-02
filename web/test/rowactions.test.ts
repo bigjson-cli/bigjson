@@ -1451,6 +1451,10 @@ describe('`Edit` opens a value in its line, and the record for all else', () => 
     ];
     const page = await withMenu({ ...sample, kind: 'json', content });
     expect(await opens(page, 0)).toBe('field');
+    const other = await withMenu({ ...sample, kind: 'json', content });
+    expect(await opens(other, 1)).toBe('record');
+    const inside = await withMenu({ ...sample, kind: 'json', content });
+    expect(await opens(inside, 1, ['v'])).toBe('field');
   });
 
   it('a broken line', async () => {
