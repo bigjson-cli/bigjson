@@ -161,7 +161,7 @@ This page is written by hand. A test stands here only when it was found in its f
 
 ## For the owner: what only a person on a real computer can see
 
-The most important first. Build it once with the two commands under "Install and start" in the [README](../../README.md), or take the files of the release run ([releasing.md](../releasing.md), step 8, point 2). `10g.jsonl` needs 10 GB of free disk, the bulk change with Save 10 GB more:
+The most important first. Build it once with the two commands under "Install and start" in the [README](https://github.com/bigjson-cli/bigjson/blob/main/README.md), or take the files of the release run ([releasing.md](https://github.com/bigjson-cli/bigjson/blob/main/docs/releasing.md), step 8, point 2). `10g.jsonl` needs 10 GB of free disk, the bulk change with Save 10 GB more:
 
 ```sh
 cargo xtask gen --dataset events --size 10GB --out target/gen/10g.jsonl

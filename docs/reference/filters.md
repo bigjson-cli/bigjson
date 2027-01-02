@@ -1,8 +1,8 @@
 # Conditions: language reference
 
-Date: 2026-12-23. Test cases: [2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json), described in section 17. Everything that is not the language (how a filter runs over a file, where a record starts and ends, the UI) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md).
+Date: 2026-12-23. Test cases: [filters-cases.json](filters-cases.json), described in section 17. Everything that is not the language (how a filter runs over a file, where a record starts and ends, the UI) is in the design document.
 
-On 2026-12-29 the owner approved [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md): the language learned `$record`, `$index`, `$name`, `sum`, `number`, `text`, `json`, objects in `any`, `all` and `count`, and steps behind `.` (14.9 to 14.14), and it now stands inside of queries too, by the [Queries reference](2026-12-25-bigjson-queries-reference.md), 6.2 to 6.4.
+On 2026-12-29 the owner approved one filter syntax: the language learned `$record`, `$index`, `$name`, `sum`, `number`, `text`, `json`, objects in `any`, `all` and `count`, and steps behind `.` (14.9 to 14.14), and it now stands inside of queries too, by the [Queries reference](queries.md), 6.2 to 6.4.
 
 How to read this document:
 
@@ -507,7 +507,7 @@ A record that is not valid JSON has no fields. A test that reads one cannot be a
 - **[product]** `$record` is a path. `json(…)` is unknown only when a path stands in its argument: `missing(json($raw).level)` is answered, and true (14.13).
 - "Test" here is the smallest part between `and`, `or`, `not` and the parentheses around them.
 - At the end, unknown counts as false: the record is not shown.
-- **[product]** A record too large to test ([design document](2026-12-23-bigjson-design.md), section 8) has no known content. Every test on it is unknown except those on `$line`, `$bytes` and `$key`. So `$valid`, `$raw` and text search are unknown too, and so is a test that combines one of them, or a path, with `$line`, `$bytes` or `$key`. The logic below is the same.
+- **[product]** A record too large to test (design document, section 8) has no known content. Every test on it is unknown except those on `$line`, `$bytes` and `$key`. So `$valid`, `$raw` and text search are unknown too, and so is a test that combines one of them, or a path, with `$line`, `$bytes` or `$key`. The logic below is the same.
 
 | `not` | |
 |---|---|
@@ -715,7 +715,7 @@ The product may do better here; it must not do worse.
 
 ## 14. Product rules
 
-Everything here applies to the product only. Unmarked rules are the designer's decisions. Lines and sections marked **[filled in]** settle a point which those decisions left open and which the implementation cannot avoid. The designer accepted them on 2026-12-23, so they are as binding as the rest. Sections 14.9 to 14.14 came on 2026-12-29 with [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), which the owner approved; **[filled in]** marks there what that design left open.
+Everything here applies to the product only. Unmarked rules are the designer's decisions. Lines and sections marked **[filled in]** settle a point which those decisions left open and which the implementation cannot avoid. The designer accepted them on 2026-12-23, so they are as binding as the rest. Sections 14.9 to 14.14 came on 2026-12-29 with one filter syntax, which the owner approved; **[filled in]** marks there what that design left open.
 
 ### 14.1 Arithmetic
 
@@ -1097,7 +1097,7 @@ The kinds follow section 6, not the options and details of validator.js. Checks 
 
 ## 17. Test cases
 
-[2026-12-23-bigjson-conditions-cases.json](2026-12-23-bigjson-conditions-cases.json) is an array of cases. A Rust test loads the file and must pass every case.
+[filters-cases.json](filters-cases.json) is an array of cases. A Rust test loads the file and must pass every case.
 
 | Field | Meaning |
 |---|---|
@@ -1117,7 +1117,7 @@ For an error, `preview: true` says only that both refuse the condition. The mess
 | `"error"` | 64 | 7 | 71 |
 | Total | 294 | 212 | 506 |
 
-All 294 `preview: true` cases were run against the preview on 2026-12-29, and all passed. The `preview: false` cases cannot be confirmed there. The cases from `any(items, owner == $record.user)` on came with [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md); of the older ones `any(user, . == 1)` changed then, by 14.11. Object containers, records with pending changes, inserted records and records too large to test do not fit this form; they need tests of their own.
+All 294 `preview: true` cases were run against the preview on 2026-12-29, and all passed. The `preview: false` cases cannot be confirmed there. The cases from `any(items, owner == $record.user)` on came with one filter syntax; of the older ones `any(user, . == 1)` changed then, by 14.11. Object containers, records with pending changes, inserted records and records too large to test do not fit this form; they need tests of their own.
 
 ### 17.1 Each case inside of a query
 
@@ -1137,7 +1137,7 @@ Random conditions on random records are compared in the same way in both program
 
 ### 17.2 The tree of a condition
 
-The filter popup shows a condition as levels of `and` and `or` with one test in each row ([design](2026-12-30-bigjson-filter-popup-design.md), section 5). The program gives this tree, and a text that is written from it is the same condition. It is cut from the tokens of section 2, of a text that parses:
+The filter popup shows a condition as levels of `and` and `or` with one test in each row (design, section 5). The program gives this tree, and a text that is written from it is the same condition. It is cut from the tokens of section 2, of a text that parses:
 
 - **Levels.** The text is cut at each `or` that stands in no bracket, else at each `and`. Two or more parts are a level. A level inside of a level with the same word is a part of it, unless it has a `not`. The top is always a level: one that has a single node says `and`.
 - **`not` and parentheses.** Two `not` are none. Parentheses around a whole part are left out.

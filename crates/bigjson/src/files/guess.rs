@@ -696,7 +696,7 @@ mod tests {
     fn the_expressions_of_a_text_are_found() {
         let cases = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json"
+            "/../../docs/reference/filters-cases.json"
         ));
         let cases: Vec<serde_json::Value> = serde_json::from_str(cases).expect("JSON");
         let cases = cases.iter().filter_map(|case| case["condition"].as_str());

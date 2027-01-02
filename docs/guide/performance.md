@@ -1,12 +1,12 @@
 # Speed and memory
 
-The numbers below were measured, not estimated. They come from [targets.md](../measurements/targets.md) and [large-file.md](../measurements/large-file.md), which have every run. [Open files](files.md) · [limits](limits.md)
+The numbers below were measured, not estimated. They come from [targets.md](../measurements/targets.md) and [large-file.md](../measurements/large-file.md), which have the middle, the best and the worst run. [Open files](files.md) · [limits](limits.md)
 
 ## The machine
 
 | | |
 |---|---|
-| Processor | Intel Xeon at 2.30 GHz, 4 virtual cores |
+| Processor | Intel Xeon at 2.10 GHz, 4 virtual cores |
 | Memory | 15.7 GiB |
 | System | Linux, a virtual disk |
 | Program | the static Linux program |
@@ -18,32 +18,50 @@ On another machine the numbers differ. An NVMe disk, macOS, Windows and more cor
 
 The test file has 29,533,087 records.
 
-| What | Worst run seen |
-|---|---|
-| Open the file, to the first records | 20 ms |
-| Jump anywhere with the scrollbar | 6 ms |
-| The next 200 records while scrolling | 11 ms, while a count runs |
-| Read the whole file to know where records start, in the background | at least 1.9 GB/s from the disk |
-| A filter on two fields | 538 MB/s for each core; 3 cores work |
-| Highest memory during that filter | 38 MB |
-| Open a session with this file, to the first records | 51 ms |
-| Count a filter to the end, scrolling all the time | 1,837,165 matches in 6.6 s |
-| Export 915,840 matching records (391 MB) | 3.0 s |
+| What | Middle run | Worst run seen |
+|---|---|---|
+| Open the file, to the first records | 16 ms | 23 ms |
+| Jump anywhere with the scrollbar | 3 ms | 11 ms, while a count runs |
+| The next 200 records while scrolling | 2 ms | 22 ms, while a count runs |
+| Read the whole file to know where records start, in the background | 1.86 GB/s from the disk | 1.81 GB/s |
+| A filter on two fields, when every record must be read as JSON | 376 MB/s for each core; 3 cores work | 365 MB/s |
+| Highest memory during that filter | 34 MB | 38 MB |
+| Open a session with this file, to the first records | 37 ms | 63 ms |
 
-## Saving a file of 10 GB
+These were run once:
 
 | What | Seen |
 |---|---|
-| Save one changed value | 10.5 s at most, about as long as a copy of the file with `cp` |
-| A bulk change on 1,001,914 records, to add or undo it | 7 ms at most |
-| Count the filter again after it | 2.9 s at most |
-| Save that change | 9.2 s at most |
-| Highest memory during the save | 44 MB |
+| Count a filter to the end, scrolling all the time | 1,837,165 matches in 10.4 s |
+| Export 915,840 matching records (391 MB) | 3.9 s |
+
+A filter is faster when few records can match: bigjson passes over those that cannot, without reading them as JSON.
+
+## Saving a file of 10 GB
+
+| What | Middle run | Worst run seen |
+|---|---|---|
+| Copy the file with `cp`, to compare | 15.3 s | 19.9 s |
+| Save one changed value | 13.4 s | 14.3 s |
+| A bulk change on 1,001,914 records, to add it | 9 ms | 12 ms |
+| Count the filter again after it | 3.7 s | 4.1 s |
+| Save that change | 9.1 s | 10.6 s |
+| Highest memory during the save | 41 MB | 42 MB |
+
+## A file of 100 GB
+
+One run, in a real page, with 295,330,870 records.
+
+| What | Seen |
+|---|---|
+| Open the file, until the first records are there | 0.4 s |
+| Count a filter on two fields to the end | 6,280,170 matches in 50.6 s |
+| Highest memory | 68 MB |
 
 ## JSON documents
 
-A document is read on one core: 1.0 GB/s or more, on a file of 3 GB whose list was opened at once.
+A document is read on one core: 0.6 GB/s or more, on a file of 3 GB.
 
 ## Long records
 
-With records of 15 to 60 MiB, a filter ran at 283 MB/s for each core or more, and the highest memory was 146 MB. With the list of fields it was 184 MB. The goal is under 300 MB.
+With records of 15 to 60 MiB, a filter ran at 164 MB/s for each core or more, and the highest memory was 146 MB. With the list of fields it was 180 MB. The goal is under 300 MB.

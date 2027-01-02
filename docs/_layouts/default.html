@@ -1,0 +1,16 @@
+---
+layout: base
+---
+<div class="in"><div class="g"><nav aria-label="Guide"><div>
+<a href="{{ '/guide/files.html' | relative_url }}"{% if page.url == '/guide/files.html' %} aria-current="page"{% endif %}>Open files</a>
+<a href="{{ '/guide/filter.html' | relative_url }}"{% if page.url == '/guide/filter.html' %} aria-current="page"{% endif %}>Search and filter</a>
+<a href="{{ '/guide/edit.html' | relative_url }}"{% if page.url == '/guide/edit.html' %} aria-current="page"{% endif %}>Edit and save</a>
+<a href="{{ '/guide/export.html' | relative_url }}"{% if page.url == '/guide/export.html' %} aria-current="page"{% endif %}>Export</a>
+<a href="{{ '/guide/sessions.html' | relative_url }}"{% if page.url == '/guide/sessions.html' %} aria-current="page"{% endif %}>Sessions</a>
+<a href="{{ '/guide/remote.html' | relative_url }}"{% if page.url == '/guide/remote.html' %} aria-current="page"{% endif %}>A file on a server</a>
+<a href="{{ '/guide/keyboard.html' | relative_url }}"{% if page.url == '/guide/keyboard.html' %} aria-current="page"{% endif %}>Keys</a>
+<a href="{{ '/guide/performance.html' | relative_url }}"{% if page.url == '/guide/performance.html' %} aria-current="page"{% endif %}>Speed and memory</a>
+<a href="{{ '/guide/limits.html' | relative_url }}"{% if page.url == '/guide/limits.html' %} aria-current="page"{% endif %}>Limits</a>
+</div></nav><main class="doc">
+{{ content }}
+</main></div></div>

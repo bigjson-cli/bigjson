@@ -6,7 +6,7 @@ import { runInEngine } from './queries/engine.ts';
 
 /** The numbers in the first column of the table of differences. */
 function differences(): number[] {
-  const reference = readSpec('2026-12-25-bigjson-queries-reference.md');
+  const reference = readSpec('queries.md');
   const [, behind = ''] = reference.split('\n## 16. Where it differs from JavaScript\n');
   const [section = ''] = behind.split('\n## ');
   return [...section.matchAll(/^\| (\d+) \|/gm)].map((row) => Number(row[1]));

@@ -22,12 +22,9 @@ fn cases() -> Vec<Value> {
 #[test]
 fn the_copy_is_the_same_as_the_original() {
     let copy = fs::read(here("tests/conditions/cases.json")).expect("the copy is there");
-    let original = here("../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json");
+    let original = here("../../docs/reference/filters-cases.json");
     let original = fs::read(original).expect("the original is there");
-    assert!(
-        copy == original,
-        "copy the file from docs/superpowers/specs/ again"
-    );
+    assert!(copy == original, "copy the file from docs/reference/ again");
 }
 
 #[test]

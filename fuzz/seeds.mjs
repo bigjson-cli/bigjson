@@ -11,11 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const corpus = process.argv[2] ?? join(here, 'corpus');
-const specs = join(here, '..', 'docs', 'superpowers', 'specs');
+const specs = join(here, '..', 'docs', 'reference');
 const cases = (name) => JSON.parse(readFileSync(join(specs, name), 'utf8'));
-const conditions = cases('2026-12-23-bigjson-conditions-cases.json');
-const queries = cases('2026-12-25-bigjson-queries-cases.json');
-const schemas = cases('2026-12-26-bigjson-schema-cases.json');
+const conditions = cases('filters-cases.json');
+const queries = cases('queries-cases.json');
+const schemas = cases('schema-cases.json');
 
 function seed(target, data) {
   const bytes = Buffer.from(data);

@@ -29,10 +29,10 @@ export interface QueryCase {
   js: boolean;
 }
 
-const SPECS = '../../../docs/superpowers/specs/';
+const SPECS = '../../../docs/reference/';
 
 export function readSpec(name: string): string {
   return readFileSync(new URL(SPECS + name, import.meta.url), 'utf8');
 }
 
-export const cases = JSON.parse(readSpec('2026-12-25-bigjson-queries-cases.json')) as readonly QueryCase[];
+export const cases = JSON.parse(readSpec('queries-cases.json')) as readonly QueryCase[];

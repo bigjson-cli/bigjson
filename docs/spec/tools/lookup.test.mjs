@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ask = (...args) =>
-  spawnSync(process.execPath, [join(here, '../skill/lookup.mjs'), '--root', join(here, 'fixture'), ...args], { encoding: 'utf8', timeout: 30_000 });
+  spawnSync(process.execPath, [join(here, 'lookup.mjs'), '--root', join(here, 'fixture'), ...args], { encoding: 'utf8', timeout: 30_000 });
 
 function answer(...args) {
   const done = ask(...args);

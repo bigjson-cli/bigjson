@@ -146,7 +146,7 @@ From then on a version is: the coordinator raises it, you push the tag, GitHub b
 |---|---|---|
 | All checks of the rules for sessions pass on the commit | a session on Linux | its report |
 | The Rust tests pass for the shipped Linux program, too: `cargo test --workspace --release --no-fail-fast --target x86_64-unknown-linux-musl`. It has another allocator than the normal build | a session on Linux | its report |
-| The maps of the features are true: `node docs/spec/tools/check.mjs` and `node --test docs/spec/tools/*.test.mjs` name no error on the commit | coordinator | `AGENTS.md`, rule 2 |
+| The maps of the features are true: `node docs/spec/tools/check.mjs` and `node --test docs/spec/tools/*.test.mjs` name no error on the commit | coordinator | `docs/contributing.md`, "The feature maps" |
 | No fault is open that the release must not have | coordinator | the hand-off in the workspace repository, "Held faults" |
 | The tests pass on macOS and Windows | GitHub | step 6 |
 | The packages are right | `node npm/check.mjs`, here and in the run | step 7 |

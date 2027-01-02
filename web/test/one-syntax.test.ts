@@ -21,7 +21,7 @@ interface Case {
   record: string;
   expect: boolean | 'error';
 }
-const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
+const FILE = '../../docs/reference/filters-cases.json';
 const cases = JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as Case[];
 
 /** The time of vitest for tests that calculate: long, because other jobs can run beside them. */

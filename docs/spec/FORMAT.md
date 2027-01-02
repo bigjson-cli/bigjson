@@ -12,8 +12,7 @@ Every fact comes from the code at the commit in the line `release`. A fact that 
 |---|---|
 | `docs/spec/<feature>/map.md` | the map of a feature: the source of everything below |
 | `docs/spec/<feature>/map.lock` | a fingerprint of the body of each function that the map names; written by a tool |
-| `docs/spec/skill/` | `SKILL.md` and `lookup.mjs`: answers from the maps |
-| `docs/spec/tools/` | the checkers, their tests, and the script that builds the flow page |
+| `docs/spec/tools/` | the checkers, their tests, `lookup.mjs`, which answers from the maps, and the script that builds the flow page |
 | `docs/flows/<flow>.json` | one flow, by hand |
 | `docs/flows/pictures/` | the pictures of the flows, from made-up data |
 | `docs/flows/<flow>.lock` | what each picture can show, as it was when somebody looked at it; written by a tool |
@@ -138,7 +137,7 @@ Node 22, no package. From the root of the repository:
 | `node docs/spec/tools/lock.mjs <feature>` | writes `map.lock` |
 | `node docs/spec/tools/lock.mjs <flow> <picture> …` | writes `docs/flows/<flow>.lock` for pictures that were looked at |
 | `node docs/spec/tools/page.mjs [--single <file>]` | builds `docs/flows/index.html`, or one file with the pictures inside |
-| `node docs/spec/skill/lookup.mjs …` | answers for agents, see `skill/SKILL.md` |
+| `node docs/spec/tools/lookup.mjs …` | answers a question from the maps; without a command it says how |
 | `node --test docs/spec/tools/` | the tests of the tools |
 
 After a change of a map or a flow: `lock.mjs`, `page.mjs`, then `check.mjs`. Lock a picture only after looking at it.

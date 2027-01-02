@@ -232,7 +232,7 @@ The same language stands in the filter popup, behind `--filter`, and in the `fil
 
 A value that is not there never equals anything, a calculation without a number fails
 every test on it, and nothing is converted by itself: `"5" == 5` is false. The
-[filter reference](../superpowers/specs/2026-12-23-bigjson-conditions-reference.md)
+[filter reference](../reference/filters.md)
 describes the whole language.
 
 **Two that surprise.**

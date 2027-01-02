@@ -316,8 +316,7 @@ mod tests {
 
     /// The expressions as the reference writes them, by the word behind the fence.
     fn written() -> HashMap<String, String> {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../docs/superpowers/specs/2026-12-26-bigjson-schema-reference.md");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/schema.md");
         let text = std::fs::read_to_string(file).expect("the reference is there");
         let mut found = HashMap::new();
         for block in text.split("\n```regex").skip(1) {

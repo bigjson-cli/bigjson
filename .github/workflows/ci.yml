@@ -19,16 +19,16 @@ on:
       - '**'
       - '!docs/**'
       - '!**/*.md'
-      - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
-      - 'docs/superpowers/specs/2026-12-25-bigjson-queries-cases.json'
+      - 'docs/reference/filters-cases.json'
+      - 'docs/reference/queries-cases.json'
   push:
     branches: [main]
     paths:
       - '**'
       - '!docs/**'
       - '!**/*.md'
-      - 'docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json'
-      - 'docs/superpowers/specs/2026-12-25-bigjson-queries-cases.json'
+      - 'docs/reference/filters-cases.json'
+      - 'docs/reference/queries-cases.json'
   workflow_dispatch:
 
 # A newer run for the same branch or pull request cancels the older one.

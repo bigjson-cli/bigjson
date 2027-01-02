@@ -1,6 +1,6 @@
 # Schema check: reference
 
-Date: 2026-12-26. Test cases: [2026-12-26-bigjson-schema-cases.json](2026-12-26-bigjson-schema-cases.json), described in section 14. Everything that is not the check itself (the views, the counts, the drawer, the protocol, sessions) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 9, and in the plan of phase 4 (in the workspace repository). The filter language is in [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here.
+Date: 2026-12-26. Test cases: [schema-cases.json](schema-cases.json), described in section 14. Everything that is not the check itself (the views, the counts, the drawer, the protocol, sessions) is in the design document, section 9, and in the plan of phase 4 (in the workspace repository). The filter language is in [filters.md](filters.md), called "Conditions reference" here.
 
 How to read this document:
 
@@ -553,7 +553,7 @@ The demo server runs in a browser. It passes every case of section 14 but those 
 |---|---|---|
 | REASON in `Not valid JSON: …` | One of the seven of section 11 | One for all faults. Line and column are the same. Group `not JSON` |
 | A regular expression that is small and is too large once it is compiled | `is a regular expression that is too large` | Guessed, so a large one can be too large in one of the two only. Group `regular expressions` |
-| The forms of regular expressions in the table of the [Queries reference](2026-12-25-bigjson-queries-reference.md), 16.1 | Allowed | Refused with `PLACE is not a valid regular expression` |
+| The forms of regular expressions in the table of the [Queries reference](queries.md), 16.1 | Allowed | Refused with `PLACE is not a valid regular expression` |
 | Letters that are new in Unicode | The version of the crate | The version of the browser |
 | Steps of work | Section 10 | Counted in its own way: a record near the limit can be untested in one of the two only |
 | The sample of an inferred schema | Up to 20,000 records | Smaller, so the schema can differ on long files |
@@ -562,7 +562,7 @@ No case rests on a row of this table without `"demo": false`.
 
 ## 14. The cases
 
-[2026-12-26-bigjson-schema-cases.json](2026-12-26-bigjson-schema-cases.json) is an array of cases, one on each line. `crates/bigjson-core/tests/schema/cases.json` is an equal copy, for the core. A field that is not needed is left out.
+[schema-cases.json](schema-cases.json) is an array of cases, one on each line. `crates/bigjson-core/tests/schema/cases.json` is an equal copy, for the core. A field that is not needed is left out.
 
 | Field | Meaning |
 |---|---|

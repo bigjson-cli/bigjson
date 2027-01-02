@@ -8,7 +8,7 @@ import { parse, tokenize } from '../src/demo/query.ts';
 import type { FilterNode } from '../src/protocol/index.ts';
 import { randomFilter, randomFrom, shapeOf } from './queries/filters.ts';
 
-const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
+const FILE = '../../docs/reference/filters-cases.json';
 const cases = JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as {
   condition: string;
   expect: boolean | 'error';

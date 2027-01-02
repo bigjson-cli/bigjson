@@ -1,8 +1,9 @@
 //! Every number that the design spec fixes: sizes, counts and times.
 //!
 //! No other Rust file of the workspace repeats one of these numbers. "Spec"
-//! means `docs/superpowers/specs/2026-12-23-bigjson-design.md`, "Conditions
-//! reference", "Queries reference" and "UI reference" the documents beside it.
+//! means the design spec, which is kept with the notes of the project and not in
+//! this repository, like the "UI reference". The "Conditions reference" is
+//! `docs/reference/filters.md`, the "Queries reference" `docs/reference/queries.md`.
 //!
 //! Sizes are in bytes and typed `u64`, like file offsets. Counts are `usize`
 //! where they are the length of a list in memory, otherwise `u64`. "At most"
