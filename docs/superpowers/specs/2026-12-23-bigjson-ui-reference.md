@@ -575,7 +575,6 @@ A small floating group at the right of the hovered row, else of the current line
 | `Copy record as JSON` | lazy list |
 | (divider) | |
 | `Edit` (hint `Enter`): inline or JSON editor; on a lazy list `Zoom in to edit this list` | a save runs (hint `wait until the save is done`). Not shown on a deleted record |
-| `Edit record as JSON` | a save runs. Shown only where `Edit` opens a field in the line, or where that is not known yet because the text is cut; not where `Edit` opens the JSON editor itself or says to zoom in, and not on a deleted record |
 | `Insert record below` | object container |
 | `Duplicate record` | object container, or broken record |
 | `Delete record` (danger) or `Restore record` | Delete: object container |
@@ -600,7 +599,7 @@ In an object container the path starts with the key.
 - **Delete record**: on a new record, the insert is taken back (with its later edits). Otherwise the record stays listed, struck through, and is no longer counted.
 - **Restore**: takes back the delete change (itself undoable). If a bulk change deleted it: toast `A bulk change deletes this record. Revert it in Changes.`.
 
-As built, a running save blocks inline edit, `Edit record as JSON`, undo, redo and the bar and drawer-footer buttons, but **not** insert, duplicate, delete, restore, bulk edit or the drawer's per-change revert.
+As built, a running save blocks inline edit, the editor of a record, undo, redo and the bar and drawer-footer buttons, but **not** insert, duplicate, delete, restore, bulk edit or the drawer's per-change revert.
 
 ### Row styles and badges
 
@@ -841,7 +840,7 @@ Below them stand four sentences about writing a filter inside of a query.
 
 **Data view**: `Searching…` · `Searching… N records checked` · `no match in the next 2,000,000 records (preview limit)` · `No record matches the filter` · `Every record fits the schema` · `No record fits the schema` · ` within 2,000,000 records of here (preview limit)` · `Clear the filter` · `Back to the filter` · `not valid JSON` · `no longer matches` · `Stays listed until the filter is applied again` · `Show more` · `… +SIZE` · `N items` · `N keys` · `new`
 
-**Row actions**: `Search in …` · `Search` · `Copy value` · `Filter by this` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit` · `Edit record as JSON` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
+**Row actions**: `Search in …` · `Search` · `Copy value` · `Filter by this` · `Restore` · `More` · `Copy path` · `Copy record as JSON` · `Edit` · `Insert record below` · `Duplicate record` · `Delete record` · `Restore record` · `Zoom in` · `Show in context` · `clears the filter`
 
 **Editors**: `New value as JSON` · `Not valid JSON. Text needs double quotes, as in "warn".` · `Record as JSON` · `Valid JSON` · `Not valid JSON: MESSAGE` · `Cancel` · `Apply`
 

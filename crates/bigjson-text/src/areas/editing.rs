@@ -50,9 +50,6 @@ pub static DUPLICATED: Text = Text::fixed("Duplicated below");
 /// action: Edit
 pub static EDIT: Text = Text::fixed("Edit");
 
-/// action: Edit record as JSON
-pub static EDIT_RECORD: Text = Text::fixed("Edit record as JSON");
-
 /// action: Insert record above
 pub static INSERT_ABOVE: Text = Text::fixed("Insert record above");
 

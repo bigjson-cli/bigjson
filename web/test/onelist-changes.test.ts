@@ -571,7 +571,7 @@ describe('Save', () => {
     await view(0, 1, 2, 3);
     for (const at of [0, 1, 2]) await remove(at);
     // A draft that is open already goes along.
-    editing().editRecord(line(2, 1));
+    editing().edit(line(2, 1), []);
     await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
     const area = $('viewport').querySelector('.record-editor textarea') as HTMLTextAreaElement;
     area.value = '{"f":"c","n":424242}';
@@ -660,7 +660,7 @@ describe('Save', () => {
   it('a draft in the JSON editor is told', async () => {
     await open();
     await view(0, 1, 2);
-    editing().editRecord(line(1));
+    editing().edit(line(1), []);
     await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
     const area = $('viewport').querySelector('.record-editor textarea') as HTMLTextAreaElement;
     area.value = '{"f":"b","n":9}';

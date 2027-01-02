@@ -214,11 +214,6 @@ kind = "action"
 where = "button beside a line of a deleted record"
 text = "Restore"
 
-[edit_record]
-kind = "action"
-where = "menu `More` of a record"
-text = "Edit record as JSON"
-
 [rename_key]
 kind = "action"
 where = "menu `More` of a record"

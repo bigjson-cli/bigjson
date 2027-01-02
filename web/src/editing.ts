@@ -34,7 +34,6 @@ export interface Editing {
    * line was kept when a menu was opened, so it can be older than the file.
    */
   edit(line: LineRef, path: ValuePath, isOfMenu?: boolean): void;
-  editRecord(line: LineRef): void;
   insertBelow(line: LineRef): void;
   /** `null`: into a list without a record. */
   insertAbove(line: LineRef | null): void;
@@ -581,9 +580,6 @@ export function mountEditing(session: Session, editor: RecordEditor): Editing {
     edit(line, path, isOfMenu) {
       if (NOT_EDITED.has(line.kind) || (isOfMenu && isOld(line)) || !mayEdit(line)) return;
       void editValue(changes.seen(line), path);
-    },
-    editRecord(line) {
-      if (!isOld(line) && mayEdit(line)) editor.open(changes.seen(line));
     },
     insertBelow(line) {
       if (mayChange(line) && !isOld(line)) editor.insert(changes.seen(line), false);

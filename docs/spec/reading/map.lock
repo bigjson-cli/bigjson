@@ -39,7 +39,7 @@ dataview#Rows.note 8b6f31f760abc56c
 dataview#Rows.size 9381bddd92424a02
 dataview#mountDataView 7021f18f9195bb3d
 drawers#makeDrawers df05d352488b755f
-editing#mountEditing 1fabdc8ea8554f18
+editing#mountEditing 67bab0fa60a06d1d
 filelist#countedBy 72b039ceb17817b3
 filelist#mountFileList 2a95f1acbb96e8e7
 filelist#recordsAndSize 368bc7417c01b18e
@@ -116,7 +116,7 @@ render#numberText fe6ca5c6fcb25a85
 render#remarks a11f7b26632d02f9
 render#renderLine 4c0a451606bd4b3c
 rowactions#editsOf 1d0d67b4822bc164
-rowactions#mountRowActions 0c0b140258b3b5ea
+rowactions#mountRowActions 6022bb8308a5a2ac
 rowactions#reveal 1240a3e67d7f8e42
 rowkey#placeBehind f2e97f10056eb898
 saveas#saveFailed a64e533401a91db8
