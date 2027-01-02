@@ -1,10 +1,13 @@
 # bigjson
 
-bigjson opens JSON and JSONL files of any size in your browser, on your own computer.
-You search and filter their records, and see them one, some or all at once.
-You edit records one at a time or in bulk, and export what you need, also as a table.
-It is one program, written in Rust, with no accounts and no telemetry.
-Nothing leaves your computer.
+bigjson opens JSON and JSONL files that are too big for an editor, in your browser, on your own
+computer. You search, filter, edit and export their records.
+
+- **No waiting.** The first records of a 10 GB file are there in less than 0.1 seconds.
+- **Little memory.** It never loads the whole file: a filter on 10 GB takes less than 40 MB.
+- **Private.** No upload, no account, no telemetry. Nothing leaves your computer.
+- **Safe.** Your file changes only when you press `Save`.
+- **One program.** Written in Rust, with nothing else to set up.
 
 In development. Nothing is published yet: there is nothing to install from npm.
 
@@ -12,6 +15,20 @@ In development. Nothing is published yet: there is nothing to install from npm.
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/view-dark.png">
   <img alt="The page of bigjson: the open file and its fields at the left, and beside them the search, the button Filter, and the 399 records that match the filter for slow errors" src="docs/images/view-light.png" width="1000">
 </picture>
+
+## How fast it is
+
+Measured with a file of 10 GB and 29.5 million records, on 4 cores under Linux:
+
+| What | Time |
+|---|---|
+| Open the file, to the first records | 16 ms |
+| Jump anywhere in it | 3 ms |
+| Filter all records, when each must be read as JSON | 9.1 s |
+| Change a value in a million records, and save | 9.1 s |
+| Copy the file with `cp`, to compare | 15.3 s |
+
+A file of 100 GB works too. All numbers, and how they were taken: [speed and memory](docs/guide/performance.md).
 
 ## Install and start
 
@@ -105,7 +122,7 @@ network can read the key and the records.
 | With several files in view there is no bulk change and no export | Show one file |
 | English only, one user | |
 
-All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](docs/guide/performance.md).
+All limits: [limits](docs/guide/limits.md).
 
 ## The guide
 
@@ -116,8 +133,7 @@ All limits: [limits](docs/guide/limits.md). How fast it is: [speed and memory](d
 
 ## For contributors
 
-[docs/contributing.md](docs/contributing.md) says how to build and test. The
-[design spec](docs/superpowers/specs/2026-12-23-bigjson-design.md) says what bigjson is meant to do.
+[docs/contributing.md](docs/contributing.md) says how to build and test.
 
 ## License
 

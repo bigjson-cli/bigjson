@@ -1,11 +1,11 @@
-// Small answers from the maps, for agents.
-// node docs/spec/skill/lookup.mjs features
+// Small answers from the maps.
+// node docs/spec/tools/lookup.mjs features
 //   | steps <feature> | step <feature> <id or label>
 //   | code <feature> "<message as seen>" | find <feature> "<text>" [--full] | find-all "<text>" [--full]
-import { main, readArgs, sourceOf } from '../tools/lib/args.mjs';
-import { mapsOf } from '../tools/lib/data.mjs';
-import { factsOf } from '../tools/lib/facts.mjs';
-import { stepsOf } from '../tools/lib/map.mjs';
+import { main, readArgs, sourceOf } from './lib/args.mjs';
+import { mapsOf } from './lib/data.mjs';
+import { factsOf } from './lib/facts.mjs';
+import { stepsOf } from './lib/map.mjs';
 
 const USAGE = 'usage: lookup.mjs features | steps <feature> | step <feature> <id or label> | code <feature> "<message>" | find <feature> "<text>" [--full] | find-all "<text>" [--full]';
 

@@ -1,5 +1,5 @@
 # The dictionary of bigjson and the words that it forbids. `cargo test -p bigjson-text-tools`
-# reads it. Why, and how to write a text: docs/superpowers/specs/2026-12-26-bigjson-style-guide.md
+# reads it. Why, and how to write a text: docs/reference/texts.md
 
 [terms]
 "file" = { kind = "thing", meaning = "What the user opens, on the disk", not = "source, dataset" }

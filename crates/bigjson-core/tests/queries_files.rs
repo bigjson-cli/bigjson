@@ -62,12 +62,9 @@ fn is_right(name: &str, value: &Value) -> bool {
 #[test]
 fn the_copy_of_the_query_cases_is_the_same() {
     let copy = fs::read(here("tests/queries/cases.json")).expect("the copy is there");
-    let original = here("../../docs/superpowers/specs/2026-12-25-bigjson-queries-cases.json");
+    let original = here("../../docs/reference/queries-cases.json");
     let original = fs::read(original).expect("the original is there");
-    assert!(
-        copy == original,
-        "copy the file from docs/superpowers/specs/ again"
-    );
+    assert!(copy == original, "copy the file from docs/reference/ again");
 }
 
 #[test]

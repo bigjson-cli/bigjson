@@ -1,6 +1,6 @@
 # Queries: language reference
 
-Date: 2026-12-25. Test cases: [2026-12-25-bigjson-queries-cases.json](2026-12-25-bigjson-queries-cases.json), described in section 17. Everything that is not the language (which records an export takes, the dialog, the command `bigjson export`, the protocol) is in [2026-12-23-bigjson-design.md](2026-12-23-bigjson-design.md), section 11a. The language of the filter bar is Conditions: [2026-12-23-bigjson-conditions-reference.md](2026-12-23-bigjson-conditions-reference.md), called "Conditions reference" here. Since 2026-12-29, by the owner's decision on [one filter syntax](2026-12-29-bigjson-one-filter-syntax-design.md), it is a part of this language too: wherever a query asks whether to keep a record or an item, a condition stands (6.2 to 6.4).
+Date: 2026-12-25. Test cases: [queries-cases.json](queries-cases.json), described in section 17. Everything that is not the language (which records an export takes, the dialog, the command `bigjson export`, the protocol) is in the design document, section 11a. The language of the filter bar is Conditions: [filters.md](filters.md), called "Conditions reference" here. Since 2026-12-29, by the owner's decision on one filter syntax, it is a part of this language too: wherever a query asks whether to keep a record or an item, a condition stands (6.2 to 6.4).
 
 How to read this document:
 
@@ -510,7 +510,7 @@ A query is run on one record at a time, and no step sees another record.
 - `$` gives the records. `.filter(c)` hands on the value for which the condition `c` is true (6.2), `.map(f)` the result of `f`, `.flatMap(f)` each item of a result that is a list, and any other result itself.
 - A value that is not there goes through the steps like any other. Only at the end it matters: under "Leave it out" an output that is not there is no output, otherwise it is the chosen value.
 - A record that is not one valid JSON value never enters the query; it counts in `skipped`. A record above 64 MiB counts in `failed`, also when only its beginning is known, so that nobody can say whether it is valid, and so does one that breaks a limit of section 14: then none of its outputs is written.
-- An empty text, a text of white space and comments only, and `$` alone, with white space and comments around it or without, are no query, as long as they have at most 256 KiB; a longer text is the error `This query is too long`, whatever it holds. Without a query the records are written as they are, white space included, but in JSONL each line feed inside of a record becomes a blank, and the export is one of section 11 of the [design document](2026-12-23-bigjson-design.md), or, for a table, one with the query of section 12.
+- An empty text, a text of white space and comments only, and `$` alone, with white space and comments around it or without, are no query, as long as they have at most 256 KiB; a longer text is the error `This query is too long`, whatever it holds. Without a query the records are written as they are, white space included, but in JSONL each line feed inside of a record becomes a blank, and the export is one of section 11 of the design document, or, for a table, one with the query of section 12.
 
 | Query | On `{"a": 1}` | On `{"b": [1, 2]}` |
 |---|---|---|
@@ -814,7 +814,7 @@ The demo needs a browser that knows the flag `v` of regular expressions: Chrome 
 
 ### 17.1 The cases
 
-[2026-12-25-bigjson-queries-cases.json](2026-12-25-bigjson-queries-cases.json) is an array of cases, one on each line. The program and the demo server load the file, and both must pass every case, error messages and positions included. A case that a JavaScript engine must agree with is marked `js`, and Node runs it too. A field that is not needed is left out.
+[queries-cases.json](queries-cases.json) is an array of cases, one on each line. The program and the demo server load the file, and both must pass every case, error messages and positions included. A case that a JavaScript engine must agree with is marked `js`, and Node runs it too. A field that is not needed is left out.
 
 | Field | Meaning |
 |---|---|

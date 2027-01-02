@@ -215,7 +215,7 @@ The names of the functions around it can be used in it, as in
 $.map(r => ({id: r.id, dear: r.items.filter(price > r.limit).map(i => i.sku)}))
 ```
 
-The [queries reference](../superpowers/specs/2026-12-25-bigjson-queries-reference.md)
+The [queries reference](../reference/queries.md)
 describes all of it, with examples.
 
 **What differs from JavaScript.** Nothing fails half way: a key that is not there, a

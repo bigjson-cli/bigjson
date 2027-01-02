@@ -6,7 +6,7 @@ import { complete, parse, QueryError, tokenize } from '../src/demo/query.ts';
 import type { AnalyzeAnswer, FilterNode, Token } from '../src/protocol/index.ts';
 import { randomFilter, randomFrom } from './queries/filters.ts';
 
-const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
+const FILE = '../../docs/reference/filters-cases.json';
 
 /** A case of the reference. `tree`: its shape, `null` for an error. */
 export interface Case {

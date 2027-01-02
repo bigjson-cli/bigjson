@@ -17,7 +17,7 @@
 | Question | Place |
 |---|---|
 | How does it look | [`system/`](system/README.md), and with it `web/src/styles/tokens.css` |
-| What does it do | [The UI reference](../docs/superpowers/specs/2026-12-23-bigjson-ui-reference.md) |
+| What does it do | [The feature maps](../docs/spec/FORMAT.md) and [the user guide](../docs/guide/files.md) |
 | What does it say | The catalogue of texts in `crates/bigjson-text/texts/` |
 
 ## How it stays up to date

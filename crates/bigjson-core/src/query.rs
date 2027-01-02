@@ -2,7 +2,7 @@
 //! read once, looked at for its columns, and run on one record at a time.
 //!
 //! The Queries reference
-//! (`docs/superpowers/specs/2026-12-25-bigjson-queries-reference.md`) defines the
+//! (`docs/reference/queries.md`) defines the
 //! language.
 //!
 //! `lexer` cuts a text into tokens, `parser` makes a tree of them, and `columns` finds the

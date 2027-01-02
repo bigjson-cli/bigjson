@@ -2,7 +2,7 @@
 //! it, and analysing its text for the editor.
 //!
 //! The Conditions reference
-//! (`docs/superpowers/specs/2026-12-23-bigjson-conditions-reference.md`) defines
+//! (`docs/reference/filters.md`) defines
 //! the language. Its section 14 wins over the others.
 
 mod chain;

@@ -1,6 +1,6 @@
 # Contributing to bigjson
 
-[What bigjson is](../README.md) · [the user guide](guide/files.md) · [design spec](superpowers/specs/2026-12-23-bigjson-design.md)
+[What bigjson is](../README.md) · [the user guide](guide/files.md) · [how filters, queries and schemas work, exactly](reference/filters.md)
 
 ## Layout
 
@@ -14,7 +14,7 @@
 | `vendor/` | Code of others with a change of ours: [`vendor/README.md`](../vendor/README.md) says which and why |
 | `design/` | The design system and every screen; how they stay up to date: [`design/README.md`](../design/README.md) |
 | `design/mockup/` | The first approved preview of the UI |
-| `docs/` | The user guide, the design spec, the feature documentation, the measurements |
+| `docs/` | The website (`index.html`), the user guide, the references of the languages, the feature maps, the measurements |
 | `local.sh`, `Dockerfile.*` | Building and testing on your own computer |
 
 ## Everything with one command
@@ -108,6 +108,36 @@ cargo xtask gen --dataset events --size 1GiB
 
 It prints where it wrote the file and what is in it. `cargo xtask gen --help`
 lists the options.
+
+## The feature maps
+
+`docs/spec/<feature>/map.md` and `docs/flows/*.json` say what bigjson does, from the code alone.
+Their form is in [`docs/spec/FORMAT.md`](spec/FORMAT.md).
+
+- A change to the logic of a feature updates its map and its flow in the same change.
+- When a function changed, read it again, correct the lines that name it, and then write the lock
+  again: `node docs/spec/tools/lock.mjs <feature>`. For a flow, look at each picture first and name
+  it: `node docs/spec/tools/lock.mjs <flow> <picture>`. Never write a lock without reading.
+- Before every release both of these must name no error:
+
+```sh
+node docs/spec/tools/check.mjs
+node --test docs/spec/tools/*.test.mjs
+```
+
+- After a release set the new `release` line in each map, and build the page of the flows again
+  with `node docs/spec/tools/page.mjs`.
+
+## The website
+
+GitHub Pages builds it from `docs/` with Jekyll: `docs/index.html` is the first page, and the guide
+on it is `docs/guide/` itself. `docs/_config.yml` names what stays out. To look at it on your
+computer, with Ruby:
+
+```sh
+gem install github-pages
+cd docs && jekyll serve
+```
 
 ## The pictures of the README
 

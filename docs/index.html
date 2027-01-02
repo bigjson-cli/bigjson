@@ -1,0 +1,59 @@
+---
+layout: base
+---
+<main id="home">
+<div class="hero in"><div class="top"><h1>Open JSON files that are too big for your editor</h1><div><p class="lead">bigjson shows JSON and JSONL files of many gigabytes in your browser. Search, filter, edit and export them. Everything stays on your own computer.</p><div class="cta"><a class="btn go" href="#install">Install</a><a class="btn" href="guide/files.html">Read the guide</a></div></div></div>
+<div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/hero-dark.webp"><img src="site/hero-light.webp" width="1920" height="1120" alt="bigjson with a file of 10 GB: 29,533,087 records, a filter for slow errors, and the 628,017 records that match"></picture></div></div>
+<div class="up" style="border-top:1px solid var(--strong)"><p class="in cap">A real screenshot with test data: a 10 GB log with 29,533,087 records. This filter was counted to the end in 1.4 seconds.</p></div>
+
+<section><div class="in"><h2>Why use it</h2><div class="why">
+<div><h3>No waiting for the file to load</h3><p>The first records show at once, and you can scroll anywhere while bigjson still reads the rest.</p></div>
+<div><h3>Your memory stays free</h3><p>It never loads the whole file. A 10 GB file is filtered in less than 40 MB of memory.</p></div>
+<div><h3>Private</h3><p>It runs on your computer. No upload, no account, no telemetry.</p></div>
+<div><h3>No code to write</h3><p>Look for a text, or build a filter by clicking. Write the filter as text when that is quicker.</p></div>
+<div><h3>Your file is safe</h3><p>Changes wait until you press Save. Save writes a new file and then swaps it in, so a stop halfway leaves the old file whole.</p></div>
+<div><h3>One small program</h3><p>Nothing else to set up: no database and no import. Free and open source, under the MIT license.</p></div>
+</div></div></section>
+
+<section class="up" id="features"><div class="in"><h2>What you can do</h2>
+<div class="row"><div><h3>Find the records you need</h3><p>Search a text in all records, or filter by any field. The matches show while bigjson still counts.</p><p><a href="guide/filter.html">Search and filter</a></p></div>
+<pre>level == <i>"error"</i> and latency_ms > <i>500</i>
+
+msg contains <i>"timed out"</i>
+
+status in [<i>500</i>, <i>502</i>, <i>503</i>]
+
+missing(trace_id)</pre></div>
+<div class="row r"><div><h3>Edit one value or a million</h3><p>Double-click a value and type the new one. Or filter first, and change a field in every record that matches.</p><p>You see all pending changes and can undo them before you save.</p><p><a href="guide/edit.html">Edit and save</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/edit-dark.webp"><img src="site/edit-light.webp" width="1920" height="1120" alt="A record open in bigjson, one value being typed, and two pending changes waiting for Save"></picture></div></div>
+<div class="row"><div><h3>See many files as one list</h3><p>Open several files or a whole folder. Show one, some or all of them, and search them together.</p><p><a href="guide/files.html">Open files</a></p></div><div class="shot"><picture><source media="(prefers-color-scheme:dark)" srcset="site/files-dark.webp"><img src="site/files-light.webp" width="1920" height="1120" alt="Three files in the sidebar, all chosen, with their 114,000 records in one list"></picture></div></div>
+<div class="row r"><div><h3>Export what you need</h3><p>Write the matching records as JSONL or JSON, or turn them into a CSV table. From the page or from the command line.</p><p><a href="guide/export.html">Export</a></p></div>
+<pre>bigjson export events.jsonl \
+  --filter <i>'level == "error"'</i> \
+  --out only-errors.jsonl
+
+bigjson export events.jsonl \
+  --query <i>'$.map(r => ({time: r.ts, who: r.user.id}))'</i> \
+  --out who.csv</pre></div>
+</div></section>
+
+<section id="speed"><div class="in"><h2>Fast on a 10 GB file</h2><p class="lead" style="margin-top:14px">Measured with 29.5 million records on an ordinary 4-core machine.</p>
+<div class="big"><div><b>16<small>ms</small></b><span>to the first records</span></div><div><b>3<small>ms</small></b><span>to jump anywhere in the file</span></div><div><b>2<small>ms</small></b><span>for the next 200 records while you scroll</span></div><div><b>34<small>MB</small></b><span>highest memory while filtering</span></div></div>
+<h3>Work on the whole file</h3><div class="bars">
+<div class="bar ref"><span>Copy the file with cp, to compare</span><div><i style="--w:1.000"></i><b>15.3 s</b></div></div>
+<div class="bar"><span>Save one changed value</span><div><i style="--w:0.876"></i><b>13.4 s</b></div></div>
+<div class="bar"><span>Filter, when every record must be parsed</span><div><i style="--w:0.595"></i><b>9.1 s</b></div></div>
+<div class="bar"><span>Save a change in 1,001,914 records</span><div><i style="--w:0.595"></i><b>9.1 s</b></div></div>
+<div class="bar"><span>Read the whole file from the disk once</span><div><i style="--w:0.353"></i><b>5.4 s</b></div></div>
+<div class="bar"><span>Export 915,840 matching records</span><div><i style="--w:0.255"></i><b>3.9 s</b></div></div>
+</div>
+<div class="two hundred"><div><h3>And with 100 GB</h3><p class="muted" style="margin-top:8px">295 million records. The first ones were on the screen after 0.4 seconds, and the whole file was filtered in 51 seconds with 68 MB of memory. This was one run.</p></div>
+<div><h3>How this was measured</h3><p class="muted" style="margin-top:8px">December 31, 2026. Intel Xeon 2.10 GHz, 4 virtual cores, 15.7 GiB memory, Linux, virtual disk. Figures are the middle one of several runs, except the export, which was run once. Times in milliseconds are the program’s answers, without the drawing in the browser. Macs and Windows were not measured, and your computer will differ. <a href="measurements/targets.html">All measurements</a></p></div></div>
+</div></section>
+
+<section class="up"><div class="in"><h2>How it works</h2><div class="file" role="img" aria-label="A long file, of which one small part is loaded"><span></span></div><p>The whole file stays on the disk. Only the part that you look at is loaded.</p>
+<ol class="how"><li><h3>It reads what you see</h3>The page asks for the records on the screen, and bigjson reads just those from the disk.</li><li><h3>It notes where records start</h3>In the background it goes through the file once and keeps a small list of places. That makes every jump quick.</li><li><h3>It uses all your cores but one</h3>A filter on JSONL is split between the cores, and the page stays quick while they work.</li></ol></div></section>
+
+<section id="install"><div class="in"><h2>Install</h2><!-- after r: take this line out --><p class="lead" style="margin-top:14px">The first release, 0.2.0, is not on npm yet. Until then, <a href="https://github.com/bigjson-cli/bigjson#install-and-start">build it from the source</a>. With the release it will be:</p><div class="two" style="margin-top:28px"><div><p style="margin-bottom:10px">Try it without installing:</p><pre>npx @bigjson/cli big.jsonl</pre><p style="margin:22px 0 10px">Or install it, and start it as <code>bigjson</code>:</p><pre>npm install -g @bigjson/cli
+bigjson big.jsonl</pre><p class="muted" style="margin-top:16px">It opens in your browser and runs until you press Ctrl+C. Needs Node 18 or later. For macOS (Apple and Intel), Linux (x64 and arm64) and Windows (x64).</p></div>
+<div><h3>Good to know before you start</h3><ul class="lim"><li><b>Text must be UTF-8, and not compressed.</b> Unpack .gz files first.</li><li><b>JSONL is faster than one big JSON document.</b> A document is read on one core, and you can scroll only as far as it has been read.</li><li><b>Save needs free disk space</b> for a second copy of the file.</li><li><b>On Windows, use Save as…</b> Saving in place is not possible there yet.</li><li><b>Pending changes are in memory only.</b> Save often.</li></ul><p><a href="guide/limits.html">All limits</a></p></div></div></div></section>
+</main>

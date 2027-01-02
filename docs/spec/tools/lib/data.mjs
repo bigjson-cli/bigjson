@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseMap } from './map.mjs';
 
-const NOT_FEATURES = new Set(['tools', 'skill']);
+const NOT_FEATURES = new Set(['tools']);
 
 export function mapsOf(root) {
   const spec = join(root, 'docs/spec');

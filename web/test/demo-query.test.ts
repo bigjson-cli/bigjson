@@ -15,7 +15,7 @@ interface Case {
   preview: boolean;
 }
 
-const FILE = '../../docs/superpowers/specs/2026-12-23-bigjson-conditions-cases.json';
+const FILE = '../../docs/reference/filters-cases.json';
 const all = JSON.parse(readFileSync(new URL(FILE, import.meta.url), 'utf8')) as Case[];
 const cases = all.filter(({ preview }) => preview);
 /** The first case that came with one filter syntax: all behind it are of it. */

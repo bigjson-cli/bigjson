@@ -649,7 +649,7 @@ const expected = ({ expect: text, skipped = 0, failed = 0 }: QueryCase) => ({ te
 
 /** The examples of a section of the reference: its record, an expression, and what it gives. */
 function examplesOf(heading: string): { record: string; expression: string; gives: string }[] {
-  const [, behind = ''] = readSpec('2026-12-25-bigjson-queries-reference.md').split(`\n${heading} `);
+  const [, behind = ''] = readSpec('queries.md').split(`\n${heading} `);
   const [text = ''] = behind.split(/\n##+ /);
   const record = /The record is `(.+)`[.,]/.exec(text)?.[1] ?? '';
   const code = (cell = '') => /^(`+) ?(.*?) ?\1$/.exec(cell)?.[2]?.replaceAll('\\|', '|') ?? '';
