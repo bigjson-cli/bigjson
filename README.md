@@ -1,7 +1,7 @@
 # bigjson
 
-**Work with huge JSON and JSONL files on your own computer.** Open one file of many gigabytes, or a
-whole folder of files at once, and search, filter, edit and export them in your browser.
+**Work with huge JSON and JSONL files on your own computer.** Search, filter,
+edit and export them in your browser, and read many files as one list.
 
 [Website](https://bigjson-cli.github.io/bigjson/) · [Guide](https://bigjson-cli.github.io/bigjson/guide/files.html)
 
@@ -11,7 +11,8 @@ npx @bigjson/cli big.jsonl
 
 - **Very big files.** The first records of a 10 GB file are there in less than 0.1 seconds, and a
   filter on it takes less than 40 MB of memory.
-- **Many files at once.** Read a whole folder as one list, with one search and one filter for all.
+- **Many files at once.** Up to 150 files in one list, with one search and one filter for all:
+  `bigjson --from-dir logs`.
 - **100% local.** No account and no telemetry. Nothing leaves your computer.
 - **Careful with your files.** Nothing in a file changes until you press `Save`.
 - **No code needed.** Search, or build a filter with a few clicks.
