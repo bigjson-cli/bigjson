@@ -12,5 +12,6 @@ layout: base
 <a href="{{ '/guide/performance.html' | relative_url }}"{% if page.url == '/guide/performance.html' %} aria-current="page"{% endif %}>Speed and memory</a>
 <a href="{{ '/guide/limits.html' | relative_url }}"{% if page.url == '/guide/limits.html' %} aria-current="page"{% endif %}>Limits</a>
 </div></nav><main class="doc">
-{{ content }}
-</main></div></div>
+{% assign parts = content | split: '<h2 id="' %}{% if parts.size > 2 %}{% capture toc %}<ul>{% for part in parts offset: 1 %}{% assign id = part | split: '"' | first %}{% assign text = part | split: '</h2>' | first | replace_first: '>', '<h2>' | split: '<h2>' | last | strip_html | strip %}<li><a href="#{{ id }}">{{ text }}</a></li>{% endfor %}</ul>{% endcapture %}<details class="toc"><summary>On this page</summary>{{ toc }}</details>
+{% endif %}{{ content }}
+</main>{% if toc %}<nav class="side" aria-label="On this page"><div><b>On this page</b>{{ toc }}</div></nav>{% endif %}</div></div>

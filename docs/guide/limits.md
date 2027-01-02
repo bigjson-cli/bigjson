@@ -43,6 +43,7 @@ What bigjson cannot do, or only up to a point, and what to do then. [Open files]
 | At most 100,000 pending changes and 1,000 bulk changes in a file (a bulk change counts as one change), and 512 MiB of memory for those of all files | Save, or discard some |
 | A file with several hard links, in a folder that accepts no new file, or a copy of bigjson cannot be saved in place | **Save as…** |
 | On Windows bigjson cannot save in place yet | **Save as…** |
+| On macOS only automated tests have saved files, and nobody by hand | Keep a copy of important files |
 | Save as is not possible after the file was changed in place by another program | Export the pending changes, then **Reload** |
 | Pending changes cannot be moved to a file that changed on the disk | Export them as a list |
 | A record above 1 MiB cannot be edited as JSON; duplicate and copy go up to 16 MiB | Edit single values |
