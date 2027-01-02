@@ -1,7 +1,7 @@
 # The website of bigjson, built by GitHub Pages from this folder.
 # The pages of the guide are the files of guide/; nothing of them is copied.
 title: bigjson
-description: Open, search, filter, edit and export very large JSON and JSONL files in the browser, on your own computer.
+description: Search, filter, edit and export huge JSON and JSONL files in your browser, and read many files as one list. 100% local, nothing leaves your computer.
 baseurl: /bigjson
 # GitHub's own reader: the usual one of Jekyll loses what follows a block such as "```sh not run: …".
 markdown: GFM

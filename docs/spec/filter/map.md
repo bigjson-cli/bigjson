@@ -1,5 +1,5 @@
 # map: filter
-release bigjson=db9b6a96b8d8ffed054ca5b2a467f061ef5c7517
+release bigjson=1e128aae0ab4c1f97f4c107435aa15c6b0cb4917
 
 ## about
 search | the field "Search the records" in the bar above the records, "Search the keys and values" over the members of an object: a text that is looked for in the whole record; its count stands in the field
