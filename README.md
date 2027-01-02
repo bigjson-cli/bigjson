@@ -49,7 +49,7 @@ npm install -g @bigjson/cli
 bigjson big.jsonl
 ```
 
-Node 18 or later, on macOS, Linux or Windows (x64). It opens in the browser and runs until Ctrl+C.
+Node 18 or later, on macOS and Linux (x64 and arm64) or Windows (x64). It opens in the browser and runs until Ctrl+C.
 
 ## Ten things to do
 
