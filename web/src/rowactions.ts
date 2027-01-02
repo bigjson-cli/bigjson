@@ -216,7 +216,6 @@ export type Edits =
   /** The value is behind the end of what is here. */
   | { readonly as: 'unknown' };
 
-/** Decides it for `Edit` itself, and for the menu, which has no second entry for the same. */
 export function editsOf(session: Session, line: LineRef, path: ValuePath): Edits {
   if (line.kind === 'lazy') return { as: 'zoom' };
   const { value, times, isUnclear } = findValue(session, line, path);
@@ -450,7 +449,6 @@ export function mountRowActions(session: Session): void {
     const isDeleted = record.state === 'deleted';
     const isBroken = record.valid === false;
     const isInObject = view.kind === 'object';
-    const edits = editsOf(session, line, path).as;
     const hasKey = path.length === 0 ? isInObject : typeof path.at(-1) === 'string';
     const item = (label: Text, isPossible: boolean, run: (line: LineRef) => void): MenuItem => ({
       label,
@@ -476,11 +474,8 @@ export function mountRowActions(session: Session): void {
       // not a text: the name of a key
       hint: isSaving ? editing.saveFirst : data('Enter'),
     };
-    // Only where `Edit` does something else, or nobody knows yet what it does.
-    const hasRecord = edits !== 'record' && edits !== 'zoom';
     return [
       ...(isDeleted ? [] : [edit]),
-      ...(!isDeleted && hasRecord ? [item(editing.editRecord, true, rows.editRecord)] : []),
       item(editing.renameKey, !isDeleted && hasKey, rename),
       ...(isAtStart(line.id) ? [item(editing.insertAbove, !isInObject, rows.insertAbove)] : []),
       item(editing.insertBelow, !isInObject, rows.insertBelow),

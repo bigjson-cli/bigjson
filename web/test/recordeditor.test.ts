@@ -109,7 +109,7 @@ async function show(texts: readonly string[] | SampleFile = TEXTS, options: Demo
       return 'text' in answer ? answer.text.trimEnd() : '';
     },
     async openOn(row: number): Promise<void> {
-      page.editing.editRecord(page.line(row));
+      page.editing.edit(page.line(row), []);
       await until(() => box() !== null, 'the editor');
       await settle();
     },
@@ -397,16 +397,16 @@ describe('hostile and unusual texts', () => {
   });
 
   it('a record of one line of 1 MiB opens', async () => {
-    const text = JSON.stringify('a'.repeat(LIMIT - 2));
+    const text = JSON.stringify({ s: 'a'.repeat(LIMIT - 8) });
     const page = await show(documentOf({ a: text }));
     await page.openOn(0);
-    expect(page.area().value).toBe(text);
+    expect(page.area().value).toBe(text.replace('{', '{\n  ').replace(':', ': ').replace('}', '\n}'));
     expect(page.apply().disabled).toBe(false);
   });
 
   it('one byte more is refused before it is asked for', async () => {
-    const page = await show(documentOf({ a: JSON.stringify('a'.repeat(LIMIT - 1)) }));
-    page.editing.editRecord(page.line(0));
+    const page = await show(documentOf({ a: JSON.stringify({ s: 'a'.repeat(LIMIT - 7) }) }));
+    page.editing.edit(page.line(0), []);
     await settle();
     expect(page.box()).toBeNull();
     expect(page.backend.requests('record.get').filter((one) => one.full)).toEqual([]);
@@ -624,7 +624,7 @@ describe('opening', () => {
     const page = await show();
     const [, second] = page.session.files;
     page.backend.reply = (message) => (message.op === 'record.get' && message.full ? 'hold' : undefined);
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     page.session.activate(second as FileTab);
     await until(() => page.textOf(0).includes('other'), 'the other file');
@@ -636,8 +636,8 @@ describe('opening', () => {
   it('only the newest of two is opened', async () => {
     const page = await show();
     page.backend.reply = (message) => (message.op === 'record.get' && message.full ? 'hold' : undefined);
-    page.editing.editRecord(page.line(0));
-    page.editing.editRecord(page.line(2));
+    page.editing.edit(page.line(0), []);
+    page.editing.edit(page.line(2), []);
     await settle();
     page.backend.release();
     await settle();
@@ -658,8 +658,8 @@ describe('what happens meanwhile', () => {
       first ||= page.backend.requests('record.get').find((one) => one.full)?.id ?? 0;
       return !('ev' in message) && message.re === first;
     };
-    page.editing.editRecord(page.line(0));
-    page.editing.editRecord(page.line(2));
+    page.editing.edit(page.line(0), []);
+    page.editing.edit(page.line(2), []);
     await until(() => page.box() !== null, 'the editor');
     page.backend.letIn();
     await settle();
@@ -715,7 +715,7 @@ describe('what happens meanwhile', () => {
     const page = await show();
     const id = page.id(0);
     held(page, 'record.get');
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     await page.fromOther({ kind: 'delete', container: [], id });
     page.backend.release();
@@ -728,7 +728,7 @@ describe('what happens meanwhile', () => {
     const page = await show();
     const id = page.id(0);
     held(page, 'record.get');
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     const text = JSON.stringify({ a: 'a'.repeat(LIMIT - 100), b: 'x' });
     await page.fromOther({ kind: 'replace', container: [], id, text });
@@ -768,7 +768,7 @@ describe('a text that comes late', () => {
   it.each(['this tab', 'another tab'])('opens nothing after %s has read the file again', async (who) => {
     const page = await show();
     held(page);
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     page.backend.reply = () => undefined;
     const fields = { file: page.file, drop: 1_000_000 };
@@ -785,7 +785,7 @@ describe('a text that comes late', () => {
     const page = await show();
     held(page);
     page.viewport.focus();
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     page.editing.insertBelow(page.line(2));
     await settle();
@@ -803,7 +803,7 @@ describe('a text that comes late', () => {
     held(page);
     const pencil = document.body.appendChild(document.createElement('button'));
     pencil.focus();
-    page.editing.editRecord(page.line(0));
+    page.editing.edit(page.line(0), []);
     await settle();
     return { page, pencil };
   }

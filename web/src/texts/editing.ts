@@ -46,9 +46,6 @@ export const duplicated: Text = /* @__PURE__ */ made(`Duplicated below`);
 /** action: Edit */
 export const edit: Text = /* @__PURE__ */ made(`Edit`);
 
-/** action: Edit record as JSON */
-export const editRecord: Text = /* @__PURE__ */ made(`Edit record as JSON`);
-
 /** action: Insert record above */
 export const insertAbove: Text = /* @__PURE__ */ made(`Insert record above`);
 

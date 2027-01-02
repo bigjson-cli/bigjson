@@ -63,9 +63,9 @@ const itemsOf = (menu: Element | null) =>
 const EDITS = ['Edit', 'Rename key…', 'Insert record below', 'Duplicate record', 'Delete record'];
 
 it.each([
-  ['a whole record', false, EDITS],
-  ['a value', true, [...EDITS.slice(0, 1), 'Edit record as JSON', ...EDITS.slice(1)]],
-])('the menu of a row has the same entries as with one file: %s', async (_, isPicked, edits) => {
+  ['a whole record', false],
+  ['a value', true],
+])('the menu of a row has the same entries as with one file: %s', async (_, isPicked) => {
   const entries = async (row: number) => {
     await select(row);
     if (isPicked) $('viewport').dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true }));
@@ -76,8 +76,7 @@ it.each([
   };
   await show(1);
   const alone = await entries(1);
-  expect(alone.map(({ text }) => text).filter((text) => edits.includes(text ?? ''))).toEqual(edits);
-  expect(alone.some(({ text }) => text === 'Edit record as JSON')).toBe(isPicked);
+  expect(alone.map(({ text }) => text).filter((text) => EDITS.includes(text ?? ''))).toEqual(EDITS);
   await show(0, 1);
   expect(await entries(4)).toEqual(alone);
 });

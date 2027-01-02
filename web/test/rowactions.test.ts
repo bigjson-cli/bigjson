@@ -421,7 +421,7 @@ it('`Edit` is the first of what changes a record, and does what `Enter` does', a
   const edit = vi.spyOn(session.editors?.editing as Editors['editing'], 'edit').mockImplementation(() => {});
   pick(['n']);
   const words = menu().map((item) => item.querySelector('.text')?.textContent);
-  expect(words.indexOf(editing.edit)).toBe(words.indexOf(editing.editRecord) - 1);
+  expect(words.indexOf(editing.edit)).toBe(words.indexOf(editing.renameKey) - 1);
   expect(entry(editing.edit).querySelector('.hint')?.textContent).toBe('Enter');
   entry(editing.edit).click();
   expect(edit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), ['n'], true);
@@ -963,7 +963,7 @@ async function withMenu(file: SampleFile, options: DemoOptions = {}) {
   const { session, pick, rows, items, backend } = shown;
   const changing = new Set<string>([
     editing.edit,
-    ...[editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
+    ...[editing.renameKey, editing.insertAbove, editing.insertBelow],
     ...[editing.duplicateRecord, editing.deleteRecord, editing.restoreRecord],
   ]);
   const openMenu = async (row: number, path?: ValuePath) => {
@@ -1079,7 +1079,6 @@ describe('a menu that was open while another tab', () => {
   const ENTRIES = [
     [editing.insertAbove, 0, []],
     [editing.insertBelow, 1, []],
-    [editing.editRecord, 1, ['n']],
     [editing.edit, 1, []],
   ] as [string, number, ValuePath][];
   const pageAfter = async (
@@ -1271,10 +1270,10 @@ describe('the menu knows what is possible', () => {
     expect(await page.offers(1)).toEqual(ON);
     expect(await page.offers(1, ['n'])).toEqual({
       ...ON,
-      ...{ [editing.editRecord]: true, [editing.renameKey]: true },
+      [editing.renameKey]: true,
     });
     expect(Object.keys(await page.offers(0, ['n']))).toEqual([
-      ...[editing.edit, editing.editRecord, editing.renameKey, editing.insertAbove, editing.insertBelow],
+      ...[editing.edit, editing.renameKey, editing.insertAbove, editing.insertBelow],
       ...[editing.duplicateRecord, editing.deleteRecord],
     ]);
     await page.openMenu(1);
@@ -1335,7 +1334,6 @@ describe('the menu knows what is possible', () => {
       ...others,
       ...{ [editing.duplicateRecord]: false, [editing.restoreRecord]: true },
     });
-    expect(await page.offers(1, ['n'])).not.toHaveProperty([editing.editRecord]);
     expect((await page.offers(1, ['n']))[editing.renameKey]).toBe(false);
     expect(page.buttons()).toEqual([records.copyValue, editing.restore, common.more]);
     await page.pick(2);
@@ -1365,7 +1363,7 @@ describe('the menu knows what is possible', () => {
     const { editing: rows, editor } = page.session.editors as Editors;
     const opened = [vi.spyOn(editor, 'open'), vi.spyOn(editor, 'insert'), vi.spyOn(editor, 'rename')];
     const before = page.sent().length;
-    rows.editRecord(line);
+    rows.edit(line, []);
     rows.insertAbove(line);
     rows.insertBelow(line);
     rows.rename(line, []);
@@ -1379,10 +1377,8 @@ describe('the menu knows what is possible', () => {
   });
 });
 
-describe('`Edit record as JSON` is there only where `Edit` does something else', () => {
+describe('`Edit` opens a value in its line, and the record for all else', () => {
   type Menu = Awaited<ReturnType<typeof withMenu>>;
-  const has = async (page: Menu, row: number, path?: ValuePath) =>
-    Object.hasOwn(await page.offers(row, path), editing.editRecord);
   /** Chooses `Edit`, and says what has opened. */
   const opens = async (page: Menu, row: number, path?: ValuePath) => {
     await page.choose(row, editing.edit, path);
@@ -1415,7 +1411,6 @@ describe('`Edit record as JSON` is there only where `Edit` does something else',
     ['the first of two with one name', ['twice'], 'record'],
   ] as [string, ValuePath | undefined, string][])('of a closed record: %s', async (_, path, what) => {
     const page = await withMenu(fileOf([MIXED]));
-    expect(await has(page, 0, path)).toBe(what === 'field');
     expect(await opens(page, 0, path)).toBe(what);
   });
 
@@ -1432,7 +1427,6 @@ describe('`Edit record as JSON` is there only where `Edit` does something else',
     const page = await withMenu(fileOf([MIXED]));
     await unfold(page);
     const row = text === '}' ? page.rows().length - 1 : rowOf(page, text);
-    expect(await has(page, row)).toBe(what === 'field');
     expect(await opens(page, row)).toBe(what);
   });
 
@@ -1442,14 +1436,12 @@ describe('`Edit record as JSON` is there only where `Edit` does something else',
     const row = rowOf(page, '"o": {');
     await unfold(page, row);
     expect(page.session.view.lineAt(page.rows()[row] as Element)?.kind).toBe('folded');
-    expect(await has(page, row)).toBe(false);
     expect(await opens(page, row)).toBe('record');
   });
 
   it('of a record that is one value', async () => {
-    const page = await withMenu(fileOf(['5', '[1]']));
-    expect([await has(page, 0), await has(page, 1)]).toEqual([true, false]);
-    expect(await opens(page, 0)).toBe('field');
+    expect(await opens(await withMenu(fileOf(['5', '[1]'])), 0)).toBe('field');
+    expect(await opens(await withMenu(fileOf(['5', '[1]'])), 1)).toBe('record');
   });
 
   it('in a file that is one object', async () => {
@@ -1458,29 +1450,19 @@ describe('`Edit record as JSON` is there only where `Edit` does something else',
       { key: 'meta', value: '{"v":2}' },
     ];
     const page = await withMenu({ ...sample, kind: 'json', content });
-    expect([await has(page, 0), await has(page, 1), await has(page, 1, ['v'])]).toEqual([true, false, true]);
     expect(await opens(page, 0)).toBe('field');
-  });
-
-  it('a text that is cut is not known yet, and both stay', async () => {
-    const page = await withMenu(fileOf([`{"s":"${'x'.repeat(300_000)}","o":{"in":1}}`]));
-    expect(await has(page, 0)).toBe(false);
-    expect(await has(page, 0, ['s'])).toBe(true);
   });
 
   it('a broken line', async () => {
     const page = await withMenu(fileOf(['{"a":'], false));
-    expect(await has(page, 0)).toBe(false);
     expect(await opens(page, 0)).toBe('record');
   });
 
-  it('a deleted record has neither', async () => {
+  it('a deleted record does not have it', async () => {
     const page = await withMenu(fileOf([MIXED, MIXED]));
     await page.change({ kind: 'delete', container: [], id: page.id(1) });
     for (const path of [undefined, ['n']]) {
-      const offers = await page.offers(1, path);
-      expect(offers).not.toHaveProperty([editing.edit]);
-      expect(offers).not.toHaveProperty([editing.editRecord]);
+      expect(await page.offers(1, path)).not.toHaveProperty([editing.edit]);
     }
   });
 });
@@ -1493,7 +1475,7 @@ it('each entry does what it says', async () => {
   const insert = vi.spyOn(editor, 'insert').mockImplementation(() => {});
   const rename = vi.spyOn(editor, 'rename').mockImplementation(() => {});
   const line = expect.objectContaining({ id: id(0), path: [] });
-  await choose(0, editing.editRecord, ['n']);
+  await choose(0, editing.edit);
   expect(open.mock.calls).toEqual([[line]]);
   await choose(0, editing.insertAbove);
   await choose(0, editing.insertBelow);

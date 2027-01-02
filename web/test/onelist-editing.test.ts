@@ -79,7 +79,7 @@ it('a value', async () => {
 });
 
 it('a record in the JSON editor', async () => {
-  editing().editRecord(line(4));
+  editing().edit(line(4), []);
   await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
   await settle();
   const area = $('viewport').querySelector('.record-editor textarea') as HTMLTextAreaElement;
@@ -98,7 +98,7 @@ it('a record in the JSON editor', async () => {
 });
 
 it('Escape closes the JSON editor, and changes nothing', async () => {
-  editing().editRecord(line(7));
+  editing().edit(line(7), []);
   await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
   await key($('viewport').querySelector('.record-editor textarea') as Element, 'Escape');
   expect($('viewport').querySelector('.record-editor')).toBeNull();
@@ -176,7 +176,7 @@ it('nothing is changed in a file that is being saved, and the others can be', as
 });
 
 it('the button of the editor', async () => {
-  editing().editRecord(line(8));
+  editing().edit(line(8), []);
   await until(() => $('viewport').querySelector('.record-editor') !== null, 'the editor');
   const area = $('viewport').querySelector('.record-editor textarea') as HTMLTextAreaElement;
   area.value = '{"f":"c"}';
