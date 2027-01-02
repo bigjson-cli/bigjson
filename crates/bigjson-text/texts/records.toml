@@ -173,7 +173,7 @@ text = "Copy path"
 [copy_record]
 kind = "action"
 where = "menu `More` of a line"
-text = "Copy record as JSON"
+text = "Copy JSON"
 
 [show_in_context]
 kind = "action"

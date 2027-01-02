@@ -1311,7 +1311,7 @@ const VIEWER: Action[] = [
       await tab(button(page, records.copyValue));
       await press('Enter');
       await expect.poll(async () => (await copies()).length).toBe(1);
-      for (const entry of ['Copy path', 'Copy record as JSON']) {
+      for (const entry of ['Copy path', 'Copy JSON']) {
         await tab(button(page, common.more).and(page.locator('.row-actions button')));
         await press('Enter');
         await choose(new RegExp(`^${entry}`));

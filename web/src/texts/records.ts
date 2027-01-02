@@ -34,8 +34,8 @@ export const collapseRecordWithoutNumber: Text = /* @__PURE__ */ made(`Collapse 
 /** action: Copy path */
 export const copyPath: Text = /* @__PURE__ */ made(`Copy path`);
 
-/** action: Copy record as JSON */
-export const copyRecord: Text = /* @__PURE__ */ made(`Copy record as JSON`);
+/** action: Copy JSON */
+export const copyRecord: Text = /* @__PURE__ */ made(`Copy JSON`);
 
 /** error: The browser did not allow copying */
 export const copyRefused: Text = /* @__PURE__ */ made(`The browser did not allow copying`);

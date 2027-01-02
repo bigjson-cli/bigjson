@@ -170,7 +170,7 @@ cargo xtask gen --dataset events --size 10GB --out target/gen/10g.jsonl
 1. **Windows, 15 minutes.** `bigjson.exe` of the package `win32-x64`, with a file of yours: `bigjson.exe C:\path\file.jsonl`. The page opens. Search, filter, change a value. `Save` is off and says why; `Save as…` writes the file. Close with Ctrl+C, and open the new file: it has the change.
 2. **A real file of 10 GB on the Mac, 15 minutes.** `target/release/bigjson --session big target/gen/10g.jsonl`. At once drag the thumb to the end: the last record is there while it is still indexing. Filter `level == "error"` and scroll while it counts. `More`, `Bulk edit`, `Set a field…`, `level` to `"fatal"`, then `Save`: the page goes on scrolling meanwhile. Ctrl+C, then `target/release/bigjson --session big`: the filter and the place are there at once.
 3. **VoiceOver, 15 minutes** (⌘F5). Open a file, go down five records, expand one with `→`, search, filter with `F`, change a value with `Enter`, save. With two files: `All files`, and `↓` from the last record of one to the first of the next. Each step says where you are and what has happened. Note whether you miss a word after `Page Down`, `Space` and `End`: they say nothing now.
-4. **Safari and Firefox, 5 minutes by hand, and an hour alone.** In Safari, `More` beside a line, `Copy record as JSON`: it ends with `Copied`. Then in `web/`:
+4. **Safari and Firefox, 5 minutes by hand, and an hour alone.** In Safari, `More` beside a line, `Copy JSON`: it ends with `Copied`. Then in `web/`:
 
    ```sh
    npx playwright install webkit firefox

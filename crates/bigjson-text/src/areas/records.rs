@@ -38,8 +38,8 @@ pub static COLLAPSE_RECORD_WITHOUT_NUMBER: Text = Text::fixed("Collapse record")
 /// action: Copy path
 pub static COPY_PATH: Text = Text::fixed("Copy path");
 
-/// action: Copy record as JSON
-pub static COPY_RECORD: Text = Text::fixed("Copy record as JSON");
+/// action: Copy JSON
+pub static COPY_RECORD: Text = Text::fixed("Copy JSON");
 
 /// error: The browser did not allow copying
 pub static COPY_REFUSED: Text = Text::fixed("The browser did not allow copying");

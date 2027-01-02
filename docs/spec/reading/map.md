@@ -244,7 +244,7 @@ g8 * too_large | the value has at most 16 MiB, in the message "16.8 MB" | Record
 g9 * read_failed | the system reads the file | - | text files.cannot_be_read | fn core::source::SourceFile::read_at
 g10 * page | the browser lets the page write to the clipboard | - | text records.copy_refused | fn session#Session.copyText
 
-### A-14 none "Copy record as JSON"
+### A-14 none "Copy JSON"
 actor: person
 api: record.get
 perm: any
@@ -416,7 +416,7 @@ R-42 | the key for the menu, or Shift F10, opens the menu `More` of the current 
 R-43 | the keys of the records work while the area with the records has the focus; G, Backspace and ? work everywhere on the page but in a field; none of them works while a dialog is open | fn dataview#mountDataView; help#mountHelp | at A-3; A-4; A-8; A-12; A-24
 R-44 | the actions of a line are about its value, on a closed record about the picked value, else about the whole record; a line without a value, such as one with a message, has none; they are hidden while the wheel turns | fn rowactions#mountRowActions | at A-13; A-14; A-15; A-10
 R-45 | `Copy value` copies a text without its quotes, and with an escape such as \n as the sign that it stands for; all else, and a broken record, as it stands in the file | fn session#Session.copyValue; session#decoded | at A-13
-R-46 | `Copy record as JSON` copies the record as it stands in the file, with its white space; of an object the value of the key, without the key | fn session#Session.copyValue; core::doc::show::read_text | at A-14
+R-46 | `Copy JSON` copies the record as it stands in the file, with its white space; of an object the value of the key, without the key | fn session#Session.copyValue; core::doc::show::read_text | at A-14
 R-47 | a copied path is written as in a filter: `user.email`, `items[0]`, `."user-agent"`; it begins at the record and not at the file, and in an object with the key | fn paths#pathText; rowactions#mountRowActions | at A-15
 R-48 | the menu `More` of a line has `Show in context` only while a search or a filter is applied (filter) | fn rowactions#mountRowActions
 R-49 | each list keeps its place, its current line and what is expanded in it as long as the file is open; also when the file is read again as the same kind, but a list inside a file that is another one then keeps only its filter, its search and its part of the bytes (R-93) | fn files#TabFile.placeAt; files#TabFile.take; session#Session.#reloaded | at A-1; A-12; A-16
